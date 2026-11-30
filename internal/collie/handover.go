@@ -152,7 +152,7 @@ func (sp *Super) routerContextUsage(a liveAgent, window int) (u ctxUsage, sess s
 		kind = "agy"
 	}
 	sess = a.Session
-	if sess != "" || kind == "agy" || kind == "codex" {
+	if sess != "" || kind == "agy" || kind == "codex" || isBridgeKind(kind) {
 		if path, format := sp.s.findTranscript(kind, "id", sess, a.Pane, sp.routerDir()); path != "" {
 			u = contextUsage(path, format, window)
 			if sess == "" {
@@ -161,6 +161,10 @@ func (sp *Super) routerContextUsage(a liveAgent, window int) (u ctxUsage, sess s
 					sess = codexSessionID(path)
 				case "agy":
 					sess = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+				default:
+					if isBridgeKind(kind) {
+						sess = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+					}
 				}
 			}
 		}

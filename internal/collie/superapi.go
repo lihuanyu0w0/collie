@@ -1372,7 +1372,11 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Settings != nil {
 		prev := sp.st.Settings
 		ns := *body.Settings
-		if _, ok := kinds[ns.RouterKind]; !ok || isBridgeKind(kinds[ns.RouterKind]) {
+		ns.RouterKind = strings.TrimSpace(ns.RouterKind)
+		if ns.RouterKind == "cursor-agent" {
+			ns.RouterKind = "cursor"
+		}
+		if canon, ok := kinds[ns.RouterKind]; !ok || !isRouterKind(canon) {
 			ns.RouterKind = sp.st.Settings.RouterKind
 		}
 		if _, ok := kinds[ns.WorkerKind]; !ok {

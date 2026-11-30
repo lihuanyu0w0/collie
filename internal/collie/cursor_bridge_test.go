@@ -678,7 +678,7 @@ for raw in sys.stdin:
 	}
 }
 
-func TestSuperSaveSettingsCursorWorkerOnlyAndParameterizedModel(t *testing.T) {
+func TestSuperSaveSettingsCursorRouterAndParameterizedModel(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	db, err := openDB(filepath.Join(dir, "herd.db"))
@@ -699,6 +699,8 @@ func TestSuperSaveSettingsCursorWorkerOnlyAndParameterizedModel(t *testing.T) {
 	payload := map[string]any{
 		"settings": map[string]any{
 			"router_kind":   "cursor",
+			"router_model":  "claude-opus-4-8[context=1m,effort=high,fast=false]",
+			"router_effort": "high",
 			"worker_kind":   "cursor",
 			"worker_model":  "claude-opus-4-8[context=1m,effort=high,fast=false]",
 			"worker_effort": "high",
@@ -715,8 +717,14 @@ func TestSuperSaveSettingsCursorWorkerOnlyAndParameterizedModel(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := srv.sup.st.Settings
-	if got.RouterKind != "claude" {
-		t.Fatalf("RouterKind = %q, want claude (cursor forbidden as router)", got.RouterKind)
+	if got.RouterKind != "cursor" {
+		t.Fatalf("RouterKind = %q, want cursor", got.RouterKind)
+	}
+	if got.RouterModel != "claude-opus-4-8[context=1m,effort=high,fast=false]" {
+		t.Fatalf("RouterModel = %q, want parameterized Cursor model preserved", got.RouterModel)
+	}
+	if got.RouterEffort != "" {
+		t.Fatalf("RouterEffort = %q, want empty for cursor", got.RouterEffort)
 	}
 	if got.WorkerKind != "cursor" {
 		t.Fatalf("WorkerKind = %q, want cursor", got.WorkerKind)
@@ -726,6 +734,113 @@ func TestSuperSaveSettingsCursorWorkerOnlyAndParameterizedModel(t *testing.T) {
 	}
 	if got.WorkerEffort != "" {
 		t.Fatalf("WorkerEffort = %q, want empty for cursor", got.WorkerEffort)
+	}
+
+	// Legacy/CLI alias "cursor-agent" normalizes to "cursor".
+	payloadAlias := map[string]any{
+		"settings": map[string]any{
+			"router_kind":  "cursor-agent",
+			"router_model": "gpt-5.3-codex",
+			"worker_kind":  "cursor",
+			"worker_cwd":   dir,
+			"notify_level": "quiet",
+			"dream_at":     "04:00",
+		},
+	}
+	rawAlias, _ := json.Marshal(payloadAlias)
+	reqAlias := httptest.NewRequest(http.MethodPost, "/api/super/settings", bytes.NewReader(rawAlias))
+	recAlias := httptest.NewRecorder()
+	srv.superSaveSettings(recAlias, reqAlias)
+	if recAlias.Code != 200 {
+		t.Fatalf("alias status = %d, body = %s", recAlias.Code, recAlias.Body.String())
+	}
+	if srv.sup.st.Settings.RouterKind != "cursor" {
+		t.Fatalf("alias RouterKind = %q, want cursor", srv.sup.st.Settings.RouterKind)
+	}
+	waitRouterFilesSettled(t, dir)
+}
+
+func TestCursorRouterLaunchArgsScreenErrorAndHandoverSession(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	st := defaultState(dir)
+	st.Settings.RouterKind = "cursor"
+	st.Settings.RouterModel = "claude-opus-4-8[context=1m,effort=high,fast=false]"
+	st.Settings.RouterEffort = "high"
+	st.Settings.AskPermissions = false
+	srv := &Server{
+		home:  dir,
+		herdr: &Herdr{local: &Machine{Local: true, Name: "hub", Home: dir}, remote: map[string]*Machine{}},
+	}
+	sp := &Super{s: srv, dir: dir, db: db, st: st, subs: map[chan struct{}]bool{}}
+	srv.sup = sp
+
+	// Launch args pass --model and --force (bypass), never --effort.
+	args := sp.routerArgsLocked()
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--model claude-opus-4-8[context=1m,effort=high,fast=false]") {
+		t.Fatalf("routerArgsLocked missing --model: %v", args)
+	}
+	if !strings.Contains(joined, "--force") {
+		t.Fatalf("routerArgsLocked missing --force when AskPermissions=false: %v", args)
+	}
+	if strings.Contains(joined, "--effort") {
+		t.Fatalf("routerArgsLocked must not pass --effort for cursor: %v", args)
+	}
+
+	launch := routerLaunchOf(st.Settings)
+	if launch.Kind != "cursor" || launch.Model != st.Settings.RouterModel || launch.Effort != "" || launch.AskPermissions {
+		t.Fatalf("routerLaunchOf mismatch: %+v", launch)
+	}
+
+	// ACP bridge echoes "> [collie] ..." as turn boundary; errors before it
+	// must not trip routerScreenError on a later clean turn.
+	cleanTurn := strings.Join([]string{
+		"> [collie] earlier turn",
+		"⚠ Error: transient 502 from earlier turn",
+		"> [collie] new turn without reply suffix",
+		"Done silently.",
+	}, "\n")
+	if got := routerScreenError(cleanTurn); got != "" {
+		t.Fatalf("routerScreenError falsely matched stale error: %q", got)
+	}
+	failedTurn := strings.Join([]string{
+		"> [collie] current turn",
+		"⚠ Error: 401 Unauthorized: token expired",
+	}, "\n")
+	if got := routerScreenError(failedTurn); !strings.Contains(got, "401 Unauthorized") {
+		t.Fatalf("routerScreenError missed current turn error: %q", got)
+	}
+
+	// routerContextUsage resolves Cursor bridge transcript and backfills session ID
+	// when a.Session is empty using the .panes metadata written by acpBridge.
+	sid := "cur-router-1111-2222-3333"
+	trDir := filepath.Join(dir, "transcripts", "cursor")
+	if err := os.MkdirAll(trDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trPath := filepath.Join(trDir, sid+".jsonl")
+	trLine := `{"ts":"2026-11-30T10:00:00Z","type":"usage","input_tokens":12000,"output_tokens":300}` + "\n"
+	if err := os.WriteFile(trPath, []byte(trLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeACPPaneMeta(trDir, acpPaneMeta{
+		PaneID:    "pane-cur-router",
+		SessionID: sid,
+		Path:      trPath,
+		Cwd:       sp.routerDir(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, resolvedSess := sp.routerContextUsage(liveAgent{Kind: "cursor", Pane: "pane-cur-router"}, 200000)
+	if resolvedSess != sid {
+		t.Fatalf("routerContextUsage session = %q, want %q", resolvedSess, sid)
 	}
 }
 

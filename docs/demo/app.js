@@ -3931,7 +3931,7 @@
   // the pop head and overlays the model section (no nested popover).
   let chpEngineMenuOpen = false;
 
-  const CHP_ENGINE_SHORT = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+  const CHP_ENGINE_SHORT = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
 
   const chpPopEl = () => $("#collie-head-pop");
   const chpBtnEl = () => $("#collie-head-btn");
@@ -3960,13 +3960,13 @@
         && CSS.supports("position-area: block-end");
     } catch { return false; }
   }
-  const chpKindKey = (k) => (k === "antigravity" ? "agy" : (k || "claude"));
+  const chpKindKey = (k) => (k === "antigravity" ? "agy" : k === "cursor-agent" ? "cursor" : (k || "claude"));
   function chpCurrentKind() {
     return chpKindKey((chpSettingsBase && chpSettingsBase.router_kind) || (sup.router && sup.router.kind) || "claude");
   }
   // Inverse of chpKindKey for the web-facing Settings.RouterKind vocabulary
   // ("antigravity" is the web name; herdr canonical is "agy").
-  const chpWebKindOf = (k) => (k === "agy" ? "antigravity" : (k || "claude"));
+  const chpWebKindOf = (k) => (k === "agy" ? "antigravity" : k === "cursor-agent" ? "cursor" : (k || "claude"));
   function chpCurrentWebKind() {
     const fromSettings = chpSettingsBase && chpSettingsBase.router_kind;
     if (fromSettings) return chpWebKindOf(fromSettings);
@@ -8612,7 +8612,8 @@
 
   function onbWebKind(k) {
     if (k === "agy") return "antigravity";
-    if (k === "claude" || k === "codex" || k === "antigravity") return k;
+    if (k === "cursor-agent") return "cursor";
+    if (k === "claude" || k === "codex" || k === "antigravity" || k === "cursor") return k;
     return "";
   }
   // Only real human/Collie turns count as history; system/wake/error events do not.
@@ -8947,7 +8948,7 @@
       if (cli.router && cli.installed) {
         right = `<button type="button" class="btn sm primary" data-onb-quick-launch="${esc(cli.kind)}"${onb.launching ? " disabled" : ""}>${esc(tx("collie.onb.quickLaunch", "直接启动"))}</button>`;
       } else if (cli.installed) {
-        // Detected bridge CLI (Cursor) that is not a RouterKind: static status only.
+        // Detected non-router CLI: static status only.
         right = `<span class="cli-state-ok">${esc(cli.version || tx("collie.onb.cliInstalled", "已安装"))}</span>`;
       } else {
         right = `<button type="button" class="cli-copy-btn${copied ? " is-copied" : ""}" data-onb-copy-cli="${esc(cli.id)}">${copied ? esc(tx("collie.onb.copied", "✓ 已复制")) : esc(tx("collie.onb.copyInstall", "复制安装命令"))}</button>`;
@@ -18896,13 +18897,16 @@
   function settingsHTML(r) {
     const s = r.settings;
     latestSettingsBase = s;
-    const routerKindOpts = (v) => [["claude", "Claude", "claude"], ["codex", "Codex", "codex"], ["antigravity", "Antigravity", "agy"]].map(([k, l, g]) => `<option value="${k}" data-glyph="${g}" ${v === k ? "selected" : ""}>${l}</option>`).join("");
+    const routerKindOpts = (v) => {
+      const cur = v === "cursor-agent" ? "cursor" : v;
+      return [["claude", "Claude", "claude"], ["codex", "Codex", "codex"], ["antigravity", "Antigravity", "agy"], ["cursor", "Cursor", "cursor"]].map(([k, l, g]) => `<option value="${k}" data-glyph="${g}" ${cur === k ? "selected" : ""}>${l}</option>`).join("");
+    };
     const workerKindOpts = (v) => {
       const cur = v === "oh-my-pi" ? "omp" : v;
       return [["claude", "Claude", "claude"], ["codex", "Codex", "codex"], ["antigravity", "Antigravity", "agy"], ["doubao", "Doubao", "doubao"], ["cursor", "Cursor", "cursor"], ["pi", "Pi", "pi"], ["omp", "Oh My Pi", "omp"]].map(([k, l, g]) => `<option value="${k}" data-glyph="${g}" ${cur === k ? "selected" : ""}>${l}</option>`).join("");
     };
     const modelPick = (who, kind, model, effort) => {
-      const hideEff = kind === "cursor" || ((kind === "antigravity" || kind === "agy") && agyRejectsEffort(model)) || ((kind === "pi" || kind === "omp" || kind === "oh-my-pi") && PI_THINKING_SUFFIX_RE.test((model || "").trim()));
+      const hideEff = kind === "cursor" || kind === "cursor-agent" || ((kind === "antigravity" || kind === "agy") && agyRejectsEffort(model)) || ((kind === "pi" || kind === "omp" || kind === "oh-my-pi") && PI_THINKING_SUFFIX_RE.test((model || "").trim()));
       const eff = hideEff ? "" : (effort || "");
       return `
           <label>${esc(tx("set.model", "模型"))}<select name="${who}_model" data-title="${esc(tx("set.model", "模型"))}" data-value="${esc(model || "")}"><option value="${esc(model || "")}" selected>${esc(model || tx("common.default", "默认"))}</option></select></label>
