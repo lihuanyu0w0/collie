@@ -78,6 +78,7 @@ type FeishuConfig struct {
 	FeedbackChatIDs  []string `json:"feedback_chat_ids,omitempty"`
 	GroupMentionOnly bool     `json:"group_mention_only"`
 	InstantChatSync  bool     `json:"instant_chat_sync"`
+	CardTaskMeta     bool     `json:"card_task_meta"`
 }
 
 func defaultFeishuConfig() FeishuConfig {
@@ -137,6 +138,7 @@ func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
 		FeedbackChatID   string          `json:"feedback_chat_id"`
 		GroupMentionOnly *bool           `json:"group_mention_only"`
 		InstantChatSync  *bool           `json:"instant_chat_sync"`
+		CardTaskMeta     *bool           `json:"card_task_meta"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return cfg
@@ -158,6 +160,9 @@ func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
 	}
 	if wire.InstantChatSync != nil {
 		cfg.InstantChatSync = *wire.InstantChatSync
+	}
+	if wire.CardTaskMeta != nil {
+		cfg.CardTaskMeta = *wire.CardTaskMeta
 	}
 	return cfg
 }
@@ -312,6 +317,7 @@ func (f *FeishuAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 		"feedback_chat_id":   feedbackSingle,
 		"group_mention_only": fc.GroupMentionOnly,
 		"instant_chat_sync":  fc.InstantChatSync,
+		"card_task_meta":     fc.CardTaskMeta,
 	}
 }
 
@@ -2971,7 +2977,9 @@ func isFeishuCardDowngradePlaceholder(s string) bool {
 
 func isLarkFooterLine(s string) bool {
 	s = strings.TrimSpace(s)
-	return s == larkFooterMarkdown || (strings.Contains(s, collieHomepageURL) && strings.Contains(s, "放牧一群 Agent"))
+	return s == larkFooterMarkdown ||
+		(strings.Contains(s, collieHomepageURL) && strings.Contains(s, "放牧一群 Agent")) ||
+		isFeishuTaskMetaFooterLine(s)
 }
 
 // parseFeishuInteractiveContent extracts readable text and image keys from
@@ -3512,7 +3520,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		if entryCopy.Pick != nil && entryCopy.Pick.State == "picked" && entryCopy.Pick.Text != "" {
 			resolvedSummary = "已选择：" + entryCopy.Pick.Text
 		}
-		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), resolvedSummary)
+		taskMeta := f.resolveCardTaskMeta(&entryCopy, cfg)
+		card := buildFeishuEntryCardWithOptions(&entryCopy, f.jumpLink(), resolvedSummary, "", taskMeta)
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "info", Content: "这条消息已经处理过了"},
 			Card:  &larkcallback.Card{Type: "raw", Data: card},
@@ -3586,7 +3595,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			_, _, _ = f.sp.MarkChatRead(entryID)
 		}
 		summary := "已选择：" + choice
-		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
+		taskMeta := f.resolveCardTaskMeta(&entryCopy, cfg)
+		card := buildFeishuEntryCardWithOptions(&entryCopy, f.jumpLink(), summary, "", taskMeta)
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "success", Content: clip(summary, 50)},
 			Card:  &larkcallback.Card{Type: "raw", Data: card},
@@ -3597,7 +3607,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
 			_, _, _ = f.sp.MarkChatRead(entryID)
 		}
-		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), "已标记处理")
+		taskMeta := f.resolveCardTaskMeta(&entryCopy, cfg)
+		card := buildFeishuEntryCardWithOptions(&entryCopy, f.jumpLink(), "已标记处理", "", taskMeta)
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "success", Content: "已标记处理"},
 			Card:  &larkcallback.Card{Type: "raw", Data: card},
@@ -4382,7 +4393,8 @@ func (f *FeishuAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 		cp.suppressFeishuMention = true
 		e = &cp
 	}
-	card := buildFeishuEntryCardWithMention(e, link, "", target.mentionOpenID)
+	taskMeta := f.resolveCardTaskMeta(e, cfg)
+	card := buildFeishuEntryCardWithOptions(e, link, "", target.mentionOpenID, taskMeta)
 	msgID, err := f.sendCardWithThread(ctx, client, target.recvType, target.recvID, target.replyMsgID, target.replyInThread, card)
 	if err != nil {
 		return OutboundReceipt{}, err
@@ -4437,7 +4449,20 @@ func (f *FeishuAdapter) SendNotices(ctx context.Context, ns []notice, link strin
 			return nil
 		}
 	}
-	raw := buildFeishuNoticesCard(ns, link, mentionOpenID)
+	var noticeMeta *feishuCardTaskMeta
+	if cfg.CardTaskMeta && len(ns) == 1 && ns[0].entryID != "" && f.sp != nil {
+		f.sp.mu.Lock()
+		e := f.sp.findEntryLocked(ns[0].entryID)
+		var cp Entry
+		if e != nil {
+			cp = *e
+		}
+		f.sp.mu.Unlock()
+		if e != nil {
+			noticeMeta = f.resolveCardTaskMeta(&cp, cfg)
+		}
+	}
+	raw := buildFeishuNoticesCardWithMeta(ns, link, mentionOpenID, noticeMeta)
 	msgID, err := f.sendRawCard(ctx, client, recvType, recvID, "", raw)
 	if err == nil {
 		if msgID != "" {
@@ -4466,7 +4491,7 @@ func (f *FeishuAdapter) SyncResolved(ctx context.Context, receipt OutboundReceip
 	if receipt.ExternalID == "" {
 		return nil
 	}
-	client, _, err := f.sdkClientForOutbound()
+	client, cfg, err := f.sdkClientForOutbound()
 	if err != nil {
 		return err
 	}
@@ -4486,7 +4511,8 @@ func (f *FeishuAdapter) SyncResolved(ctx context.Context, receipt OutboundReceip
 	}
 	var card map[string]any
 	if entry != nil {
-		card = buildFeishuEntryCard(entry, f.jumpLink(), summary)
+		taskMeta := f.resolveCardTaskMeta(entry, cfg)
+		card = buildFeishuEntryCardWithOptions(entry, f.jumpLink(), summary, "", taskMeta)
 	} else {
 		card = buildFeishuNoticeCard("Collie · 已处理", "grey", "✓ "+summary, f.jumpLink())
 	}
@@ -4748,54 +4774,101 @@ func noticesNeedFeishuMention(ns []notice) bool {
 }
 
 func buildFeishuNoticesCard(ns []notice, link, mentionOpenID string) string {
+	return buildFeishuNoticesCardWithMeta(ns, link, mentionOpenID, nil)
+}
+
+func buildFeishuNoticesCardWithMeta(ns []notice, link, mentionOpenID string, taskMeta *feishuCardTaskMeta) string {
 	raw := larkCard(ns, link)
-	if !noticesNeedFeishuMention(ns) {
-		return raw
+	mentionTag := ""
+	if noticesNeedFeishuMention(ns) {
+		mentionTag = feishuMentionTag(mentionOpenID)
 	}
-	mentionTag := feishuMentionTag(mentionOpenID)
-	if mentionTag == "" {
+	applyMeta := taskMeta != nil && len(ns) == 1
+	if mentionTag == "" && !applyMeta {
 		return raw
 	}
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		return raw
 	}
-	body, _ := doc["body"].(map[string]any)
-	els, _ := body["elements"].([]any)
-	for _, el := range els {
-		m, ok := el.(map[string]any)
-		if !ok || m["tag"] != "markdown" || m["text_size"] == "notation" {
-			continue
+	changed := false
+	if mentionTag != "" {
+		body, _ := doc["body"].(map[string]any)
+		els, _ := body["elements"].([]any)
+		for _, el := range els {
+			m, ok := el.(map[string]any)
+			if !ok || m["tag"] != "markdown" || m["text_size"] == "notation" {
+				continue
+			}
+			content, _ := m["content"].(string)
+			m["content"] = prependFeishuMention(content, mentionTag)
+			changed = true
+			break
 		}
-		content, _ := m["content"].(string)
-		m["content"] = prependFeishuMention(content, mentionTag)
-		updated, err := marshalCardJSON(doc)
-		if err != nil {
-			return raw
-		}
-		return updated
 	}
-	return raw
+	if applyMeta {
+		n := ns[0]
+		statusSuffix := ""
+		switch {
+		case n.needsYou():
+			statusSuffix = "需要你"
+		case n.tone == "error":
+			statusSuffix = "出错了"
+		}
+		if header, ok := doc["header"].(map[string]any); ok {
+			if titleObj, ok := header["title"].(map[string]any); ok {
+				curTitle, _ := titleObj["content"].(string)
+				nextTitle := formatFeishuCardTitle(curTitle, statusSuffix, taskMeta)
+				if nextTitle != curTitle {
+					titleObj["content"] = nextTitle
+					changed = true
+				}
+			}
+		}
+		if footer := formatFeishuTaskMetaFooter(taskMeta); footer != "" {
+			if body, ok := doc["body"].(map[string]any); ok {
+				if els, ok := body["elements"].([]any); ok && len(els) > 0 {
+					if last, ok := els[len(els)-1].(map[string]any); ok && last["tag"] == "markdown" && last["text_size"] == "notation" {
+						last["content"] = "<font color='grey'>" + larkEscape(footer) + "</font>"
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	updated, err := marshalCardJSON(doc)
+	if err != nil {
+		return raw
+	}
+	return updated
 }
 
 func buildFeishuEntryCard(e *Entry, link string, resolvedSummary string) map[string]any {
-	return buildFeishuEntryCardWithMention(e, link, resolvedSummary, "")
+	return buildFeishuEntryCardWithOptions(e, link, resolvedSummary, "", nil)
 }
 
 func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpenID string) map[string]any {
+	return buildFeishuEntryCardWithOptions(e, link, resolvedSummary, mentionOpenID, nil)
+}
+
+func buildFeishuEntryCardWithOptions(e *Entry, link, resolvedSummary, mentionOpenID string, taskMeta *feishuCardTaskMeta) map[string]any {
 	link = larkJumpURL(link)
 	opts := cleanOptions(e.Options)
 	needsAction := len(opts) > 0 || e.Check || e.Tone == "blocked"
 
-	title, color := "Collie", "default"
+	title, color, statusSuffix := "Collie", "default", ""
 	switch {
 	case resolvedSummary != "":
-		title, color = "Collie · 已处理", "grey"
+		title, color, statusSuffix = "Collie · 已处理", "grey", "已处理"
 	case needsAction:
-		title, color = "Collie · 需要你", "orange"
+		title, color, statusSuffix = "Collie · 需要你", "orange", "需要你"
 	case e.Tone == "error":
-		title, color = "Collie · 出错了", "red"
+		title, color, statusSuffix = "Collie · 出错了", "red", "出错了"
 	}
+	title = formatFeishuCardTitle(title, statusSuffix, taskMeta)
 
 	mentionTag := ""
 	if resolvedSummary == "" && entryNeedsFeishuMention(e, opts) {
@@ -4869,7 +4942,7 @@ func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpe
 			},
 		})
 	}
-	els = appendLarkFooter(els)
+	els = appendFeishuCardFooter(els, taskMeta)
 
 	summary := cardSummary([]notice{{tone: e.Tone, text: e.Text, options: opts, check: e.Check}})
 	return map[string]any{
