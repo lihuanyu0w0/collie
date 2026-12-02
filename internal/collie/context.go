@@ -227,6 +227,162 @@ func readUsage(path, format string, size int64) ctxUsage {
 	return last
 }
 
+var sessionTokensCache = struct {
+	sync.Mutex
+	m map[string]sessionTokensMark
+}{m: map[string]sessionTokensMark{}}
+
+type sessionTokensMark struct {
+	mod   time.Time
+	size  int64
+	total int
+}
+
+// sessionTokenUsage returns the task-scoped token consumption recorded in a
+// single agent session transcript. Results are stat-cached by (modTime, size).
+//
+// Format semantics:
+//   - claude: sums non-sidechain assistant turn usage (input + cache_read +
+//     cache_creation + output), deduplicating repeated streaming records that
+//     share the same message.id.
+//   - codex: prefers cumulative payload.info.total_token_usage.total_tokens,
+//     falling back to last_token_usage.total_tokens when absent.
+//   - ACP/bridge & agy: reuses contextUsage (latest reported usage snapshot,
+//     never double-counting usage_update frames).
+//
+// Returns 0 when the transcript is missing, unreadable, or carries no usage.
+func sessionTokenUsage(path, format string) int {
+	if path == "" {
+		return 0
+	}
+	if format == "agy" || isACPUsageFormat(format) {
+		return contextUsage(path, format, 0).Used
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	key := format + "|" + path
+	sessionTokensCache.Lock()
+	m, ok := sessionTokensCache.m[key]
+	sessionTokensCache.Unlock()
+	if !ok || !m.mod.Equal(fi.ModTime()) || m.size != fi.Size() {
+		m = sessionTokensMark{mod: fi.ModTime(), size: fi.Size(), total: readSessionTokens(path, format, fi.Size())}
+		sessionTokensCache.Lock()
+		sessionTokensCache.m[key] = m
+		sessionTokensCache.Unlock()
+	}
+	return m.total
+}
+
+func readSessionTokens(path, format string, size int64) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	switch format {
+	case "claude":
+		const maxScan = 16 << 20
+		if size > maxScan {
+			_, _ = f.Seek(size-maxScan, io.SeekStart)
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+		if size > maxScan {
+			// Discard potentially partial first line after seek.
+			sc.Scan()
+		}
+		byMsgID := map[string]int{}
+		anonTotal := 0
+		for sc.Scan() {
+			line := sc.Bytes()
+			if !bytes.Contains(line, []byte(`"usage"`)) {
+				continue
+			}
+			var e struct {
+				Type      string `json:"type"`
+				Sidechain bool   `json:"isSidechain"`
+				Message   struct {
+					ID    string `json:"id"`
+					Usage *struct {
+						In     int `json:"input_tokens"`
+						Read   int `json:"cache_read_input_tokens"`
+						Create int `json:"cache_creation_input_tokens"`
+						Out    int `json:"output_tokens"`
+					} `json:"usage"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain || e.Message.Usage == nil {
+				continue
+			}
+			u := e.Message.Usage
+			n := u.In + u.Read + u.Create + u.Out
+			if n <= 0 {
+				continue
+			}
+			if e.Message.ID != "" {
+				if n > byMsgID[e.Message.ID] {
+					byMsgID[e.Message.ID] = n
+				}
+			} else {
+				anonTotal += n
+			}
+		}
+		total := anonTotal
+		for _, n := range byMsgID {
+			total += n
+		}
+		return total
+
+	case "codex":
+		const tail = 1 << 20
+		if size > tail {
+			_, _ = f.Seek(size-tail, io.SeekStart)
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+		if size > tail {
+			sc.Scan()
+		}
+		lastCum := 0
+		lastTurn := 0
+		for sc.Scan() {
+			line := sc.Bytes()
+			if !bytes.Contains(line, []byte(`"token_count"`)) {
+				continue
+			}
+			var e struct {
+				Payload struct {
+					Type string `json:"type"`
+					Info *struct {
+						Total struct {
+							Total int `json:"total_tokens"`
+						} `json:"total_token_usage"`
+						Last struct {
+							Total int `json:"total_tokens"`
+						} `json:"last_token_usage"`
+					} `json:"info"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &e) != nil || e.Payload.Type != "token_count" || e.Payload.Info == nil {
+				continue
+			}
+			if e.Payload.Info.Total.Total > 0 {
+				lastCum = e.Payload.Info.Total.Total
+			}
+			if e.Payload.Info.Last.Total > 0 {
+				lastTurn = e.Payload.Info.Last.Total
+			}
+		}
+		if lastCum > 0 {
+			return lastCum
+		}
+		return lastTurn
+	}
+	return 0
+}
+
 // agyUsage: Antigravity keeps no usage in its transcript; its conversation
 // database does. Each model call's metadata (protobuf) carries a context
 // meter at field 1.9.10: 1 = tokens in the window now, 4 = the window.

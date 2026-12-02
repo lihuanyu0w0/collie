@@ -15974,6 +15974,7 @@
         feedback_chat_ids: cfg.feedback_chat_id || (Array.isArray(cfg.feedback_chat_ids) ? cfg.feedback_chat_ids.join(", ") : ""),
         group_mention_only: cfg.group_mention_only !== false,
         instant_chat_sync: cfg.instant_chat_sync !== false,
+        card_task_meta: cfg.card_task_meta === true,
         enabled: !!item.enabled,
         health: item.health || { state: "unconfigured" },
         pairing: item.extra?.pairing || { active: false },
@@ -16763,6 +16764,7 @@
             d.app_secret = "";
             d.allow_open_id = fc.allow_open_id || (Array.isArray(fc.allow_open_ids) ? fc.allow_open_ids.join(", ") : (res.open_id || d.allow_open_id));
             d.feedback_chat_ids = fc.feedback_chat_id || (Array.isArray(fc.feedback_chat_ids) ? fc.feedback_chat_ids.join(", ") : d.feedback_chat_ids);
+            d.card_task_meta = fc.card_task_meta === true;
             d.health = fresh.health || d.health;
             d.onboardDoneTitle = doneTitle;
             d.onboardDoneMsg = doneMsg;
@@ -17026,6 +17028,13 @@
           <small>${esc(tx("fs.instantSyncDesc", "从飞书发出的消息会立刻回传交互卡片，不受「网页在线静默」限制。"))}</small>
         </div>
         <button type="button" class="switch" id="fs-sync-sw" role="switch" aria-checked="${d.instant_chat_sync ? "true" : "false"}" aria-label="${esc(tx("fs.instantSyncTitle", "飞书对话立即同步卡片"))}"></button>
+      </div>
+      <div class="int-toggle-row">
+        <div class="tl">
+          <b>${esc(tx("fs.cardTaskMetaTitle", "卡片显示任务标题与元信息"))}</b>
+          <small>${esc(tx("fs.cardTaskMetaDesc", "默认关闭，保持原有 Collie 顶栏与底栏。开启后，有话题名时顶栏展示当前任务标题，底栏展示耗时、对话轮次与关联 Worker Token 用量（缺失项自动省略）。"))}</small>
+        </div>
+        <button type="button" class="switch" id="fs-card-meta-sw" role="switch" aria-checked="${d.card_task_meta ? "true" : "false"}" aria-label="${esc(tx("fs.cardTaskMetaTitle", "卡片显示任务标题与元信息"))}"></button>
       </div>`;
 
     const isSwapObActive = isConfigured && d.onboardSource === "swap";
@@ -17189,6 +17198,7 @@
       feedback_chat_ids: splitIDList(d.feedback_chat_ids),
       group_mention_only: d.group_mention_only,
       instant_chat_sync: d.instant_chat_sync,
+      card_task_meta: !!d.card_task_meta,
     });
     const draftSecretsPayload = () => {
       const s = {};
@@ -17430,6 +17440,7 @@
     $("#fs-feedback-chats")?.addEventListener("input", (ev) => { d.feedback_chat_ids = ev.target.value; });
     $("#fs-mention-sw")?.addEventListener("click", () => { d.group_mention_only = !d.group_mention_only; renderIntModal(item); });
     $("#fs-sync-sw")?.addEventListener("click", () => { d.instant_chat_sync = !d.instant_chat_sync; renderIntModal(item); });
+    $("#fs-card-meta-sw")?.addEventListener("click", () => { d.card_task_meta = !d.card_task_meta; renderIntModal(item); });
 
     $("#fs-detect-id")?.addEventListener("click", async () => {
       try {
@@ -17500,7 +17511,7 @@
           body: {
             enabled: false,
             clear_secret: true,
-            config: { region: "cn", app_id: "", allow_open_id: "", feedback_chat_ids: [], group_mention_only: true, instant_chat_sync: true },
+            config: { region: "cn", app_id: "", allow_open_id: "", feedback_chat_ids: [], group_mention_only: true, instant_chat_sync: true, card_task_meta: false },
           },
         });
         toast(tx("fs.clearedToast", "已清空飞书本地配置与凭据"));
