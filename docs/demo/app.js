@@ -8320,6 +8320,479 @@
     _replyThreadsCache = { key: cacheKey, val: out };
     return out;
   }
+  // @@TOPIC_LANES_START@@
+  const TOPIC_LANE_PALETTE_SIZE = 8;
+  const TOPIC_LANE_MAX_CHIPS = 16;
+  const TOPIC_LANE_WORKING_STATUSES = new Set(["working", "starting", "waiting", "retrying"]);
+  const TOPIC_LANE_ERROR_STATUSES = new Set(["error", "failed"]);
+
+  function topicLaneHash(key) {
+    const s = String(key || "").trim().toLowerCase();
+    if (!s) return 0;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    }
+    return (h >>> 0) % TOPIC_LANE_PALETTE_SIZE;
+  }
+
+  function classifyTopicLaneState(ctx) {
+    const pendingKind = ctx?.pendingKind || "";
+    const workers = Array.isArray(ctx?.workers) ? ctx.workers : [];
+    const list = Array.isArray(ctx?.entries) ? ctx.entries : [];
+    const latestEntry = ctx?.latestEntry || (list.length ? list[list.length - 1] : null);
+    const routerBusy = !!ctx?.routerBusy;
+    const latestChatUserKey = ctx?.latestChatUserKey || "";
+    const readCursorNum = Number(ctx?.readCursorNum) || 0;
+    const parseEntryNum = typeof ctx?.entryIdNumFn === "function" ? ctx.entryIdNumFn : (id) => {
+      const m = /^e(\d+)$/.exec(String(id || ""));
+      return m ? Number(m[1]) : 0;
+    };
+
+    const activeWorking = [];
+    let hasRetrying = false;
+    let hasBlocked = false;
+    let hasLiveError = false;
+    let hasDoneLive = false;
+    let latestErrAt = 0;
+    let latestOkAt = 0;
+
+    for (let i = 0; i < workers.length; i++) {
+      const w = workers[i];
+      if (!w) continue;
+      const st = String(w.status || "").toLowerCase();
+      const at = Number(w.lastActive) || (+new Date(w.report_at || w.created_at || 0) || 0);
+      if (!w.ended) {
+        if (st === "blocked") hasBlocked = true;
+        if (TOPIC_LANE_ERROR_STATUSES.has(st)) hasLiveError = true;
+        if (TOPIC_LANE_WORKING_STATUSES.has(st)) {
+          activeWorking.push(w);
+          if (st === "retrying") hasRetrying = true;
+        }
+        if (st === "done") hasDoneLive = true;
+      } else {
+        if (TOPIC_LANE_ERROR_STATUSES.has(st)) {
+          if (at > latestErrAt) latestErrAt = at;
+        } else if (at > latestOkAt) {
+          latestOkAt = at;
+        }
+      }
+    }
+
+    let lastUserAt = 0;
+    let hasPendingUserMsg = false;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m) continue;
+      if (m.role === "user") {
+        const t = +new Date(m.at || 0) || 0;
+        if (t > lastUserAt) lastUserAt = t;
+        if (m.pending) hasPendingUserMsg = true;
+      }
+    }
+
+    const latestIsError = !!(latestEntry && latestEntry.tone === "error");
+    const hasEndedError = latestErrAt > 0 && latestErrAt >= lastUserAt && latestErrAt >= latestOkAt && activeWorking.length === 0;
+    const latestIsCollie = !!(latestEntry && latestEntry.role === "collie");
+    const latestNum = latestEntry ? parseEntryNum(latestEntry.id) : 0;
+    const hasUnreadCompletion = !!(
+      !activeWorking.length
+      && latestIsCollie
+      && readCursorNum > 0
+      && latestNum > readCursorNum
+      && (!!latestEntry.re?.worker || workers.some((w) => w.status === "done" || w.status === "gone"))
+    );
+    const hasHandoff = !!(
+      !activeWorking.length
+      && latestIsCollie
+      && (hasDoneLive || hasUnreadCompletion)
+    );
+
+    // Tier 0: Attention / needs human takeover (highest priority)
+    if (pendingKind === "opt") return { state: "attention", reason: "opt", tier: 0 };
+    if (pendingKind === "check") return { state: "attention", reason: "check", tier: 0 };
+    if (hasBlocked) return { state: "attention", reason: "blocked", tier: 0 };
+    if (hasLiveError || hasEndedError || latestIsError) return { state: "attention", reason: "error", tier: 0 };
+    if (hasHandoff) return { state: "attention", reason: "handoff", tier: 0 };
+
+    // Tier 1: Intermediate executing / working state
+    if (activeWorking.length > 0) {
+      return { state: "working", reason: hasRetrying ? "retrying" : "working", tier: 1 };
+    }
+    const latestKey = latestEntry ? (latestEntry.id || latestEntry._localId || "") : "";
+    if (hasPendingUserMsg || (routerBusy && latestEntry?.role === "user" && latestChatUserKey && latestKey === latestChatUserKey)) {
+      return { state: "working", reason: "dispatching", tier: 1 };
+    }
+
+    // Tier 2: Settled / idle
+    return { state: "idle", reason: "", tier: 2 };
+  }
+
+  function computeTopicRunPositions(orderedEntries, getGroupKey) {
+    const out = new Map();
+    const talkSeq = [];
+    for (let i = 0; i < (orderedEntries || []).length; i++) {
+      const m = orderedEntries[i];
+      if (!m || (m.role !== "user" && m.role !== "collie")) continue;
+      const k = m.id || m._localId || ("__idx:" + i);
+      const gk = getGroupKey(m, i) || "";
+      const at = +new Date(m.at || 0) || 0;
+      talkSeq.push({ k, gk, at });
+    }
+    for (let i = 0; i < talkSeq.length; i++) {
+      const cur = talkSeq[i];
+      if (!cur.gk) continue;
+      const prev = i > 0 ? talkSeq[i - 1] : null;
+      const next = i + 1 < talkSeq.length ? talkSeq[i + 1] : null;
+      const prevGapBreak = !!(prev && cur.at && prev.at && (cur.at - prev.at > 10 * 60e3));
+      const nextGapBreak = !!(next && cur.at && next.at && (next.at - cur.at > 10 * 60e3));
+      const samePrev = !!(prev && !prevGapBreak && prev.gk === cur.gk);
+      const sameNext = !!(next && !nextGapBreak && next.gk === cur.gk);
+      const run = samePrev && sameNext ? "mid" : samePrev ? "end" : sameNext ? "start" : "solo";
+      out.set(cur.k, run);
+    }
+    return out;
+  }
+  // @@TOPIC_LANES_END@@
+
+  const EMPTY_TOPIC_LANE_MODEL = {
+    groups: [],
+    groupByKey: new Map(),
+    entryToGroup: new Map(),
+    hasMultiLanes: false,
+    attentionCount: 0,
+    workingCount: 0,
+  };
+  let activeTopicLaneKey = "";
+  let topicSwitcherSig = "";
+  let lastTopicLaneModel = EMPTY_TOPIC_LANE_MODEL;
+
+  function topicLaneStateLabel(state, reason) {
+    if (state === "attention") {
+      if (reason === "opt") return tx("collie.topicStateOpt", "待拍板");
+      if (reason === "check") return tx("collie.topicStateCheck", "待确认");
+      if (reason === "blocked") return tx("collie.topicStateBlocked", "等确认");
+      if (reason === "error") return tx("collie.topicStateError", "需处理");
+      return tx("collie.topicStateHandoff", "待接管");
+    }
+    if (state === "working") {
+      if (reason === "retrying") return tx("collie.topicStateRetrying", "重试中");
+      if (reason === "dispatching") return tx("collie.topicStateDispatching", "处理中");
+      return tx("collie.topicStateWorking", "执行中");
+    }
+    return tx("collie.topicStateIdle", "已收尾");
+  }
+
+  function syncTopicLaneAttrs(el, item) {
+    if (!el || typeof el.setAttribute !== "function") return;
+    const setOrDel = (attr, val) => {
+      if (val !== undefined && val !== null && val !== "") el.setAttribute(attr, String(val));
+      else if (typeof el.removeAttribute === "function") el.removeAttribute(attr);
+    };
+    setOrDel("data-topic-lane", item.topicLane);
+    setOrDel("data-topic-state", item.topicState);
+    setOrDel("data-topic-group", item.topicGroup);
+    setOrDel("data-topic-run", item.topicRun);
+    setOrDel("data-topic-attn-card", item.topicAttnCard ? "1" : "");
+    setOrDel("data-topic-working-card", item.topicWorkingCard ? "1" : "");
+  }
+  function syncTopicRunChipInPlace(el, containerEl, laneChipHtml) {
+    if (!containerEl || typeof containerEl.querySelector !== "function") return false;
+    const want = laneChipHtml || "";
+    if (el && el._collieLaneChipHtml === want) return false;
+    const cur = containerEl.querySelector(":scope > .lane-run-chip") || containerEl.querySelector(".lane-run-chip");
+    if (el) el._collieLaneChipHtml = want;
+    if (!want) {
+      if (cur && cur.parentNode === containerEl) {
+        containerEl.removeChild(cur);
+        return true;
+      }
+      return false;
+    }
+    const nextEl = parseSuperNode(want);
+    if (!nextEl) return false;
+    if (cur && cur.parentNode === containerEl) {
+      containerEl.replaceChild(nextEl, cur);
+      return false;
+    }
+    containerEl.insertBefore(nextEl, containerEl.firstElementChild || containerEl.firstChild || null);
+    return true;
+  }
+
+  function renderTopicRunChipHtml(group, opts = {}) {
+    if (!group) return "";
+    const stateCls = group.state === "attention" ? " is-attention" : group.state === "working" ? " is-working" : "";
+    const stateLbl = opts.showState && group.state !== "idle" ? topicLaneStateLabel(group.state, group.reason) : "";
+    const badgeHtml = stateLbl ? `<span class="lane-run-state">${esc(stateLbl)}</span>` : "";
+    const tip = tx("collie.topicRunLabel", "点击聚焦到「{title}」", { title: group.fullTitle || group.title });
+    return `<button type="button" class="lane-run-chip${stateCls}" data-lane-pick="${esc(group.key)}" data-topic-lane="${group.colorIdx}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="lane-run-dot" aria-hidden="true"></span><span class="lane-run-title">${esc(group.title)}</span>${badgeHtml}</button>`;
+  }
+
+  function buildTopicLaneModel(threadInfo, allEntries, opts = {}) {
+    const entries = allEntries || [];
+    const threadsMap = threadInfo?.allThreads || threadInfo?.threads;
+    if (!threadsMap || !threadsMap.size || !entries.length) return EMPTY_TOPIC_LANE_MODEL;
+
+    const pendList = opts.pendList || activePending();
+    const pendIds = new Set(pendList.map((p) => p.id));
+    const pendById = new Map(pendList.map((p) => [p.id, p]));
+    const idxByEntry = new Map();
+    const byId = new Map();
+    let latestChatUserKey = "";
+    for (let i = 0; i < entries.length; i++) {
+      const m = entries[i];
+      idxByEntry.set(m, i);
+      if (m?.id) byId.set(m.id, m);
+      if (m?.role === "user") latestChatUserKey = entryKey(m);
+    }
+    const readCursorNum = entryIdNum(opts.readCursorId ?? readCursorId);
+    const wCtx = makeWorkerExtractCtx(entries);
+
+    const groups = [];
+    const groupByKey = new Map();
+    const groupByRoot = new Map();
+    const entryToGroup = new Map();
+
+    for (const th of threadsMap.values()) {
+      const workers = extractThreadWorkers(th, threadInfo, entries, wCtx);
+      const pendingKind = threadPendingKind(th, entries, pendIds, idxByEntry, byId, pendById);
+      const st = classifyTopicLaneState({
+        pendingKind,
+        workers,
+        entries: th.list,
+        latestEntry: th.latest,
+        routerBusy: !!opts.routerBusy,
+        latestChatUserKey,
+        readCursorNum,
+        entryIdNumFn: entryIdNum,
+      });
+      const eligible = !!th.topic || th.totalCount >= 2 || st.state !== "idle";
+      if (!eligible) continue;
+
+      const key = th.topicKey ? ("t:" + th.topicKey) : ("r:" + th.rootId);
+      const colorIdx = topicLaneHash(key);
+      let replyTarget = null;
+      for (let i = th.list.length - 1; i >= 0; i--) {
+        if (th.list[i]?.id) { replyTarget = th.list[i]; break; }
+      }
+      const attnEntryIds = new Set();
+      if (st.state === "attention") {
+        if (pendingKind) {
+          for (let i = th.list.length - 1; i >= 0; i--) {
+            const k = entryPendingKind(th.list[i], entries, pendIds, idxByEntry, byId, pendById);
+            if (k) attnEntryIds.add(entryKey(th.list[i]));
+          }
+        }
+        if (!attnEntryIds.size && th.latest) attnEntryIds.add(entryKey(th.latest));
+      }
+      const latestKey = entryKey(th.latest);
+      const workingEntryId = st.state === "working" ? latestKey : "";
+      const activeWorkers = workers.filter((w) => !w.ended && TOPIC_LANE_WORKING_STATUSES.has(String(w.status || "").toLowerCase()));
+      const grp = {
+        key,
+        rootId: th.rootId,
+        title: th.title,
+        fullTitle: th.fullTitle || th.title,
+        colorIdx,
+        state: st.state,
+        reason: st.reason,
+        tier: st.tier,
+        latestAt: +new Date(th.latest?.at || 0) || 0,
+        latestId: th.latest?.id || "",
+        latestKey,
+        replyTarget,
+        totalCount: th.totalCount,
+        activeWorkers,
+        attnEntryIds,
+        workingEntryId,
+      };
+      groups.push(grp);
+      groupByKey.set(key, grp);
+      groupByRoot.set(th.rootId, grp);
+      for (let i = 0; i < th.list.length; i++) {
+        const k = entryKey(th.list[i]);
+        if (k) entryToGroup.set(k, grp);
+        if (th.list[i]?.id) entryToGroup.set(th.list[i].id, grp);
+      }
+    }
+
+    // Link associated worker/reply event rows to their parent context group so filtering keeps them in context.
+    if (groupByRoot.size) {
+      const originByWorker = threadInfo?.originRootByWorker;
+      const allMsgToRoot = threadInfo?.allMsgToRoot;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        if (!e || e.role !== "event") continue;
+        const ek = entryKey(e) || ("__idx:" + i);
+        let rootId = "";
+        if (e.re?.entry && allMsgToRoot) rootId = allMsgToRoot.get(e.re.entry) || "";
+        if (!rootId && e.ref && originByWorker) rootId = originByWorker.get(String(e.ref).trim()) || "";
+        if (!rootId && e.worker && originByWorker) rootId = originByWorker.get(String(e.worker).trim()) || "";
+        if (!rootId && e.ref) {
+          const wRec = wCtx.workerByName.get(String(e.ref).trim());
+          const wTk = normalizeTopicKey(wRec?.topic);
+          if (wTk && groupByKey.has("t:" + wTk)) {
+            const g = groupByKey.get("t:" + wTk);
+            entryToGroup.set(ek, g);
+            if (e.id) entryToGroup.set(e.id, g);
+            continue;
+          }
+          if (wRec?.origin_entry && allMsgToRoot) rootId = allMsgToRoot.get(wRec.origin_entry) || "";
+        }
+        if (rootId && groupByRoot.has(rootId)) {
+          const g = groupByRoot.get(rootId);
+          entryToGroup.set(ek, g);
+          if (e.id) entryToGroup.set(e.id, g);
+        }
+      }
+    }
+
+    groups.sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
+      return String(b.latestId).localeCompare(String(a.latestId));
+    });
+
+    let attentionCount = 0, workingCount = 0;
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].state === "attention") attentionCount++;
+      else if (groups[i].state === "working") workingCount++;
+    }
+
+    return {
+      groups,
+      groupByKey,
+      entryToGroup,
+      hasMultiLanes: groups.length >= 2,
+      attentionCount,
+      workingCount,
+    };
+  }
+
+  function syncTopicComposerPlaceholder(activeGroup, onbActive = false) {
+    const input = $("#super-input");
+    if (!input || onbActive || input.dataset?.onbGated === "1") return;
+    if (activeGroup) {
+      const shortTitle = threadSnippet(activeGroup.title, 18);
+      input.placeholder = tx("collie.topicInputPh", "在「{title}」中继续发消息…", { title: shortTitle });
+      if (input.dataset) input.dataset.topicPh = "1";
+    } else if (input.dataset?.topicPh === "1") {
+      delete input.dataset.topicPh;
+      input.placeholder = tx("collie.inputPlaceholder", "告诉 Collie 你要做什么…");
+    }
+  }
+
+  function renderTopicSwitcher(laneModel, opts = {}) {
+    const sw = $("#topic-switcher");
+    const track = $("#topic-switcher-track");
+    const activeGroup = activeTopicLaneKey ? (laneModel?.groupByKey?.get(activeTopicLaneKey) || null) : null;
+    syncTopicComposerPlaceholder(opts.show ? activeGroup : null, !!opts.onbActive);
+    if (!sw || !track) return;
+    if (!opts.show || !laneModel?.groups?.length) {
+      if (!sw.hidden) sw.hidden = true;
+      if (topicSwitcherSig) {
+        topicSwitcherSig = "";
+        track.innerHTML = "";
+      }
+      return;
+    }
+    const chips = laneModel.groups.slice(0, TOPIC_LANE_MAX_CHIPS);
+    const sig = JSON.stringify([
+      curLang(),
+      activeTopicLaneKey || "",
+      laneModel.groups.length,
+      laneModel.attentionCount,
+      chips.map((g) => [g.key, g.title, g.colorIdx, g.state, g.reason]),
+    ]);
+    if (sw.hidden) sw.hidden = false;
+    if (sig === topicSwitcherSig) return;
+    topicSwitcherSig = sig;
+
+    const allActive = !activeTopicLaneKey;
+    const allAttnBadge = (!allActive && laneModel.attentionCount > 0)
+      ? `<span class="ts-attn-pill" aria-hidden="true">${laneModel.attentionCount}</span>`
+      : `<span class="ts-count" aria-hidden="true">${laneModel.groups.length}</span>`;
+    const allBtn = `<button type="button" class="ts-chip is-all${allActive ? " is-active" : ""}" role="tab" aria-selected="${allActive}" data-lane-key="" title="${esc(tx("collie.topicAllTitle", "查看全部对话（Alt+0）"))}"><span>${esc(tx("collie.topicAll", "全部"))}</span>${allAttnBadge}</button>`;
+
+    const chipBtns = chips.map((g, idx) => {
+      const isAct = activeTopicLaneKey === g.key;
+      const stateCls = g.state === "attention" ? " is-attention" : g.state === "working" ? " is-working" : " is-idle";
+      const stateLbl = topicLaneStateLabel(g.state, g.reason);
+      const badgeHtml = g.state !== "idle" ? `<span class="ts-badge">${esc(stateLbl)}</span>` : "";
+      const shortcutNum = idx < 9 ? idx + 1 : 0;
+      const tip = shortcutNum
+        ? tx("collie.topicChipTitleShortcut", "{title} · {state}（Alt+{n} 快速切组）", { title: g.fullTitle || g.title, state: stateLbl, n: shortcutNum })
+        : tx("collie.topicChipTitle", "{title} · {state}（点击聚焦此组，再次点击恢复全部）", { title: g.fullTitle || g.title, state: stateLbl });
+      return `<button type="button" class="ts-chip${stateCls}${isAct ? " is-active" : ""}" role="tab" aria-selected="${isAct}" data-lane-key="${esc(g.key)}" data-topic-lane="${g.colorIdx}" data-topic-state="${g.state}" title="${esc(tip)}"><span class="ts-dot" aria-hidden="true"></span><span class="ts-label">${esc(g.title)}</span>${badgeHtml}</button>`;
+    }).join("");
+
+    track.innerHTML = allBtn + chipBtns;
+  }
+
+  function setActiveTopicLane(key, opts = {}) {
+    const want = String(key || "");
+    const next = want && activeTopicLaneKey === want && !opts.keepIfSame ? "" : want;
+    if (next === activeTopicLaneKey && !opts.force) return;
+    activeTopicLaneKey = next;
+    topicSwitcherSig = "";
+    renderSuper({ force: true, scrollBottom: opts.scrollBottom !== false, noEnterAnim: true });
+    const track = $("#topic-switcher-track");
+    if (track && typeof track.querySelector === "function") {
+      const actBtn = track.querySelector(".ts-chip.is-active");
+      try { actBtn?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" }); } catch {}
+    }
+  }
+
+  $("#topic-switcher-track")?.addEventListener("click", (ev) => {
+    const btn = ev.target?.closest?.(".ts-chip[data-lane-key]");
+    if (!btn) return;
+    ev.preventDefault();
+    setActiveTopicLane(btn.dataset.laneKey || "");
+  });
+
+  $("#super-thread")?.addEventListener("click", (ev) => {
+    const resetBtn = ev.target?.closest?.("[data-lane-reset]");
+    if (resetBtn) {
+      ev.preventDefault();
+      setActiveTopicLane("");
+      return;
+    }
+    const chip = ev.target?.closest?.(".lane-run-chip[data-lane-pick]");
+    if (!chip) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setActiveTopicLane(chip.dataset.lanePick || "", { keepIfSame: false });
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.defaultPrevented || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (view !== "collie") return;
+    const sw = $("#topic-switcher");
+    if (!sw || sw.hidden) return;
+    if (typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
+    const digit = /^[0-9]$/.test(ev.key) ? Number(ev.key) : -1;
+    if (digit < 0) return;
+    if (digit === 0) {
+      if (activeTopicLaneKey) {
+        ev.preventDefault();
+        setActiveTopicLane("");
+      }
+      return;
+    }
+    const targetGrp = lastTopicLaneModel?.groups?.[digit - 1];
+    if (!targetGrp) return;
+    ev.preventDefault();
+    setActiveTopicLane(targetGrp.key);
+  });
+
+  window.addEventListener("collie:lang", () => {
+    topicSwitcherSig = "";
+    if (lastTopicLaneModel) {
+      const show = !!(prefs.topicLanes() && (lastTopicLaneModel.hasMultiLanes || activeTopicLaneKey));
+      renderTopicSwitcher(lastTopicLaneModel, { show });
+    }
+  });
+
   // Items dismissed locally via × before the hub's next stream frame lands.
   const dismissedLocal = new Set();
   // Quick-reply options picked while scrolled above the bottom: entryId -> { text, sending }.
@@ -9385,6 +9858,14 @@
     collieForceBottomUntil = 0;
     pendingOpen = false;
     renderPendingBar();
+    if (activeTopicLaneKey) {
+      const curGrp = lastTopicLaneModel?.entryToGroup?.get(targetId) || lastTopicLaneModel?.entryToGroup?.get(sourceId);
+      if (!curGrp || curGrp.key !== activeTopicLaneKey) {
+        activeTopicLaneKey = "";
+        syncTopicComposerPlaceholder(null);
+        renderSuper({ force: true, noEnterAnim: true });
+      }
+    }
     if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
       closeWorkerDrawer({ immediate: true });
     }
@@ -10176,11 +10657,13 @@
     if (el.className !== nextCls) el.className = nextCls;
     if (item.rootId) el.dataset.threadRoot = item.rootId;
     else delete el.dataset.threadRoot;
+    syncTopicLaneAttrs(el, item);
     if (msgEl.dataset.id !== (item.entryId || "")) msgEl.dataset.id = item.entryId || "";
     const nextTitle = item.at ? fullTime(item.at) : "";
     if (nextTitle) msgEl.setAttribute("title", nextTitle);
     else msgEl.removeAttribute("title");
     let layoutChanged = prevPinned !== !!item.pinned;
+    if (syncTopicRunChipInPlace(el, el, item.laneChipHtml || "")) layoutChanged = true;
     const curPin = el.querySelector?.(".pin-ind");
     if (item.pinned && !curPin) {
       const pinEl = parseSuperNode(`<div class="pin-ind">${ICON_PIN}<span>${esc(tx("collie.pinned", "已钉住"))}</span></div>`);
@@ -10472,7 +10955,9 @@
     }
     if (item.rootId) el.dataset.threadRoot = item.rootId;
     else delete el.dataset.threadRoot;
+    syncTopicLaneAttrs(el, item);
     let layoutChanged = prevPinned !== !!item.pinned || prevCont !== !!item.cont || prevHasCopyOpen !== !!item.copyOpenUrl || prevHasCoCheck !== !!item.hasCoCheck;
+    if (syncTopicRunChipInPlace(el, msgEl, item.laneChipHtml || "")) layoutChanged = true;
     const curPin = msgEl.querySelector?.(":scope > .pin-ind") || msgEl.querySelector?.(".pin-ind");
     if (item.pinned && !curPin) {
       const pinEl = parseSuperNode(`<div class="pin-ind">${ICON_PIN}<span>${esc(tx("collie.pinned", "已钉住"))}</span></div>`);
@@ -10536,6 +11021,7 @@
     } else if (ws && ws.parentNode === el) {
       el.removeChild(ws);
     }
+    syncTopicLaneAttrs(el, item);
     el._collieSig = item.sig;
     el._collieKey = item.key;
     return { layoutChanged: false };
@@ -12173,6 +12659,24 @@
       renderCollieThreadsMenu(curThreadInfo, allEntries);
     }
 
+    const lanesPrefOn = prefs.topicLanes();
+    const curLaneModel = (!isEmptyChat && !onbActiveNow && lanesPrefOn)
+      ? buildTopicLaneModel(curThreadInfo, allEntries, {
+        pendList,
+        routerBusy: !!(r && (r.busy || r.status === "working" || r.status === "retrying")),
+        readCursorId,
+      })
+      : EMPTY_TOPIC_LANE_MODEL;
+    lastTopicLaneModel = curLaneModel;
+    if (activeTopicLaneKey && (!lanesPrefOn || isEmptyChat || onbActiveNow || !curLaneModel.groupByKey.has(activeTopicLaneKey))) {
+      activeTopicLaneKey = "";
+    }
+    const showTopicLanes = !!(lanesPrefOn && !isEmptyChat && !onbActiveNow && (curLaneModel.hasMultiLanes || !!activeTopicLaneKey));
+    const laneModelSig = showTopicLanes
+      ? curLaneModel.groups.map((g) => `${g.key}:${g.colorIdx}:${g.state}:${g.reason}:${g.latestKey}`).join(",")
+      : "off";
+    renderTopicSwitcher(curLaneModel, { show: showTopicLanes, onbActive: onbActiveNow });
+
     const curDayStamp = dayBounds();
     const openFilePathNow = !$("#file-view")?.hidden ? (fvCur?.reqPath || "") : "";
     // Fast structural key for #super-thread body: skip item diffing when completely unchanged.
@@ -12195,6 +12699,9 @@
       superThreadWorkerFingerprint(),
       superAsksGen,
       onbActiveNow ? onbBodyPart() : "onb-off",
+      lanesPrefOn ? 1 : 0,
+      activeTopicLaneKey || "",
+      laneModelSig,
     ].join("|");
 
     lastSuperFastSig = computeSuperFastSig(allEntries);
@@ -12331,10 +12838,48 @@
         for (let i = 0; i < allEntries.length; i++) {
           if (allEntries[i]?.id) entryById.set(allEntries[i].id, allEntries[i]);
         }
+        const visibleIndices = [];
         for (let ei = 0; ei < allEntries.length; ei++) {
           const e = allEntries[ei];
           if (isHiddenSuperEntry(e)) continue;
           const eKey = entryKey(e) || ("__idx:" + ei);
+          if (activeTopicLaneKey) {
+            const eg = curLaneModel.entryToGroup.get(eKey) || (e.id ? curLaneModel.entryToGroup.get(e.id) : null);
+            if (!eg || eg.key !== activeTopicLaneKey) continue;
+          }
+          visibleIndices.push(ei);
+        }
+        const laneRunMap = showTopicLanes
+          ? computeTopicRunPositions(visibleIndices.map((idx) => allEntries[idx]), (m, idx) => {
+            const k = entryKey(m) || ("__idx:" + idx);
+            const g = curLaneModel.entryToGroup.get(k) || (m?.id ? curLaneModel.entryToGroup.get(m.id) : null);
+            return g ? g.key : "";
+          })
+          : new Map();
+        if (activeTopicLaneKey && !visibleIndices.length) {
+          items.push({
+            key: "__lane_empty__",
+            sig: `lane_empty|${curLang()}|${activeTopicLaneKey}`,
+            render: () => `<div class="lane-empty-note"><span>${esc(tx("collie.topicFilteredEmpty", "该对话组暂无更多消息"))}</span><button type="button" class="btn small" data-lane-reset="1">${esc(tx("collie.topicBackAll", "返回全部"))}</button></div>`,
+          });
+        }
+        for (let vi = 0; vi < visibleIndices.length; vi++) {
+          const ei = visibleIndices[vi];
+          const e = allEntries[ei];
+          const eKey = entryKey(e) || ("__idx:" + ei);
+          const eLane = showTopicLanes ? (curLaneModel.entryToGroup.get(eKey) || (e.id ? curLaneModel.entryToGroup.get(e.id) : null) || null) : null;
+          const eLaneColor = eLane ? String(eLane.colorIdx) : "";
+          const eLaneState = eLane ? eLane.state : "";
+          const eLaneGroup = eLane ? eLane.key : "";
+          const eLaneRun = eLane ? (laneRunMap.get(eKey) || "") : "";
+          const eLaneAttnCard = !!(eLane && eLane.state === "attention" && (eLane.attnEntryIds.has(eKey) || (e.id && eLane.attnEntryIds.has(e.id))));
+          const eLaneWorkCard = !!(eLane && eLane.state === "working" && (eLane.workingEntryId === eKey || (e.id && eLane.workingEntryId === e.id)));
+          const showLaneChip = !!(eLane && !activeTopicLaneKey && (eLaneRun === "start" || eLaneRun === "solo" || eLaneAttnCard || eLaneWorkCard));
+          const laneChipHtml = showLaneChip ? renderTopicRunChipHtml(eLane, { showState: eLane.state !== "idle" }) : "";
+          const laneAttrsHtml = eLane
+            ? ` data-topic-lane="${eLaneColor}" data-topic-state="${eLaneState}" data-topic-group="${esc(eLaneGroup)}"${eLaneRun ? ` data-topic-run="${eLaneRun}"` : ""}${eLaneAttnCard ? ' data-topic-attn-card="1"' : ""}${eLaneWorkCard ? ' data-topic-working-card="1"' : ""}`
+            : "";
+          const laneSig = eLane ? `|tl:${eLaneColor}:${eLaneState}:${eLaneGroup}:${eLaneRun}:${eLaneAttnCard ? 1 : 0}:${eLaneWorkCard ? 1 : 0}` : "";
           if (sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
             const uId = e.id;
             items.push({
@@ -12401,7 +12946,7 @@
             const inPlaceHtml = renderInPlaceReceipts(e, eKey);
             const vidVerSig = VIDEO_EXT.test(e.text || "") ? `|vf:${failedMediaVideosVer}` : "";
             const msgSig = `u:${curLang()}:${qSig}|${srcSig}|${inPlaceHtml}${vidVerSig}|${e.text || ""}`;
-            const sig = `u|${e.id || ""}|${at}|${pinned ? 1 : 0}|${eRoot}|${teRoot}:${teCount}|${curDayStamp}|${msgSig}`;
+            const sig = `u|${e.id || ""}|${at}|${pinned ? 1 : 0}|${eRoot}|${teRoot}:${teCount}|${curDayStamp}${laneSig}|lc:${laneChipHtml}|${msgSig}`;
             const renderFoot = () => {
               const entryBtn = renderThreadEntryBtn(eKey, teRoot, teCount);
               const acts = mineActs(e, at, pinned, entryBtn ? "" : eRoot);
@@ -12416,6 +12961,13 @@
               entryId: e.id || "",
               pinned,
               rootId: eRoot,
+              laneChipHtml,
+              topicLane: eLaneColor,
+              topicState: eLaneState,
+              topicGroup: eLaneGroup,
+              topicRun: eLaneRun,
+              topicAttnCard: eLaneAttnCard,
+              topicWorkingCard: eLaneWorkCard,
               teRoot,
               teCount,
               at,
@@ -12430,9 +12982,9 @@
                 const idTitleAttrs = `data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}`;
                 const quoteCls = quoteHtml ? " has-quote" : "";
                 if (mediaHtml && !parts.hasBubbleContent) {
-                  return `<div class="mine is-media-only${quoteCls}${pinned ? " is-pinned" : ""}"${rootAttr}>${pinBadge}${srcBadgeHtml}${quoteHtml}<div class="msg user is-media-only" ${idTitleAttrs}>${mediaHtml}</div>${inPlaceHtml}${renderFoot()}</div>`;
+                  return `<div class="mine is-media-only${quoteCls}${pinned ? " is-pinned" : ""}"${rootAttr}${laneAttrsHtml}>${laneChipHtml}${pinBadge}${srcBadgeHtml}${quoteHtml}<div class="msg user is-media-only" ${idTitleAttrs}>${mediaHtml}</div>${inPlaceHtml}${renderFoot()}</div>`;
                 }
-                return `<div class="mine${mediaHtml ? " has-media" : ""}${quoteCls}${pinned ? " is-pinned" : ""}"${rootAttr}>${pinBadge}${srcBadgeHtml}${quoteHtml}${mediaHtml}<div class="msg user" ${idTitleAttrs}>${parts.textHtml}</div>${inPlaceHtml}${renderFoot()}</div>`;
+                return `<div class="mine${mediaHtml ? " has-media" : ""}${quoteCls}${pinned ? " is-pinned" : ""}"${rootAttr}${laneAttrsHtml}>${laneChipHtml}${pinBadge}${srcBadgeHtml}${quoteHtml}${mediaHtml}<div class="msg user" ${idTitleAttrs}>${parts.textHtml}</div>${inPlaceHtml}${renderFoot()}</div>`;
               },
             });
             lastUser = eKey; sinceUser = 0; lastEvent = ""; lastEventId = ""; sinceCollie++;
@@ -12450,7 +13002,7 @@
             const artifactsHtml = renderEntryArtifacts(e, "");
             const claps = effectiveClaps(e.id, e);
             const msgSig = `c|${curLang()}|${e.id || ""}|${at}|${qSig}|${srcSig}|${artifactsHtml}|${inPlaceHtml}|${e.text || ""}`;
-            const sig = `${msgSig}|${curDayStamp}|${cont ? 1 : 0}|${optsHtml}|${pinned ? 1 : 0}|${eRoot}|${teRoot}:${teCount}|cl:${claps}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
+            const sig = `${msgSig}|${curDayStamp}|${cont ? 1 : 0}|${optsHtml}|${pinned ? 1 : 0}|${eRoot}|${teRoot}:${teCount}${laneSig}|lc:${laneChipHtml}|cl:${claps}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
             const renderFoot = () => {
               const entryBtn = renderThreadEntryBtn(eKey, teRoot, teCount);
               const acts = msgActs(e, at, pinned, entryBtn ? "" : eRoot, claps, actsCopyOpenTarget);
@@ -12474,6 +13026,13 @@
               copyOpenUsed,
               hasCoCheck,
               rootId: eRoot,
+              laneChipHtml,
+              topicLane: eLaneColor,
+              topicState: eLaneState,
+              topicGroup: eLaneGroup,
+              topicRun: eLaneRun,
+              topicAttnCard: eLaneAttnCard,
+              topicWorkingCard: eLaneWorkCard,
               teRoot,
               teCount,
               renderFoot,
@@ -12481,7 +13040,7 @@
                 const pinBadge = pinned ? `<div class="pin-ind">${ICON_PIN}<span>${esc(tx("collie.pinned", "已钉住"))}</span></div>` : "";
                 const srcBadgeHtml = renderSourceBadgeHtml(e);
                 const rootAttr = eRoot ? ` data-thread-root="${esc(eRoot)}"` : "";
-                return `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}"${rootAttr}><span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${srcBadgeHtml}${renderQuoteHtml(qi, e)}${renderCollieBody(e.text, e.files, e.tone === "peer-note")}${artifactsHtml}${optsHtml}${inPlaceHtml}${renderFoot()}</div></div>`;
+                return `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}"${rootAttr}${laneAttrsHtml}><span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${laneChipHtml}${pinBadge}${srcBadgeHtml}${renderQuoteHtml(qi, e)}${renderCollieBody(e.text, e.files, e.tone === "peer-note")}${artifactsHtml}${optsHtml}${inPlaceHtml}${renderFoot()}</div></div>`;
               },
             });
             sinceUser++; lastEvent = ""; lastEventId = ""; lastCollie = eKey; sinceCollie = 0;
@@ -12513,8 +13072,9 @@
             const whenStr = hhmm(at || e.at);
             const cls = `event${e.tone === "error" ? " error" : ""}${isPeerReq ? " is-peer-req" : ""}`;
             const evDisplayText = locEv(e.text);
+            const evLaneAttr = eLane ? ` data-topic-lane="${eLaneColor}" data-topic-group="${esc(eLaneGroup)}"` : "";
             const msgSig = `ev|${curLang()}|${e.id || ""}|${e.ref || ""}|${e.tone || ""}|${evTagName}|${whenStr}|${evDisplayText}`;
-            const sig = `${msgSig}|${evHref}|${evTitle}|${tone}|${wstate}`;
+            const sig = `${msgSig}|${evHref}|${evTitle}|${tone}|${wstate}${eLane ? `|tl:${eLaneColor}:${eLaneGroup}` : ""}`;
             items.push({
               key: eKey,
               sig,
@@ -12526,10 +13086,12 @@
               cls,
               tone,
               wstate,
+              topicLane: eLaneColor,
+              topicGroup: eLaneGroup,
               render: () => {
                 const idAttr = e.id ? ` data-id="${esc(e.id)}"` : "";
                 const refAttr = e.ref ? ` data-ref="${esc(e.ref)}"` : "";
-                return `<${tag} class="${cls}"${idAttr}${refAttr}><span class="dot ${tone}"></span><span class="when">${whenStr}</span><span>${esc(evDisplayText)}</span>${wstate ? `<span class="wstate">${esc(wstate)}</span>` : ""}</${evTagName}>`;
+                return `<${tag} class="${cls}"${idAttr}${refAttr}${evLaneAttr}><span class="dot ${tone}"></span><span class="when">${whenStr}</span><span>${esc(evDisplayText)}</span>${wstate ? `<span class="wstate">${esc(wstate)}</span>` : ""}</${evTagName}>`;
               },
             });
           }
@@ -13877,9 +14439,14 @@
     }
   });
   $("#super-input")?.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && replyTo && !ev.isComposing && ev.keyCode !== 229) {
-      ev.preventDefault();
-      cancelComposerReplyTarget();
+    if (ev.key === "Escape" && !ev.isComposing && ev.keyCode !== 229) {
+      if (replyTo) {
+        ev.preventDefault();
+        cancelComposerReplyTarget();
+      } else if (activeTopicLaneKey && isSuperComposerEmpty()) {
+        ev.preventDefault();
+        setActiveTopicLane("");
+      }
     }
   });
   document.addEventListener("click", (ev) => {
@@ -14421,7 +14988,7 @@
 
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
-    const isInPlace = !!(re?.entry && !ctx?.nearBot);
+    const isInPlace = !!(re?.entry && re.mode !== "lane" && !ctx?.nearBot);
     const targetEntry = re?.entry ? chatEntries().find((x) => x.id === re.entry) : null;
     const canSettleOpt = !targetEntry?.pick || targetEntry.pick.state === "receded";
     const marksDecision = !!(targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
@@ -14452,11 +15019,18 @@
     }
   }, () => targetNow().machine, {
     beforeSend: () => {
-      const re = replyTo;
+      let re = replyTo;
+      if (!re && activeTopicLaneKey) {
+        const grp = lastTopicLaneModel?.groupByKey?.get(activeTopicLaneKey);
+        const target = grp?.replyTarget;
+        if (target?.id) {
+          re = { entry: target.id, who: target.role === "user" ? tx("common.you", "你") : "Collie", text: target.text || "", mode: "lane" };
+        }
+      }
       const sc = view === "collie" ? viewScroller("collie") : null;
-      const nearBot = !re?.entry || isCollieNearBottom(sc);
+      const nearBot = !re?.entry || re.mode === "lane" || isCollieNearBottom(sc);
       let keepSnap = null;
-      if (re?.entry) {
+      if (re?.entry && re.mode !== "lane") {
         inlineDecisionDrafts.delete(re.entry);
         if (!nearBot && sc) {
           cancelCollieLayoutLock();
@@ -24677,6 +25251,7 @@
     sendKey: () => store.get("sendKey", "enter"),
     notify: () => store.get("notify", true),
     fold: () => store.get("fold", true),
+    topicLanes: () => store.get("topicLanes", true),
     devMode: () => !!store.get("devMode", false),
   };
   const darkMQ = matchMedia("(prefers-color-scheme: dark)");
@@ -24744,7 +25319,7 @@
     const devOn = prefs.devMode();
     const langPref = prefs.lang();
     const sig = [
-      curLang(), langPref, prefs.theme(), prefs.accent(), prefs.text(), mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
+      curLang(), langPref, prefs.theme(), prefs.accent(), prefs.text(), mode, prefs.sendKey(), prefs.fold(), prefs.topicLanes() ? 1 : 0, devOn ? 1 : 0,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
       `id:${identityProfile.rev}:${identityProfile.loaded ? 1 : 0}`,
     ].join("|");
@@ -24808,6 +25383,7 @@
       <div class="card"><div class="card-h">${esc(tx("prefs.chat", "对话"))}</div>
         ${row(esc(tx("prefs.sendKey", "发送消息")), esc(tx("prefs.sendKeySub", "另一种按法用来换行；Shift+Enter 总是换行")), seg("sendKey", prefs.sendKey(), [["enter", "Enter"], ["mod", mac ? "⌘ Enter" : "Ctrl Enter"]]))}
         ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "超过 3 步时收成一行，只露出最后一步")), sw("fold", prefs.fold()))}
+        ${row(esc(tx("prefs.topicLanes", "多任务上下文区分")), esc(tx("prefs.topicLanesSub", "多任务并行时用柔和底色区分不同对话，并在输入框上方显示快捷切组条")), sw("topicLanes", prefs.topicLanes()))}
       </div>
       <div class="card"><div class="card-h">${esc(tx("prefs.notify", "通知"))}</div>
         ${row(esc(tx("prefs.browserNotify", "浏览器通知")), esc(env.text), notifyCtl, env.warn)}
@@ -24850,6 +25426,11 @@
       }
       store.set(key, on);
       if (key === "devMode") syncDevModeUI();
+      if (key === "topicLanes") {
+        if (!on) { activeTopicLaneKey = ""; syncTopicComposerPlaceholder(null); }
+        topicSwitcherSig = "";
+        renderSuper({ force: true, noEnterAnim: true });
+      }
     } else {
       const key = b.closest("[data-pref]").dataset.pref, v = b.dataset.v;
       if (key === "lang") {
