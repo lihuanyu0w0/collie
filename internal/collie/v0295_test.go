@@ -72,7 +72,8 @@ func TestSuperStateSlimsEndedWorkersPreservesActiveAndShow(t *testing.T) {
 		LastReport: longEndedReport,
 		Status:     "done",
 		Ended:      true,
-		CreatedAt:  now.Add(-2 * time.Hour),
+		CreatedAt:  now.Add(-24 * time.Hour),
+		EndedAt:    now.Add(-30 * time.Minute),
 		ReportAt:   now.Add(-1 * time.Hour),
 	}
 	sup.st.Workers["wk-gone"] = &Worker{

@@ -37,7 +37,7 @@ for (const [name, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     ".item .glyph svg { width: 15px; height: 15px; display: block; opacity: .88; transition: opacity .14s ease; }",
     ".item:hover .glyph, .item.active .glyph { color: var(--fg-2); }",
     ".item:hover .glyph svg, .item.active .glyph svg { opacity: 1; }",
-    ".side.is-plan-a #recent-list .glyph svg { width: 14px; height: 14px; }",
+    ".side.is-plan-a :is(#recent-list, #completed-list) .glyph svg { width: 14px; height: 14px; }",
     ".kind-card .kind-ico { display: grid; place-items: center; width: 26px; height: 26px; margin-bottom: 3px; }",
     ".kind-card .kind-ico svg { margin-bottom: 0; }",
     ".pick .pi svg, .pick-pop .pi svg { width: 15px; height: 15px; display: block; }",
@@ -76,7 +76,7 @@ for (const [name, src] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppS
     "glyphHtml: engineGlyph(e.kind),",
     "glyphHtml: engineGlyph(h.kind),",
     '<span class="glyph">${engineGlyph(e.kind)}</span>',
-    '<span class="glyph">${engineGlyph(h.kind)}</span>',
+    '<span class="glyph">${engineGlyph(kind)}</span>',
     'const optIcon = (o) => o.dataset.glyph ?',
     '<span class="pi" aria-hidden="true">${engineGlyph(o.dataset.glyph)}</span>',
   ]) {

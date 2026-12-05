@@ -308,7 +308,11 @@ func (s *Server) superStateWithLive(live map[string]liveAgent) superView {
 	silencedByPane, silencedByName := sp.workerBlockedSilencedSetLocked(now)
 	v.Workers = []*Worker{}
 	for _, w := range sp.st.Workers {
-		if !w.Ended || time.Since(w.CreatedAt) < 12*time.Hour {
+		last := w.EndedAt
+		if last.IsZero() {
+			last = w.CreatedAt // legacy worker without an end timestamp
+		}
+		if !w.Ended || now.Sub(last) < 12*time.Hour {
 			cp := *w
 			cp.AskSilenced = !cp.Ended && cp.Status == "blocked" && (silencedByPane[cp.PaneID] || silencedByName[cp.Name])
 			slimEndedWorkerView(&cp)
@@ -2018,7 +2022,7 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 	// herdr RPC so a concurrent tick() / workerDead() / workerSettled() cannot
 	// resurrect the worker or emit a duplicate failure alert.
 	wk.Stopped = true
-	wk.Ended = true
+	wk.markEnded(now)
 	wk.Hibernating = false
 	wk.StartupFailed = false
 	wk.IdleSince = nil
@@ -2215,7 +2219,7 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			cur.Stopped = prevStopped
-			cur.Ended = prevEnded
+			cur.Ended, cur.EndedAt = prevEnded, wkCopy.EndedAt
 			cur.Hibernating = prevHibernating
 			cur.StartupFailed = prevStartupFailed
 			cur.Status = prevStatus
@@ -2278,7 +2282,7 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 			sp.recordRecentlyClosedPaneLocked(pid, closeAt)
 		}
 		cur.Stopped = true
-		cur.Ended = true
+		cur.markEnded(closeAt)
 		cur.Hibernating = false
 		cur.StartupFailed = false
 		cur.IdleSince = nil

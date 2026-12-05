@@ -1157,8 +1157,8 @@
     positionPick();
   }, { capture: true, passive: true });
   document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") syncPick(e.target); });
-  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-log", "td-list", "live-list", "recent-list", "attention", "shells", "crew", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
-  const NO_SELECT_ANCESTOR_SEL = "#super-thread,#wd-thread,#wd-log,#td-list,#live-list,#recent-list,#attention,#shells,#crew,#rail-live,#collie-threads-list,#np-tasks-list,#np-files-list,#np-timers-list,#np-plans-list,#np-plans-groups,#np-pins-list,#screen,#log";
+  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-log", "td-list", "live-list", "completed-list", "recent-list", "attention", "shells", "crew", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
+  const NO_SELECT_ANCESTOR_SEL = "#super-thread,#wd-thread,#wd-log,#td-list,#live-list,#completed-list,#recent-list,#attention,#shells,#crew,#rail-live,#collie-threads-list,#np-tasks-list,#np-files-list,#np-timers-list,#np-plans-list,#np-plans-groups,#np-pins-list,#screen,#log";
   let _screenSkipHost = null;
   const isNoSelectSubtree = (t) => {
     if (!t) return false;
@@ -32212,17 +32212,20 @@
 
   // ───────────────────────────── ended sessions: read them, continue them
   let hist = [], _localHist = [], _lastHistSig = "", _lastHistRenderAt = 0;
-  let _histIndexCache = { ref: null, len: -1, byName: new Map(), routers: [] };
+  let _histIndexCache = { ref: null, len: -1 };
+  const transcriptKey = (s) => JSON.stringify([s.hub || "", s.machine || "", normTranscriptKind(s.kind), s.session]);
   function getHistIndex() {
     const arr = hist || [];
     if (_histIndexCache.ref === arr && _histIndexCache.len === arr.length) return _histIndexCache;
     const byName = new Map();
+    const bySession = new Map();
     const routers = [];
     for (let i = 0; i < arr.length; i++) {
       const h = arr[i];
       if (!h) continue;
       const endedMs = +new Date(h.ended) || 0;
       const item = { h, endedMs };
+      if (h.session) bySession.set(transcriptKey(h), h);
       if (h.name === ROUTER) routers.push(item);
       if (h.name) {
         let list = byName.get(h.name);
@@ -32230,11 +32233,11 @@
         list.push(item);
       }
     }
-    _histIndexCache = { ref: arr, len: arr.length, byName, routers };
+    _histIndexCache = { ref: arr, len: arr.length, byName, bySession, routers };
     return _histIndexCache;
   }
   // First ended session named `name` that ended at/after `at`.
-  const workerHist = (name, at) => {
+  const workerHist = (name, at, scope = null) => {
     if (!name) return null;
     const list = getHistIndex().byName.get(name);
     if (!list || !list.length) return null;
@@ -32242,10 +32245,14 @@
     let best = null, bestMs = Infinity;
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
+      if (scope && ((item.h.hub || "") !== (scope.hub || "") || (item.h.machine || "") !== (scope.machine || ""))) continue;
       if (item.endedMs >= t && item.endedMs < bestMs) { best = item.h; bestMs = item.endedMs; }
     }
     return best;
   };
+  function archiveForWorker(w) {
+    return w.session ? getHistIndex().bySession.get(transcriptKey(w)) : workerHist(w.name, w.created_at, w);
+  }
   // Ended Collie session closest to a legacy handover/dream line.
   const routerHist = (at) => {
     const t = +new Date(at);
@@ -32563,7 +32570,7 @@
       const wKey = `${w.name || ""}|${w.created_at || w.ended_at || ""}`;
       if (seenEndedWorker.has(wKey)) continue;
       seenEndedWorker.add(wKey);
-      const h = workerHist(w.name, w.created_at || w.ended_at || 0);
+      const h = archiveForWorker(w);
       const histId = h?.id || w.hist_id || "";
       const displayTitle = workerLabelOf(w) || (h ? histName(h) : "") || w.name || "";
       const goal = w.task ? extractGoalFromTask(w.task) : { goal: "", full: "" };
@@ -32820,6 +32827,7 @@
   liveGroup.open = store.get("liveGroupOpen", true);
   liveGroup.addEventListener("toggle", () => store.set("liveGroupOpen", liveGroup.open));
   let extAll = store.get("extAll", false);
+  let completedAll = false;
   const EXT_STATE_ZH = { working: "在干活", waiting: "在等后台任务", idle: "开着，在等你", blocked: "等电脑那边确认" };
   const EXT_STATE = new Proxy(EXT_STATE_ZH, { get(t, p) { return typeof p === "string" && Object.prototype.hasOwnProperty.call(t, p) ? tx("ext.st." + p, t[p]) : t[p]; } });
   const LIVE_BUSY_STATUS = new Set(["working", "waiting", "starting", "retrying"]);
@@ -32858,6 +32866,37 @@
     return ka < kb ? -1 : 1;
   }
   function renderExt() { renderSessions(); }
+  function completedSessions() {
+    // The worker snapshot is short-lived; the history archive also covers older
+    // sessions and earlier runs of a worker whose name has since been reused.
+    const archived = new Map();
+    for (const h of hist) {
+      if (h.created_by && h.name !== ROUTER) archived.set(h.id, h);
+    }
+    const completed = [];
+    for (const w of getWorkerLookup().byName.values()) {
+      if (w.name === ROUTER) continue;
+      const h = archiveForWorker(w);
+      if (h) archived.delete(h.id);
+      if (!w.ended && w.status !== "gone") continue;
+      const time = parseCreatedMs(w.ended_at) || parseCreatedMs(h?.ended)
+        || Math.max(parseCreatedMs(w.created_at), parseCreatedMs(w.report_at));
+      completed.push({ w, h, time });
+    }
+    for (const h of archived.values()) completed.push({ h, time: parseCreatedMs(h.ended) });
+    return completed.sort((a, b) => b.time - a.time);
+  }
+  function endedSessionRow(h, w, time, many) {
+    const name = workerLabelOf(w) || (h && histName(h)) || w?.name || "";
+    const kind = w?.kind || h?.kind;
+    const machine = w?.machine || h?.machine;
+    const sub = [KIND_LABEL[kind] || kind, many ? machineName(machine) : "", time ? ago(time) : ""].filter(Boolean).join(" · ");
+    const href = h ? "#/h/" + encodeURIComponent(h.id) : "#/w/" + encodeURIComponent(w.name);
+    const attrs = w ? ` data-side-worker="${esc(w.name)}"${h ? ` data-hist-id="${esc(h.id)}"` : ""}` : "";
+    return `<li><a class="item ended" href="${href}"${attrs} title="${esc(name)}">
+        <span class="glyph">${engineGlyph(kind)}</span>
+        <span class="body"><div class="name">${esc(name)}</div><div class="sub">${esc(sub)}</div></span></a></li>`;
+  }
   function renderSessions(workerThreadMap = null, allEntries = null) {
     const entries = allEntries || chatEntries();
     const wtMap = workerThreadMap || computeWorkerThreadMap(null, entries);
@@ -32871,14 +32910,6 @@
         <span class="glyph">${engineGlyph(e.kind)}</span>
         <span class="body"><div class="name">${esc(name)}</div><div class="sub">${esc(where)}</div></span>${dot}</a></li>`;
     };
-    const histRow = (h) => {
-      const name = histName(h);
-      const sub = [KIND_LABEL[h.kind] || h.kind, many ? machineName(h.machine) : "", ago(h.ended)].filter(Boolean).join(" · ");
-      return `<li><a class="item ended" href="#/h/${encodeURIComponent(h.id)}" title="${esc(name)}">
-        <span class="glyph">${engineGlyph(h.kind)}</span>
-        <span class="body"><div class="name">${esc(name)}</div><div class="sub">${esc(sub)}</div></span></a></li>`;
-    };
-
     const { sessionKey, isCollieExternal, isCollieHist } = buildCollieSessionFilter();
     const visibleExt = ext.filter((e) => !isCollieExternal(e));
     const going = (e) => e.live && e.status !== "idle" && e.status !== "unknown";
@@ -32971,11 +33002,24 @@
       patchKeyedList(railLiveEl, railSpecs, 1, $(".sr-mid"));
     }
 
-    // Recent sessions newest first (excluding Collie's own).
+    const completed = completedSessions();
+    const completedGroup = $("#completed-group"), more = $("#completed-more");
+    completedGroup.hidden = !completed.length;
+    more.hidden = completed.length <= RECENT_PLAN_A_N;
+    more.setAttribute("aria-expanded", String(completedAll));
+    if (!more.hidden) setText(more, completedAll ? tx("common.collapse", "收起")
+      : tx("side.liveMore", "展开其余 {n} 个", { n: completed.length - RECENT_PLAN_A_N }));
+    const shownCompleted = completedAll ? completed : completed.slice(0, RECENT_PLAN_A_N);
+    patchKeyedList($("#completed-list"), shownCompleted.map(({ w, h, time }) => {
+      const html = endedSessionRow(h, w, time, many);
+      return { key: w ? "w:" + w.name : "h:" + h.id, sig: html, html };
+    }), 1);
+
+    // Strays: external sessions only at rest; inline search retains its wider scope.
     const agyHistory = new Set(visibleExt.filter((e) => e.app === "Antigravity CLI").map(sessionKey).filter(Boolean));
     const recent = [
       ...visibleExt.filter((e) => !going(e)).map((e) => ({ id: e.id, t: +new Date(e.updated || e.started) || 0, html: extRow(e) })),
-      ...hist.filter((h) => !isCollieHist(h) && !(h.kind === "agy" && agyHistory.has(sessionKey(h)))).map((h) => ({ id: "h:" + h.id, t: +new Date(h.ended) || 0, html: histRow(h) })),
+      ...hist.filter((h) => !isCollieHist(h) && !(h.kind === "agy" && agyHistory.has(sessionKey(h)))).map((h) => ({ id: "h:" + h.id, t: +new Date(h.ended) || 0, html: endedSessionRow(h, null, h.ended, many) })),
     ].sort((x, y) => y.t - x.t);
     syncRecentFindUI();
     const recentCntEl = $("#recent-inline-cnt");
@@ -33285,6 +33329,11 @@
       return;
     }
     handleSideWorkerClick(ev);
+  });
+  $("#completed-list").addEventListener("click", handleSideWorkerClick);
+  $("#completed-more").addEventListener("click", () => {
+    completedAll = !completedAll;
+    renderSessions();
   });
   async function openExt(id, restore = null) {
     closeExt();
@@ -63569,7 +63618,7 @@
       el._settingsPlgSig = "";
       el._devSig = "";
     };
-    for (const sel of ["#super-thread", "#crew", "#live-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#td-list", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
+    for (const sel of ["#super-thread", "#crew", "#live-list", "#completed-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#td-list", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
       clearCache(sel);
     }
     $$("select").forEach((s) => { s._html = ""; });
