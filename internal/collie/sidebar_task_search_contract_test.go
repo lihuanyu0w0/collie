@@ -47,6 +47,8 @@ func TestSidebarTaskSearchContract(t *testing.T) {
 	}
 
 	// ── Static markup / CSS / i18n checks ──
+	mustContain(indexHTML, `data-i18n="side.completed">已完成</h2>`, "completed section heading")
+	mustContain(i18nJS, `"side.completed": "Completed"`, "English completed heading")
 	mustContain(indexHTML, `class="recent-head"`, "recent heading wrapper")
 	mustContain(indexHTML, `id="recent-title"`, "recent heading title id")
 	mustContain(indexHTML, `id="recent-find-btn"`, "recent inline search trigger")
@@ -309,12 +311,15 @@ function buildEnv() {
     ],
     shells: [],
   });
+  T.renderSide();
+  assert.equal(getEl("#completed-group").hidden, true, "hide empty completed group");
   T.setSup({
     entries: [],
     workers: [
+      { name: "gone-only", label: "已关闭任务", status: "gone", kind: "codex", created_at: iso(300), ended_at: iso(10) },
       { name: "cache-hotfix", label: "修复缓存穿透与锁超时", pane_id: "w1:p1", task: "排查并修复热点 key 缓存穿透问题", status: "blocked", ended: false, created_at: iso(10) },
       { name: "cache-metrics", label: "补充缓存命中率指标面板", pane_id: "w2:p1", task: "增加二级缓存命中率统计与告警阈值", status: "working", ended: false, created_at: iso(20) },
-      { name: "cache-eviction-old", label: "排查缓存淘汰策略回归", task: "验证 LRU 淘汰在高峰流量下的缓存命中表现", status: "done", ended: true, kind: "codex", created_at: iso(120), ended_at: iso(90) },
+      { name: "cache-eviction-old", label: "排查缓存淘汰策略回归", task: "验证 LRU 淘汰在高峰流量下的缓存命中表现", status: "done", ended: true, kind: "codex", created_at: iso(120), session: "sess-1" },
       { name: "cache-warmup-cli", label: "编写缓存预热命令行工具", task: "实现离线缓存预热脚本并补充单元测试", status: "done", ended: true, kind: "claude", created_at: iso(180), ended_at: iso(150) },
       { name: "cache-bench-suite", label: "压测缓存分片扩容吞吐", task: "基准测试缓存分片扩容时的尾延迟", status: "done", ended: true, kind: "codex", created_at: iso(240), ended_at: iso(210) },
     ],
@@ -324,13 +329,38 @@ function buildEnv() {
   });
   T.setExt([]);
   T.setHist([
-    { id: "h-collie-1", name: "cache-eviction-old", kind: "codex", cwd: "/repo/cache", ended: iso(90) },
+    { id: "h-older-run", name: "cache-eviction-old", title: "历史任务", created_by: "collie", kind: "codex", session: "old-run", ended: iso(110) },
+    { id: "h-collie-1", session: "sess-1", created_by: "collie", name: "cache-eviction-old", kind: "codex", cwd: "/repo/cache", ended: iso(90) },
     { id: "h-user-1", name: "notes-1", title: "整理前端性能优化笔记", kind: "claude", cwd: "/repo/web", ended: iso(15) },
     { id: "h-user-2", name: "notes-2", title: "数据库索引迁移记录", kind: "codex", cwd: "/repo/db", ended: iso(25) },
     { id: "h-user-3", name: "notes-3", title: "移动端手势排查", kind: "claude", cwd: "/repo/app", ended: iso(35) },
     { id: "h-user-4", name: "notes-4", title: "缓存配置对照清单", kind: "codex", cwd: "/repo/cfg", ended: iso(45) },
   ]);
   T.renderSide();
+
+  const completedEl = getEl("#completed-list"), more = getEl("#completed-more");
+  const rowTitles = () => Array.from(completedEl.innerHTML.matchAll(/<div class="name">([^<]*)</g), m => m[1]);
+  assert.equal(getEl("#completed-group").hidden, false);
+  assert.deepEqual(rowTitles(), ["已关闭任务", "排查缓存淘汰策略回归", "历史任务"], "sort by close time, including archive and gone-only records");
+  assert.equal(more.hidden, false);
+  assert.match(more.textContent, /2/);
+  more.dispatch("click", { button: 0 });
+  assert.deepEqual(rowTitles().slice(3), ["编写缓存预热命令行工具", "压测缓存分片扩容吞吐"]);
+  assert.equal(more.getAttribute("aria-expanded"), "true");
+  assert.ok(completedEl.innerHTML.includes('href="#/h/h-older-run" title="历史任务"'), "older same-name run opens its own archive");
+  assert.ok(completedEl.innerHTML.includes('href="#/w/gone-only"'), "unarchived worker has a working deep link");
+  more.dispatch("click", { button: 0 });
+  assert.equal(rowTitles().length, 3);
+  assert.equal(more.getAttribute("aria-expanded"), "false");
+
+  const row = completedEl.innerHTML.match(/<a [^>]*data-side-worker="cache-eviction-old"[^>]*>/)[0];
+  const completedItem = {
+    dataset: { sideWorker: row.match(/data-side-worker="([^"]+)"/)[1], histId: row.match(/data-hist-id="([^"]+)"/)[1] },
+    closest: sel => sel === "a.item[data-side-worker]" ? completedItem : null,
+  };
+  completedEl.dispatch("click", { target: completedItem, button: 0 });
+  assert.equal(T.getActiveWorker().histId, "h-collie-1", "open the exact session even when an earlier same-name run exists");
+  assert.equal(T.getActiveWorker().name, "cache-eviction-old");
 
   // ── 1. Plan B resting state preserves Plan A 3-row default ──
   assert.equal(getEl("#recent-title").hidden, false, "recent title visible at rest");
