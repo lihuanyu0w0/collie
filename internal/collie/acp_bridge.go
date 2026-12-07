@@ -512,7 +512,7 @@ func (b *acpBridge) openSession(ctx context.Context) error {
 					if len(updated) > 0 {
 						res.ConfigOptions = updated
 						for _, opt := range updated {
-							if opt.isModel() {
+							if opt.isModel() && opt.CurrentValue != "" {
 								label = opt.label(opt.CurrentValue)
 							}
 						}

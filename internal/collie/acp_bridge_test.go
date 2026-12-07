@@ -65,7 +65,9 @@ for line in sys.stdin:
     if method=="initialize":
         res["result"]={"protocolVersion":1,"agentCapabilities":json.loads('%s')}
     elif method in ("session/load","session/resume"):
-        assert m["params"] == {"sessionId":"sid","cwd":os.getcwd(),"mcpServers":[]}
+        p = m["params"]
+        assert os.path.isabs(p["cwd"])
+        assert dict(p, cwd=os.path.realpath(p["cwd"])) == {"sessionId":"sid","cwd":os.getcwd(),"mcpServers":[]}
         code = %d if method=="session/resume" else %d
         if code: res["error"]={"code":code,"message":"session error"}
         else:
@@ -203,10 +205,12 @@ for raw in sys.stdin:
     if method == "initialize":
         result(mid, {"protocolVersion":1, "agentCapabilities":{"sessionCapabilities":{"close":{}, "list":{}, "resume":{}}}, "authMethods":[]})
     elif method == "session/new":
-        assert p == {"cwd":os.getcwd(), "mcpServers":[]}
+        assert os.path.isabs(p["cwd"])
+        assert dict(p, cwd=os.path.realpath(p["cwd"])) == {"cwd":os.getcwd(), "mcpServers":[]}
         result(mid, {"sessionId":sid, "configOptions":cfg()})
     elif method == "session/resume":
-        assert p == {"sessionId":sid,"cwd":os.getcwd(),"mcpServers":[]}
+        assert os.path.isabs(p["cwd"])
+        assert dict(p, cwd=os.path.realpath(p["cwd"])) == {"sessionId":sid,"cwd":os.getcwd(),"mcpServers":[]}
         with open("persisted.json") as f:
             model, effort = json.load(f)
         result(mid, {"configOptions":cfg()})
@@ -222,7 +226,11 @@ for raw in sys.stdin:
             send({"id":mid, "error":{"code":-32602,"message":"unknown model or effort option"}})
             continue
         evidence(p["configId"]+"="+p["value"])
-        result(mid, {"configOptions":cfg()})
+        options = cfg()
+        if p["configId"] == "model":
+            # Some agents omit currentValue in the updated config options.
+            del options[0]["currentValue"]
+        result(mid, {"configOptions":options})
     elif method == "session/prompt":
         assert p["sessionId"] == sid and len(p["prompt"]) == 1
         text = p["prompt"][0]["text"]
