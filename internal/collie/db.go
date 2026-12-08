@@ -916,6 +916,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		kv[k] = v
 	}
 	rows.Close()
+	st.ChatRevision, _ = strconv.Atoi(kv["chat_revision"])
 	if v, ok := kv["seq"]; ok {
 		st.Seq, _ = strconv.Atoi(v)
 	}
@@ -1324,6 +1325,10 @@ func saveStateCached(db *sql.DB, st *State, deletedTimers []string, cache *flush
 }
 
 func saveStateCachedWithSearchDelta(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) {
+	return saveStateWithChatDelete(db, st, deletedTimers, cache, nil)
+}
+
+func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cache *flushCache, deleteIDs []string) (map[string]string, error) {
 	if cache != nil {
 		cache.ensureMaps()
 	}
@@ -1380,6 +1385,9 @@ func saveStateCachedWithSearchDelta(db *sql.DB, st *State, deletedTimers []strin
 		}
 	}
 
+	if len(deleteIDs) > 0 {
+		putKV("chat_revision", strconv.Itoa(st.ChatRevision))
+	}
 	putKV("seq", strconv.Itoa(st.Seq))
 	putKV("settings", js(st.Settings))
 	putKV("policies", js(st.Policies))
@@ -1590,6 +1598,11 @@ func saveStateCachedWithSearchDelta(db *sql.DB, st *State, deletedTimers []strin
 	kvStmt, trigStmt, threadStmt, workerStmt, entryStmt, timerStmt, delTimerStmt = nil, nil, nil, nil, nil, nil, nil
 	if err != nil {
 		return nil, err
+	}
+	if len(deleteIDs) > 0 {
+		if err := deleteChatRows(tx, deleteIDs, st); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

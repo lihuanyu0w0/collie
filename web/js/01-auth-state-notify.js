@@ -2737,6 +2737,11 @@
     return changed;
   }
   function normSup(s, opts = null) {
+    if ((s.chat_revision || 0) < (sup.chat_revision || 0)) return sup;
+    if ((s.chat_revision || 0) > (sup.chat_revision || 0) && !opts?.hydrating) {
+      reconcileChatDeletion(s);
+      opts = { ...opts, skipSpill: true };
+    }
     s.hasPending = Array.isArray(s.pending);
     s.entries ||= []; s.workers ||= []; s.pending ||= []; s.pinned = Array.isArray(s.pinned) ? s.pinned : []; s.topics = Array.isArray(s.topics) ? s.topics : []; s.router ||= { status: "asleep" };
     s.msg_states = (s.msg_states && typeof s.msg_states === "object" && !Array.isArray(s.msg_states)) ? s.msg_states : {};
