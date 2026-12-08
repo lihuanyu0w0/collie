@@ -2,11 +2,13 @@ package collie
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 func chatDeleteHTTP(t *testing.T, s *Server, h http.Handler, req chatDeleteRequest, want int) chatDeleteResult {
@@ -131,6 +133,7 @@ func TestChatDeleteRollback(t *testing.T) {
 	sp.mu.Lock()
 	e := sp.addSilentEntryLocked("user", mainThread, "keep on error", "", "")
 	sp.st.Pinned = []string{e.ID}
+	queued := sp.ingestLocked("chat", mainThread, "you", e.Text, "", "", e.ID)
 	sp.mu.Unlock()
 	sp.flush()
 	if _, err := sp.db.Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
@@ -139,7 +142,7 @@ func TestChatDeleteRollback(t *testing.T) {
 	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: e.ID, Scope: "message"}, 500)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if sp.st.ChatRevision != 0 || len(sp.st.Entries) != 1 || !slices.Contains(sp.st.Pinned, e.ID) {
+	if queued.Status != "queued" || sp.st.ChatRevision != 0 || len(sp.st.Entries) != 1 || !slices.Contains(sp.st.Pinned, e.ID) {
 		t.Fatal("published a failed deletion")
 	}
 }
@@ -206,8 +209,132 @@ assert.equal(c.searchHits.length,0);
 assert.ok(!c.reset);
 c.reconcileChatDeletion({chat_revision:4,deleted_entries:["e4"]});
 assert.ok(c.reset);
+assert.equal(c.chatDeleteError({status:404}),"消息不存在或不属于主对话");
+assert.equal(c.chatDeleteError({status:409}),"本轮消息已变化，请重新确认");
+assert.equal(c.chatDeleteError({status:500}),"删除失败，请重试");
+assert.equal(c.chatDeleteError({status:503,message:"offline"}),"offline");
+const norm = src.indexOf("function normSup(");
+const normEnd = src.indexOf("let _agentByNameCache",norm);
+assert.ok(norm>0 && normEnd>norm);
+let resets=0;
+Object.assign(c,{sup:{entries:[]},liveSuperSynced:false,hydratedFromCache:false,anchorWin:null,
+ reconcileChatDeletion:()=>resets++, pinnedLocal:new Map(), syncReadCursorFromServer:()=>{},
+ reconcileClapLocal:()=>{},reconcileDownvoteLocal:()=>{}});
+vm.runInNewContext(src.slice(norm,normEnd),c);
+assert.equal(c.normSup({chat_revision:9}).chat_revision,9);
+assert.equal(resets,0); // first live load in a new tab
+c.sup=c.normSup({chat_revision:9,entries:[victim]},{hydrating:true});
+c.hydratedFromCache=true;
+c.sup=c.normSup({entries:[reply]});
+assert.equal(c.sup.entries[0].id,"e2"); // same token, restored DB with no revision
+assert.equal(resets,1);
+c.liveSuperSynced=true; c.hydratedFromCache=false;
+c.sup=c.normSup({chat_revision:3});
+assert.equal(resets,2);
+assert.equal(c.normSup({chat_revision:2}),c.sup); // late response after live sync
+assert.equal(resets,2);
 `
 	if out, err := runNodeTest(t, "../..", script); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+}
+
+func TestChatDeletePreviewNoWriterLocks(t *testing.T) {
+	_, sp, _ := newMemoryTestServer(t)
+	sp.mu.Lock()
+	e := sp.addSilentEntryLocked("user", mainThread, "**review** [report](https://example.org/path)\n\n[The human picked private metadata]", "", "")
+	sp.mu.Unlock()
+	sp.flush()
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+	sp.searchSyncMu.Lock()
+	defer sp.searchSyncMu.Unlock()
+	done := make(chan chatDeleteResult, 1)
+	go func() {
+		r, _ := sp.deleteChat(t.Context(), chatDeleteRequest{ID: e.ID, Scope: "preview"})
+		done <- r
+	}()
+	select {
+	case r := <-done:
+		if len(r.Items) != 1 || r.Items[0].Text != "review report" {
+			t.Fatalf("unexpected preview: %+v", r)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("preview blocked on writer locks")
+	}
+}
+
+func TestChatDeleteQueuedAndSnapshotExpiry(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	now := time.Now()
+	sp.nowFn = func() time.Time { return now }
+	sp.mu.Lock()
+	e := sp.addSilentEntryLocked("user", mainThread, "unsent", "", "")
+	other := sp.addSilentEntryLocked("user", mainThread, "unrelated", "", "")
+	queued := sp.ingestLocked("chat", mainThread, "you", e.Text, "", "", e.ID)
+	inFlight := sp.ingestLocked("chat", mainThread, "you", "reserved", "", "", e.ID)
+	done := sp.ingestLocked("chat", mainThread, "you", "sent", "", "", e.ID)
+	done.Status = "delivered"
+	unrelated := sp.ingestLocked("chat", mainThread, "you", other.Text, "", "", other.ID)
+	sp.routerDelivering = map[string]bool{inFlight.ID: true}
+	sp.mu.Unlock()
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: e.ID, Scope: "message"}, 200)
+	if queued.Status != "ignored" || inFlight.Status != "queued" || done.Status != "delivered" || unrelated.Status != "queued" {
+		t.Fatalf("trigger states: %s %s %s %s", queued.Status, inFlight.Status, done.Status, unrelated.Status)
+	}
+	st, err := loadState(sp.db, s.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr := st.trigger(queued.ID); tr == nil || tr.Status != "ignored" {
+		t.Fatalf("queue state not persisted: %+v", tr)
+	}
+	if v := s.superStateWithLive(nil); v.ChatRevision != 1 || !slices.Equal(v.DeletedEntries, []string{e.ID}) {
+		t.Fatal("missing initial deletion delta")
+	}
+	now = now.Add(time.Minute)
+	if v := s.superStateWithLive(nil); v.ChatRevision != 1 || v.DeletedEntries != nil || sp.lastChatDelete != nil {
+		t.Fatal("expired IDs in snapshot or revision lost")
+	}
+}
+
+func TestChatDeleteTopicAndFileHashes(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	sp.mu.Lock()
+	older := sp.addSilentEntryLocked("user", mainThread, "original", "", "")
+	older.Topic = "Release Notes"
+	older.Files = []string{"/tmp/retained.md"}
+	latest := sp.addSilentEntryLocked("collie", mainThread, "new version", "", "")
+	latest.At = older.At.Add(time.Second)
+	latest.Topic = "RELEASE NOTES"
+	latest.Files = []string{"/tmp/retained.md", "/tmp/only.md"}
+	sp.mu.Unlock()
+	sp.flush()
+	sp.mu.Lock()
+	sp.st.Entries = nil // force route recovery from a historical source
+	sp.mu.Unlock()
+	topic := topicDocID(older.Topic)
+	file := "file:" + older.Files[0]
+	check := func(id, want string) {
+		t.Helper()
+		var hash, entry string
+		err := sp.db.QueryRow(`SELECT hash,json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id=?`, id).Scan(&hash, &entry)
+		cached, ok := sp.saved.search[id]
+		if want == "" {
+			if err != sql.ErrNoRows || ok {
+				t.Fatalf("%s not evicted: err=%v cached=%v", id, err, ok)
+			}
+		} else if err != nil || entry != want || !ok || hash != cached || hash == "" {
+			t.Fatalf("%s: want %s, got %s, db hash %q cache %q err=%v", id, want, entry, hash, cached, err)
+		}
+	}
+	check(topic, latest.ID)
+	check(file, latest.ID)
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: latest.ID, Scope: "message"}, 200)
+	check(topic, older.ID)
+	check(file, older.ID)
+	check("file:/tmp/only.md", "")
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: older.ID, Scope: "message"}, 200)
+	check(topic, "")
+	check(file, "")
 }

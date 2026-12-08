@@ -1600,7 +1600,7 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 		return nil, err
 	}
 	if len(deleteIDs) > 0 {
-		if err := deleteChatRows(tx, deleteIDs, st); err != nil {
+		if err := deleteChatRows(tx, deleteIDs, st, nextSearch); err != nil {
 			return nil, err
 		}
 	}
@@ -1630,7 +1630,11 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 			cache.search = map[string]string{}
 		}
 		for k, v := range nextSearch {
-			cache.search[k] = v
+			if v == "" {
+				delete(cache.search, k)
+			} else {
+				cache.search[k] = v
+			}
 		}
 		for _, id := range deletedTimers {
 			delete(cache.timers, id)

@@ -288,6 +288,7 @@ type deliveryQueue struct {
 	routerDebounceTimer    *time.Timer             // one-shot wake timer aligned to the next router debounce deadline
 	routerDebounceDueAt    time.Time               // scheduled fire time of routerDebounceTimer
 	lastChatDelete         []string
+	lastChatDeleteUntil    time.Time
 	entryCache             map[string]*Entry     // older later/pending entries resolved from SQLite
 	sayDedup               map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens         map[string]*approvalToken

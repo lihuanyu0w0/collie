@@ -437,7 +437,11 @@ func (s *Server) superStateWithLive(live map[string]liveAgent) superView {
 	}
 	v.LastReadEntryID = sp.st.LastReadEntryID
 	v.ChatRevision = sp.st.ChatRevision
-	v.DeletedEntries = sp.lastChatDelete
+	if now.Before(sp.lastChatDeleteUntil) {
+		v.DeletedEntries = sp.lastChatDelete
+	} else {
+		sp.lastChatDelete = nil
+	}
 	silencedByPane, silencedByName := sp.workerBlockedSilencedSetLocked(now)
 	v.Workers = []*Worker{}
 	for _, w := range sp.st.Workers {

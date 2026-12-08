@@ -2737,8 +2737,11 @@
     return changed;
   }
   function normSup(s, opts = null) {
-    if ((s.chat_revision || 0) < (sup.chat_revision || 0)) return sup;
-    if ((s.chat_revision || 0) > (sup.chat_revision || 0) && !opts?.hydrating) {
+    // A cache can outlive a restored Hub database. Only discard out-of-order
+    // revisions after the first live snapshot has established the baseline.
+    const revision = s.chat_revision || 0, previous = sup.chat_revision || 0;
+    if (liveSuperSynced && revision < previous) return sup;
+    if (!opts?.hydrating && (liveSuperSynced || hydratedFromCache) && revision !== previous) {
       reconcileChatDeletion(s);
       opts = { ...opts, skipSpill: true };
     }

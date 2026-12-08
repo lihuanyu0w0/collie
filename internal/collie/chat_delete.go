@@ -9,7 +9,10 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"time"
 )
+
+const chatDeleteTTL = time.Minute
 
 type chatDeleteRequest struct {
 	ID    string   `json:"id"`
@@ -43,11 +46,11 @@ func (s *Server) superDeleteChat(w http.ResponseWriter, r *http.Request) {
 	result, err := s.sup.deleteChat(r.Context(), req)
 	switch {
 	case errors.Is(err, errEntryNotFound):
-		writeJSON(w, 404, map[string]string{"error": "消息不存在或不属于主对话"})
+		writeJSON(w, 404, map[string]string{"error": "message not found in main chat"})
 	case errors.Is(err, errTurnChanged):
-		writeJSON(w, 409, map[string]string{"error": "本轮消息已变化，请重新确认"})
+		writeJSON(w, 409, map[string]string{"error": "turn changed, preview again"})
 	case err != nil:
-		writeJSON(w, 500, map[string]string{"error": "删除失败，请重试"})
+		writeJSON(w, 500, map[string]string{"error": "chat deletion failed"})
 	default:
 		writeJSON(w, 200, result)
 	}
@@ -137,16 +140,19 @@ func (sp *Super) deleteChat(ctx context.Context, req chatDeleteRequest) (chatDel
 	if sp.db == nil {
 		return result, errors.New("chat storage unavailable")
 	}
-	if req.Scope != "preview" && sp.searchBackfillDone != nil {
-		select {
-		case <-sp.searchBackfillDone:
-		case <-ctx.Done():
-			return result, ctx.Err()
+	// Preview reads a best-effort snapshot. The write rechecks the exact set
+	// under both writer locks before it commits.
+	if req.Scope != "preview" {
+		if sp.searchBackfillDone != nil {
+			select {
+			case <-sp.searchBackfillDone:
+			case <-ctx.Done():
+				return result, ctx.Err()
+			}
 		}
+		sp.flushMu.Lock()
+		defer sp.flushMu.Unlock()
 	}
-	// Do not let an earlier flush or stale search snapshot restore a deleted row.
-	sp.flushMu.Lock()
-	defer sp.flushMu.Unlock()
 	var links map[string]chatLink
 	if req.Scope != "message" {
 		var err error
@@ -155,8 +161,10 @@ func (sp *Super) deleteChat(ctx context.Context, req chatDeleteRequest) (chatDel
 			return result, err
 		}
 	}
-	sp.searchSyncMu.Lock()
-	defer sp.searchSyncMu.Unlock()
+	if req.Scope != "preview" {
+		sp.searchSyncMu.Lock()
+		defer sp.searchSyncMu.Unlock()
+	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	target := sp.findEntryLocked(req.ID)
@@ -180,7 +188,7 @@ func (sp *Super) deleteChat(ctx context.Context, req chatDeleteRequest) (chatDel
 				if e == nil {
 					return result, errTurnChanged
 				}
-				result.Items = append(result.Items, chatDeletePreview{id, e.Role, clip(oneLine(e.Text), 96)})
+				result.Items = append(result.Items, chatDeletePreview{id, e.Role, clip(cleanSearchText(e, false), 96)})
 			}
 			result.Revision = sp.st.ChatRevision
 			return result, nil
@@ -210,6 +218,21 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	removed := func(id string) bool { return gone[id] }
 	next.Pinned = slices.DeleteFunc(slices.Clone(next.Pinned), removed)
 	next.PendingIDs = slices.DeleteFunc(slices.Clone(next.PendingIDs), removed)
+	// Stage queue changes with the deletion. Delivery can already hold a slice
+	// of these pointers, so publish to the original objects only after commit.
+	var ignored []*Trigger
+	next.Triggers = slices.Clone(sp.st.Triggers)
+	for i, tr := range next.Triggers {
+		if tr == nil || tr.Source != "chat" || tr.Status != "queued" ||
+			normalizeThreadID(tr.Thread) != mainThread || (!gone[tr.Ref] && !gone[tr.Entry]) ||
+			sp.routerDelivering[tr.ID] || sp.isRouterTriggerHandledLocked(tr.ID) {
+			continue
+		}
+		cp := *tr
+		cp.Status = "ignored"
+		next.Triggers[i] = &cp
+		ignored = append(ignored, tr)
+	}
 	next.Entries = nil
 	current := map[string]*Entry{}
 	changed := map[string]*Entry{}
@@ -257,6 +280,9 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	if _, err = saveStateWithChatDelete(sp.db, &next, nil, sp.saved, ids); err != nil {
 		return err
 	}
+	for _, tr := range ignored {
+		tr.Status = "ignored"
+	}
 	sp.st.Entries = live
 	if len(live) < 60 {
 		// Preserve a paging anchor even when the whole live window was deleted.
@@ -274,6 +300,7 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	sp.st.Pinned, sp.st.PendingIDs, sp.st.Dismissed = next.Pinned, next.PendingIDs, next.Dismissed
 	sp.st.ChatRevision = next.ChatRevision
 	sp.lastChatDelete = ids
+	sp.lastChatDeleteUntil = sp.now().Add(chatDeleteTTL)
 	// Bound repeated SSE snapshots. Clients discard older pages on a revision gap.
 	if len(ids) > 256 {
 		sp.lastChatDelete = nil
@@ -300,7 +327,7 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	return nil
 }
 
-func deleteChatRows(tx *sql.Tx, ids []string, st *State) error {
+func deleteChatRows(tx *sql.Tx, ids []string, st *State, nextSearch map[string]string) error {
 	raw, _ := json.Marshal(ids)
 	for _, q := range []string{
 		"DELETE FROM entries WHERE id IN (SELECT value FROM json_each(?))",
@@ -339,6 +366,9 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State) error {
 		if err := deleteSearchDoc(tx, key); err != nil {
 			return err
 		}
+		if nextSearch != nil {
+			nextSearch[key] = "" // evict after commit unless rebuilt below
+		}
 	}
 	if len(stale) == 0 {
 		return nil
@@ -362,7 +392,7 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State) error {
 	rows, err = tx.Query(`WITH wanted AS (SELECT value AS key FROM json_each(?))
         SELECT e.data FROM entries e JOIN search_docs d ON d.doc_id='entry:'||e.id
         WHERE EXISTS (SELECT 1 FROM wanted WHERE
-          (key LIKE 'topic:%' AND d.title <> '') OR
+          (key LIKE 'topic:%' AND lower(trim(d.title)) = substr(key,7)) OR
           (key LIKE 'file:%' AND instr(d.body,substr(key,6))>0)) ORDER BY e.n`, string(keysJSON))
 	if err != nil {
 		return err
@@ -395,6 +425,9 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State) error {
 	for _, d := range replacements {
 		if err := upsertSearchDoc(tx, d); err != nil {
 			return err
+		}
+		if nextSearch != nil {
+			nextSearch[d.DocID] = d.Hash
 		}
 	}
 	return nil

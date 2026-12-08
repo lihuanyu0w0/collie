@@ -1934,6 +1934,14 @@
     const title = esc(tx("collie.deleteMessage", "删除此消息"));
     return `<button type="button" class="delete-chat-btn" data-delete-chat="${esc(e.id)}" title="${title}" aria-label="${title}" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>`;
   }
+  function chatDeleteError(err) {
+    switch (err.status) {
+      case 404: return tx("collie.deleteMissing", "消息不存在或不属于主对话");
+      case 409: return tx("collie.deleteChanged", "本轮消息已变化，请重新确认");
+      case 500: return tx("collie.deleteFailed", "删除失败，请重试");
+      default: return err.message;
+    }
+  }
   async function confirmChatDelete(id) {
     if (document.querySelector(".chat-delete")) return;
     const dialog = document.createElement("dialog");
@@ -1942,7 +1950,7 @@
     dialog.innerHTML = `<h2 id="chat-delete-title">${esc(tx("collie.deleteTitle", "从主对话删除"))}</h2>
       <label><input type="radio" name="scope" value="message" checked> ${esc(tx("collie.deleteMessage", "删除此消息"))}</label>
       <label hidden><input type="radio" name="scope" value="turn"> <span></span></label>
-      <ul></ul><p>${esc(tx("collie.deleteNote", "所有设备的主对话都会同步删除，无法撤销。已派发的任务会继续运行，文件、记忆和原始会话会保留。"))}</p>
+      <ul></ul><p>${esc(tx("collie.deleteNote", "所有设备的主对话都会同步删除，无法撤销。尚未投递的消息将取消发送，已派发的任务会继续运行。文件、记忆和原始会话会保留。"))}</p>
       <footer><button type="button" autofocus>${esc(tx("common.cancel", "取消"))}</button>
       <button type="button" class="confirm" disabled>${esc(tx("collie.deleteConfirm", "确认删除"))}</button></footer>`;
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -1983,11 +1991,11 @@
           try { applyLiveSuper(await api("/api/super")); } catch {}
         } catch (err) {
           dialog.close();
-          toast(err.message, "attn");
+          toast(chatDeleteError(err), "attn");
         }
       };
     } catch (err) {
-      if (dialog.open) { dialog.close(); toast(err.message, "attn"); }
+      if (dialog.open) { dialog.close(); toast(chatDeleteError(err), "attn"); }
     }
   }
   const msgActs = (e, at, pinned = false, focusRoot = "", claps = 0, copyOpenTarget = null, downvoted = false, dvNote = false) => e.id ? `<div class="msg-acts">
