@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -55,7 +58,7 @@ func writeTestCursorStore(t *testing.T, chatDir, agentID, name string, createdAt
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(chatDir, "store.db")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", sqliteFileURI(dbPath, "_pragma=busy_timeout(2000)"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +111,7 @@ func writeTestCursorStore(t *testing.T, chatDir, agentID, name string, createdAt
 		_, _ = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 		// Hold a read transaction on a second connection so closing the writer
 		// leaves uncommitted WAL frames in store.db-wal for testing live WAL reads.
-		reader, err := sql.Open("sqlite", dbPath)
+		reader, err := sql.Open("sqlite", sqliteFileURI(dbPath, "_pragma=busy_timeout(2000)"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,13 +208,20 @@ func TestCursorStoreTranscriptParsingAndPaging(t *testing.T) {
 			{"type": "tool-call", "toolCallId": "tc-1", "toolName": "Read", "args": map[string]any{"path": "main.go"}},
 		}},
 		{"role": "tool", "content": []map[string]any{
-			{"type": "tool-result", "toolCallId": "tc-1", "toolName": "Read", "result": "package main"},
+			// Source file containing "Exit code: 1" must NOT falsely mark a Read tool as errored.
+			{"type": "tool-result", "toolCallId": "tc-1", "toolName": "Read", "result": "package main\nExit code: 1\n"},
 		}},
 		{"role": "assistant", "content": []map[string]any{
 			{"type": "tool-call", "toolCallId": "tc-2", "toolName": "Shell", "args": map[string]any{"command": "go test ./..."}},
 		}},
 		{"role": "tool", "content": []map[string]any{
 			{"type": "tool-result", "toolCallId": "tc-2", "toolName": "Shell", "result": "Exit code: 1\nFAIL"},
+		}},
+		{"role": "assistant", "content": []map[string]any{
+			{"type": "tool-call", "toolCallId": "tc-3", "toolName": "Shell", "args": map[string]any{"command": "echo ok"}},
+		}},
+		{"role": "tool", "content": []map[string]any{
+			{"type": "tool-result", "toolCallId": "tc-3", "toolName": "Shell", "result": "printed literal Exit code: 1 mid-line\nExit code: 0\n"},
 		}},
 		{"role": "assistant", "content": []map[string]any{
 			{"type": "text", "text": "Tests failed in main_test.go."},
@@ -234,8 +244,8 @@ func TestCursorStoreTranscriptParsingAndPaging(t *testing.T) {
 
 	tr := newTranscript(storePath, "cursor-store")
 	tr.openTail()
-	if len(tr.msgs) != 6 {
-		t.Fatalf("got %d messages, want 6: %+v", len(tr.msgs), tr.msgs)
+	if len(tr.msgs) != 7 {
+		t.Fatalf("got %d messages, want 7: %+v", len(tr.msgs), tr.msgs)
 	}
 	if tr.msgs[0].Kind != "user" || tr.msgs[0].Text != "Inspect main.go and run tests" {
 		t.Fatalf("msg[0] = %+v", tr.msgs[0])
@@ -246,14 +256,17 @@ func TestCursorStoreTranscriptParsingAndPaging(t *testing.T) {
 	if tr.msgs[2].Kind != "assistant" || tr.msgs[2].Phase != "interim" {
 		t.Fatalf("msg[2] = %+v (want interim assistant)", tr.msgs[2])
 	}
-	if tr.msgs[3].Kind != "tool" || tr.msgs[3].Status != "done" || !strings.Contains(tr.msgs[3].Output, "package main") {
-		t.Fatalf("msg[3] = %+v (want completed Read tool)", tr.msgs[3])
+	if tr.msgs[3].Kind != "tool" || tr.msgs[3].Error || tr.msgs[3].Status != "done" || !strings.Contains(tr.msgs[3].Output, "package main") {
+		t.Fatalf("msg[3] = %+v (want non-errored completed Read tool)", tr.msgs[3])
 	}
 	if tr.msgs[4].Kind != "tool" || !tr.msgs[4].Error || tr.msgs[4].Status != "error" {
 		t.Fatalf("msg[4] = %+v (want failed Shell tool)", tr.msgs[4])
 	}
-	if tr.msgs[5].Kind != "assistant" || tr.msgs[5].Phase != "" || tr.msgs[5].Text != "Tests failed in main_test.go." {
-		t.Fatalf("msg[5] = %+v", tr.msgs[5])
+	if tr.msgs[5].Kind != "tool" || tr.msgs[5].Error || tr.msgs[5].Status != "done" {
+		t.Fatalf("msg[5] = %+v (want succeeded Shell tool despite mid-line text)", tr.msgs[5])
+	}
+	if tr.msgs[6].Kind != "assistant" || tr.msgs[6].Phase != "" || tr.msgs[6].Text != "Tests failed in main_test.go." {
+		t.Fatalf("msg[6] = %+v", tr.msgs[6])
 	}
 	if tr.update() {
 		t.Fatal("unchanged store.db should report update() == false")
@@ -263,8 +276,8 @@ func TestCursorStoreTranscriptParsingAndPaging(t *testing.T) {
 	walStore := writeTestCursorStore(t, filepath.Join(tmp, "chat-wal"), "22222222-2222-2222-2222-222222222222", "WAL Chat", nowMs-5000, nowMs, msgs, true)
 	trWAL := newTranscript(walStore, "cursor-store")
 	trWAL.openTail()
-	if len(trWAL.msgs) != 6 || trWAL.msgs[5].Text != "Tests failed in main_test.go." {
-		t.Fatalf("WAL store read %d msgs (last=%+v), want all 6 including WAL tail", len(trWAL.msgs), trWAL.msgs[len(trWAL.msgs)-1])
+	if len(trWAL.msgs) != 7 || trWAL.msgs[6].Text != "Tests failed in main_test.go." {
+		t.Fatalf("WAL store read %d msgs (last=%+v), want all 7 including WAL tail", len(trWAL.msgs), trWAL.msgs[len(trWAL.msgs)-1])
 	}
 
 	// Long conversation pagination via openTail + earlierMessages.
@@ -404,8 +417,9 @@ func TestCursorDesktopDiscoveryDedupAndBoundaries(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CURSOR_CONFIG_DIR", "")
 	t.Setenv("CURSOR_DATA_DIR", "")
+	t.Setenv("COLLIE_CURSOR_IDE", "")
 	desktopGOOS = "darwin"
-	macOSFDAProbeFn = func(string) bool { return false }
+	macOSFDAProbeFn = func(string) bool { return true }
 
 	project := filepath.Join(home, "work", "sample-app")
 	if err := os.MkdirAll(project, 0o700); err != nil {
@@ -609,7 +623,30 @@ func TestCursorProcessDetectionAndResumeArgs(t *testing.T) {
 		{"cursor-agent interactive", &proc{name: "cursor-agent", args: []string{"/usr/local/bin/cursor-agent"}}, "cursor"},
 		{"cursor-agent resume", &proc{name: "cursor-agent", args: []string{"cursor-agent", "--resume", sid}}, "cursor"},
 		{"agent symlink with cursor-agent script", &proc{name: "agent", args: []string{"/home/u/.local/bin/agent", "--disable-sigusr1", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js"}}, "cursor"},
+		{"node script rewritten by progName to index", func() *proc {
+			args := []string{"/usr/local/bin/node", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js", "--resume", sid}
+			return &proc{name: progName(args), args: args}
+		}(), "cursor"},
+		{"bun script rewritten by progName to index", func() *proc {
+			args := []string{"bun", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js"}
+			return &proc{name: progName(args), args: args}
+		}(), "cursor"},
+		{"node cursor-agent non-interactive acp", func() *proc {
+			args := []string{"node", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js", "--force", "acp"}
+			return &proc{name: progName(args), args: args}
+		}(), ""},
+		{"node unrelated index.js", func() *proc {
+			args := []string{"node", "/srv/webapp/index.js"}
+			return &proc{name: progName(args), args: args}
+		}(), ""},
 		{"generic unrelated agent binary", &proc{name: "agent", args: []string{"/usr/sbin/agent", "--daemon"}}, ""},
+		{"cursor-agent interactive prompt mentioning subcommand words", &proc{name: "cursor-agent", args: []string{"cursor-agent", "check", "worker", "status"}}, "cursor"},
+		{"cursor-agent model flag plus interactive prompt with subcommand words", &proc{name: "cursor-agent", args: []string{"cursor-agent", "--model", "sonnet", "check", "worker", "status"}}, "cursor"},
+		{"node cursor-agent interactive prompt with subcommand words", func() *proc {
+			args := []string{"node", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js", "check", "worker", "status"}
+			return &proc{name: progName(args), args: args}
+		}(), "cursor"},
+		{"cursor-agent double-dash prompt matching subcommand", &proc{name: "cursor-agent", args: []string{"cursor-agent", "--", "status"}}, "cursor"},
 		{"cursor-agent acp non-interactive", &proc{name: "cursor-agent", args: []string{"cursor-agent", "--force", "acp"}}, ""},
 		{"cursor-agent print mode", &proc{name: "cursor-agent", args: []string{"cursor-agent", "-p", "hello"}}, ""},
 		{"cursor-agent ls", &proc{name: "cursor-agent", args: []string{"cursor-agent", "ls"}}, ""},
@@ -619,6 +656,20 @@ func TestCursorProcessDetectionAndResumeArgs(t *testing.T) {
 		if got := externalKindOf(tc.p); got != tc.want {
 			t.Errorf("%s: externalKindOf = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+
+	// terminalApp must skip an `agent` wrapper parent (pointing at cursor-agent)
+	// rather than reporting "agent" as the terminal application name.
+	wrapperArgs := []string{"/home/u/.local/bin/agent", "--disable-sigusr1", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js"}
+	childArgs := []string{"node", "/home/u/.local/share/cursor-agent/versions/2026.12.04/index.js"}
+	ps := map[int]*proc{
+		10: {pid: 10, ppid: 1, name: "iTerm2", args: []string{"/Applications/iTerm.app/Contents/MacOS/iTerm2"}},
+		20: {pid: 20, ppid: 10, name: "zsh", args: []string{"-zsh"}},
+		30: {pid: 30, ppid: 20, name: progName(wrapperArgs), args: wrapperArgs},
+		40: {pid: 40, ppid: 30, name: progName(childArgs), args: childArgs},
+	}
+	if app, inHerdr := terminalApp(ps, ps[40]); app != "iTerm2" || inHerdr {
+		t.Fatalf("terminalApp under agent wrapper = (%q, %v), want (%q, false)", app, inHerdr, "iTerm2")
 	}
 
 	if got := cursorResumeArg([]string{"cursor-agent", "--resume", sid}); got != sid {
@@ -751,5 +802,500 @@ func TestPrepareCursorACPResume(t *testing.T) {
 	}
 	if err := s.prepareCursorACPResume("ffffffff-ffff-4fff-8fff-ffffffffffff", ws, "", ""); err == nil {
 		t.Fatal("expected error for missing store.db")
+	}
+}
+
+func TestPrepareCursorACPResumeFreshnessAndErrors(t *testing.T) {
+	setupTCCGuardTest(t)
+	forgetCursorCaches()
+	t.Cleanup(forgetCursorCaches)
+
+	home := t.TempDir()
+	t.Setenv("CURSOR_CONFIG_DIR", "")
+	ws := filepath.Join(home, "repo")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const sid = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd"
+	nowMs := time.Now().UnixMilli()
+	srcDir := filepath.Join(home, ".cursor", "chats", cursorWorkspaceHash(ws), sid)
+
+	// Stage initial 2-message conversation.
+	srcStore := writeTestCursorStore(t, srcDir, sid, "Initial Chat", nowMs-20000, nowMs-10000, []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nTurn 1\n</user_query>"}}},
+		{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Reply 1"}}},
+	}, false)
+
+	s := &Server{home: home}
+	if err := s.prepareCursorACPResume(sid, ws, "Initial Chat", srcStore); err != nil {
+		t.Fatalf("initial prepareCursorACPResume failed: %v", err)
+	}
+
+	acpDir := filepath.Join(home, ".cursor", "acp-sessions", sid)
+	acpStore := filepath.Join(acpDir, "store.db")
+
+	// Backdate acpStore and plant stale -wal/-shm sidecars that would corrupt or
+	// replay old state if not cleaned before rename.
+	older := time.Now().Add(-10 * time.Second)
+	if err := os.Chtimes(acpStore, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(acpStore+"-wal", []byte("stale-wal-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(acpStore+"-shm", []byte("stale-shm-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Update source store in WAL mode with a newer 3rd message (strictly newer than acpStore).
+	srcStore = writeTestCursorStore(t, srcDir, sid, "Updated Chat", nowMs-20000, nowMs, []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nTurn 1\n</user_query>"}}},
+		{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Reply 1"}}},
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nTurn 2 from newer WAL\n</user_query>"}}},
+	}, true)
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(srcStore+"-wal", future, future)
+
+	if err := s.prepareCursorACPResume(sid, ws, "Updated Chat", srcStore); err != nil {
+		t.Fatalf("second prepareCursorACPResume re-sync failed: %v", err)
+	}
+
+	// Residual -wal/-shm sidecars on acpStore must be removed before rename.
+	for _, suf := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(acpStore + suf); !os.IsNotExist(err) {
+			t.Fatalf("expected stale acpStore%s to be removed, stat err=%v", suf, err)
+		}
+	}
+
+	tr := newTranscript(acpStore, "cursor-store")
+	tr.openTail()
+	if len(tr.msgs) != 3 || tr.msgs[2].Text != "Turn 2 from newer WAL" {
+		t.Fatalf("re-synced ACP store has %d msgs (%+v), want 3 including Turn 2", len(tr.msgs), tr.msgs)
+	}
+
+	// When acpStore is newer than srcStore, re-calling prepareCursorACPResume must
+	// keep acpStore intact and not regress it to an older chats/ copy.
+	evenNewer := time.Now().Add(10 * time.Second)
+	if err := os.Chtimes(acpStore, evenNewer, evenNewer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.prepareCursorACPResume(sid, ws, "Should Keep Newer", srcStore); err != nil {
+		t.Fatalf("prepareCursorACPResume with newer acpStore failed: %v", err)
+	}
+	fi, err := os.Stat(acpStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.ModTime().Equal(evenNewer) {
+		t.Fatalf("acpStore mtime changed (%v != %v); newer acpStore should not have been overwritten", fi.ModTime(), evenNewer)
+	}
+
+	// WAL checkpoint error propagation: a corrupt store.db paired with a -wal file
+	// must fail instead of silently ignoring checkpoint errors.
+	const badID = "edededed-eded-4ded-8ded-edededededed"
+	badDir := filepath.Join(home, ".cursor", "chats", cursorWorkspaceHash(ws), badID)
+	if err := os.MkdirAll(badDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	badStore := filepath.Join(badDir, "store.db")
+	if err := os.WriteFile(badStore, []byte("not-a-valid-sqlite-database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badStore+"-wal", []byte("corrupt-wal-frames"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.prepareCursorACPResume(badID, ws, "Corrupt WAL", badStore); err == nil {
+		t.Fatal("expected WAL checkpoint error for corrupt store.db + -wal, got nil")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor", "acp-sessions", badID, "store.db")); !os.IsNotExist(err) {
+		t.Fatalf("corrupt store.db should not have been installed into acp-sessions, stat err=%v", err)
+	}
+}
+
+func TestCursorIDEMacOSTCCGate(t *testing.T) {
+	const (
+		ideEnriched = "77777777-1111-4777-8777-777777777777"
+		ideArchived = "88888888-1111-4888-8888-888888888888"
+	)
+
+	setupFixture := func(t *testing.T) (home, project, cursorUserDir string, now time.Time) {
+		t.Helper()
+		home = t.TempDir()
+		t.Setenv("CURSOR_CONFIG_DIR", "")
+		t.Setenv("CURSOR_DATA_DIR", "")
+		project = filepath.Join(home, "work", "app")
+		if err := os.MkdirAll(project, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		now = time.Now()
+		nowMs := now.UnixMilli()
+		for id, prompt := range map[string]string{
+			ideEnriched: "Fallback JSONL title",
+			ideArchived: "Archived JSONL title",
+		} {
+			p := filepath.Join(home, ".cursor", "projects", "app", "agent-transcripts", id, id+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"role":"user","message":{"content":[{"type":"text","text":"<user_query>\n` + prompt + `\n</user_query>"}]}}` + "\n"
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cursorUserDir = filepath.Join(home, "Library", "Application Support", "Cursor", "User")
+		writeTestCursorIDEStorage(t, cursorUserDir,
+			map[string]string{"ws1": project},
+			[]struct {
+				id, wsID, title      string
+				created, updated     int64
+				archived, sub, draft bool
+			}{
+				{id: ideEnriched, wsID: "ws1", title: "Enriched DB Title", created: nowMs - 20000, updated: nowMs - 300},
+				{id: ideArchived, wsID: "ws1", title: "Archived DB Title", created: nowMs - 20000, updated: nowMs - 400, archived: true},
+			},
+		)
+		return home, project, cursorUserDir, now
+	}
+
+	t.Run("darwin FDA=false skips Library Cursor User while keeping transcripts discoverable", func(t *testing.T) {
+		setupTCCGuardTest(t)
+		forgetCursorCaches()
+		t.Cleanup(forgetCursorCaches)
+		home, _, cursorUserDir, _ := setupFixture(t)
+		t.Setenv("COLLIE_CURSOR_IDE", "")
+		desktopGOOS = "darwin"
+		macOSFDAProbeFn = func(string) bool { return false }
+
+		mu, counts, onProbe := newProbeCounter()
+		tccPermGuard.mu.Lock()
+		tccPermGuard.onProbe = onProbe
+		tccPermGuard.mu.Unlock()
+
+		s := &Server{home: home}
+		rows := s.cursorDesktopRows()
+		if len(rows) != 2 {
+			t.Fatalf("got %d rows, want 2 transcripts from ~/.cursor/projects", len(rows))
+		}
+		byID := map[string]desktopRow{}
+		for _, r := range rows {
+			byID[r.session] = r
+		}
+		if byID[ideEnriched].title != "Fallback JSONL title" || byID[ideEnriched].cwd != "" {
+			t.Fatalf("unexpected enrichment when FDA=false: %+v", byID[ideEnriched])
+		}
+		// Transcript viewing remains unaffected without FDA.
+		tr := newTranscript(byID[ideEnriched].path, "cursor-transcript")
+		tr.openTail()
+		if len(tr.msgs) == 0 || tr.msgs[0].Text != "Fallback JSONL title" {
+			t.Fatalf("transcript unreadable when FDA=false: %+v", tr.msgs)
+		}
+		// Zero probes should touch ~/Library/Application Support/Cursor/User.
+		mu.Lock()
+		for p, n := range counts {
+			if strings.HasPrefix(p, filepath.Clean(cursorUserDir)) && n > 0 {
+				t.Errorf("probed %s (%d times) while FDA=false", p, n)
+			}
+		}
+		mu.Unlock()
+	})
+
+	t.Run("darwin FDA=true enables Library Cursor User metadata enrichment", func(t *testing.T) {
+		setupTCCGuardTest(t)
+		forgetCursorCaches()
+		t.Cleanup(forgetCursorCaches)
+		home, project, _, _ := setupFixture(t)
+		t.Setenv("COLLIE_CURSOR_IDE", "")
+		desktopGOOS = "darwin"
+		macOSFDAProbeFn = func(string) bool { return true }
+
+		s := &Server{home: home}
+		rows := s.cursorDesktopRows()
+		if len(rows) != 1 || rows[0].session != ideEnriched || rows[0].title != "Enriched DB Title" || rows[0].cwd != project {
+			t.Fatalf("FDA=true rows = %+v, want single enriched row for %s", rows, ideEnriched)
+		}
+	})
+
+	t.Run("darwin FDA=false with COLLIE_CURSOR_IDE=1 opts into enrichment", func(t *testing.T) {
+		setupTCCGuardTest(t)
+		forgetCursorCaches()
+		t.Cleanup(forgetCursorCaches)
+		home, project, _, _ := setupFixture(t)
+		t.Setenv("COLLIE_CURSOR_IDE", "1")
+		desktopGOOS = "darwin"
+		macOSFDAProbeFn = func(string) bool { return false }
+
+		s := &Server{home: home}
+		rows := s.cursorDesktopRows()
+		if len(rows) != 1 || rows[0].session != ideEnriched || rows[0].title != "Enriched DB Title" || rows[0].cwd != project {
+			t.Fatalf("COLLIE_CURSOR_IDE=1 rows = %+v, want single enriched row", rows)
+		}
+	})
+
+	t.Run("darwin FDA=true with COLLIE_CURSOR_IDE=0 disables Library Cursor User scan", func(t *testing.T) {
+		setupTCCGuardTest(t)
+		forgetCursorCaches()
+		t.Cleanup(forgetCursorCaches)
+		home, _, cursorUserDir, _ := setupFixture(t)
+		t.Setenv("COLLIE_CURSOR_IDE", "0")
+		desktopGOOS = "darwin"
+		macOSFDAProbeFn = func(string) bool { return true }
+
+		mu, counts, onProbe := newProbeCounter()
+		tccPermGuard.mu.Lock()
+		tccPermGuard.onProbe = onProbe
+		tccPermGuard.mu.Unlock()
+
+		s := &Server{home: home}
+		rows := s.cursorDesktopRows()
+		if len(rows) != 2 {
+			t.Fatalf("got %d rows, want 2 un-enriched transcripts", len(rows))
+		}
+		mu.Lock()
+		for p, n := range counts {
+			if strings.HasPrefix(p, filepath.Clean(cursorUserDir)) && n > 0 {
+				t.Errorf("probed %s (%d times) while COLLIE_CURSOR_IDE=0", p, n)
+			}
+		}
+		mu.Unlock()
+	})
+
+	t.Run("EPERM on Cursor User dir circuit-breaks after single probe", func(t *testing.T) {
+		setupTCCGuardTest(t)
+		forgetCursorCaches()
+		t.Cleanup(forgetCursorCaches)
+		home, _, cursorUserDir, _ := setupFixture(t)
+		t.Setenv("COLLIE_CURSOR_IDE", "1")
+		desktopGOOS = "darwin"
+		macOSFDAProbeFn = func(string) bool { return false }
+
+		mu, counts, onProbe := newProbeCounter()
+		tccPermGuard.mu.Lock()
+		tccPermGuard.onProbe = onProbe
+		tccPermGuard.openFn = func(p string) (*os.File, error) {
+			if filepath.Clean(p) == filepath.Clean(cursorUserDir) {
+				return nil, &fs.PathError{Op: "open", Path: p, Err: syscall.EPERM}
+			}
+			return os.Open(p)
+		}
+		tccPermGuard.mu.Unlock()
+
+		s := &Server{home: home}
+		for i := 0; i < 3; i++ {
+			rows := s.cursorDesktopRows()
+			if len(rows) != 2 {
+				t.Fatalf("poll %d: got %d rows, want 2 fallback transcripts", i, len(rows))
+			}
+		}
+		if got := probeCount(mu, counts, cursorUserDir); got != 1 {
+			t.Fatalf("cursorUserDir probed %d times across 3 polls, want 1", got)
+		}
+	})
+}
+
+func TestActiveBridgeCursorSessionsDedup(t *testing.T) {
+	setupTCCGuardTest(t)
+	forgetCursorCaches()
+	t.Cleanup(forgetCursorCaches)
+
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".collie")
+	t.Setenv("CURSOR_CONFIG_DIR", "")
+	t.Setenv("CURSOR_DATA_DIR", "")
+	t.Setenv("COLLIE_HOME", "")
+
+	project := filepath.Join(home, "proj")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Obtain a guaranteed-exited PID for testing stale .panes/*.json entries.
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("spawn exited helper process: %v", err)
+	}
+	deadPID := cmd.Process.Pid
+
+	const (
+		liveFreshID = "10101010-1010-4010-8010-101010101010"
+		deadPaneID  = "20202020-2020-4020-8020-202020202020"
+		zeroPIDID   = "30303030-3030-4030-8030-303030303030"
+	)
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	acpBase := filepath.Join(home, ".cursor", "acp-sessions")
+	for id, title := range map[string]string{
+		liveFreshID: "Fresh Active Bridge Pane",
+		deadPaneID:  "Exited Bridge Pane",
+		zeroPIDID:   "Missing PID Pane",
+	} {
+		dir := filepath.Join(acpBase, id)
+		writeTestCursorStore(t, dir, id, title, nowMs-5000, nowMs-1000, []map[string]any{
+			{"role": "user", "content": []map[string]any{{"type": "text", "text": title}}},
+		}, false)
+		writeTestCursorSidecar(t, dir, map[string]any{"schemaVersion": 1, "cwd": project, "title": title})
+	}
+
+	s := &Server{home: home, dataDir: dataDir}
+	trDir := s.bridgeTranscriptDir("cursor")
+	if err := writeACPPaneMeta(trDir, acpPaneMeta{PaneID: "w1:p1", SessionID: liveFreshID, PID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeACPPaneMeta(trDir, acpPaneMeta{PaneID: "w1:p2", SessionID: deadPaneID, PID: deadPID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeACPPaneMeta(trDir, acpPaneMeta{PaneID: "w1:p3", SessionID: zeroPIDID, PID: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trDir, ".panes", "corrupt.json"), []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	active := s.activeBridgeCursorSessions()
+	if !active[liveFreshID] || len(active) != 1 {
+		t.Fatalf("activeBridgeCursorSessions() = %v, want only {%s: true}", active, liveFreshID)
+	}
+
+	// Feeding active bridge sessions into desktopSessions' listed set must hide
+	// liveFreshID while keeping exited/stale sessions visible.
+	rows := s.desktopSessions(nil, active, now)
+	seen := map[string]bool{}
+	for _, e := range rows {
+		seen[e.Session] = true
+	}
+	if seen[liveFreshID] {
+		t.Fatalf("active fresh bridge session %s was duplicated in Recent list", liveFreshID)
+	}
+	if !seen[deadPaneID] || !seen[zeroPIDID] {
+		t.Fatalf("expected non-active sessions in Recent list, got %v", seen)
+	}
+}
+
+func TestCursorIDEIndexNarrowedQuery(t *testing.T) {
+	setupTCCGuardTest(t)
+	forgetCursorCaches()
+	t.Cleanup(forgetCursorCaches)
+
+	home := t.TempDir()
+	t.Setenv("COLLIE_CURSOR_IDE", "1")
+	desktopGOOS = "darwin"
+	macOSFDAProbeFn = func(string) bool { return true }
+
+	ws1Dir := filepath.Join(home, "work", "ws1")
+	ws2Dir := filepath.Join(home, "work", "ws2")
+	_ = os.MkdirAll(ws1Dir, 0o700)
+	_ = os.MkdirAll(ws2Dir, 0o700)
+
+	const (
+		id1 = "aaaa1111-1111-4111-8111-111111111111"
+		id2 = "bbbb2222-2222-4222-8222-222222222222"
+		id3 = "cccc3333-3333-4333-8333-333333333333"
+	)
+	nowMs := time.Now().UnixMilli()
+	userDir := filepath.Join(home, "Library", "Application Support", "Cursor", "User")
+	writeTestCursorIDEStorage(t, userDir,
+		map[string]string{"ws1": ws1Dir, "ws2": ws2Dir},
+		[]struct {
+			id, wsID, title      string
+			created, updated     int64
+			archived, sub, draft bool
+		}{
+			{id: id1, wsID: "ws1", title: "One", created: nowMs - 3000, updated: nowMs - 1000},
+			{id: id2, wsID: "ws2", title: "Two", created: nowMs - 3000, updated: nowMs - 2000},
+			{id: id3, wsID: "ws2", title: "Three", created: nowMs - 3000, updated: nowMs - 3000},
+		},
+	)
+
+	mu, counts, onProbe := newProbeCounter()
+	tccPermGuard.mu.Lock()
+	tccPermGuard.onProbe = onProbe
+	tccPermGuard.mu.Unlock()
+
+	s := &Server{home: home}
+	got1 := s.cursorIDEIndex([]string{id1})
+	if len(got1) != 1 || got1[id1].title != "One" || got1[id1].cwd != ws1Dir {
+		t.Fatalf("narrowed cursorIDEIndex([id1]) = %+v, want only id1 with ws1", got1)
+	}
+	ws2File := filepath.Join(userDir, "workspaceStorage", "ws2", "workspace.json")
+	if n := probeCount(mu, counts, ws2File); n != 0 {
+		t.Fatalf("unreferenced workspaceStorage/ws2/workspace.json probed %d times, want 0", n)
+	}
+
+	// Changing requested IDs with the same state.vscdb fingerprint must not return
+	// stale cache missing id2.
+	got12 := s.cursorIDEIndex([]string{id1, id2})
+	if len(got12) != 2 || got12[id2].title != "Two" || got12[id2].cwd != ws2Dir {
+		t.Fatalf("cursorIDEIndex([id1, id2]) = %+v, want both id1 and id2", got12)
+	}
+}
+
+func TestCursorEnvIsolation(t *testing.T) {
+	home := t.TempDir()
+	outside := t.TempDir()
+	t.Setenv("CURSOR_CONFIG_DIR", outside)
+	t.Setenv("CURSOR_DATA_DIR", outside)
+	t.Setenv("XDG_CONFIG_HOME", outside)
+
+	s := &Server{home: home}
+	wantDefault := filepath.Join(home, ".cursor")
+	if got := s.cursorConfigDir(); got != wantDefault {
+		t.Fatalf("cursorConfigDir() with outside env = %q, want %q", got, wantDefault)
+	}
+	if got := s.cursorDataDir(); got != wantDefault {
+		t.Fatalf("cursorDataDir() with outside env = %q, want %q", got, wantDefault)
+	}
+
+	// Env dirs inside s.home are honored.
+	inCfg := filepath.Join(home, "custom-cfg")
+	inData := filepath.Join(home, "custom-data")
+	t.Setenv("CURSOR_CONFIG_DIR", inCfg)
+	t.Setenv("CURSOR_DATA_DIR", inData)
+	if got := s.cursorConfigDir(); got != inCfg {
+		t.Fatalf("cursorConfigDir() with inside env = %q, want %q", got, inCfg)
+	}
+	if got := s.cursorDataDir(); got != inData {
+		t.Fatalf("cursorDataDir() with inside env = %q, want %q", got, inData)
+	}
+}
+
+func TestSQLiteFileURIAndEarlierCursorEdgeCases(t *testing.T) {
+	setupTCCGuardTest(t)
+	forgetCursorCaches()
+	t.Cleanup(forgetCursorCaches)
+
+	// '%' must be escaped to %25 alongside '#' and '?'.
+	gotURI := sqliteFileURI("/tmp/100%#a?b/store.db", "mode=ro&immutable=1")
+	wantURI := "file:/tmp/100%25%23a%3Fb/store.db?mode=ro&immutable=1"
+	if gotURI != wantURI {
+		t.Fatalf("sqliteFileURI = %q, want %q", gotURI, wantURI)
+	}
+
+	// End-to-end read from a directory containing %, #, and ?.
+	tmp := t.TempDir()
+	specialDir := filepath.Join(tmp, "dir%20#1?q")
+	nowMs := time.Now().UnixMilli()
+	msgs := []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "First"}}},
+		{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Second"}}},
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Third"}}},
+		{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Fourth"}}},
+	}
+	storePath := writeTestCursorStore(t, specialDir, "99999999-9999-4999-8999-999999999991", "Special Path", nowMs-1000, nowMs, msgs, false)
+
+	tr := newTranscript(storePath, "cursor-store")
+	tr.openTail()
+	if len(tr.msgs) != 4 {
+		t.Fatalf("openTail in special path got %d msgs, want 4", len(tr.msgs))
+	}
+
+	// Exact-fit earlier page (len(keep) == want) must return nextCur == 0.
+	page, nextCur := earlierCursorStoreMessages(storePath, 3, 2)
+	if len(page) != 2 || nextCur != 0 || page[0].Text != "First" || page[1].Text != "Second" {
+		t.Fatalf("exact-fit earlierCursorStoreMessages = (len=%d, next=%d), want (2, 0)", len(page), nextCur)
+	}
+	// Smaller-than-want earlier page (len(keep) < want) also returns nextCur == 0.
+	page2, nextCur2 := earlierCursorStoreMessages(storePath, 3, 10)
+	if len(page2) != 2 || nextCur2 != 0 {
+		t.Fatalf("small earlierCursorStoreMessages = (len=%d, next=%d), want (2, 0)", len(page2), nextCur2)
 	}
 }

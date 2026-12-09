@@ -53,20 +53,35 @@ func (s *Server) isRealUserHome() bool {
 	return false
 }
 
+// allowEnvPath reports whether an environment-supplied directory path may be
+// honored for this Server. Real user servers honor any path; test servers
+// pointing at a synthetic temp home only honor paths inside s.home so ambient
+// developer env vars cannot leak into isolated tests.
+func (s *Server) allowEnvPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	if s == nil || s.home == "" || s.isRealUserHome() {
+		return true
+	}
+	cleanP := filepath.Clean(p)
+	cleanHome := filepath.Clean(s.home)
+	return cleanP == cleanHome || strings.HasPrefix(cleanP, cleanHome+string(filepath.Separator))
+}
+
 // cursorConfigDir matches cursor-agent's config root resolution:
-// CURSOR_CONFIG_DIR > XDG_CONFIG_HOME/cursor (only when using the real home) > ~/.cursor.
+// CURSOR_CONFIG_DIR > XDG_CONFIG_HOME/cursor > ~/.cursor (env overrides gated
+// to real home or paths inside s.home for test isolation).
 func (s *Server) cursorConfigDir() string {
-	if d := strings.TrimSpace(os.Getenv("CURSOR_CONFIG_DIR")); d != "" {
+	if d := strings.TrimSpace(os.Getenv("CURSOR_CONFIG_DIR")); s.allowEnvPath(d) {
 		return d
 	}
 	home := ""
 	if s != nil {
 		home = s.home
 	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		if home == "" || s.isRealUserHome() || strings.HasPrefix(filepath.Clean(xdg), filepath.Clean(home)+string(filepath.Separator)) {
-			return filepath.Join(xdg, "cursor")
-		}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); s.allowEnvPath(xdg) {
+		return filepath.Join(xdg, "cursor")
 	}
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -75,9 +90,10 @@ func (s *Server) cursorConfigDir() string {
 }
 
 // cursorDataDir matches cursor-agent's data root resolution:
-// CURSOR_DATA_DIR > ~/.cursor.
+// CURSOR_DATA_DIR > ~/.cursor (env override gated to real home or paths inside
+// s.home for test isolation).
 func (s *Server) cursorDataDir() string {
-	if d := strings.TrimSpace(os.Getenv("CURSOR_DATA_DIR")); d != "" {
+	if d := strings.TrimSpace(os.Getenv("CURSOR_DATA_DIR")); s.allowEnvPath(d) {
 		return d
 	}
 	home := ""
@@ -100,10 +116,16 @@ func (s *Server) cursorIDEUserDirs() []string {
 	}
 	switch desktopGOOS {
 	case "darwin":
+		if !cursorIDEScanAllowed(home) {
+			return nil
+		}
 		return []string{filepath.Join(home, "Library", "Application Support", "Cursor", "User")}
 	case "linux":
+		if !cursorIDEScanAllowed(home) {
+			return nil
+		}
 		dirs := []string{}
-		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" && (s.isRealUserHome() || strings.HasPrefix(filepath.Clean(xdg), filepath.Clean(home)+string(filepath.Separator))) {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); s.allowEnvPath(xdg) {
 			dirs = append(dirs, filepath.Join(xdg, "Cursor", "User"))
 		}
 		def := filepath.Join(home, ".config", "Cursor", "User")
@@ -112,6 +134,9 @@ func (s *Server) cursorIDEUserDirs() []string {
 		}
 		return dirs
 	case "windows":
+		if !cursorIDEScanAllowed(home) {
+			return nil
+		}
 		return []string{filepath.Join(home, "AppData", "Roaming", "Cursor", "User")}
 	}
 	return nil
@@ -176,10 +201,14 @@ var cursorNonInteractiveFlags = map[string]bool{
 	"--list-models": true,
 }
 
+func isCursorAgentScriptArg(a string) bool {
+	low := strings.ToLower(a)
+	return strings.Contains(low, "/cursor-agent/") || strings.Contains(low, `\cursor-agent\`) || filepath.Base(low) == "cursor-agent"
+}
+
 func hasCursorAgentScriptArg(args []string) bool {
 	for _, a := range args {
-		low := strings.ToLower(a)
-		if strings.Contains(low, "/cursor-agent/") || strings.Contains(low, `\cursor-agent\`) || filepath.Base(low) == "cursor-agent" {
+		if isCursorAgentScriptArg(a) {
 			return true
 		}
 	}
@@ -206,8 +235,12 @@ var cursorValueFlags = map[string]bool{
 }
 
 func isCursorNonInteractiveArgs(args []string) bool {
+	seenPositional := false
 	for i := 1; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			break
+		}
 		if cursorNonInteractiveFlags[a] {
 			return true
 		}
@@ -218,27 +251,45 @@ func isCursorNonInteractiveArgs(args []string) bool {
 			}
 			continue
 		}
-		if cursorNonInteractiveSubs[a] {
-			return true
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !seenPositional && isCursorAgentScriptArg(a) {
+			continue
+		}
+		if !seenPositional {
+			seenPositional = true
+			if cursorNonInteractiveSubs[a] {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 // externalKindOf maps a process to its Collie external agent kind, handling
-// Cursor CLI invoked either as `cursor-agent` or via its `agent` symlink
-// (verified by the cursor-agent script path so generic `agent` daemons never match).
+// Cursor CLI invoked as `cursor-agent`, via its `agent` symlink, or directly
+// under `node`/`bun` (including when progName rewrites `node .../index.js` to
+// "index"), verified by the cursor-agent script path so generic `agent`/`node`
+// processes never match.
 func externalKindOf(p *proc) string {
 	if p == nil {
 		return ""
 	}
-	if k := externalKinds[p.name]; k != "" {
+	name := strings.ToLower(p.name)
+	if k := externalKinds[name]; k != "" {
 		if k == "cursor" && isCursorNonInteractiveArgs(p.args) {
 			return ""
 		}
 		return k
 	}
-	if (p.name == "agent" || p.name == "node") && hasCursorAgentScriptArg(p.args) {
+	base := ""
+	if len(p.args) > 0 {
+		base = strings.ToLower(strings.TrimPrefix(filepath.Base(p.args[0]), "-"))
+	}
+	isCursorRunner := name == "agent" || name == "node" || name == "bun" ||
+		base == "agent" || base == "node" || base == "bun"
+	if isCursorRunner && hasCursorAgentScriptArg(p.args) {
 		if isCursorNonInteractiveArgs(p.args) {
 			return ""
 		}
@@ -277,10 +328,51 @@ func collieBridgeCursorSession(args []string) string {
 	return ""
 }
 
+// activeBridgeCursorSessions returns session IDs of live `collie _bridge cursor`
+// panes (including newly started panes launched without `--resume <id>`) by
+// reading `<bridgeTranscriptDir("cursor")>/.panes/*.json` and keeping entries
+// whose bridge PID is still alive.
+func (s *Server) activeBridgeCursorSessions() map[string]bool {
+	if s == nil {
+		return nil
+	}
+	dir := s.bridgeTranscriptDir("cursor")
+	if dir == "" {
+		return nil
+	}
+	panesDir := filepath.Join(dir, ".panes")
+	entries, err := tccPermGuard.readDir(panesDir)
+	if err != nil {
+		return nil
+	}
+	var out map[string]bool
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
+			continue
+		}
+		b, err := tccPermGuard.readFile(filepath.Join(panesDir, ent.Name()))
+		if err != nil || len(b) == 0 || len(b) > 64<<10 {
+			continue
+		}
+		var m acpPaneMeta
+		if json.Unmarshal(b, &m) != nil || m.SessionID == "" {
+			continue
+		}
+		if m.PID <= 0 || !alive(m.PID) {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[m.SessionID] = true
+	}
+	return out
+}
+
 // ---------------------------------------------------------------- SQLite & protobuf helpers
 
 func sqliteFileURI(path, query string) string {
-	esc := strings.NewReplacer("#", "%23", "?", "%3F").Replace(path)
+	esc := strings.NewReplacer("%", "%25", "#", "%23", "?", "%3F").Replace(path)
 	return "file:" + esc + "?" + query
 }
 
@@ -383,7 +475,17 @@ var (
 	cursorUserQueryRe = regexp.MustCompile(`(?s)<user_query>\s*(.*?)\s*</user_query>`)
 	cursorTimestampRe = regexp.MustCompile(`(?s)^\s*<timestamp>.*?</timestamp>\s*`)
 	cursorWsPathRe    = regexp.MustCompile(`(?m)^Workspace Path:\s*(.+?)\s*$`)
+	cursorExitCodeRe  = regexp.MustCompile(`(?m)^Exit code:\s*(-?\d+)\b`)
 )
+
+func cursorCommandOutputFailed(out string) bool {
+	for _, m := range cursorExitCodeRe.FindAllStringSubmatch(out, -1) {
+		if code, err := strconv.Atoi(m[1]); err == nil && code != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func isCursorUserInfoBlob(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "<user_info>")
@@ -853,7 +955,7 @@ func readCursorStoreTranscript(storePath string) (*transcript, bool) {
 				}
 				if m := tr.tools[b.ToolCallID]; m != nil {
 					out := cursorToolResultText(b.Result, b.ExpContent)
-					isErr := b.IsError || (strings.Contains(out, "Exit code: ") && !strings.Contains(out, "Exit code: 0"))
+					isErr := b.IsError || (m.Category == "command" && cursorCommandOutputFailed(out))
 					attachToolOutput(m, out, isErr)
 				}
 			}
@@ -917,9 +1019,6 @@ func earlierCursorStoreMessages(path string, before int64, want int) ([]*Message
 		keep = keep[len(keep)-want:]
 		return keep, keep[0].at
 	}
-	if keep[0].at > 1 {
-		return keep, keep[0].at
-	}
 	return keep, 0
 }
 
@@ -938,6 +1037,7 @@ type cursorIDERecord struct {
 
 type cursorIDEIndexEntry struct {
 	fp      int64
+	idKey   string
 	records map[string]cursorIDERecord
 }
 
@@ -946,10 +1046,34 @@ var cursorIDEIndexCache = struct {
 	m map[string]cursorIDEIndexEntry
 }{m: map[string]cursorIDEIndexEntry{}}
 
-func (s *Server) cursorIDEIndex() map[string]cursorIDERecord {
+func normalizeCursorIDEQueryIDs(ids []string) ([]string, string) {
+	if len(ids) == 0 {
+		return nil, ""
+	}
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, strings.Join(out, ",")
+}
+
+func (s *Server) cursorIDEIndex(ids []string) map[string]cursorIDERecord {
 	out := map[string]cursorIDERecord{}
+	uniqIDs, idKey := normalizeCursorIDEQueryIDs(ids)
+	if len(uniqIDs) == 0 {
+		return out
+	}
 	for _, userDir := range s.cursorIDEUserDirs() {
-		if tccPermGuard.isDenied(userDir) {
+		if tccPermGuard.isDenied(userDir) || !tccPermGuard.probeDir(userDir) {
 			continue
 		}
 		dbPath := filepath.Join(userDir, "globalStorage", "state.vscdb")
@@ -958,7 +1082,7 @@ func (s *Server) cursorIDEIndex() map[string]cursorIDERecord {
 			continue
 		}
 		cursorIDEIndexCache.Lock()
-		if ent, found := cursorIDEIndexCache.m[dbPath]; found && ent.fp == fp {
+		if ent, found := cursorIDEIndexCache.m[dbPath]; found && ent.fp == fp && ent.idKey == idKey {
 			cursorIDEIndexCache.Unlock()
 			for k, v := range ent.records {
 				out[k] = v
@@ -967,9 +1091,9 @@ func (s *Server) cursorIDEIndex() map[string]cursorIDERecord {
 		}
 		cursorIDEIndexCache.Unlock()
 
-		recs := readCursorIDEIndex(userDir, dbPath)
+		recs := readCursorIDEIndex(userDir, dbPath, uniqIDs)
 		cursorIDEIndexCache.Lock()
-		cursorIDEIndexCache.m[dbPath] = cursorIDEIndexEntry{fp: fp, records: recs}
+		cursorIDEIndexCache.m[dbPath] = cursorIDEIndexEntry{fp: fp, idKey: idKey, records: recs}
 		cursorIDEIndexCache.Unlock()
 		for k, v := range recs {
 			out[k] = v
@@ -978,41 +1102,33 @@ func (s *Server) cursorIDEIndex() map[string]cursorIDERecord {
 	return out
 }
 
-func readCursorIDEWorkspaces(userDir string) map[string]string {
-	wsMap := map[string]string{}
-	wsRoot := filepath.Join(userDir, "workspaceStorage")
-	entries, err := tccPermGuard.readDir(wsRoot)
-	if err != nil {
-		return wsMap
+func readCursorIDEWorkspaceCwd(userDir, wsID string) string {
+	if wsID == "" || wsID == "." || wsID == ".." || strings.ContainsAny(wsID, `/\`) {
+		return ""
 	}
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		b, err := tccPermGuard.readFile(filepath.Join(wsRoot, ent.Name(), "workspace.json"))
-		if err != nil || len(b) > 64<<10 {
-			continue
-		}
-		var wj struct {
-			Folder    string `json:"folder"`
-			Workspace string `json:"workspace"`
-		}
-		if json.Unmarshal(b, &wj) != nil {
-			continue
-		}
-		raw := wj.Folder
-		if raw == "" {
-			raw = wj.Workspace
-		}
-		if p := agyCLIWorkspace(raw); p != "" {
-			wsMap[ent.Name()] = p
-		}
+	b, err := tccPermGuard.readFile(filepath.Join(userDir, "workspaceStorage", wsID, "workspace.json"))
+	if err != nil || len(b) > 64<<10 {
+		return ""
 	}
-	return wsMap
+	var wj struct {
+		Folder    string `json:"folder"`
+		Workspace string `json:"workspace"`
+	}
+	if json.Unmarshal(b, &wj) != nil {
+		return ""
+	}
+	raw := wj.Folder
+	if raw == "" {
+		raw = wj.Workspace
+	}
+	return agyCLIWorkspace(raw)
 }
 
-func readCursorIDEIndex(userDir, dbPath string) map[string]cursorIDERecord {
+func readCursorIDEIndex(userDir, dbPath string, ids []string) map[string]cursorIDERecord {
 	recs := map[string]cursorIDERecord{}
+	if len(ids) == 0 {
+		return recs
+	}
 	db, err := openSQLiteReadOnly(dbPath)
 	if err != nil {
 		return recs
@@ -1039,7 +1155,6 @@ func readCursorIDEIndex(userDir, dbPath string) map[string]cursorIDERecord {
 		return recs
 	}
 
-	wsMap := readCursorIDEWorkspaces(userDir)
 	colOrEmpty := func(c string) string {
 		if cols[c] {
 			return "COALESCE(" + c + ", '')"
@@ -1052,7 +1167,7 @@ func readCursorIDEIndex(userDir, dbPath string) map[string]cursorIDERecord {
 		}
 		return "0"
 	}
-	q := fmt.Sprintf(`SELECT composerId, %s, %s, %s, %s, %s, %s FROM composerHeaders`,
+	selectPrefix := fmt.Sprintf(`SELECT composerId, %s, %s, %s, %s, %s, %s FROM composerHeaders WHERE composerId IN (`,
 		colOrEmpty("workspaceId"),
 		colOrZero("createdAt"),
 		colOrZero("lastUpdatedAt"),
@@ -1060,47 +1175,68 @@ func readCursorIDEIndex(userDir, dbPath string) map[string]cursorIDERecord {
 		colOrZero("isSubagent"),
 		colOrEmpty("value"),
 	)
-	rows, err := db.Query(q)
-	if err != nil {
-		return recs
-	}
-	defer rows.Close()
 
-	for rows.Next() {
-		var id, wsID, val string
-		var createdAt, updatedAt, archived, subagent int64
-		if rows.Scan(&id, &wsID, &createdAt, &updatedAt, &archived, &subagent, &val) != nil || id == "" {
+	wsCache := map[string]string{}
+	const chunkSize = 200
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		chunk := ids[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := db.Query(selectPrefix+strings.Join(placeholders, ",")+`)`, args...)
+		if err != nil {
 			continue
 		}
-		rec := cursorIDERecord{
-			id:       id,
-			cwd:      wsMap[wsID],
-			archived: archived != 0,
-			subagent: subagent != 0,
-		}
-		if createdAt > 0 {
-			rec.created = time.UnixMilli(createdAt)
-		}
-		if updatedAt > 0 {
-			rec.updated = time.UnixMilli(updatedAt)
-		}
-		if val != "" {
-			var hv struct {
-				Name                 string `json:"name"`
-				IsDraft              bool   `json:"isDraft"`
-				IsBestOfNSubcomposer bool   `json:"isBestOfNSubcomposer"`
-				IsArchived           bool   `json:"isArchived"`
+		for rows.Next() {
+			var id, wsID, val string
+			var createdAt, updatedAt, archived, subagent int64
+			if rows.Scan(&id, &wsID, &createdAt, &updatedAt, &archived, &subagent, &val) != nil || id == "" {
+				continue
 			}
-			if json.Unmarshal([]byte(val), &hv) == nil {
-				if !isCursorGenericTitle(hv.Name) {
-					rec.title = messageTitle(hv.Name)
+			cwd := ""
+			if wsID != "" {
+				var cached bool
+				cwd, cached = wsCache[wsID]
+				if !cached {
+					cwd = readCursorIDEWorkspaceCwd(userDir, wsID)
+					wsCache[wsID] = cwd
 				}
-				rec.draft = hv.IsDraft
-				rec.subagent = rec.subagent || hv.IsBestOfNSubcomposer
-				rec.archived = rec.archived || hv.IsArchived
 			}
+			rec := cursorIDERecord{
+				id:       id,
+				cwd:      cwd,
+				archived: archived != 0,
+				subagent: subagent != 0,
+			}
+			if createdAt > 0 {
+				rec.created = time.UnixMilli(createdAt)
+			}
+			if updatedAt > 0 {
+				rec.updated = time.UnixMilli(updatedAt)
+			}
+			if val != "" {
+				var hv struct {
+					Name                 string `json:"name"`
+					IsDraft              bool   `json:"isDraft"`
+					IsBestOfNSubcomposer bool   `json:"isBestOfNSubcomposer"`
+					IsArchived           bool   `json:"isArchived"`
+				}
+				if json.Unmarshal([]byte(val), &hv) == nil {
+					if !isCursorGenericTitle(hv.Name) {
+						rec.title = messageTitle(hv.Name)
+					}
+					rec.draft = hv.IsDraft
+					rec.subagent = rec.subagent || hv.IsBestOfNSubcomposer
+					rec.archived = rec.archived || hv.IsArchived
+				}
+			}
+			recs[id] = rec
 		}
-		recs[id] = rec
+		rows.Close()
 	}
 	return recs
 }
@@ -1162,12 +1298,9 @@ func (s *Server) locateExternalCursor(e *External, p *proc, since time.Time) {
 	}
 }
 
-func (s *Server) findCursorStoreByID(cfgDir, id, cwd string) string {
+func (s *Server) findCursorChatStoreByID(cfgDir, id, cwd string) string {
 	if !conversationRe.MatchString(id) {
 		return ""
-	}
-	if p := filepath.Join(cfgDir, "acp-sessions", id, "store.db"); tccPermGuard.isFile(p) {
-		return p
 	}
 	for _, wsHash := range cursorWorkspaceHashes(cwd) {
 		if p := filepath.Join(cfgDir, "chats", wsHash, id, "store.db"); tccPermGuard.isFile(p) {
@@ -1188,6 +1321,16 @@ func (s *Server) findCursorStoreByID(cfgDir, id, cwd string) string {
 		}
 	}
 	return ""
+}
+
+func (s *Server) findCursorStoreByID(cfgDir, id, cwd string) string {
+	if !conversationRe.MatchString(id) {
+		return ""
+	}
+	if p := filepath.Join(cfgDir, "acp-sessions", id, "store.db"); tccPermGuard.isFile(p) {
+		return p
+	}
+	return s.findCursorChatStoreByID(cfgDir, id, cwd)
 }
 
 // cursorDesktopRows discovers recent resting Cursor CLI (`chats/` and
@@ -1325,7 +1468,11 @@ func (s *Server) cursorDesktopRows() []desktopRow {
 
 	if len(ideCands) > 0 {
 		sort.Slice(ideCands, func(i, j int) bool { return ideCands[i].modTime.After(ideCands[j].modTime) })
-		ideMeta := s.cursorIDEIndex()
+		ideIDs := make([]string, len(ideCands))
+		for i, c := range ideCands {
+			ideIDs[i] = c.id
+		}
+		ideMeta := s.cursorIDEIndex(ideIDs)
 		for _, c := range ideCands {
 			if collieTranscriptMarked(c.path) {
 				continue
@@ -1391,9 +1538,28 @@ func (s *Server) cursorCLIResumeData(sessionID, cwd, storePath string) bool {
 
 // ---------------------------------------------------------------- takeover / ACP resume staging
 
+// cursorStoreModTime returns the latest modification time across store.db and
+// any non-empty store.db-wal file so freshness comparisons see live WAL writes.
+func cursorStoreModTime(storePath string) (time.Time, bool) {
+	fi, err := os.Stat(storePath)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return time.Time{}, false
+	}
+	newest := fi.ModTime()
+	if wfi, werr := os.Stat(storePath + "-wal"); werr == nil && wfi.Mode().IsRegular() && wfi.Size() > 0 {
+		if wfi.ModTime().After(newest) {
+			newest = wfi.ModTime()
+		}
+	}
+	return newest, true
+}
+
 // prepareCursorACPResume ensures a Cursor CLI session from `<configDir>/chats/`
 // is available at `<configDir>/acp-sessions/<sessionID>/store.db` (+ meta.json)
 // so `cursor-agent acp` (2026.12+) can load and replay it via `session/load`.
+// If `acp-sessions/<sessionID>/store.db` already exists, it is re-synced when
+// the source store (including any `-wal`) is newer; stale `-wal`/`-shm` sidecars
+// under `acp-sessions/` are removed before swapping in the new file.
 // Source files under `chats/` are never modified: when a WAL file exists, a
 // temporary copy is checkpointed first before installing into `acp-sessions/`.
 func (s *Server) prepareCursorACPResume(sessionID, cwd, title, storePath string) error {
@@ -1409,17 +1575,33 @@ func (s *Server) prepareCursorACPResume(sessionID, cwd, title, storePath string)
 	acpStore := filepath.Join(acpDir, "store.db")
 	acpMeta := filepath.Join(acpDir, "meta.json")
 
-	if fi, err := os.Stat(acpStore); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
-		if !isFile(acpMeta) {
-			_ = writeCursorACPMeta(acpMeta, absCwd, title)
-		}
-		return nil
-	}
+	acpMod, acpOK := cursorStoreModTime(acpStore)
 
 	srcStore := storePath
 	if srcStore == "" || !strings.HasSuffix(srcStore, "store.db") || !isFile(srcStore) {
-		srcStore = s.findCursorStoreByID(cfgDir, sessionID, absCwd)
+		srcStore = s.findCursorChatStoreByID(cfgDir, sessionID, absCwd)
 	}
+
+	if acpOK {
+		if srcStore == "" || filepath.Clean(srcStore) == filepath.Clean(acpStore) {
+			if !isFile(acpMeta) {
+				if err := writeCursorACPMeta(acpMeta, absCwd, title); err != nil {
+					return fmt.Errorf("write acp meta.json: %w", err)
+				}
+			}
+			return nil
+		}
+		srcMod, srcOK := cursorStoreModTime(srcStore)
+		if !srcOK || !srcMod.After(acpMod) {
+			if !isFile(acpMeta) {
+				if err := writeCursorACPMeta(acpMeta, absCwd, title); err != nil {
+					return fmt.Errorf("write acp meta.json: %w", err)
+				}
+			}
+			return nil
+		}
+	}
+
 	if srcStore == "" || !isFile(srcStore) {
 		return errors.New("cursor store.db not found")
 	}
@@ -1453,16 +1635,46 @@ func (s *Server) prepareCursorACPResume(sessionID, cwd, title, storePath string)
 		}
 	}
 	if hasWAL {
-		if db, derr := sql.Open("sqlite", tmpStore); derr == nil {
-			_, _ = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-			_, _ = db.Exec(`PRAGMA journal_mode=DELETE`)
+		db, derr := sql.Open("sqlite", sqliteFileURI(tmpStore, "_pragma=busy_timeout(2000)"))
+		if derr != nil {
+			return fmt.Errorf("open staging store.db: %w", derr)
+		}
+		var busy, logFrames, checkpointed int
+		if err := db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 			_ = db.Close()
+			return fmt.Errorf("checkpoint staging store.db WAL: %w", err)
+		}
+		if busy != 0 {
+			_ = db.Close()
+			return fmt.Errorf("checkpoint staging store.db WAL blocked (busy=%d, log=%d, checkpointed=%d)", busy, logFrames, checkpointed)
+		}
+		var mode string
+		if err := db.QueryRow(`PRAGMA journal_mode=DELETE`).Scan(&mode); err != nil {
+			_ = db.Close()
+			return fmt.Errorf("switch staging store.db journal mode: %w", err)
+		}
+		if !strings.EqualFold(mode, "delete") {
+			_ = db.Close()
+			return fmt.Errorf("switch staging store.db journal mode: got %q, want delete", mode)
+		}
+		if err := db.Close(); err != nil {
+			return fmt.Errorf("close staging store.db: %w", err)
 		}
 	}
 
+	// Remove any stale -wal/-shm sidecars on acpStore before renaming so old WAL
+	// frames cannot replay onto the newly staged database.
+	for _, suf := range []string{"-wal", "-shm"} {
+		if err := os.Remove(acpStore + suf); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove stale acp store.db%s: %w", suf, err)
+		}
+	}
 	if err := os.Rename(tmpStore, acpStore); err != nil {
 		return fmt.Errorf("install acp store.db: %w", err)
 	}
+	cursorStoreMetaCache.Lock()
+	delete(cursorStoreMetaCache.m, acpStore)
+	cursorStoreMetaCache.Unlock()
 	if err := writeCursorACPMeta(acpMeta, absCwd, title); err != nil {
 		return fmt.Errorf("write acp meta.json: %w", err)
 	}

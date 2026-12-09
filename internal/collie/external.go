@@ -129,7 +129,7 @@ func terminalApp(ps map[int]*proc, p *proc) (app string, inHerdr bool) {
 		if strings.HasPrefix(name, "herdr") {
 			return "", true
 		}
-		if app == "" && !shells[name] && externalKinds[name] == "" {
+		if app == "" && !shells[name] && externalKindOf(q) == "" {
 			app = q.name
 			switch {
 			case strings.HasPrefix(name, "sshd"):
@@ -210,6 +210,9 @@ func (s *Server) externalSessions() []*External {
 	}
 	var cands []*proc
 	listed := map[string]bool{}
+	for id := range s.activeBridgeCursorSessions() {
+		listed[id] = true
+	}
 	for _, p := range ps {
 		// Record cursor sessions currently running inside Collie's ACP bridge
 		// so their resting CLI rows are not duplicated in the sidebar.
