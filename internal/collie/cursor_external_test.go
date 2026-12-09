@@ -1299,3 +1299,143 @@ func TestSQLiteFileURIAndEarlierCursorEdgeCases(t *testing.T) {
 		t.Fatalf("small earlierCursorStoreMessages = (len=%d, next=%d), want (2, 0)", len(page2), nextCur2)
 	}
 }
+
+func TestFindCursorStoreByIDFreshness(t *testing.T) {
+	setupTCCGuardTest(t)
+	forgetCursorCaches()
+	t.Cleanup(forgetCursorCaches)
+
+	home := t.TempDir()
+	t.Setenv("CURSOR_CONFIG_DIR", "")
+	ws := filepath.Join(home, "repo")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	const sid = "f1f1f1f1-f1f1-41f1-81f1-f1f1f1f1f1f1"
+	cfgDir := filepath.Join(home, ".cursor")
+	chatDir := filepath.Join(cfgDir, "chats", cursorWorkspaceHash(ws), sid)
+	acpDir := filepath.Join(cfgDir, "acp-sessions", sid)
+	now := time.Now().Truncate(time.Second)
+	nowMs := now.UnixMilli()
+
+	chatStore := writeTestCursorStore(t, chatDir, sid, "Chat Store", nowMs-10000, nowMs-5000, []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Turn 1"}}},
+	}, false)
+	acpStore := writeTestCursorStore(t, acpDir, sid, "ACP Store", nowMs-10000, nowMs-5000, []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Turn 1"}}},
+	}, false)
+
+	s := &Server{home: home}
+
+	// 1. chats/ store.db newer than acp-sessions/ -> returns chats/ store.
+	tOld := now.Add(-20 * time.Second)
+	tNew := now.Add(-5 * time.Second)
+	_ = os.Chtimes(acpStore, tOld, tOld)
+	_ = os.Chtimes(chatStore, tNew, tNew)
+	if got := s.findCursorStoreByID(cfgDir, sid, ws); got != chatStore {
+		t.Fatalf("chats newer: findCursorStoreByID = %q, want %q", got, chatStore)
+	}
+
+	// 2. acp-sessions/ store.db newer than chats/ -> returns acp-sessions/ store.
+	tNewer := now.Add(5 * time.Second)
+	_ = os.Chtimes(acpStore, tNewer, tNewer)
+	if got := s.findCursorStoreByID(cfgDir, sid, ws); got != acpStore {
+		t.Fatalf("acp newer: findCursorStoreByID = %q, want %q", got, acpStore)
+	}
+
+	// 3. chats/ store.db older than acp-sessions/, but chats/ store.db-wal newer -> returns chats/ store.
+	chatStore = writeTestCursorStore(t, chatDir, sid, "Chat WAL Store", nowMs-10000, nowMs, []map[string]any{
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Turn 1"}}},
+		{"role": "user", "content": []map[string]any{{"type": "text", "text": "Turn 2 in WAL"}}},
+	}, true)
+	_ = os.Chtimes(chatStore, tOld, tOld)
+	tWAL := now.Add(15 * time.Second)
+	_ = os.Chtimes(chatStore+"-wal", tWAL, tWAL)
+	if got := s.findCursorStoreByID(cfgDir, sid, ws); got != chatStore {
+		t.Fatalf("chats -wal newer: findCursorStoreByID = %q, want %q", got, chatStore)
+	}
+
+	// 4. acp-sessions/ newer than both chats/ store.db and chats/ store.db-wal -> returns acp-sessions/ store.
+	tNewest := now.Add(25 * time.Second)
+	_ = os.Chtimes(acpStore, tNewest, tNewest)
+	if got := s.findCursorStoreByID(cfgDir, sid, ws); got != acpStore {
+		t.Fatalf("acp newer than chats -wal: findCursorStoreByID = %q, want %q", got, acpStore)
+	}
+}
+
+func TestPrepareCursorACPResumeLiveRetakeover(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		passACPAsSource bool
+	}{
+		{name: "storePath_equals_acpStore", passACPAsSource: true},
+		{name: "storePath_empty", passACPAsSource: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTCCGuardTest(t)
+			forgetCursorCaches()
+			t.Cleanup(forgetCursorCaches)
+
+			home := t.TempDir()
+			t.Setenv("CURSOR_CONFIG_DIR", "")
+			ws := filepath.Join(home, "repo")
+			if err := os.MkdirAll(ws, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			const sid = "f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f2f2"
+			cfgDir := filepath.Join(home, ".cursor")
+			chatDir := filepath.Join(cfgDir, "chats", cursorWorkspaceHash(ws), sid)
+			acpStore := filepath.Join(cfgDir, "acp-sessions", sid, "store.db")
+			now := time.Now().Truncate(time.Second)
+			nowMs := now.UnixMilli()
+
+			// Initial T1 takeover into acp-sessions/.
+			chatStore := writeTestCursorStore(t, chatDir, sid, "Resume Retakeover", nowMs-30000, nowMs-20000, []map[string]any{
+				{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nT1 prompt\n</user_query>"}}},
+				{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "T1 reply"}}},
+			}, false)
+
+			s := &Server{home: home}
+			if err := s.prepareCursorACPResume(sid, ws, "Resume Retakeover", chatStore); err != nil {
+				t.Fatalf("initial prepareCursorACPResume failed: %v", err)
+			}
+			tOld := now.Add(-20 * time.Second)
+			_ = os.Chtimes(acpStore, tOld, tOld)
+
+			// User later resumes the session in interactive cursor-agent (`--resume <sid>`)
+			// and adds T2 turns to chats/ (with a live -wal newer than acpStore).
+			chatStore = writeTestCursorStore(t, chatDir, sid, "Resume Retakeover", nowMs-30000, nowMs-5000, []map[string]any{
+				{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nT1 prompt\n</user_query>"}}},
+				{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "T1 reply"}}},
+				{"role": "user", "content": []map[string]any{{"type": "text", "text": "<user_query>\nT2 prompt\n</user_query>"}}},
+				{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "T2 reply in WAL"}}},
+			}, true)
+			tT2 := now.Add(5 * time.Second)
+			_ = os.Chtimes(chatStore+"-wal", tT2, tT2)
+
+			// locateExternalCursor on live `--resume` must pick the newer chats/ store.
+			ext := &External{Kind: "cursor", Cwd: ws, Started: now}
+			s.locateExternal(ext, &proc{args: []string{"cursor-agent", "--resume", sid}})
+			if ext.Session != sid || ext.path != chatStore || ext.format != "cursor-store" {
+				t.Fatalf("locateExternal live --resume = %+v, want path=%q", ext, chatStore)
+			}
+
+			// Re-takeover when prepareCursorACPResume is passed storePath == acpStore or ""
+			// must still inspect chats/ and re-sync the newer T2 turns cleanly.
+			srcArg := ""
+			if tc.passACPAsSource {
+				srcArg = acpStore
+			}
+			if err := s.prepareCursorACPResume(sid, ws, "Resume Retakeover", srcArg); err != nil {
+				t.Fatalf("prepareCursorACPResume(storePath=%q) failed: %v", srcArg, err)
+			}
+			tr := newTranscript(acpStore, "cursor-store")
+			tr.openTail()
+			if len(tr.msgs) != 4 || tr.msgs[3].Text != "T2 reply in WAL" {
+				t.Fatalf("after storePath=%q re-sync: got %d msgs (%+v), want 4 ending with T2 reply", srcArg, len(tr.msgs), tr.msgs)
+			}
+		})
+	}
+}

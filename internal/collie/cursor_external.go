@@ -1327,10 +1327,21 @@ func (s *Server) findCursorStoreByID(cfgDir, id, cwd string) string {
 	if !conversationRe.MatchString(id) {
 		return ""
 	}
-	if p := filepath.Join(cfgDir, "acp-sessions", id, "store.db"); tccPermGuard.isFile(p) {
-		return p
+	acpPath := filepath.Join(cfgDir, "acp-sessions", id, "store.db")
+	hasACP := tccPermGuard.isFile(acpPath)
+	chatPath := s.findCursorChatStoreByID(cfgDir, id, cwd)
+	if !hasACP {
+		return chatPath
 	}
-	return s.findCursorChatStoreByID(cfgDir, id, cwd)
+	if chatPath == "" {
+		return acpPath
+	}
+	acpMod, acpOK := cursorStoreModTime(acpPath)
+	chatMod, chatOK := cursorStoreModTime(chatPath)
+	if chatOK && (!acpOK || chatMod.After(acpMod)) {
+		return chatPath
+	}
+	return acpPath
 }
 
 // cursorDesktopRows discovers recent resting Cursor CLI (`chats/` and
@@ -1578,7 +1589,7 @@ func (s *Server) prepareCursorACPResume(sessionID, cwd, title, storePath string)
 	acpMod, acpOK := cursorStoreModTime(acpStore)
 
 	srcStore := storePath
-	if srcStore == "" || !strings.HasSuffix(srcStore, "store.db") || !isFile(srcStore) {
+	if srcStore == "" || filepath.Clean(srcStore) == filepath.Clean(acpStore) || !strings.HasSuffix(srcStore, "store.db") || !isFile(srcStore) {
 		srcStore = s.findCursorChatStoreByID(cfgDir, sessionID, absCwd)
 	}
 
