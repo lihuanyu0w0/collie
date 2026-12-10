@@ -293,14 +293,10 @@ func (sp *Super) setActiveHandover(h *handover) {
 	if err != nil {
 		return
 	}
-	sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, activeHandoverKVKey, string(b))
-}
-
-func (sp *Super) clearActiveHandover() {
-	if sp == nil || sp.db == nil {
-		return
-	}
-	sp.db.Exec(`DELETE FROM kv WHERE k=?`, activeHandoverKVKey)
+	sp.mu.Lock()
+	sp.setRouterKVLocked(activeHandoverKVKey, string(b))
+	sp.mu.Unlock()
+	sp.flush()
 }
 
 func (sp *Super) loadActiveHandover() (activeHandoverMarker, bool) {
@@ -996,7 +992,7 @@ func (sp *Super) retireSupersededHandover(ctx context.Context, h *handover, cano
 	if sp.handover == h || (sp.handover != nil && sp.handover.matchesPaneOrSession(h.pane, h.kind, h.session)) {
 		sp.handover = nil
 	}
-	sp.clearActiveHandover()
+	sp.setRouterKVLocked(activeHandoverKVKey, "")
 	sp.routerUsage = ctxUsage{}
 	sp.routerPrevUnflushed = nil
 	sp.resetRouterBaselineLocked(false)
@@ -1005,6 +1001,7 @@ func (sp *Super) retireSupersededHandover(ctx context.Context, h *handover, cano
 	}
 	sp.notifyPendingUpdateWakeLocked()
 	sp.mu.Unlock()
+	sp.flush()
 	log.Printf("handover: retired superseded handover pane=%s session=%s in favor of canonical pane=%s session=%s", h.pane, h.session, canonical.Pane, canonical.Session)
 }
 
@@ -1043,7 +1040,7 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 		}
 		sp.mu.Lock()
 	}
-	sp.clearActiveHandover()
+	sp.setRouterKVLocked(activeHandoverKVKey, "")
 	sp.handover = nil
 	sp.routerUsage = ctxUsage{}
 	sp.routerPrevUnflushed = nil
@@ -1051,4 +1048,5 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	sp.addSilentEntryLocked("event", mainThread, msg, histRef, "info")
 	sp.notifyPendingUpdateWakeLocked()
 	sp.mu.Unlock()
+	sp.flush()
 }

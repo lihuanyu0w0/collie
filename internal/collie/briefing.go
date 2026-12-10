@@ -399,11 +399,11 @@ func (sp *Super) loadRoutineStateLocked(kind string) routineState {
 	if kind == routineProactiveCheckin && sp.proactiveState != nil {
 		return cloneRoutineState(*sp.proactiveState)
 	}
-	if sp.db == nil {
+	if sp.st == nil {
 		return routineState{}
 	}
-	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, routineKVPrefix+kind).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+	raw := strings.TrimSpace(sp.st.routerKV[routineKVPrefix+kind])
+	if raw == "" {
 		return routineState{}
 	}
 	var rs routineState

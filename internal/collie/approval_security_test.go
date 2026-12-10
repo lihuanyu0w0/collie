@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -239,8 +240,9 @@ func TestReplyApprovalScopeIsDurableAtPublication(t *testing.T) {
 	// Keep the reply request open after the card becomes visible.
 	sp.flushMu.Lock()
 	replied := make(chan *httptest.ResponseRecorder, 1)
+	releaseFlush := sync.OnceFunc(sp.flushMu.Unlock)
 	defer func() {
-		sp.flushMu.Unlock()
+		releaseFlush()
 		if r := <-replied; r.Code != http.StatusOK {
 			t.Errorf("reply: HTTP %d %s", r.Code, r.Body)
 		}
@@ -268,6 +270,7 @@ func TestReplyApprovalScopeIsDurableAtPublication(t *testing.T) {
 		rec.Status != approvalStatusPending || !slices.Equal(rec.ApproveOpts, []string{"2"}) {
 		t.Fatalf("published card missing durable approval binding: %+v, %v", rec, err)
 	}
+	releaseFlush()
 	// The selected numeric label is already resolved. It must not be read
 	// again as the index of the other option.
 	if got := activateReplyApprovalCard(t, hub, entry.ID, "Review"); got.Status != approvalStatusRevoked {

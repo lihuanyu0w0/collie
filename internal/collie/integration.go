@@ -227,6 +227,9 @@ type HumanEvent struct {
 	SourceURL     string
 	SourceHandoff bool
 	SourceContext string
+	origin        *FeishuOriginRecord
+	cardAction    bool
+	onPick        func(entryID string)
 	OnEntry       func(entryID string) // optional: invoked with the exact created entry ID for non-pick user messages
 }
 
@@ -316,6 +319,12 @@ func (b *tokenBucket) allow(now time.Time) bool {
 	}
 	b.dropped++
 	return false
+}
+
+func (b *tokenBucket) refund() {
+	b.mu.Lock()
+	b.tokens = min(b.burst, b.tokens+1)
+	b.mu.Unlock()
 }
 
 // flushFolded returns the count of dropped events if a storm summary should be
@@ -1320,52 +1329,57 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		src = s.kind
 	}
 	now := s.mgr.now()
-	if ev.DedupKey != "" {
-		ok, err := dedupInsert(s.mgr.db, src, ev.DedupKey, now)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-	}
+	key := humanKey{source: src, id: ev.DedupKey, at: now}
 	hb := s.bucket("human:"+src, s.mgr.humanRatePerSec, s.mgr.humanBurst)
-	if !hb.allow(now) {
-		return nil
-	}
 	text := strings.TrimSpace(ev.Text)
-	if text == "" {
-		return nil
-	}
-	thread := ev.Thread
-	if thread == "" {
-		thread = mainThread
-	}
-	from := ev.From
-	if from == "" {
-		from = "you"
-	}
-
+	thread := orStr(ev.Thread, mainThread)
+	from := orStr(ev.From, "you")
 	sp := s.mgr.sp
 	if sp == nil {
-		return nil
+		_, err := dedupInsert(s.mgr.db, src, ev.DedupKey, now)
+		return err
+	}
+
+	sp.flushMu.Lock()
+	unlockWriter := sync.OnceFunc(sp.flushMu.Unlock)
+	defer unlockWriter()
+	writeCtx, cancel := context.WithTimeout(ctx, humanWriteTimeout)
+	defer cancel()
+	duplicate, err := humanKeyExists(writeCtx, sp.db, key)
+	if err != nil || duplicate {
+		unlockWriter()
+		return err
+	}
+	if text == "" || !hb.allow(now) {
+		if ev.cardAction {
+			return errors.New("human card action rate limited")
+		}
+		_, err := dedupInsert(sp.db, src, ev.DedupKey, now)
+		return err
 	}
 	sp.mu.Lock()
+	unlockState := sync.OnceFunc(sp.mu.Unlock)
+	defer unlockState()
+	next := sp.stageHumanWriteLocked()
 	var beforePending []PendingItem
 	if thread == mainThread {
-		beforePending = sp.pendingLocked(now)
+		beforePending = next.pendingLocked(now)
 	}
-	re := sp.sayQuoteLocked(ev.ReEntryID)
+	re := next.sayQuoteLocked(ev.ReEntryID)
 	var reTarget, pickTarget *Entry
 	if re != nil && re.Entry != "" {
-		reTarget = sp.findEntryLocked(re.Entry)
+		reTarget = next.findEntryLocked(re.Entry)
 		if reTarget != nil && reTarget.Role == "collie" && len(reTarget.Options) > 0 {
 			pickTarget = reTarget
 		}
 	}
 	isSilentPick := ev.Pick && pickTarget != nil
+	if ev.cardAction && (!isSilentPick || next.st.Dismissed[pickTarget.ID]) {
+		unlockState()
+		return nil
+	}
 	if isSilentPick && pickTarget.Pick != nil && pickTarget.Pick.State != PickStateReceded {
-		sp.mu.Unlock()
+		unlockState()
 		return nil
 	}
 	var entryID, recededID string
@@ -1378,28 +1392,28 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	srcContext := cleanSourceContext(ev.SourceContext)
 	if isSilentPick {
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: text, At: now}
-		sp.untrackPendingLocked(pickTarget.ID)
-		sp.persistEntryMutationLocked(pickTarget)
+		next.untrackPendingLocked(pickTarget.ID)
+		next.persistEntryMutationLocked(pickTarget)
 		entryID = pickTarget.ID
-		sp.changedLocked()
+		next.changedLocked()
 		resolvedPickTarget = true
 		promptText = "[The human picked option \"" + clip(oneLine(text), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + promptText
 	} else {
-		beforeIdx := len(sp.st.Entries)
-		e := sp.addEntryReLocked("user", thread, text, "", "", re)
-		e.Channel = src
-		e.SourceLabel, e.SourceURL, e.SourceHandoff = sm.Label, sm.URL, sm.Handoff
+		beforeIdx := len(next.st.Entries)
+		e := &Entry{Role: "user", Thread: thread, Text: text, Re: re, Channel: src,
+			SourceLabel: sm.Label, SourceURL: sm.URL, SourceHandoff: sm.Handoff}
+		next.appendHumanLocked(e)
 		entryID = e.ID
 		if reTarget != nil {
 			// #t17337 Rule 1: quoted text reply settles the referenced --opt or --check card.
-			resolvedPickTarget = sp.resolveQuotedPendingLocked(reTarget, thread, text, now, false) && reTarget == pickTarget
+			resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, thread, text, now, false) && reTarget == pickTarget
 		} else if re == nil && strings.TrimSpace(ev.ReEntryID) == "" {
 			// #t17337 Rule 2: unquoted reply gently recedes ONLY an immediately
 			// preceding same-topic --opt card sent within 5 minutes (keeping buttons clickable).
-			recededID = sp.recedeAdjacentOptionLocked(thread, beforeIdx, e, now)
+			recededID = next.recedeAdjacentOptionLocked(thread, beforeIdx, e, now)
 		}
 		if re != nil && re.Entry != "" {
-			sp.resolvePendingChainForUserReplyLocked(e, thread)
+			next.resolvePendingChainForUserReplyLocked(e, thread)
 		}
 		if re != nil {
 			promptText = formatReplyQuoteContext(re) + "\n" + promptText
@@ -1411,49 +1425,54 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	// callback handler itself).
 	var sweptPeerIDs []string
 	if resolvedPickTarget && pickTarget != nil && len(pickTarget.Options) > 0 {
-		sweptPeerIDs = sp.supersedeExactPeersOnPickLocked(pickTarget, now)
+		sweptPeerIDs = next.supersedeExactPeersOnPickLocked(pickTarget, now)
 	}
 	// Source "chat" guarantees human-interrupt priority in Super.tick() (fromHuman).
-	wakeImmediate := false
-	if t := sp.ingestLocked("chat", thread, from, promptText, "", "", entryID); t != nil {
-		if isSilentPick {
-			t.Immediate = true
-			wakeImmediate = true
-			if tok, ok := sp.activateApprovalOnPickLocked(pickTarget.ID, text, t.ID, now); ok {
-				t.ApprovalToken = tok
-			}
+	if ev.origin != nil {
+		origin := *ev.origin
+		origin.EntryID = entryID
+		next.humanWrite.origin = &origin
+	}
+	if ev.cardAction && isSilentPick {
+		next.humanWrite.cardID = entryID
+	}
+	t := next.queueHumanLocked(thread, from, promptText, "", entryID)
+	wakeImmediate := isSilentPick
+	if isSilentPick {
+		t.Immediate = true
+		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, text, t.ID, now); ok {
+			t.ApprovalToken = tok
 		}
-		if src != "" {
-			t.Channel = src
-		}
-		if sm.Label != "" {
-			t.SourceLabel = sm.Label
-		}
-		if srcContext != "" {
-			t.SourceContext = srcContext
-		}
-		if !wakeImmediate {
-			sp.scheduleRouterDebounceWakeLocked(routerDebounceExternalHuman, t.At)
-		}
+	}
+	t.Channel, t.SourceLabel, t.SourceContext = src, sm.Label, srcContext
+	if thread == mainThread && (ev.ChatType != "group" || isSilentPick) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
+		next.st.LastReadEntryID = entryID
 	}
 	var afterPending []PendingItem
 	if thread == mainThread {
-		afterPending = sp.pendingLocked(now)
+		afterPending = next.pendingLocked(now)
 	}
-	hasDB := sp.db != nil
-	sp.mu.Unlock()
-	if wakeImmediate {
-		sp.wakeRouterLoop()
+	committed, err := sp.commitHumanWriteLocked(writeCtx, next, key)
+	if err != nil {
+		hb.refund()
 	}
-
-	if !isSilentPick && entryID != "" && ev.OnEntry != nil {
+	if committed && !wakeImmediate {
+		sp.scheduleRouterDebounceWakeLocked(routerDebounceExternalHuman, t.At)
+	}
+	unlockState()
+	unlockWriter()
+	if err != nil || !committed {
+		return err
+	}
+	if isSilentPick {
+		if ev.onPick != nil {
+			ev.onPick(entryID)
+		}
+	} else if ev.OnEntry != nil {
 		ev.OnEntry(entryID)
 	}
-	if thread == mainThread && entryID != "" && (ev.ChatType != "group" || isSilentPick) {
-		_, _, _ = sp.MarkChatRead(entryID)
-	}
-	if isSilentPick && hasDB {
-		sp.flush()
+	if wakeImmediate {
+		sp.wakeRouterLoop()
 	}
 	s.mgr.recordActivity(s.kind)
 	if thread == mainThread {

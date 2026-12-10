@@ -263,6 +263,10 @@ func (sp *Super) markTimerRunDispatchedLocked(trig *Trigger, workerName, summary
 }
 
 func (sp *Super) settleRunningTimerTriggersLocked(triggerIDs []string, status, summary string, now time.Time) {
+	sp.settleRunningTimerTriggersWithLookupLocked(sp.findTriggerLocked, triggerIDs, status, summary, now)
+}
+
+func (sp *Super) settleRunningTimerTriggersWithLookupLocked(trigger func(string) *Trigger, triggerIDs []string, status, summary string, now time.Time) {
 	if sp == nil || len(triggerIDs) == 0 {
 		return
 	}
@@ -274,7 +278,7 @@ func (sp *Super) settleRunningTimerTriggersLocked(triggerIDs []string, status, s
 			continue
 		}
 		seen[tid] = true
-		trig := sp.findTriggerLocked(tid)
+		trig := trigger(tid)
 		if trig == nil {
 			continue
 		}

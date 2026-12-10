@@ -1122,7 +1122,7 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 		if fresh {
 			sp.clearRouterFreshLocked()
 		}
-		sp.recordRouterDeliveryLocked(list, &routerDelivery)
+		sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
 		deliveredIDs := routerDelivery.Triggers
 		sp.recordRouterPromptLocked(prompt)
 		sp.routerAckSeq++
@@ -1205,7 +1205,7 @@ func (sp *Super) clearRouterFreshLocked() {
 	sp.resetRouterBaselineLocked(true)
 }
 
-func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt) {
+func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) {
 	sp.cancelRouterRetryLocked()
 	sp.routerStaleWorking = false
 	sp.routerIdleScreen = screenMark{}
@@ -1221,7 +1221,7 @@ func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDel
 	}
 	if hasChat {
 		sp.routerSilentAck = nil
-		sp.clearMissedForTriggersLocked(deliveredIDs)
+		sp.clearMissedForTriggersWithHistoryLocked(deliveredIDs, history)
 	}
 	sp.routerRestoredTurn = nil
 	startNewTurn := sp.routerAskedAt.IsZero() || delivery.NewTurn

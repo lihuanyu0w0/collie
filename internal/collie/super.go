@@ -39,10 +39,11 @@ type Super struct {
 	dir string // ~/.config/collie
 
 	mu            sync.Mutex
-	flushMu       sync.Mutex // serializes SQLite state flushes outside Super.mu
+	flushMu       sync.Mutex // orders SQLite state commits
 	st            *State
 	saved         *flushCache
-	topicsCache   superTopicsCache // cached superTopicsLocked snapshot; guarded by mu
+	topicsMu      sync.Mutex
+	topicsCache   superTopicsCache // guarded by topicsMu
 	dirty         bool
 	dirtyGen      uint64
 	sseGen        atomic.Uint64
@@ -307,6 +308,7 @@ type deliveryQueue struct {
 	lastChatDeleteUntil          time.Time
 	chatDeleteHold               map[string]time.Time  // entry ID → hold deadline during client 5s undo window
 	chatDeleteHoldTimer          *time.Timer           // wakes router loop when earliest delete hold expires
+	humanWrite                   *humanWrite           // candidate-only transaction changes
 	entryCache                   map[string]*Entry     // older later/pending entries resolved from SQLite
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens               map[string]*approvalToken
@@ -716,14 +718,12 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	// #t17087: collapse duplicate open option groups already in the loaded
 	// state (stacks accumulated before this feature or cards written through
 	// direct entry paths) so the first snapshot after upgrade is clean.
-	sp.mu.Lock()
 	dirtyGen := sp.dirtyGen
 	if !sp.loadHubRestartCheckpointLocked() {
 		sp.loadActiveTurnCheckpointLocked()
 	}
 	reconciledIDs := sp.reconcileDuplicateOptionsLocked(time.Now())
 	startupDirty := sp.dirtyGen != dirtyGen
-	sp.mu.Unlock()
 	if startupDirty || len(reconciledIDs) > 0 {
 		sp.flush()
 	}
@@ -746,7 +746,9 @@ func newSuper(s *Server, dir string) (*Super, error) {
 
 func (sp *Super) changedLocked() {
 	sp.markDirtyLocked()
-	sp.broadcastSSELocked()
+	if sp.humanWrite == nil {
+		sp.broadcastSSELocked()
+	}
 }
 
 func (sp *Super) markDirtyLocked() {
@@ -833,6 +835,16 @@ func clonePolicies(ps []Policy) []Policy {
 	return out
 }
 
+func cloneTimer(tm *Timer) *Timer {
+	cp := *tm
+	if tm.LastRun != nil {
+		at := *tm.LastRun
+		cp.LastRun = &at
+	}
+	cp.Runs = cloneTimerRuns(tm.Runs)
+	return &cp
+}
+
 func cloneStateForFlush(st *State) *State {
 	if st == nil {
 		return nil
@@ -901,13 +913,7 @@ func cloneStateForFlush(st *State) *State {
 			if tm == nil {
 				continue
 			}
-			tmc := *tm
-			if tm.LastRun != nil {
-				ts := *tm.LastRun
-				tmc.LastRun = &ts
-			}
-			tmc.Runs = cloneTimerRuns(tm.Runs)
-			cp.Timers = append(cp.Timers, &tmc)
+			cp.Timers = append(cp.Timers, cloneTimer(tm))
 		}
 	}
 	if st.Policies != nil {
@@ -2043,7 +2049,15 @@ func (sp *Super) findEntryLocked(eid string) *Entry {
 		return nil
 	}
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-		if e := sp.st.Entries[i]; e.ID == eid {
+		if e := sp.st.Entries[i]; e != nil && e.ID == eid {
+			return e
+		}
+	}
+	if sp.humanWrite != nil {
+		if e := sp.humanWrite.entries[eid]; e != nil {
+			return e
+		}
+		if e := sp.entryCache[eid]; e != nil {
 			return e
 		}
 	}
@@ -2453,25 +2467,32 @@ func (sp *Super) workerStateSnapshot(pollNow time.Time) workerStateSnap {
 	return snap
 }
 
-func (sp *Super) notebookSnapshot(now time.Time) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string) {
+func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string) {
 	if sp == nil {
 		return nil, nil, nil, nil, []string{}, ""
 	}
 	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	if sp.st != nil {
-		entries = append([]*Entry(nil), sp.st.Entries...)
-		pending = sp.pendingLocked(now)
-		workers = make([]*Worker, 0, len(sp.st.Workers))
-		for _, wk := range sp.st.Workers {
-			cp := *wk
-			workers = append(workers, &cp)
-		}
-		timers = sortedTimers(sp.st.Timers)
-		pinnedTopics = sp.pinnedTopicsLocked()
-	} else {
-		pinnedTopics = []string{}
+	if sp.st == nil {
+		sp.mu.Unlock()
+		return nil, nil, nil, nil, []string{}, sp.memDir()
 	}
-	memDir = sp.memDir()
-	return entries, pending, workers, timers, pinnedTopics, memDir
+	st, cached := sp.snapshotMessagesLocked()
+	workers = make([]*Worker, 0, len(sp.st.Workers))
+	for _, wk := range sp.st.Workers {
+		if wk != nil {
+			workers = append(workers, cloneWorker(wk))
+		}
+	}
+	for _, timer := range sp.st.Timers {
+		if timer != nil {
+			timers = append(timers, cloneTimer(timer))
+		}
+	}
+	pinnedTopics = sp.pinnedTopicsLocked()
+	sp.mu.Unlock()
+
+	h := indexHistory(st, cached)
+	_ = h.loadEntryLinks(ctx, sp.db, st, pendingHistoryRoots(st))
+	pending, _ = pendingForThread(st, mainThread, now, pendingMaxAge, h.reader(st.Workers).entry)
+	return st.Entries, pending, workers, sortedTimers(timers), pinnedTopics, sp.memDir()
 }

@@ -60,9 +60,9 @@ func collieReplyTargetsNonChat(c *Entry, entryIdx map[string]int, entries []*Ent
 	return false
 }
 
-func (sp *Super) collieReplyAnswersChatTriggerLocked(
+func collieReplyAnswersChatTrigger(
 	c *Entry, ci int, t *Trigger, ti int, u *Entry, eid string, afterEntryNum int64, asked time.Time,
-	entryIdx map[string]int, entries []*Entry, chatEntryIDs map[string]bool,
+	entryIdx map[string]int, entries []*Entry, chatEntryIDs map[string]bool, topicOf func(*Entry) string,
 ) bool {
 	if !isCollieChatReplyEntry(c) || t == nil {
 		return false
@@ -130,7 +130,7 @@ func (sp *Super) collieReplyAnswersChatTriggerLocked(
 	if !asked.IsZero() && !c.At.IsZero() && c.At.Before(asked) {
 		return false
 	}
-	if u != nil && cleanTopic(c.Topic) != "" && topicsConflict(c.Topic, sp.effectiveEntryTopicDisplayLocked(u)) {
+	if u != nil && cleanTopic(c.Topic) != "" && topicsConflict(c.Topic, topicOf(u)) {
 		return false
 	}
 	return true
@@ -223,7 +223,7 @@ func (sp *Super) markSilentAckTriggersLocked(triggerIDs []string, asked time.Tim
 		}
 		answered := false
 		for ci := len(entries) - 1; ci >= startIdx; ci-- {
-			if sp.collieReplyAnswersChatTriggerLocked(entries[ci], ci, t, ti, u, eid, afterNum, asked, entryIdx, entries, chatEntries) {
+			if collieReplyAnswersChatTrigger(entries[ci], ci, t, ti, u, eid, afterNum, asked, entryIdx, entries, chatEntries, sp.effectiveEntryTopicDisplayLocked) {
 				answered = true
 				break
 			}
@@ -251,8 +251,8 @@ func (sp *Super) markSilentAckTriggersLocked(triggerIDs []string, asked time.Tim
 	return acked
 }
 
-func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedChat bool, queuedChatEntries map[string]bool) (replied bool, turnKind string, pendingAckChat bool) {
-	entries := sp.st.Entries
+func (m routerMessageView) turnState(st *State, history messageHistory, status string, retrying, hasQueuedChat bool, queuedChatEntries map[string]bool) (replied bool, turnKind string, pendingAckChat bool) {
+	entries := st.Entries
 	var entryIdx map[string]int
 	ensureEntryIdx := func() map[string]int {
 		if entryIdx == nil {
@@ -278,7 +278,7 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 				continue
 			}
 			seen[tid] = true
-			t := sp.findTriggerLocked(tid)
+			t := history.trigger(tid)
 			if t == nil || t.Source != "chat" || t.Status == "ignored" || t.Status == "queued" {
 				continue
 			}
@@ -302,15 +302,15 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 			}
 		}
 		var afterEntryNum int64
-		if sp.routerTurnDeliverAfter != nil {
-			afterEntryNum = sp.routerTurnDeliverAfter[t.ID]
+		if m.deliverAfter != nil {
+			afterEntryNum = m.deliverAfter[t.ID]
 		}
 		startIdx := 0
 		if ti >= 0 {
 			startIdx = ti + 1
 		}
 		for ci := len(entries) - 1; ci >= startIdx; ci-- {
-			if sp.collieReplyAnswersChatTriggerLocked(entries[ci], ci, t, ti, u, eid, afterEntryNum, asked, idxMap, entries, chatEntries) {
+			if collieReplyAnswersChatTrigger(entries[ci], ci, t, ti, u, eid, afterEntryNum, asked, idxMap, entries, chatEntries, history.topic) {
 				return true
 			}
 		}
@@ -319,14 +319,10 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 
 	// Preserve continuity during the brief window between deliverWithLive
 	// flipping a chat trigger to "delivered" and herdr reporting "working".
-	if (status == "idle" || status == "done") && len(sp.routerPendingAck) > 0 {
-		var ackIDs []string
-		for _, ack := range sp.routerPendingAck {
-			ackIDs = append(ackIDs, ack.TriggerIDs...)
-		}
-		ackChatTrigs, ackChatEntries := collectDeliveredChatTrigs(ackIDs)
+	if (status == "idle" || status == "done") && len(m.pendingAckIDs) > 0 {
+		ackChatTrigs, ackChatEntries := collectDeliveredChatTrigs(m.pendingAckIDs)
 		for _, t := range ackChatTrigs {
-			if !isTriggerAnswered(t, sp.routerAskedAt, ackChatEntries) {
+			if !isTriggerAnswered(t, m.askedAt, ackChatEntries) {
 				pendingAckChat = true
 				break
 			}
@@ -334,7 +330,7 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 	}
 
 	if status == "starting" {
-		if hasQueuedChat || sp.routerAskedChat {
+		if hasQueuedChat || m.askedChat {
 			return false, "chat", pendingAckChat
 		}
 		return false, "background", pendingAckChat
@@ -344,12 +340,12 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 		return false, "", pendingAckChat
 	}
 
-	asked := sp.routerAskedAt
+	asked := m.askedAt
 	if asked.IsZero() && !retrying {
 		return false, "", pendingAckChat
 	}
 
-	activeChatTrigs, activeChatEntries := collectDeliveredChatTrigs(sp.routerTurnTriggers)
+	activeChatTrigs, activeChatEntries := collectDeliveredChatTrigs(m.turnTriggers)
 	if len(activeChatTrigs) > 0 {
 		allAnswered := true
 		for _, t := range activeChatTrigs {
@@ -366,7 +362,7 @@ func (sp *Super) routerChatTurnStateLocked(status string, retrying, hasQueuedCha
 
 	// Fallback when routerTurnTriggers has no chat trigger entries (e.g. direct
 	// retry state or legacy tests setting routerAskedChat without trigger IDs).
-	if sp.routerAskedChat || (retrying && sp.routerRetryWasChat) {
+	if m.askedChat || (retrying && m.retryWasChat) {
 		if !asked.IsZero() {
 			idxMap := ensureEntryIdx()
 			for i := len(entries) - 1; i >= 0 && !entries[i].At.Before(asked); i-- {

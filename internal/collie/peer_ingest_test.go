@@ -545,7 +545,7 @@ func TestPeerReceiptWriterDeadline(t *testing.T) {
 				var sqliteErr *sqlite.Error
 				switch {
 				case lock == "connection_pool" && errors.Is(err, context.DeadlineExceeded):
-				case lock == "sqlite_writer" && errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_BUSY && strings.Contains(err.Error(), "begin peer receipt"):
+				case lock == "sqlite_writer" && errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_BUSY && strings.Contains(err.Error(), "begin SQLite write"):
 				default:
 					t.Fatalf("unexpected receipt failure: %v", err)
 				}

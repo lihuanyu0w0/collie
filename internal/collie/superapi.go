@@ -432,14 +432,14 @@ func (s *Server) superState(ctx context.Context) superView {
 
 func (s *Server) superStateWithOpts(ctx context.Context, opts superStateOpts) superView {
 	live, _ := s.sup.liveAgents(ctx)
-	return s.superStateWithLiveOpts(live, opts)
+	return s.superStateWithLiveOpts(ctx, live, opts)
 }
 
 func (s *Server) superStateWithLive(live map[string]liveAgent) superView {
-	return s.superStateWithLiveOpts(live, superStateOpts{})
+	return s.superStateWithLiveOpts(context.Background(), live, superStateOpts{})
 }
 
-func (s *Server) superStateWithLiveOpts(live map[string]liveAgent, opts superStateOpts) superView {
+func (s *Server) superStateWithLiveOpts(ctx context.Context, live map[string]liveAgent, opts superStateOpts) superView {
 	sp := s.sup
 	var pluginsSum *LocalPluginsSummary
 	if sp.plugins != nil {
@@ -499,48 +499,15 @@ func (s *Server) superStateWithLiveOpts(live map[string]liveAgent, opts superSta
 		superUnreadMaxEntries    = 180
 		superUnreadContextBefore = 10
 	)
-	es := sp.st.Entries
-	start := 0
-	if len(es) > superDefaultEntries {
-		start = len(es) - superDefaultEntries
-		if curN := idNum(sp.st.LastReadEntryID); curN > 0 && idNum(es[start].ID) > curN {
-			minStart := max(0, len(es)-superUnreadMaxEntries)
-			target := start
-			for i := start - 1; i >= minStart; i-- {
-				target = i
-				if idNum(es[i].ID) <= curN {
-					break
-				}
-			}
-			start = max(minStart, target-superUnreadContextBefore)
-		}
-		if start > 0 {
-			es = es[start:]
-			v.Earlier = true
-		}
-	}
 	now := sp.now()
-	v.Entries = make([]*Entry, 0, len(es))
-	for _, e := range es {
-		if e == nil {
-			continue
-		}
-		v.Entries = append(v.Entries, cloneEntry(e))
-	}
-	var entryIdx superEntryIndex
-	v.Pending, entryIdx = sp.pendingWithIndexLocked(now)
-	if v.Pending == nil {
-		v.Pending = []PendingItem{}
-	}
-	v.Pinned = sp.pinnedWithIndexLocked(entryIdx.byID)
-	if v.Pinned == nil {
-		v.Pinned = []PinnedItem{}
-	}
+	messageState, cachedEntries := sp.snapshotMessagesLocked()
+	routerMessages := sp.routerMessageViewLocked()
+	retrying := sp.routerRetrying && v.Router.Alive && !v.Router.Dreaming && !v.Router.Handover && (v.Router.Status == "idle" || v.Router.Status == "done")
 	v.PinnedTopics = sp.pinnedTopicsLocked()
 	v.LastReadEntryID = sp.st.LastReadEntryID
 	v.ChatRevision = sp.st.ChatRevision
 	if now.Before(sp.lastChatDeleteUntil) {
-		v.DeletedEntries = sp.lastChatDelete
+		v.DeletedEntries = slices.Clone(sp.lastChatDelete)
 	} else {
 		sp.lastChatDelete = nil
 	}
@@ -630,10 +597,63 @@ func (s *Server) superStateWithLiveOpts(live map[string]liveAgent, opts superSta
 			}
 		}
 	}
+	var silentAck *routerSilentAckState
+	if sp.routerSilentAck != nil {
+		cp := *sp.routerSilentAck
+		cp.Entries = slices.Clone(cp.Entries)
+		silentAck = &cp
+	}
+	v.PendingUpdate = sp.pendingUpdateViewLocked()
+	v.UpdateError = sp.lastUpdateErrorViewLocked(now)
+	v.DelegateDecision = &DelegateDecisionPrefView{
+		Enabled: sp.st.Settings.delegateDecisionEnabled(),
+		Label:   sp.st.Settings.delegateDecisionLabel(),
+	}
+	uiPrefs := sp.st.Settings.uiPrefsView()
+	v.UIPrefs = &uiPrefs
+	sp.mu.Unlock()
+
+	es := messageState.Entries
+	start := 0
+	if len(es) > superDefaultEntries {
+		start = len(es) - superDefaultEntries
+		if curN := idNum(v.LastReadEntryID); curN > 0 && idNum(es[start].ID) > curN {
+			minStart := max(0, len(es)-superUnreadMaxEntries)
+			target := start
+			for i := start - 1; i >= minStart; i-- {
+				target = i
+				if idNum(es[i].ID) <= curN {
+					break
+				}
+			}
+			start = max(minStart, target-superUnreadContextBefore)
+		}
+		if start > 0 {
+			v.Earlier = true
+		}
+	}
+	v.Entries = make([]*Entry, 0, len(es)-start)
+	for _, e := range es[start:] {
+		if e != nil {
+			v.Entries = append(v.Entries, e)
+		}
+	}
+
+	h := indexHistory(messageState, cachedEntries)
+	// History only enriches this view. A read failure leaves the captured
+	// working set available and the next refresh can fill in the missing rows.
+	_ = routerMessages.loadHistory(ctx, sp.db, messageState, h)
+	history := h.reader(messageState.Workers)
+	var entryIdx superEntryIndex
+	v.Pending, entryIdx = pendingForThread(messageState, mainThread, now, pendingMaxAge, history.entry)
+	if v.Pending == nil {
+		v.Pending = []PendingItem{}
+	}
+	v.Pinned = pinnedForState(messageState, entryIdx.byID, history.entry)
 	hasQueuedChat := false
 	queuedChatEntries := map[string]bool{}
-	for _, t := range sp.st.Triggers {
-		if t.Status == "queued" {
+	for _, t := range messageState.Triggers {
+		if t != nil && t.Status == "queued" {
 			v.Queued++
 			if len(t.Targets) == 0 || slices.Contains(t.Targets, routerName) {
 				v.QueuedRouter++
@@ -646,38 +666,24 @@ func (s *Server) superStateWithLiveOpts(live map[string]liveAgent, opts superSta
 			}
 		}
 	}
-	retrying := sp.routerRetrying && v.Router.Alive && !v.Router.Dreaming && !v.Router.Handover && (v.Router.Status == "idle" || v.Router.Status == "done")
 	if retrying {
 		v.Router.Status = "working"
 	}
-	replied, turnKind, pendingAckChat := sp.routerChatTurnStateLocked(v.Router.Status, retrying, hasQueuedChat, queuedChatEntries)
+	replied, turnKind, pendingAckChat := routerMessages.turnState(messageState, history, v.Router.Status, retrying, hasQueuedChat, queuedChatEntries)
 	v.Router.Replied = replied
 	v.Router.TurnKind = turnKind
 	v.Router.QueuedChat = hasQueuedChat || pendingAckChat
 	if retrying && v.Router.TurnKind == "chat" && !v.Router.Replied && !v.Router.Dreaming && !v.Router.Handover {
 		v.Router.Activity = routerActivityRetrying
 	}
-	if sp.routerSilentAck != nil && now.Sub(sp.routerSilentAck.At) <= routerSilentAckTTL && !v.Router.QueuedChat && v.Router.TurnKind != "chat" && !v.Router.Dreaming && !v.Router.Handover {
-		sa := *sp.routerSilentAck
-		if len(sp.routerSilentAck.Entries) > 0 {
-			sa.Entries = append([]string(nil), sp.routerSilentAck.Entries...)
-		}
-		v.Router.SilentAck = &sa
+	if silentAck != nil && now.Sub(silentAck.At) <= routerSilentAckTTL && !v.Router.QueuedChat && v.Router.TurnKind != "chat" && !v.Router.Dreaming && !v.Router.Handover {
+		v.Router.SilentAck = silentAck
 	}
 	var processingEntries map[string]bool
-	v.MsgStates, processingEntries = sp.computeMsgStatesLocked(v.Router, retrying, now)
-	v.PendingUpdate = sp.pendingUpdateViewLocked()
-	v.UpdateError = sp.lastUpdateErrorViewLocked(now)
-	v.DelegateDecision = &DelegateDecisionPrefView{
-		Enabled: sp.st.Settings.delegateDecisionEnabled(),
-		Label:   sp.st.Settings.delegateDecisionLabel(),
-	}
-	uiPrefs := sp.st.Settings.uiPrefsView()
-	v.UIPrefs = &uiPrefs
+	v.MsgStates, processingEntries = routerMessages.msgStates(messageState, history, v.Router, retrying, now)
 	if start > 0 {
-		v.Topics = sp.superTopicsWithIndexLocked(now, start, v.Pending, processingEntries, entryIdx)
+		v.Topics = sp.superTopicsForState(messageState, now, start, v.Pending, processingEntries, entryIdx)
 	}
-	sp.mu.Unlock()
 	v.TasksSig = memoryTasksDirSig(sp.memDir())
 	v.Router.QuotaKind = s.resolveRouterQuotaKind(activeRouterKind, effEngineOverrides)
 	if v.Router.ContextWindow <= 0 {

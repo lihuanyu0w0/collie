@@ -91,12 +91,10 @@ func sameRouterTarget(kindA, modelA, kindB, modelB string) bool {
 }
 
 func (sp *Super) routerFallbackLocked() *routerFallbackState {
-	if !sp.routerFallbackLoaded && sp.db != nil {
+	if !sp.routerFallbackLoaded {
 		sp.routerFallbackLoaded = true
-		var raw string
 		var st routerFallbackState
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, kvRouterFallbackKey).Scan(&raw) == nil &&
-			json.Unmarshal([]byte(raw), &st) == nil &&
+		if json.Unmarshal([]byte(sp.st.routerKV[kvRouterFallbackKey]), &st) == nil &&
 			(st.Active || st.AutoSwitchUsed || len(st.ExhaustedKeys) > 0) {
 			st.FromKind = normalizeRouterWebKind(st.FromKind)
 			st.ToKind = normalizeRouterWebKind(st.ToKind)
@@ -143,12 +141,10 @@ func (sp *Super) effectiveRouterSettingsLocked() Settings {
 }
 
 func (sp *Super) routerBlockedTriggersLocked() []string {
-	if !sp.routerBlockedLoaded && sp.db != nil {
+	if !sp.routerBlockedLoaded {
 		sp.routerBlockedLoaded = true
-		var raw string
 		var ids []string
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, kvRouterBlockedTriggersKey).Scan(&raw) == nil &&
-			json.Unmarshal([]byte(raw), &ids) == nil {
+		if json.Unmarshal([]byte(sp.st.routerKV[kvRouterBlockedTriggersKey]), &ids) == nil {
 			sp.routerBlockedTriggers = ids
 		}
 	}

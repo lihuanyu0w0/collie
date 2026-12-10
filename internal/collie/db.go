@@ -802,6 +802,19 @@ func upsertEntryClapsPinned(db *sql.DB, e *Entry, pinned map[string]bool) error 
 	if db == nil || e == nil || e.ID == "" {
 		return nil
 	}
+	// Keep the entry row and its search document in one transaction.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := writeEntryWithSearch(tx, upsertEntrySQL, e, pinned); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func writeEntryWithSearch(tx sqlExecer, query string, e *Entry, pinned map[string]bool) error {
 	cp := *e
 	cp.Claps = clampClaps(cp.Claps)
 	sm := cleanSourceMeta(SourceMeta{Label: cp.SourceLabel, URL: cp.SourceURL, Handoff: cp.SourceHandoff})
@@ -812,26 +825,15 @@ func upsertEntryClapsPinned(db *sql.DB, e *Entry, pinned map[string]bool) error 
 	if err != nil {
 		return err
 	}
-	// Keep the entry row and its search document in one transaction so a
-	// clap/pick/downvote never leaves the index describing the old content.
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(
-		upsertEntrySQL,
+	if _, err := tx.Exec(query,
 		cp.ID, idNum(cp.ID), cp.At.Unix(), cp.Thread, string(b), cp.Claps, boolToInt(cp.Downvoted), cp.SourceLabel, cp.SourceURL, boolToInt(cp.SourceHandoff),
 	); err != nil {
 		return err
 	}
-	// role=event rows are timeline chrome, never searchable content.
 	if searchEntryIndexable(&cp) {
-		if err := upsertSearchDoc(tx, searchDocForEntry(&cp, pinned)); err != nil {
-			return err
-		}
+		return upsertSearchDoc(tx, searchDocForEntry(&cp, pinned))
 	}
-	return tx.Commit()
+	return nil
 }
 
 // upsertEntryData persists a single Entry update (such as Pick on an off-window
@@ -946,6 +948,17 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		kv[k] = v
 	}
 	rows.Close()
+	// Router runtime state comes from the same startup read as the working set.
+	// The live getters only decode these values in memory.
+	st.routerKV = make(map[string]string)
+	for _, key := range []string{
+		kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, kvRouterActiveTurnKey,
+		kvRouterFallbackKey, routerCanonicalKVKey, "router_run", "router_launch",
+	} {
+		if raw, ok := kv[key]; ok {
+			st.routerKV[key] = raw
+		}
+	}
 	st.ChatRevision, _ = strconv.Atoi(kv["chat_revision"])
 	if v, ok := kv["seq"]; ok {
 		st.Seq, _ = strconv.Atoi(v)
@@ -1019,9 +1032,11 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		var rs routineState
 		if json.Unmarshal([]byte(raw), &rs) == nil && convergeOrphanTimerRuns(rs.Runs, loadNow) {
 			if b, merr := json.Marshal(rs); merr == nil {
+				raw = string(b)
 				_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, routineKVPrefix+kind, string(b))
 			}
 		}
+		st.routerKV[routineKVPrefix+kind] = raw
 	}
 
 	inMemEntries := make(map[string]*Entry, len(st.Entries))
@@ -2115,7 +2130,11 @@ func dedupInsert(db *sql.DB, source, dedupKey string, now time.Time) (bool, erro
 	if db == nil || source == "" || dedupKey == "" {
 		return true, nil
 	}
-	res, err := db.Exec(`INSERT OR IGNORE INTO integration_dedup(source, dedup_key, seen_at) VALUES(?, ?, ?)`,
+	return insertDedupRow(db, source, dedupKey, now)
+}
+
+func insertDedupRow(tx sqlExecer, source, dedupKey string, now time.Time) (bool, error) {
+	res, err := tx.Exec(`INSERT OR IGNORE INTO integration_dedup(source, dedup_key, seen_at) VALUES(?, ?, ?)`,
 		source, dedupKey, now.Unix())
 	if err != nil {
 		return false, err
@@ -2202,7 +2221,11 @@ func markIntegrationMessageResolved(db *sql.DB, entryID, kind string) (bool, err
 	if db == nil || entryID == "" || kind == "" {
 		return false, nil
 	}
-	res, err := db.Exec(`UPDATE integration_messages SET resolved=1 WHERE entry_id=? AND kind=? AND resolved=0`, entryID, kind)
+	return resolveIntegrationMessage(db, entryID, kind)
+}
+
+func resolveIntegrationMessage(tx sqlExecer, entryID, kind string) (bool, error) {
+	res, err := tx.Exec(`UPDATE integration_messages SET resolved=1 WHERE entry_id=? AND kind=? AND resolved=0`, entryID, kind)
 	if err != nil {
 		return false, err
 	}
@@ -2229,6 +2252,10 @@ func saveFeishuOrigin(db *sql.DB, rec FeishuOriginRecord) error {
 	if db == nil {
 		return nil
 	}
+	return writeFeishuOrigin(db, rec)
+}
+
+func writeFeishuOrigin(tx sqlExecer, rec FeishuOriginRecord) error {
 	rec.EntryID = strings.TrimSpace(rec.EntryID)
 	rec.ChatID = strings.TrimSpace(rec.ChatID)
 	if rec.EntryID == "" || rec.ChatID == "" {
@@ -2237,7 +2264,7 @@ func saveFeishuOrigin(db *sql.DB, rec FeishuOriginRecord) error {
 	if rec.CreatedAt == 0 {
 		rec.CreatedAt = time.Now().Unix()
 	}
-	_, err := db.Exec(`
+	_, err := tx.Exec(`
 		INSERT INTO feishu_origins(entry_id, app_id, chat_id, chat_type, message_id, root_id, thread_id, open_id, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(entry_id) DO UPDATE SET

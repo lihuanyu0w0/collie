@@ -187,9 +187,8 @@ func TestMsgLifecycleCrashRetryAndRestartRecovery(t *testing.T) {
 		sp.saveActiveTurnCheckpointLocked()
 
 		// Router pane disappears unexpectedly while local herdr is healthy.
-		var plan tickPlan
-		sp.updateRouterPresenceLocked(map[string]liveAgent{}, true, false, time.Now(), &plan)
 		sp.mu.Unlock()
+		sp.reconcileRouterPresence(ctx, nil, true, time.Now())
 
 		v := srv.superStateWithLive(map[string]liveAgent{})
 		st, ok := v.MsgStates[e1.ID]
@@ -270,11 +269,7 @@ func TestMsgLifecycleCrashRetryAndRestartRecovery(t *testing.T) {
 		}
 
 		// First presence tick reconciles checkpoint into persisted kv['router_missed_entries'].
-		sp2.mu.Lock()
-		var plan2 tickPlan
-		sp2.updateRouterPresenceLocked(map[string]liveAgent{}, true, false, time.Now(), &plan2)
-		sp2.mu.Unlock()
-		sp2.flush()
+		sp2.reconcileRouterPresence(ctx, nil, true, time.Now())
 		_ = sp2.db.Close()
 
 		// Simulate Hub restart #2: missed state survives reload from SQLite.

@@ -682,7 +682,18 @@ func (f *FeishuAdapter) rehydrateOrigins(appID string) {
 	}
 }
 
+func (r feishuRoute) originRecord(appID string) FeishuOriginRecord {
+	return FeishuOriginRecord{
+		AppID: appID, ChatID: r.chatID, ChatType: r.chatType, MessageID: r.messageID,
+		RootID: r.rootID, ThreadID: r.threadID, OpenID: r.openID, CreatedAt: r.at.Unix(),
+	}
+}
+
 func (f *FeishuAdapter) bindEntryOrigin(entryID string, r feishuRoute) {
+	f.rememberEntryOrigin(entryID, r, true)
+}
+
+func (f *FeishuAdapter) rememberEntryOrigin(entryID string, r feishuRoute, persist bool) {
 	entryID = strings.TrimSpace(entryID)
 	if entryID == "" || r.chatID == "" {
 		return
@@ -711,22 +722,17 @@ func (f *FeishuAdapter) bindEntryOrigin(entryID string, r feishuRoute) {
 	f.mu.Unlock()
 
 	if db := f.db(); db != nil {
-		if appID == "" {
-			appID = f.savedAppID(db)
+		if persist {
+			if appID == "" {
+				appID = f.savedAppID(db)
+			}
+			record := r.originRecord(appID)
+			record.EntryID = entryID
+			if err := saveFeishuOrigin(db, record); err != nil {
+				log.Printf("feishu-ws: save origin (%s): %v", entryID, err)
+			}
 		}
-		if err := saveFeishuOrigin(db, FeishuOriginRecord{
-			EntryID:   entryID,
-			AppID:     appID,
-			ChatID:    r.chatID,
-			ChatType:  r.chatType,
-			MessageID: r.messageID,
-			RootID:    r.rootID,
-			ThreadID:  r.threadID,
-			OpenID:    r.openID,
-			CreatedAt: r.at.Unix(),
-		}); err != nil {
-			log.Printf("feishu-ws: save origin (%s): %v", entryID, err)
-		} else if shouldPrune {
+		if shouldPrune {
 			if _, err := pruneFeishuOrigins(db, feishuMaxPersistedOrigins); err != nil {
 				log.Printf("feishu-ws: prune origins: %v", err)
 			}

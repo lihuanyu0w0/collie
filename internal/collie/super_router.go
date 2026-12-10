@@ -282,12 +282,10 @@ func (sp *Super) routerCanonicalLocked() *routerCanonicalState {
 	if sp == nil {
 		return nil
 	}
-	if !sp.routerCanonicalLoaded && sp.db != nil {
+	if !sp.routerCanonicalLoaded && sp.st != nil {
 		sp.routerCanonicalLoaded = true
-		var raw string
 		var st routerCanonicalState
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, routerCanonicalKVKey).Scan(&raw) == nil &&
-			json.Unmarshal([]byte(raw), &st) == nil &&
+		if json.Unmarshal([]byte(sp.st.routerKV[routerCanonicalKVKey]), &st) == nil &&
 			(st.PaneID != "" || st.Session != "") {
 			st.Kind = canonicalSessionKind(normalizeRouterLiveKind(st.Kind))
 			sp.routerCanonical = &st
@@ -303,9 +301,7 @@ func (sp *Super) setRouterCanonicalLocked(st *routerCanonicalState) {
 	sp.routerCanonicalLoaded = true
 	if st == nil || (strings.TrimSpace(st.PaneID) == "" && strings.TrimSpace(st.Session) == "") {
 		sp.routerCanonical = nil
-		if sp.db != nil {
-			sp.db.Exec(`DELETE FROM kv WHERE k=?`, routerCanonicalKVKey)
-		}
+		sp.setRouterKVLocked(routerCanonicalKVKey, "")
 		return
 	}
 	cp := *st
@@ -313,10 +309,8 @@ func (sp *Super) setRouterCanonicalLocked(st *routerCanonicalState) {
 	cp.Kind = canonicalSessionKind(normalizeRouterLiveKind(cp.Kind))
 	cp.Session = strings.TrimSpace(cp.Session)
 	sp.routerCanonical = &cp
-	if sp.db != nil {
-		if b, err := json.Marshal(&cp); err == nil {
-			sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, routerCanonicalKVKey, string(b))
-		}
+	if b, err := json.Marshal(&cp); err == nil {
+		sp.setRouterKVLocked(routerCanonicalKVKey, string(b))
 	}
 }
 
@@ -2045,15 +2039,14 @@ func (sp *Super) setRouterRun(run [2]string) {
 	sp.routerRun = &run
 	if sp.db != nil {
 		b, _ := json.Marshal(run)
-		sp.db.Exec(`INSERT INTO kv(k,v) VALUES('router_run',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+		sp.setRouterKVLocked("router_run", string(b))
 	}
 }
 
 func (sp *Super) routerRunLocked() *[2]string {
-	if sp.routerRun == nil && sp.db != nil {
-		var raw string
+	if sp.routerRun == nil && sp.st != nil {
 		var run [2]string
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='router_run'`).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &run) == nil {
+		if json.Unmarshal([]byte(sp.st.routerKV["router_run"]), &run) == nil {
 			sp.routerRun = &run
 		}
 	}
@@ -2110,15 +2103,14 @@ func (sp *Super) setRouterLaunch(cfg routerLaunchConfig) {
 	sp.routerLaunch = &cp
 	if sp.db != nil {
 		b, _ := json.Marshal(cp)
-		sp.db.Exec(`INSERT INTO kv(k,v) VALUES('router_launch',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+		sp.setRouterKVLocked("router_launch", string(b))
 	}
 }
 
 func (sp *Super) routerLaunchLocked() *routerLaunchConfig {
-	if sp.routerLaunch == nil && sp.db != nil {
-		var raw string
+	if sp.routerLaunch == nil && sp.st != nil {
 		var cfg routerLaunchConfig
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='router_launch'`).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &cfg) == nil && cfg.Kind != "" {
+		if json.Unmarshal([]byte(sp.st.routerKV["router_launch"]), &cfg) == nil && cfg.Kind != "" {
 			sp.routerLaunch = &cfg
 		}
 	}

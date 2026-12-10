@@ -457,6 +457,7 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 	f.recordInboundRoute(route)
 
 	if sink != nil {
+		origin := route.originRecord(cfg.AppID)
 		if err := sink.EmitHuman(ctx, HumanEvent{
 			Source:        feishuKind,
 			DedupKey:      eventID,
@@ -469,8 +470,9 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 			MessageID:     messageID,
 			ChatType:      chatType,
 			SourceContext: groupCtx,
+			origin:        &origin,
 			OnEntry: func(eid string) {
-				f.bindEntryOrigin(eid, route)
+				f.rememberEntryOrigin(eid, route, false)
 				f.recordInboundEntry(messageID, chatID, eid, extractAttachmentPaths(text), humanText(text))
 			},
 		}); err != nil {

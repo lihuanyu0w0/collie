@@ -98,14 +98,21 @@ func (sp *Super) workerTopicLocked(name string) string {
 // or referenced worker's topic (and OriginEntry), then walking its Re.Entry and
 // pre-resolved origin chain (cycle-safe, bounded depth). Returns "" when untagged.
 func (sp *Super) effectiveEntryTopicDisplayLocked(e *Entry) string {
+	if sp == nil || sp.st == nil {
+		if e != nil {
+			return cleanTopic(e.Topic)
+		}
+		return ""
+	}
+	return effectiveEntryTopicDisplay(e, sp.st.Workers, sp.findEntryLocked)
+}
+
+func effectiveEntryTopicDisplay(e *Entry, workers map[string]*Worker, entry func(string) *Entry) string {
 	if e == nil {
 		return ""
 	}
 	if tp := cleanTopic(e.Topic); tp != "" {
 		return tp
-	}
-	if sp == nil || sp.st == nil {
-		return ""
 	}
 	seenEntries := map[string]bool{}
 	if e.ID != "" {
@@ -120,7 +127,7 @@ func (sp *Super) effectiveEntryTopicDisplayLocked(e *Entry) string {
 			return ""
 		}
 		seenWorkers[name] = true
-		w := sp.st.Workers[name]
+		w := workers[name]
 		if w == nil {
 			return ""
 		}
@@ -129,7 +136,7 @@ func (sp *Super) effectiveEntryTopicDisplayLocked(e *Entry) string {
 		}
 		if origID := strings.TrimSpace(w.OriginEntry); origID != "" && !seenEntries[origID] {
 			seenEntries[origID] = true
-			if orig := sp.findEntryLocked(origID); orig != nil {
+			if orig := entry(origID); orig != nil {
 				return walkEntry(orig, depth+1)
 			}
 		}
@@ -154,7 +161,7 @@ func (sp *Super) effectiveEntryTopicDisplayLocked(e *Entry) string {
 		}
 		if cur.Re != nil && cur.Re.Entry != "" && !seenEntries[cur.Re.Entry] {
 			seenEntries[cur.Re.Entry] = true
-			if parent := sp.findEntryLocked(cur.Re.Entry); parent != nil {
+			if parent := entry(cur.Re.Entry); parent != nil {
 				if tp := walkEntry(parent, depth+1); tp != "" {
 					return tp
 				}
@@ -166,7 +173,7 @@ func (sp *Super) effectiveEntryTopicDisplayLocked(e *Entry) string {
 				continue
 			}
 			seenEntries[oid] = true
-			if orig := sp.findEntryLocked(oid); orig != nil {
+			if orig := entry(oid); orig != nil {
 				if tp := walkEntry(orig, depth+1); tp != "" {
 					return tp
 				}
@@ -922,12 +929,12 @@ type WaitingTimerView struct {
 	NextRun time.Time `json:"next_run"`
 }
 
-func (sp *Super) activeWaitingTimersByTopicLocked() map[string]WaitingTimerView {
-	if sp == nil || sp.st == nil || len(sp.st.Timers) == 0 {
+func activeWaitingTimersByTopic(st *State) map[string]WaitingTimerView {
+	if st == nil || len(st.Timers) == 0 {
 		return nil
 	}
 	var byTopic map[string]WaitingTimerView
-	for _, t := range sp.st.Timers {
+	for _, t := range st.Timers {
 		if !isActiveOneShotTimer(t) || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
@@ -948,7 +955,7 @@ func (sp *Super) activeWaitingTimersByTopicLocked() map[string]WaitingTimerView 
 }
 
 func (sp *Super) activeWaitingTimersViewLocked() []WaitingTimerView {
-	byTopic := sp.activeWaitingTimersByTopicLocked()
+	byTopic := activeWaitingTimersByTopic(sp.st)
 	if len(byTopic) == 0 {
 		return nil
 	}
@@ -1048,8 +1055,8 @@ type superTopicsCacheKey struct {
 	pinnedTopicsDigest uint64
 }
 
-// superTopicsCache stores the latest immutable []SuperTopicView computed under
-// Super.mu along with the exact 24h active-window bounds [validAfter, validUntil]
+// superTopicsCache stores the latest immutable []SuperTopicView computed from a
+// state snapshot along with the exact 24h active-window bounds [validAfter, validUntil]
 // within which advancing or rewinding now cannot change any topic's inclusion.
 type superTopicsCache struct {
 	valid         bool
@@ -1082,8 +1089,8 @@ func mixHash64(x uint64) uint64 {
 	return x ^ (x >> 31)
 }
 
-func (sp *Super) superTopicsCacheKeyLocked(cutStart int, pending []PendingItem, processingEntries map[string]bool) superTopicsCacheKey {
-	es := sp.st.Entries
+func superTopicsKey(st *State, cutStart int, pending []PendingItem, processingEntries map[string]bool) superTopicsCacheKey {
+	es := st.Entries
 	key := superTopicsCacheKey{
 		cutStart:   cutStart,
 		entriesLen: len(es),
@@ -1207,7 +1214,7 @@ func (sp *Super) superTopicsCacheKeyLocked(cutStart int, pending []PendingItem, 
 
 	// 2. Workers fingerprint (order-independent commutative digest over map entries).
 	var whdr [29]byte
-	for name, w := range sp.st.Workers {
+	for name, w := range st.Workers {
 		if w == nil {
 			continue
 		}
@@ -1292,7 +1299,7 @@ func (sp *Super) superTopicsCacheKeyLocked(cutStart int, pending []PendingItem, 
 
 	// 5. Active one-shot waiting timers fingerprint (order-independent over main-chat topic timers).
 	var thdr [20]byte
-	for _, t := range sp.st.Timers {
+	for _, t := range st.Timers {
 		if !isActiveOneShotTimer(t) || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
@@ -1320,10 +1327,10 @@ func (sp *Super) superTopicsCacheKeyLocked(cutStart int, pending []PendingItem, 
 	}
 
 	// 6. Pinned topics fingerprint covering normalized pinned_topics entries.
-	if len(sp.st.PinnedTopics) > 0 {
+	if len(st.PinnedTopics) > 0 {
 		h.Reset()
 		var pthdr [4]byte
-		for _, pt := range normalizePinnedTopics(sp.st.PinnedTopics) {
+		for _, pt := range normalizePinnedTopics(st.PinnedTopics) {
 			key.pinnedTopicsLen++
 			binary.LittleEndian.PutUint32(pthdr[:], uint32(len(pt)))
 			_, _ = h.Write(pthdr[:])
@@ -1346,15 +1353,24 @@ func (sp *Super) superTopicsLocked(now time.Time, cutStart int, pending []Pendin
 }
 
 func (sp *Super) superTopicsWithIndexLocked(now time.Time, cutStart int, pending []PendingItem, processingEntries map[string]bool, idx superEntryIndex) []SuperTopicView {
-	if sp == nil || sp.st == nil || cutStart <= 0 || cutStart >= len(sp.st.Entries) {
+	if sp == nil {
 		return nil
 	}
-	cacheKey := sp.superTopicsCacheKeyLocked(cutStart, pending, processingEntries)
+	return sp.superTopicsForState(sp.st, now, cutStart, pending, processingEntries, idx)
+}
+
+func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pending []PendingItem, processingEntries map[string]bool, idx superEntryIndex) []SuperTopicView {
+	if st == nil || cutStart <= 0 || cutStart >= len(st.Entries) {
+		return nil
+	}
+	cacheKey := superTopicsKey(st, cutStart, pending, processingEntries)
+	sp.topicsMu.Lock()
+	defer sp.topicsMu.Unlock()
 	if sp.topicsCache.matches(cacheKey, now) {
 		return sp.topicsCache.views
 	}
 
-	es := sp.st.Entries
+	es := st.Entries
 	byID := idx.byID
 	idxByID := idx.idxByID
 	needIndex := byID == nil || idxByID == nil
@@ -1371,14 +1387,14 @@ func (sp *Super) superTopicsWithIndexLocked(now time.Time, cutStart int, pending
 	}
 
 	// Deterministic worker ordering for tie-breaking when two workers share OriginEntry.
-	workerNames := make([]string, 0, len(sp.st.Workers))
-	for name := range sp.st.Workers {
+	workerNames := make([]string, 0, len(st.Workers))
+	for name := range st.Workers {
 		workerNames = append(workerNames, name)
 	}
 	sort.Strings(workerNames)
 
 	activeWorkers := map[string]bool{}
-	waitingTimersByTopic := sp.activeWaitingTimersByTopicLocked()
+	waitingTimersByTopic := activeWaitingTimersByTopic(st)
 	workerTopicByName := map[string]string{}
 	workerOriginByName := map[string]string{}
 	type originTopicMeta struct {
@@ -1391,7 +1407,7 @@ func (sp *Super) superTopicsWithIndexLocked(now time.Time, cutStart int, pending
 	workersByTopic := map[string][]string{}
 	workersByOrigin := map[string][]string{}
 	for _, name := range workerNames {
-		w := sp.st.Workers[name]
+		w := st.Workers[name]
 		if w == nil {
 			continue
 		}
@@ -1806,7 +1822,7 @@ func (sp *Super) superTopicsWithIndexLocked(now time.Time, cutStart int, pending
 		latestNum int64
 		pinned    bool
 	}
-	pinnedTopics := normalizePinnedTopics(sp.st.PinnedTopics)
+	pinnedTopics := normalizePinnedTopics(st.PinnedTopics)
 	var out []scoredTopic
 	var (
 		hasValidAfter bool
@@ -1834,7 +1850,7 @@ func (sp *Super) superTopicsWithIndexLocked(now time.Time, cutStart int, pending
 		wSet := map[string]bool{}
 		addW := func(name string) {
 			name = strings.TrimSpace(name)
-			if !isIgnoredThreadWorkerName(name) && sp.st.Workers[name] != nil {
+			if !isIgnoredThreadWorkerName(name) && st.Workers[name] != nil {
 				wSet[name] = true
 			}
 		}

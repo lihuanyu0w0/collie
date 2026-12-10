@@ -304,9 +304,17 @@ func scanApprovalTokenRow(s approvalScanner) *approvalToken {
 }
 
 func (sp *Super) persistApprovalTokenLocked(rec *approvalToken) error {
+	if sp.humanWrite != nil {
+		sp.humanWrite.approvals[rec.Token] = rec
+		return nil
+	}
 	if sp.db == nil || rec == nil || rec.Token == "" {
 		return nil
 	}
+	return writeApprovalToken(sp.db, rec)
+}
+
+func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 	optsJSON, _ := json.Marshal(rec.Options)
 	approveJSON, _ := json.Marshal(rec.ApproveOpts)
 	var activatedUnix, usedUnix int64
@@ -316,7 +324,7 @@ func (sp *Super) persistApprovalTokenLocked(rec *approvalToken) error {
 	if !rec.UsedAt.IsZero() {
 		usedUnix = rec.UsedAt.Unix()
 	}
-	_, err := sp.db.Exec(`
+	_, err := tx.Exec(`
 		INSERT INTO approval_tokens(
 			token, entry_id, thread, action, target, payload_sha256, options_json, approve_opts,
 			status, picked_option, trigger_id, created_at, activated_at, expires_at,

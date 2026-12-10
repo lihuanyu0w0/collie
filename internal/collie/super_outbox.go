@@ -438,6 +438,10 @@ func (sp *Super) persistEntryMutationLocked(e *Entry) {
 			sp.entryCache[e.ID] = &cp
 		}
 	}
+	if sp.humanWrite != nil {
+		sp.humanWrite.entries[e.ID] = &cp
+		return
+	}
 	inMem := false
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		if sp.st.Entries[i] != nil && sp.st.Entries[i].ID == e.ID {
@@ -628,23 +632,27 @@ func (sp *Super) pinnedLocked() []PinnedItem {
 }
 
 func (sp *Super) pinnedWithIndexLocked(byID map[string]*Entry) []PinnedItem {
-	if len(sp.st.Pinned) == 0 {
+	return pinnedForState(sp.st, byID, sp.entryByIDCachedLocked)
+}
+
+func pinnedForState(st *State, byID map[string]*Entry, entry func(string) *Entry) []PinnedItem {
+	if len(st.Pinned) == 0 {
 		return []PinnedItem{}
 	}
 	if byID == nil {
-		byID = make(map[string]*Entry, len(sp.st.Entries))
-		for _, x := range sp.st.Entries {
+		byID = make(map[string]*Entry, len(st.Entries))
+		for _, x := range st.Entries {
 			if x != nil && x.ID != "" {
 				byID[x.ID] = x
 			}
 		}
 	}
-	out := make([]PinnedItem, 0, len(sp.st.Pinned))
-	for i := len(sp.st.Pinned) - 1; i >= 0; i-- {
-		id := sp.st.Pinned[i]
+	out := make([]PinnedItem, 0, len(st.Pinned))
+	for i := len(st.Pinned) - 1; i >= 0; i-- {
+		id := st.Pinned[i]
 		e := byID[id]
 		if e == nil {
-			e = sp.entryByIDCachedLocked(id)
+			e = entry(id)
 		}
 		if !pinnableEntry(e) {
 			continue
@@ -661,7 +669,7 @@ func (sp *Super) pinnedWithIndexLocked(byID map[string]*Entry) []PinnedItem {
 			At:      e.At,
 			Summary: sum,
 			Role:    e.Role,
-			Topic:   sp.effectiveEntryTopicDisplayWithCacheLocked(e, byID),
+			Topic:   entryTopicWithHistory(e, byID, st.Workers, entry),
 		})
 	}
 	return out
@@ -697,21 +705,19 @@ func (sp *Super) MarkChatRead(entryID string) (string, bool, error) {
 	if !isValidEntryID(id) {
 		return "", false, errors.New("invalid entry_id")
 	}
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
+	unlock := sp.lockHumanWrite()
+	defer unlock()
 	cur := sp.st.LastReadEntryID
 	if idNum(id) <= idNum(cur) {
 		return cur, false, nil
 	}
 	if sp.db != nil {
-		if _, err := sp.db.Exec(
-			`INSERT INTO kv(k,v) VALUES('last_read_entry_id',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-			id,
-		); err != nil {
+		if _, err := sp.db.Exec(upsertKVSQL, "last_read_entry_id", id); err != nil {
 			return cur, false, err
 		}
-	} else {
-		sp.dirty = true
+		if sp.saved != nil {
+			sp.saved.kv["last_read_entry_id"] = id
+		}
 	}
 	sp.st.LastReadEntryID = id
 	for ch := range sp.subs {

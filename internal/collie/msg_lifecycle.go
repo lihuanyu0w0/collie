@@ -90,14 +90,21 @@ func isHumanActionableEntry(e *Entry) bool {
 // pairedInPlaceCardIDLocked returns the option card entry ID paired with an
 // in-place user reply, or "" when e is not an in-place option note.
 func (sp *Super) pairedInPlaceCardIDLocked(e *Entry) string {
-	if sp == nil || e == nil || e.Role != "user" || !e.InPlace || e.Re == nil {
+	if sp == nil {
+		return ""
+	}
+	return pairedInPlaceCardID(e, sp.findEntryLocked)
+}
+
+func pairedInPlaceCardID(e *Entry, entry func(string) *Entry) string {
+	if e == nil || e.Role != "user" || !e.InPlace || e.Re == nil {
 		return ""
 	}
 	cid := strings.TrimSpace(e.Re.Entry)
 	if cid == "" {
 		return ""
 	}
-	card := sp.findEntryLocked(cid)
+	card := entry(cid)
 	if card != nil && card.Role == "collie" && card.Pick != nil && card.Pick.InPlace &&
 		(card.Pick.State == "picked" || card.Pick.State == "custom") {
 		return card.ID
@@ -108,19 +115,23 @@ func (sp *Super) pairedInPlaceCardIDLocked(e *Entry) string {
 // resolveHumanTargetEntryLocked maps either a user entry or an in-place option
 // card receipt back to the canonical entry ID that owns its trigger.
 func (sp *Super) resolveHumanTargetEntryLocked(entryID string) (*Entry, *Entry) {
-	e := sp.findEntryLocked(entryID)
+	return resolveHumanTargetEntry(sp.st.Entries, entryID, sp.findEntryLocked)
+}
+
+func resolveHumanTargetEntry(entries []*Entry, entryID string, entry func(string) *Entry) (*Entry, *Entry) {
+	e := entry(entryID)
 	if e == nil {
 		return nil, nil
 	}
 	if e.Role == "user" {
-		if cid := sp.pairedInPlaceCardIDLocked(e); cid != "" {
-			return e, sp.findEntryLocked(cid)
+		if cid := pairedInPlaceCardID(e, entry); cid != "" {
+			return e, entry(cid)
 		}
 		return e, nil
 	}
 	if e.Role == "collie" && e.Pick != nil && e.Pick.InPlace && e.Pick.State == "custom" {
-		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-			u := sp.st.Entries[i]
+		for i := len(entries) - 1; i >= 0; i-- {
+			u := entries[i]
 			if u != nil && u.Role == "user" && u.InPlace && u.Re != nil && strings.TrimSpace(u.Re.Entry) == e.ID {
 				return u, e
 			}
@@ -177,9 +188,13 @@ func (sp *Super) clearSilentAckLocked(e *Entry) {
 	if e == nil || !e.SilentAck {
 		return
 	}
-	if _, pending := sp.st.offWindowAcks[e.ID]; pending {
-		sp.stageSilentAckLocked(e, false)
-		return
+	if sp.humanWrite == nil {
+		if _, pending := sp.st.offWindowAcks[e.ID]; pending {
+			sp.stageSilentAckLocked(e, false)
+			return
+		}
+	} else {
+		delete(sp.st.offWindowAcks, e.ID)
 	}
 	e.SilentAck = false
 	sp.persistEntryMutationLocked(e)
@@ -190,12 +205,10 @@ func (sp *Super) routerMissedEntriesLocked() map[string]missedHumanEntry {
 	if sp == nil {
 		return nil
 	}
-	if !sp.routerMissedLoaded && sp.db != nil {
+	if !sp.routerMissedLoaded && sp.st != nil {
 		sp.routerMissedLoaded = true
-		var raw string
 		var list []missedHumanEntry
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, kvRouterMissedEntriesKey).Scan(&raw) == nil &&
-			json.Unmarshal([]byte(raw), &list) == nil && len(list) > 0 {
+		if json.Unmarshal([]byte(sp.st.routerKV[kvRouterMissedEntriesKey]), &list) == nil && len(list) > 0 {
 			m := make(map[string]missedHumanEntry, len(list))
 			now := sp.now()
 			for _, item := range list {
@@ -262,6 +275,10 @@ func (sp *Super) clearMissedEntryLocked(entryID string) bool {
 	if sp == nil {
 		return false
 	}
+	return sp.clearMissedEntryWithLookupLocked(entryID, sp.findEntryLocked)
+}
+
+func (sp *Super) clearMissedEntryWithLookupLocked(entryID string, entry func(string) *Entry) bool {
 	entryID = strings.TrimSpace(entryID)
 	if entryID == "" {
 		return false
@@ -280,7 +297,7 @@ func (sp *Super) clearMissedEntryLocked(entryID string) bool {
 		}
 	}
 	drop(entryID)
-	if primary, paired := sp.resolveHumanTargetEntryLocked(entryID); primary != nil {
+	if primary, paired := resolveHumanTargetEntry(sp.st.Entries, entryID, entry); primary != nil {
 		drop(primary.ID)
 		if paired != nil {
 			drop(paired.ID)
@@ -293,17 +310,21 @@ func (sp *Super) clearMissedEntryLocked(entryID string) bool {
 }
 
 func (sp *Super) clearMissedForTriggersLocked(triggerIDs []string) bool {
-	if sp == nil || len(triggerIDs) == 0 {
+	return sp.clearMissedForTriggersWithHistoryLocked(triggerIDs, sp.messageHistoryLocked())
+}
+
+func (sp *Super) clearMissedForTriggersWithHistoryLocked(triggerIDs []string, history messageHistory) bool {
+	if sp == nil || len(triggerIDs) == 0 || len(sp.routerMissedEntriesLocked()) == 0 {
 		return false
 	}
 	cleared := false
 	for _, tid := range triggerIDs {
-		t := sp.findTriggerLocked(strings.TrimSpace(tid))
+		t := history.trigger(strings.TrimSpace(tid))
 		if t == nil || t.Source != "chat" {
 			continue
 		}
 		if eid := chatTriggerEntryID(t); eid != "" {
-			if sp.clearMissedEntryLocked(eid) {
+			if sp.clearMissedEntryWithLookupLocked(eid, history.entry) {
 				cleared = true
 			}
 		}
@@ -354,10 +375,8 @@ func (sp *Super) loadActiveTurnCheckpointLocked() {
 	if sp == nil || sp.db == nil {
 		return
 	}
-	var raw string
 	var cp routerActiveTurnCheckpoint
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, kvRouterActiveTurnKey).Scan(&raw) != nil ||
-		json.Unmarshal([]byte(raw), &cp) != nil {
+	if json.Unmarshal([]byte(sp.st.routerKV[kvRouterActiveTurnKey]), &cp) != nil {
 		return
 	}
 	sp.restoreRouterDeliveryCheckpointLocked(&cp)
@@ -434,7 +453,15 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 	}
 
 	sp.mu.Lock()
-	if sp.routerInterruptedDelivery != delivery {
+	st, cached := sp.snapshotMessagesLocked()
+	revision := sp.st.ChatRevision
+	sp.mu.Unlock()
+	cold := indexHistory(st, cached)
+	if err := cold.loadTurnHistory(ctx, sp.db, st, delivery.Triggers); err != nil {
+		return
+	}
+	sp.mu.Lock()
+	if sp.routerInterruptedDelivery != delivery || sp.st.ChatRevision != revision {
 		sp.mu.Unlock()
 		return
 	}
@@ -445,6 +472,7 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 			delivered = append(delivered, t)
 		}
 	}
+	reader := sp.mergeTurnHistoryLocked(cold)
 	sp.routerInterruptedDelivery = nil
 	if len(delivered) > 0 {
 		for _, t := range delivered {
@@ -457,7 +485,7 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 			recovered.PaneID = firstNonEmpty(live.Pane, delivery.PaneID)
 			recovered.Session = firstNonEmpty(live.Session, delivery.Session)
 			sp.clearRouterFreshLocked()
-			sp.recordRouterDeliveryLocked(delivered, &recovered)
+			sp.recordRouterDeliveryLocked(delivered, &recovered, reader)
 			sp.routerRestoredTurn = &routerActiveTurnCheckpoint{
 				PaneID: sp.routerTurnPane, Session: sp.routerTurnSession,
 			}
@@ -467,8 +495,8 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 				after[id] = delivery.DeliverAfter
 			}
 			now := sp.now()
-			sp.markMissedChatTriggersLocked(ids, delivery.At, after, "restart", now)
-			sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+			sp.markMissedChatTriggersWithHistoryLocked(reader, ids, delivery.At, after, "restart", now)
+			sp.settleRunningTimerTriggersWithLookupLocked(reader.trigger, ids, timerRunStatusFailed, "", now)
 		}
 		sp.changedLocked()
 		log.Printf("router delivery recovered: triggers=%v consumed=%v", ids, consumed)
@@ -512,10 +540,26 @@ func deliveredToRouter(t *Trigger) bool {
 // unanswered. Pure background triggers (worker/timer/system/webhook) and
 // ignored triggers or those still queued for Router are excluded.
 func (sp *Super) classifyChatTriggersLocked(triggerIDs []string, asked time.Time, deliverAfter map[string]int64) (answered []*Trigger, unanswered []*Trigger) {
-	if sp == nil || sp.st == nil || len(triggerIDs) == 0 {
+	if sp == nil || sp.st == nil {
 		return nil, nil
 	}
-	entries := sp.st.Entries
+	return classifyChatTriggers(sp.st.Entries, sp.messageHistoryLocked(), triggerIDs, asked, deliverAfter)
+}
+
+type messageHistory struct {
+	entry   func(string) *Entry
+	trigger func(string) *Trigger
+	topic   func(*Entry) string
+}
+
+func (sp *Super) messageHistoryLocked() messageHistory {
+	return messageHistory{sp.findEntryLocked, sp.findTriggerLocked, sp.effectiveEntryTopicDisplayLocked}
+}
+
+func classifyChatTriggers(entries []*Entry, history messageHistory, triggerIDs []string, asked time.Time, deliverAfter map[string]int64) (answered, unanswered []*Trigger) {
+	if len(triggerIDs) == 0 {
+		return nil, nil
+	}
 	entryIdx := make(map[string]int, len(entries))
 	for i, e := range entries {
 		if e != nil && e.ID != "" {
@@ -531,7 +575,7 @@ func (sp *Super) classifyChatTriggersLocked(triggerIDs []string, asked time.Time
 			continue
 		}
 		seenTrig[tid] = true
-		t := sp.findTriggerLocked(tid)
+		t := history.trigger(tid)
 		if !deliveredToRouter(t) || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
@@ -563,7 +607,7 @@ func (sp *Super) classifyChatTriggersLocked(triggerIDs []string, asked time.Time
 		}
 		hit := false
 		for ci := len(entries) - 1; ci >= startIdx; ci-- {
-			if sp.collieReplyAnswersChatTriggerLocked(entries[ci], ci, t, ti, u, eid, afterNum, asked, entryIdx, entries, chatEntries) {
+			if collieReplyAnswersChatTrigger(entries[ci], ci, t, ti, u, eid, afterNum, asked, entryIdx, entries, chatEntries, history.topic) {
 				hit = true
 				break
 			}
@@ -594,13 +638,17 @@ func triggerIDSlice(list []*Trigger) []string {
 // an interrupted/errored/restarted turn as missed so the UI surfaces a low-noise
 // inline resend prompt without ever marking already-answered entries.
 func (sp *Super) markMissedChatTriggersLocked(triggerIDs []string, asked time.Time, deliverAfter map[string]int64, reason string, now time.Time) []string {
+	return sp.markMissedChatTriggersWithHistoryLocked(sp.messageHistoryLocked(), triggerIDs, asked, deliverAfter, reason, now)
+}
+
+func (sp *Super) markMissedChatTriggersWithHistoryLocked(history messageHistory, triggerIDs []string, asked time.Time, deliverAfter map[string]int64, reason string, now time.Time) []string {
 	if sp == nil || sp.st == nil || len(triggerIDs) == 0 {
 		return nil
 	}
 	if now.IsZero() {
 		now = sp.now()
 	}
-	_, unanswered := sp.classifyChatTriggersLocked(triggerIDs, asked, deliverAfter)
+	_, unanswered := classifyChatTriggers(sp.st.Entries, history, triggerIDs, asked, deliverAfter)
 	if len(unanswered) == 0 {
 		return nil
 	}
@@ -636,13 +684,13 @@ func (sp *Super) markMissedChatTriggersLocked(triggerIDs []string, asked time.Ti
 		if sp.hasQueuedChatTriggerForEntryLocked(eid) {
 			continue
 		}
-		u := sp.findEntryLocked(eid)
+		u := history.entry(eid)
 		if !isHumanActionableEntry(u) {
 			continue
 		}
 		record(u, t.ID)
-		if cid := sp.pairedInPlaceCardIDLocked(u); cid != "" {
-			if card := sp.findEntryLocked(cid); card != nil {
+		if cid := pairedInPlaceCardID(u, history.entry); cid != "" {
+			if card := history.entry(cid); card != nil {
 				record(card, t.ID)
 			}
 		}
@@ -676,6 +724,10 @@ func (sp *Super) hasQueuedChatTriggerForEntryLocked(entryID string) bool {
 // reconcileRestoredRouterTurnLocked resolves a turn checkpoint restored after
 // a Hub restart once live herdr agent info is available. Caller holds sp.mu.
 func (sp *Super) reconcileRestoredRouterTurnLocked(live map[string]liveAgent, localOK bool, now time.Time) {
+	sp.reconcileRestoredRouterTurnWithHistoryLocked(live, localOK, now, sp.messageHistoryLocked())
+}
+
+func (sp *Super) reconcileRestoredRouterTurnWithHistoryLocked(live map[string]liveAgent, localOK bool, now time.Time, history messageHistory) {
 	if sp == nil || sp.routerRestoredTurn == nil || !localOK {
 		return
 	}
@@ -685,11 +737,11 @@ func (sp *Super) reconcileRestoredRouterTurnLocked(live map[string]liveAgent, lo
 		if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating {
 			return
 		}
-		sp.missRestoredRouterTurnLocked(now)
+		sp.missRestoredRouterTurnLocked(now, history)
 		return
 	}
 	if !sameRouterTurnSession(cp.Session, cp.PaneID, ra) {
-		sp.missRestoredRouterTurnLocked(now)
+		sp.missRestoredRouterTurnLocked(now, history)
 		return
 	}
 	if cp.hotRestart {
@@ -709,17 +761,21 @@ func (sp *Super) reconcileRestoredRouterTurnLocked(live map[string]liveAgent, lo
 	// routerSettled so screen/transcript checks determine restart-drop vs silent_ack.
 }
 
-func (sp *Super) missRestoredRouterTurnLocked(now time.Time) {
+func (sp *Super) missRestoredRouterTurnLocked(now time.Time, history messageHistory) {
 	ids, asked, deliverAfter := sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter
 	sp.resetRouterTurnStateLocked()
-	sp.markMissedChatTriggersLocked(ids, asked, deliverAfter, "restart", now)
-	sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+	sp.markMissedChatTriggersWithHistoryLocked(history, ids, asked, deliverAfter, "restart", now)
+	sp.settleRunningTimerTriggersWithLookupLocked(history.trigger, ids, timerRunStatusFailed, "", now)
 }
 
 // reconcileCrashedRouterTurnLocked catches an unexpected router pane exit while
 // a human chat turn was active, marking unanswered triggers as missed instead
 // of silently dropping them on the next relaunch. Caller holds sp.mu.
 func (sp *Super) reconcileCrashedRouterTurnLocked(routerAlive, localOK bool, now time.Time) {
+	sp.reconcileCrashedRouterTurnWithHistoryLocked(routerAlive, localOK, now, sp.messageHistoryLocked())
+}
+
+func (sp *Super) reconcileCrashedRouterTurnWithHistoryLocked(routerAlive, localOK bool, now time.Time, history messageHistory) {
 	if sp == nil || !localOK || routerAlive || sp.routerRestoredTurn != nil {
 		return
 	}
@@ -751,8 +807,8 @@ func (sp *Super) reconcileCrashedRouterTurnLocked(routerAlive, localOK bool, now
 	da := cloneDeliverAfter(sp.routerTurnDeliverAfter)
 	sp.resetRouterTurnStateLocked()
 	if len(filtered) > 0 {
-		sp.markMissedChatTriggersLocked(filtered, asked, da, "interrupted", now)
-		sp.settleRunningTimerTriggersLocked(filtered, timerRunStatusFailed, "", now)
+		sp.markMissedChatTriggersWithHistoryLocked(history, filtered, asked, da, "interrupted", now)
+		sp.settleRunningTimerTriggersWithLookupLocked(history.trigger, filtered, timerRunStatusFailed, "", now)
 	}
 }
 
@@ -762,6 +818,10 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 	if sp == nil || sp.st == nil {
 		return nil, nil
 	}
+	return sp.routerMessageViewLocked().msgStates(sp.st, sp.messageHistoryLocked(), router, retrying, now)
+}
+
+func (m routerMessageView) msgStates(st *State, history messageHistory, router routerView, retrying bool, now time.Time) (map[string]MsgStateView, map[string]bool) {
 	out := map[string]MsgStateView{}
 	processingEntries := map[string]bool{}
 
@@ -773,8 +833,8 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 		if st.State == "processing" {
 			processingEntries[eid] = true
 		}
-		if u := sp.findEntryLocked(eid); u != nil {
-			if cid := sp.pairedInPlaceCardIDLocked(u); cid != "" {
+		if u := history.entry(eid); u != nil {
+			if cid := pairedInPlaceCardID(u, history.entry); cid != "" {
 				out[cid] = st
 				if st.State == "processing" {
 					processingEntries[cid] = true
@@ -784,11 +844,11 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 	}
 
 	// 1. Persisted missed human entries (lowest precedence; superseded by active queued/processing).
-	for eid, m := range sp.routerMissedEntriesLocked() {
+	for eid, m := range m.missed {
 		if !m.At.IsZero() && now.Sub(m.At) > routerMissedMaxAge {
 			continue
 		}
-		u := sp.findEntryLocked(eid)
+		u := history.entry(eid)
 		if !isHumanActionableEntry(u) || u.SilentAck {
 			continue
 		}
@@ -800,10 +860,8 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 	}
 
 	// 2. Auth-blocked triggers waiting on CLI login.
-	authBlocked := sp.routerErr != nil && sp.routerErr.Code == "auth"
-	if authBlocked {
-		blockedIDs := sp.routerBlockedTriggersLocked()
-		_, unansweredBlocked := sp.classifyChatTriggersLocked(blockedIDs, time.Time{}, nil)
+	if len(m.blockedIDs) > 0 {
+		_, unansweredBlocked := classifyChatTriggers(st.Entries, history, m.blockedIDs, time.Time{}, nil)
 		for _, t := range unansweredBlocked {
 			if eid := chatTriggerEntryID(t); eid != "" {
 				setState(eid, MsgStateView{
@@ -825,32 +883,30 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 			activeIDs = append(activeIDs, id)
 		}
 	}
-	for id := range sp.routerDelivering {
+	for id := range m.delivering {
 		addActive(id)
 	}
-	for _, ack := range sp.routerPendingAck {
-		for _, id := range ack.TriggerIDs {
-			addActive(id)
-		}
+	for _, id := range m.pendingAckIDs {
+		addActive(id)
 	}
-	routerActiveTurn := retrying || len(sp.routerPendingAck) > 0 || len(sp.routerDelivering) > 0 ||
-		(!sp.routerAskedAt.IsZero() && router.Alive && !router.Dreaming && !router.Handover &&
+	routerActiveTurn := retrying || len(m.pendingAckIDs) > 0 || len(m.delivering) > 0 ||
+		(!m.askedAt.IsZero() && router.Alive && !router.Dreaming && !router.Handover &&
 			(router.Status == "working" || router.Status == "starting" ||
-				(sp.routerRestoredTurn == nil && (router.Status == "idle" || router.Status == "done"))))
+				(!m.restored && (router.Status == "idle" || router.Status == "done"))))
 	if routerActiveTurn {
-		for _, id := range sp.routerTurnTriggers {
+		for _, id := range m.turnTriggers {
 			addActive(id)
 		}
 	}
 	if len(activeIDs) > 0 {
-		// Include queued triggers currently mid-flight in sp.routerDelivering.
-		for id := range sp.routerDelivering {
-			t := sp.findTriggerLocked(id)
+		// Include queued triggers currently mid-flight in m.delivering.
+		for id := range m.delivering {
+			t := history.trigger(id)
 			if t == nil || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread || t.Status == "ignored" {
 				continue
 			}
 			if eid := chatTriggerEntryID(t); eid != "" {
-				since := sp.routerAskedAt
+				since := m.askedAt
 				if since.IsZero() {
 					since = t.At
 				}
@@ -860,9 +916,9 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 				})
 			}
 		}
-		_, unansweredActive := sp.classifyChatTriggersLocked(activeIDs, sp.routerAskedAt, sp.routerTurnDeliverAfter)
+		_, unansweredActive := classifyChatTriggers(st.Entries, history, activeIDs, m.askedAt, m.deliverAfter)
 		reason := ""
-		if retrying || router.Activity == routerActivityRetrying || sp.routerRetries > 0 {
+		if retrying || router.Activity == routerActivityRetrying || m.retries > 0 {
 			reason = "retrying"
 		}
 		for _, t := range unansweredActive {
@@ -870,7 +926,7 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 			if eid == "" {
 				continue
 			}
-			since := sp.routerAskedAt
+			since := m.askedAt
 			if since.IsZero() {
 				since = t.At
 			}
@@ -880,46 +936,35 @@ func (sp *Super) computeMsgStatesLocked(router routerView, retrying bool, now ti
 				Since:  since,
 			})
 		}
-	} else if sp.routerRestoredTurn != nil && !router.Alive && !sp.routerLaunching {
+	} else if m.restored && !router.Alive && !m.launching {
 		// Pre-first-tick read after a Hub restart while router is down: surface honestly as missed.
-		_, unansweredRestored := sp.classifyChatTriggersLocked(sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter)
+		_, unansweredRestored := classifyChatTriggers(st.Entries, history, m.turnTriggers, m.askedAt, m.deliverAfter)
 		for _, t := range unansweredRestored {
 			if eid := chatTriggerEntryID(t); eid != "" {
 				setState(eid, MsgStateView{
 					State:  "missed",
 					Reason: "restart",
-					Since:  sp.routerAskedAt,
+					Since:  m.askedAt,
 				})
 			}
 		}
 	}
 
 	// 4. Queued human chat:main triggers waiting for router delivery.
-	queuedReason := ""
-	switch {
-	case sp.st.Settings.Paused:
-		queuedReason = "paused"
-	case authBlocked:
-		queuedReason = "auth"
-	case sp.isHubUpdatingLocked():
-		queuedReason = "updating"
-	case sp.handoverBusyLocked() || sp.dream != nil:
-		queuedReason = "rotating"
-	}
-	for _, t := range sp.st.Triggers {
+	for _, t := range st.Triggers {
 		if t == nil || t.Status != "queued" || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
 		if len(t.Targets) > 0 && !slices.Contains(t.Targets, routerName) {
 			continue
 		}
-		if sp.routerDelivering[t.ID] {
+		if m.delivering[t.ID] {
 			continue
 		}
 		if eid := chatTriggerEntryID(t); eid != "" {
 			setState(eid, MsgStateView{
 				State:  "queued",
-				Reason: queuedReason,
+				Reason: m.queuedReason,
 				Since:  t.At,
 			})
 		}
@@ -1030,19 +1075,18 @@ func (sp *Super) ResendEntry(entryID string) (triggerID string, state string, al
 	if entryID == "" {
 		return "", "", false, errMsgNotFound
 	}
-	sp.mu.Lock()
-	primary, paired := sp.resolveHumanTargetEntryLocked(entryID)
+	unlock := sp.lockHumanWrite()
+	defer unlock()
+	next := sp.stageHumanWriteLocked()
+	primary, paired := next.resolveHumanTargetEntryLocked(entryID)
 	if primary == nil {
-		sp.mu.Unlock()
 		return "", "", false, errMsgNotFound
 	}
 	if !isHumanActionableEntry(primary) {
-		sp.mu.Unlock()
 		return "", "", false, errMsgNotHuman
 	}
 	canonID := primary.ID
 	if existing, existingState := sp.findActiveChatTriggerForEntryLocked(canonID); existing != "" {
-		sp.mu.Unlock()
 		return existing, existingState, true, nil
 	}
 	orig := sp.latestChatTriggerForEntryLocked(canonID)
@@ -1067,40 +1111,23 @@ func (sp *Super) ResendEntry(entryID string) (triggerID string, state string, al
 		if orig.Topic != "" {
 			topic = orig.Topic
 		}
-		sp.removeTriggerFromBlockedLocked(orig.ID)
+		next.removeTriggerFromBlockedLocked(orig.ID)
 	}
 	if strings.TrimSpace(text) == "" {
 		text = sp.rebuildChatTriggerTextLocked(primary)
 	}
-	sp.clearSilentAckLocked(primary)
-	sp.clearSilentAckLocked(paired)
-	sp.clearMissedEntryLocked(canonID)
-	if paired != nil {
-		sp.clearMissedEntryLocked(paired.ID)
-	}
-	if sp.routerSilentAck != nil && (slices.Contains(sp.routerSilentAck.Entries, canonID) || (paired != nil && slices.Contains(sp.routerSilentAck.Entries, paired.ID))) {
-		sp.routerSilentAck = nil
-	}
-	if sp.routerErr != nil {
-		if sp.routerErr.Code != "auth" || (!sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second) {
-			sp.routerErr = nil
-			sp.routerLaunchAt = time.Time{}
-		}
-	}
-	t := sp.ingestLocked("chat", mainThread, from, text, "", routerName, canonID)
-	if t == nil {
-		sp.mu.Unlock()
-		return "", "", false, errors.New("failed to enqueue trigger")
-	}
+	next.clearHumanReceiptLocked(primary, paired)
+	t := next.queueHumanLocked(mainThread, from, text, routerName, canonID)
 	t.Immediate = true
 	t.Channel = channel
 	t.SourceLabel = srcLabel
 	t.SourceContext = srcCtx
 	t.Topic = topic
-	sp.webTypingUntil = time.Time{}
+	if err := sp.commitHumanRetryLocked(next, primary, paired); err != nil {
+		return "", "", false, err
+	}
 	paused := sp.st.Settings.Paused
-	sp.changedLocked()
-	sp.mu.Unlock()
+	unlock()
 	if !paused {
 		sp.wakeRouterLoop()
 	}
@@ -1118,62 +1145,69 @@ func (sp *Super) AskReplyEntry(entryID string) (triggerID string, state string, 
 	if entryID == "" {
 		return "", "", false, errMsgNotFound
 	}
-	sp.mu.Lock()
-	primary, paired := sp.resolveHumanTargetEntryLocked(entryID)
+	unlock := sp.lockHumanWrite()
+	defer unlock()
+	next := sp.stageHumanWriteLocked()
+	primary, paired := next.resolveHumanTargetEntryLocked(entryID)
 	if primary == nil {
-		sp.mu.Unlock()
 		return "", "", false, errMsgNotFound
 	}
 	if !isHumanActionableEntry(primary) {
-		sp.mu.Unlock()
 		return "", "", false, errMsgNotHuman
 	}
 	canonID := primary.ID
 	if existing, existingState := sp.findActiveChatTriggerForEntryLocked(canonID); existing != "" {
-		sp.mu.Unlock()
 		return existing, existingState, true, nil
 	}
 	isAcked := primary.SilentAck || (paired != nil && paired.SilentAck)
 	if !isAcked {
-		sp.mu.Unlock()
 		return "", "", false, errMsgNotAcked
 	}
-	sp.clearSilentAckLocked(primary)
-	sp.clearSilentAckLocked(paired)
-	sp.clearMissedEntryLocked(canonID)
-	if paired != nil {
-		sp.clearMissedEntryLocked(paired.ID)
-	}
-	if sp.routerSilentAck != nil && (slices.Contains(sp.routerSilentAck.Entries, canonID) || (paired != nil && slices.Contains(sp.routerSilentAck.Entries, paired.ID))) {
-		sp.routerSilentAck = nil
-	}
-	if sp.routerErr != nil {
-		if sp.routerErr.Code != "auth" || (!sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second) {
-			sp.routerErr = nil
-			sp.routerLaunchAt = time.Time{}
-		}
-	}
+	next.clearHumanReceiptLocked(primary, paired)
 	snippet := primary.Text
 	if primary.Role == "collie" && primary.Pick != nil && strings.TrimSpace(primary.Pick.Text) != "" {
 		snippet = primary.Pick.Text
 	}
 	snippet = clip(oneLine(humanText(snippet)), 240)
 	nudgeText := fmt.Sprintf("[The human tapped \"Reply to this\" on their earlier message (entry %s) which you absorbed silently without replying: %q. Please give a brief direct reply with `--re %s`.]", canonID, snippet, canonID)
-	t := sp.ingestLocked("chat", mainThread, "you", nudgeText, "", routerName, canonID)
-	if t == nil {
-		sp.mu.Unlock()
-		return "", "", false, errors.New("failed to enqueue ask-reply trigger")
-	}
+	t := next.queueHumanLocked(mainThread, "you", nudgeText, routerName, canonID)
 	t.Immediate = true
 	t.Topic = cleanTopic(primary.Topic)
-	sp.webTypingUntil = time.Time{}
+	if err := sp.commitHumanRetryLocked(next, primary, paired); err != nil {
+		return "", "", false, err
+	}
 	paused := sp.st.Settings.Paused
-	sp.changedLocked()
-	sp.mu.Unlock()
+	unlock()
 	if !paused {
 		sp.wakeRouterLoop()
 	}
 	return t.ID, "queued", false, nil
+}
+
+func (sp *Super) clearHumanReceiptLocked(primary, paired *Entry) {
+	sp.clearSilentAckLocked(primary)
+	sp.clearSilentAckLocked(paired)
+	sp.clearMissedEntryLocked(primary.ID)
+	if paired != nil {
+		sp.clearMissedEntryLocked(paired.ID)
+	}
+}
+
+func (sp *Super) commitHumanRetryLocked(next *Super, primary, paired *Entry) error {
+	ctx, cancel := context.WithTimeout(context.Background(), humanWriteTimeout)
+	defer cancel()
+	if _, err := sp.commitHumanWriteLocked(ctx, next, humanKey{}); err != nil {
+		return err
+	}
+	if sp.routerSilentAck != nil && (slices.Contains(sp.routerSilentAck.Entries, primary.ID) || (paired != nil && slices.Contains(sp.routerSilentAck.Entries, paired.ID))) {
+		sp.routerSilentAck = nil
+	}
+	if sp.routerErr != nil && (sp.routerErr.Code != "auth" || (!sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second)) {
+		sp.routerErr = nil
+		sp.routerLaunchAt = time.Time{}
+	}
+	sp.webTypingUntil = time.Time{}
+	return nil
 }
 
 // ---------------------------------------------------------------- HTTP handlers
