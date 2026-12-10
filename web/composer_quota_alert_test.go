@@ -57,7 +57,10 @@ func TestComposerLowQuotaLightAlert(t *testing.T) {
 		"opacity: 0;",
 		".cbar-quota-alert.is-exhausted {",
 		"font-variant-numeric: tabular-nums;",
+		"@media (orientation: landscape) and (min-width: 480px) and (max-width: 760px) and (max-height: 440px) and (pointer: coarse) {",
+		"@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse) {",
 		".app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {",
+		"order: 3;",
 	} {
 		if !strings.Contains(quotaCSS, want) {
 			t.Errorf("web/quota.css missing expected composer alert rule %q", want)

@@ -32,7 +32,7 @@ func TestIPhoneDuo3DResponsiveCSSContracts(t *testing.T) {
 		t.Fatalf("web/app.css must scope ultra-short landscape media query with (orientation: landscape) so portrait keyboards are not caught")
 	}
 	for _, want := range []string{
-		"@media (orientation: landscape) and (min-width: 480px) and (max-height: 440px) and (pointer: coarse)",
+		"@media (orientation: landscape) and (min-width: 480px) and (max-width: 760px) and (max-height: 440px) and (pointer: coarse)",
 		"--head-h: 44px;",
 		"max-height: min(76px, 22dvh);",
 		".app.is-kb-open #peer-req-banner,",
@@ -65,7 +65,7 @@ func TestIPhoneDuo3DResponsiveCSSContracts(t *testing.T) {
 	}
 	for _, want := range []string{
 		"@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse)",
-		".app.is-kb-open .composer { padding-top: 4px; padding-bottom: 6px; }",
+		".app.is-kb-open .composer { padding-top: 6px; padding-bottom: 10px; }",
 		"max-height: min(108px, 22dvh);",
 	} {
 		if !strings.Contains(css, want) {

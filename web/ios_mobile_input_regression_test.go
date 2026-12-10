@@ -72,55 +72,114 @@ function matchesMediaQuery(query, env) {
   });
 }
 
-// ─── 1 & 2. CSS Media Query Isolation + .re-draft / .files Zero-Overflow Contracts ───
+// ─── 1 & 2. CSS Media Query Isolation + iPad Formal Single-Row Capsule + .re-draft / .files & .cbar-quota-alert Contracts ───
 for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
   const blocks = extractMediaBlocks(css);
   const capsuleBlocks = blocks.filter((b) =>
     b.body.includes(".app.is-kb-open #super-composer .cbox") && b.body.includes("flex-direction: row")
   );
-  assert.equal(capsuleBlocks.length, 1, label + ": expected exactly 1 single-row .cbox capsule media block");
-  const capsule = capsuleBlocks[0];
+  assert.equal(capsuleBlocks.length, 2, label + ": expected exactly 2 single-row .cbox capsule media blocks (<=760px foldable + >=761px iPad)");
 
-  assert.ok(capsule.query.includes("(orientation: landscape)"), label + ": capsule media query must require (orientation: landscape)");
-  assert.ok(capsule.query.includes("(max-height: 440px)"), label + ": capsule media query must cap max-height: 440px");
-  assert.ok(capsule.query.includes("(pointer: coarse)"), label + ": capsule media query must require pointer: coarse");
+  const foldableCapsule = capsuleBlocks.find((b) => b.query.includes("(max-width: 760px)"));
+  const ipadCapsule = capsuleBlocks.find((b) => b.query.includes("(min-width: 761px)"));
+  assert.ok(foldableCapsule, label + ": missing <=760px ultra-short landscape capsule media block");
+  assert.ok(ipadCapsule, label + ": missing >=761px iPad keyboard-open capsule media block");
 
-  // Portrait iPhone keyboard viewports must NEVER trigger the ultra-short landscape capsule.
+  assert.ok(foldableCapsule.query.includes("(orientation: landscape)"), label + ": foldable capsule must require (orientation: landscape)");
+  assert.ok(foldableCapsule.query.includes("(min-width: 480px)"), label + ": foldable capsule must require (min-width: 480px)");
+  assert.ok(foldableCapsule.query.includes("(max-width: 760px)"), label + ": foldable capsule must cap (max-width: 760px) so iPad header is untouched");
+  assert.ok(foldableCapsule.query.includes("(max-height: 440px)"), label + ": foldable capsule must cap (max-height: 440px)");
+  assert.ok(foldableCapsule.query.includes("(pointer: coarse)"), label + ": foldable capsule must require (pointer: coarse)");
+
+  assert.ok(ipadCapsule.query.includes("(min-width: 761px)"), label + ": iPad capsule must require (min-width: 761px)");
+  assert.ok(ipadCapsule.query.includes("(max-height: 700px)"), label + ": iPad capsule must cap (max-height: 700px)");
+  assert.ok(ipadCapsule.query.includes("(pointer: coarse)"), label + ": iPad capsule must require (pointer: coarse)");
+
+  // Portrait iPhone keyboard, normal iPad landscape, and desktop fine-pointer viewports must NEVER match either capsule.
   for (const vp of [
     { name: "iPhone 15 portrait + kb (390x400)", w: 390, h: 400, pointer: "coarse" },
     { name: "iPhone 15 portrait + Safari bar + kb (390x340)", w: 390, h: 340, pointer: "coarse" },
     { name: "iPhone Pro Max portrait + kb (430x410)", w: 430, h: 410, pointer: "coarse" },
     { name: "iPhone 16 Pro Max portrait + kb (440x420)", w: 440, h: 420, pointer: "coarse" },
     { name: "Foldable outer portrait + kb (382x280)", w: 382, h: 280, pointer: "coarse" },
+    { name: "iPad Pro 11 landscape normal (1194x834)", w: 1194, h: 834, pointer: "coarse" },
+    { name: "iPad Air landscape normal (1180x820)", w: 1180, h: 820, pointer: "coarse" },
+    { name: "iPad Pro 13 landscape normal (1366x1024)", w: 1366, h: 1024, pointer: "coarse" },
     { name: "Desktop short fine-pointer window (667x375)", w: 667, h: 375, pointer: "fine" },
+    { name: "Desktop wide short fine-pointer window (1194x410)", w: 1194, h: 410, pointer: "fine" },
   ]) {
-    assert.equal(matchesMediaQuery(capsule.query, vp), false, label + ": must NOT match " + vp.name);
+    assert.equal(matchesMediaQuery(foldableCapsule.query, vp), false, label + ": foldable capsule must NOT match " + vp.name);
+    assert.equal(matchesMediaQuery(ipadCapsule.query, vp), false, label + ": iPad capsule must NOT match " + vp.name);
   }
 
-  // True ultra-short touch landscape devices MUST still match.
+  // True narrow ultra-short touch landscape devices match ONLY the <=760px foldable capsule.
   for (const vp of [
     { name: "Folded ultra-short landscape (594x368)", w: 594, h: 368, pointer: "coarse" },
     { name: "iPhone SE landscape (667x375)", w: 667, h: 375, pointer: "coarse" },
-    { name: "iPhone 15 landscape (844x390)", w: 844, h: 390, pointer: "coarse" },
   ]) {
-    assert.equal(matchesMediaQuery(capsule.query, vp), true, label + ": must match " + vp.name);
+    assert.equal(matchesMediaQuery(foldableCapsule.query, vp), true, label + ": foldable capsule must match " + vp.name);
+    assert.equal(matchesMediaQuery(ipadCapsule.query, vp), false, label + ": iPad capsule must NOT match " + vp.name);
   }
 
-  // .re-draft and .files inside the ultra-short landscape capsule must have 0px horizontal margin overflow.
-  const reDraftRuleRe = /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.re-draft,\s*\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.files\s*\{([^}]+)\}/;
-  const rm = reDraftRuleRe.exec(capsule.body);
-  assert.ok(rm, label + ": capsule block must style .cbox > .re-draft and .cbox > .files");
-  const decls = rm[1];
-  for (const want of ["flex: 1 0 100%;", "order: 0;", "margin: 2px 0 0;", "min-width: 0;", "box-sizing: border-box;"]) {
-    assert.ok(decls.includes(want), label + ": landscape .re-draft/.files rule missing " + want);
+  // iPad keyboard-open viewports (and >=761px touch short landscape) match ONLY the iPad capsule, never the <=760px header-squashing rule.
+  for (const vp of [
+    { name: "iPad Pro 11 landscape + kb (1194x410)", w: 1194, h: 410, pointer: "coarse" },
+    { name: "iPad Air landscape + kb (1180x400)", w: 1180, h: 400, pointer: "coarse" },
+    { name: "iPad Mini landscape + kb (1133x360)", w: 1133, h: 360, pointer: "coarse" },
+    { name: "iPad Pro 13 landscape + kb (1366x560)", w: 1366, h: 560, pointer: "coarse" },
+    { name: "Unfolded inner landscape + kb (951x420)", w: 951, h: 420, pointer: "coarse" },
+    { name: "iPhone 15 landscape (844x390)", w: 844, h: 390, pointer: "coarse" },
+  ]) {
+    assert.equal(matchesMediaQuery(foldableCapsule.query, vp), false, label + ": foldable header-squash rule must NOT match " + vp.name);
+    assert.equal(matchesMediaQuery(ipadCapsule.query, vp), true, label + ": iPad capsule must match " + vp.name);
   }
-  const marginMatch = /margin:\s*([^;]+);/.exec(decls);
-  assert.ok(marginMatch, label + ": explicit margin override present on landscape .re-draft/.files");
-  const mParts = marginMatch[1].trim().split(/\s+/);
-  const ml = parseFloat(mParts[3] ?? mParts[1] ?? "0");
-  const mr = parseFloat(mParts[1] ?? "0");
-  assert.equal(ml, 0, label + ": landscape .re-draft margin-left must be 0px (no right overflow)");
-  assert.equal(mr, 0, label + ": landscape .re-draft margin-right must be 0px (no right overflow)");
+
+  // iPad capsule keeps comfortable bottom breathing padding (>=8px), preserves normal top header, and avoids double --kb-inset or font-size override.
+  const ipadCompPadMatch = /\.app\.is-kb-open\s+\.composer\s*\{([^}]+)\}/.exec(ipadCapsule.body);
+  assert.ok(ipadCompPadMatch, label + ": iPad capsule block must define .app.is-kb-open .composer padding");
+  const pbMatch = /padding-bottom:\s*([0-9.]+)px/.exec(ipadCompPadMatch[1]);
+  assert.ok(pbMatch && parseFloat(pbMatch[1]) >= 8, label + ": iPad keyboard-open composer padding-bottom must be >= 8px, got " + (pbMatch ? pbMatch[0] : "none"));
+  for (const forbidden of ["--head-h", ".d-head", "--kb-inset", "font-size:"]) {
+    assert.equal(ipadCapsule.body.includes(forbidden), false, label + ": iPad capsule block must not contain " + forbidden);
+  }
+
+  // Both capsule blocks must enforce 0px horizontal margin overflow on .re-draft/.files AND strict flex order 1..5 (+, textarea, .cbar-quota-alert, .chips, send).
+  const reDraftRuleRe = /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.re-draft,\s*\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.files\s*\{([^}]+)\}/;
+  for (const [capName, cap] of [["foldable", foldableCapsule], ["iPad", ipadCapsule]]) {
+    const rm = reDraftRuleRe.exec(cap.body);
+    assert.ok(rm, label + " (" + capName + "): capsule block must style .cbox > .re-draft and .cbox > .files");
+    const decls = rm[1];
+    for (const want of ["flex: 1 0 100%;", "order: 0;", "margin: 2px 0 0;", "min-width: 0;", "box-sizing: border-box;"]) {
+      assert.ok(decls.includes(want), label + " (" + capName + "): .re-draft/.files rule missing " + want);
+    }
+    const marginMatch = /margin:\s*([^;]+);/.exec(decls);
+    assert.ok(marginMatch, label + " (" + capName + "): explicit margin override present on .re-draft/.files");
+    const mParts = marginMatch[1].trim().split(/\s+/);
+    const ml = parseFloat(mParts[3] ?? mParts[1] ?? "0");
+    const mr = parseFloat(mParts[1] ?? "0");
+    assert.equal(ml, 0, label + " (" + capName + "): .re-draft margin-left must be 0px (no right overflow)");
+    assert.equal(mr, 0, label + " (" + capName + "): .re-draft margin-right must be 0px (no right overflow)");
+
+    const orderRules = [
+      ["attach", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.attach\s*\{([^}]+)\}/, "1"],
+      ["textarea", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*textarea\s*\{([^}]+)\}/, "2"],
+      ["cbar-quota-alert", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.cbar-quota-alert\s*\{([^}]+)\}/, "3"],
+      ["chips", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.chips\s*\{([^}]+)\}/, "4"],
+      ["send", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.send\s*\{([^}]+)\}/, "5"],
+    ];
+    for (const [elName, re, wantOrder] of orderRules) {
+      const m = re.exec(cap.body);
+      assert.ok(m, label + " (" + capName + "): missing capsule rule for " + elName);
+      const om = /\border:\s*(\d+)\s*;/.exec(m[1]);
+      assert.equal(om ? om[1] : null, wantOrder, label + " (" + capName + "): " + elName + " must have order: " + wantOrder);
+      if (elName === "cbar-quota-alert") {
+        assert.equal(m[1].includes("display: none"), false, label + " (" + capName + "): .cbar-quota-alert must not be hidden");
+      }
+      if (elName === "textarea") {
+        assert.ok(m[1].includes("max-height:"), label + " (" + capName + "): capsule textarea must cap max-height");
+      }
+    }
+  }
 
   // Portrait normal .re-draft retains clean 12px side margin and flex-1 truncated text before 24px close button.
   const clean = stripComments(css);

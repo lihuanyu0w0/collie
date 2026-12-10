@@ -1324,10 +1324,22 @@ progress.q-bar::-moz-progress-bar {
     inset: -6px -4px;
   }
 }
-@media (orientation: landscape) and (min-width: 480px) and (max-height: 440px) and (pointer: coarse) {
+@media (orientation: landscape) and (min-width: 480px) and (max-width: 760px) and (max-height: 440px) and (pointer: coarse) {
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
     order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 30%;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse) {
+  .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
+    order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(200px, 28%);
+    white-space: nowrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {
