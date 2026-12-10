@@ -10,12 +10,107 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 	larkcallback "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
+
+func TestFeishuInstantNoticeUsesReceiptBeforeBatchFallback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		reply    bool
+		quiet    bool
+		success  bool
+		response string
+	}{
+		{name: "confirmed delivery", success: true, response: `{"code":0,"data":{"message_id":"om_instant"}}`},
+		{name: "reply rejected", reply: true, response: `{"code":230001,"msg":"send rejected"}`},
+		{name: "quiet plain reply rejected", reply: true, quiet: true, response: `{"code":230001,"msg":"send rejected"}`},
+		{name: "pal notice missing message id", response: `{"code":0,"data":{}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sp, fa, fake, _ := setupFeishuTestHarness(t)
+			firstSend := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			t.Cleanup(func() { once.Do(func() { close(release) }) })
+			var sends atomic.Int32
+			fa.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodPost && req.URL.Path == "/open-apis/im/v1/messages" && sends.Add(1) == 1 {
+					close(firstSend)
+					select {
+					case <-release:
+					case <-req.Context().Done():
+						return nil, req.Context().Err()
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(tc.response)),
+						Request:    req,
+					}, nil
+				}
+				return fake.srv.Client().Transport.RoundTrip(req)
+			})}
+			fa.activeClient = fa.newSDKClient(fa.activeCfg.AppID, fa.activeSecret, fa.activeCfg.Region)
+
+			sp.Seen("")
+			text := "测试好狗友申请"
+			var entry *Entry
+			if tc.reply {
+				text = "回复飞书测试消息"
+				fa.mu.Lock()
+				fa.lastInbound = feishuRoute{at: time.Now(), chatID: "oc_test", chatType: "p2p", openID: "ou_allowed_owner"}
+				fa.mu.Unlock()
+				opts := []string{"查看", "稍后"}
+				if tc.quiet {
+					sp.st.Settings.NotifyLevel = "quiet"
+					opts = nil
+				}
+				entry, _ = sp.Reply(mainThread, text, "", opts)
+			} else {
+				entry = sp.notifyEventImmediate(mainThread, text, "peer-req:demo", "blocked", "")
+			}
+			select {
+			case <-firstSend:
+			case <-time.After(3 * time.Second):
+				t.Fatal("direct send did not start")
+			}
+			sp.sendNotifications()
+			sp.mu.Lock()
+			queued := len(sp.notifyBuf) == 1 && sp.notifyBuf[0].instant == instantNoticeSending
+			empty := len(sp.notifyBuf) == 0
+			sp.mu.Unlock()
+			if (tc.quiet && !empty) || (!tc.quiet && !queued) || sends.Load() != 1 {
+				t.Fatalf("batch should defer in-flight entry, queued=%v empty=%v sends=%d", queued, empty, sends.Load())
+			}
+			once.Do(func() { close(release) })
+			wantState, wantSends := instantNoticeFailed, int32(2)
+			if tc.success {
+				wantState, wantSends = instantNoticeSent, 1
+			}
+			waitUntil(t, 3*time.Second, "direct send receipt", func() bool {
+				sp.mu.Lock()
+				defer sp.mu.Unlock()
+				return len(sp.notifyBuf) == 1 && sp.notifyBuf[0].entryID == entry.ID && sp.notifyBuf[0].instant == wantState
+			})
+			sp.sendNotifications()
+			if n := sends.Load(); n != wantSends {
+				t.Fatalf("Feishu calls = %d, want %d", n, wantSends)
+			}
+			if wantState == instantNoticeFailed {
+				fake.waitForCall(t, func(c fakeFeishuCall) bool {
+					return c.Method == http.MethodPost && c.Path == "/open-apis/im/v1/messages" &&
+						strings.Contains(extractCardContent(c.Body), text)
+				})
+			}
+		})
+	}
+}
 
 // TestExternalOriginNotifyWebActiveExemptionLarkAndQuiet verifies #t24139 on
 // the lark-cli notification path across both "normal" and default "quiet"

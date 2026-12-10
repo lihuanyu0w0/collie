@@ -523,7 +523,7 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	sp.mu.Lock()
 	ps := sp.pendingEngineSwitch
 	if ps == nil || sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() || sp.hasReadyPendingUpdateLocked() ||
-		sp.routerLaunching || sp.routerRetrying || len(sp.routerPendingAck) > 0 || len(sp.routerDelivering) > 0 || sp.routerInterruptedDelivery != nil {
+		sp.routerLaunching || sp.routerRetrying || len(sp.routerPendingAck) > 0 || len(sp.routerDelivering) > 0 || sp.routerInterruptedDelivery != nil || sp.routerNudgeInFlight != nil {
 		sp.mu.Unlock()
 		return false
 	}

@@ -12,6 +12,45 @@ import (
 	"time"
 )
 
+func TestMemoryLastDreamOutcomeChangesETagWithoutChangingWatermark(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+	sp.ensureMemory()
+	sp.setLastDream(time.Now().Truncate(time.Second))
+	path := "/api/super/memory?summary=1&include_done=0"
+	read := func(etag string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		sp.s.superMemory(w, r)
+		return w
+	}
+	previous := call(http.MethodGet, path, nil)
+	if previous.Code != http.StatusOK || strings.Contains(previous.Body.String(), "last_dream_outcome") {
+		t.Fatalf("memory with no prior outcome = %d %s", previous.Code, previous.Body)
+	}
+	for _, outcome := range []string{"ok", "skipped", "failed", "recovered"} {
+		sp.setLastDreamOutcome(outcome)
+		oldETag := previous.Header().Get("ETag")
+		current := read(oldETag)
+		var data struct {
+			Outcome string    `json:"last_dream_outcome"`
+			Last    time.Time `json:"last_dream"`
+		}
+		if current.Code != http.StatusOK || current.Header().Get("ETag") == oldETag {
+			t.Fatalf("new outcome %s should invalidate ETag: %d %s", outcome, current.Code, current.Body)
+		}
+		if err := json.Unmarshal(current.Body.Bytes(), &data); err != nil || data.Outcome != outcome || !data.Last.Equal(sp.lastDream()) {
+			t.Fatalf("memory outcome = %+v, err=%v, want %s and the existing watermark", data, err, outcome)
+		}
+		if unchanged := read(current.Header().Get("ETag")); unchanged.Code != http.StatusNotModified {
+			t.Fatalf("unchanged outcome %s = HTTP %d", outcome, unchanged.Code)
+		}
+		previous = current
+	}
+}
+
 func TestMemorySummaryDoneFileSearchAndETag(t *testing.T) {
 	t.Parallel()
 	sp, _, call := newPendingTestEnv(t)

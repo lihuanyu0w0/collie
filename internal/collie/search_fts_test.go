@@ -121,15 +121,20 @@ func TestSearchFTSTopicScope(t *testing.T) {
 func TestSearchFTSHistoricalWorkerBeyondTwelveHours(t *testing.T) {
 	t.Parallel()
 	sp, _, call := newPendingTestEnv(t)
+	now := time.Now().Truncate(time.Second)
 	old := &Worker{
 		Name:      "worker-hist-zq42",
 		Label:     "历史巡检",
 		Kind:      "claude",
 		Task:      "rotate-credential-zq42 audit",
 		Status:    "done",
-		CreatedAt: time.Now().Add(-36 * time.Hour),
-		ReportAt:  time.Now().Add(-20 * time.Hour),
+		Ended:     true,
+		CreatedAt: now.Add(-36 * time.Hour),
+		ReportAt:  now.Add(-20 * time.Hour),
+		EndedAt:   now.Add(-20 * time.Hour),
 		Thread:    mainThread,
+		Machine:   "test-node",
+		Session:   "old-session",
 	}
 	sp.mu.Lock()
 	sp.st.Workers[old.Name] = old
@@ -137,6 +142,9 @@ func TestSearchFTSHistoricalWorkerBeyondTwelveHours(t *testing.T) {
 	sp.mu.Unlock()
 	sp.flush()
 
+	if len(sp.s.superState(t.Context()).Workers) != 0 {
+		t.Fatal("archived worker should be outside the default snapshot")
+	}
 	r := searchGET(t, call, "scope=worker&q="+url.QueryEscape("rotate-credential-zq42"))
 	if r.Total != 1 || len(r.Results) != 1 {
 		t.Fatalf("historical worker search = %+v", r)
@@ -147,6 +155,18 @@ func TestSearchFTSHistoricalWorkerBeyondTwelveHours(t *testing.T) {
 	}
 	if time.Since(h.At) < 12*time.Hour {
 		t.Fatalf("worker hit time %v should be older than 12h", h.At)
+	}
+	var route struct {
+		Worker  string
+		Status  string
+		Ended   bool
+		Machine string
+		Session string
+		EndedAt time.Time `json:"ended_at"`
+	}
+	if err := json.Unmarshal(h.Route, &route); err != nil || route.Worker != old.Name || route.Status != old.Status ||
+		!route.Ended || route.Machine != old.Machine || route.Session != old.Session || !route.EndedAt.Equal(old.EndedAt) {
+		t.Fatalf("archived worker route = %+v, err = %v", route, err)
 	}
 }
 

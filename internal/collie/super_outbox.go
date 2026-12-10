@@ -52,9 +52,59 @@ type notice struct {
 	options         []string
 	check           bool
 	entryID         string
-	instantSent     bool
+	instant         instantNoticeState
 	suppressMention bool
 	externalOrigin  bool
+}
+
+type instantNoticeState uint8
+
+const (
+	instantNoticeSending instantNoticeState = iota + 1
+	instantNoticeSent
+	instantNoticeFailed
+)
+
+func (sp *Super) reserveInstantNoticeLocked(entryID string) bool {
+	if n := len(sp.notifyBuf); n > 0 && sp.notifyBuf[n-1].entryID == entryID {
+		sp.notifyBuf[n-1].instant = instantNoticeSending
+		return true
+	}
+	return false
+}
+
+func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result := instantNoticeFailed
+	for _, receipt := range sp.integrations.SendReply(ctx, e, link) {
+		if receipt.Kind == feishuKind {
+			result = instantNoticeSent
+			break
+		}
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if queued {
+		for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+			n := &sp.notifyBuf[i]
+			if n.entryID == e.ID && n.instant == instantNoticeSending {
+				n.instant = result
+				break
+			}
+		}
+		return
+	}
+	// Quiet mode can skip the original queue entry for a plain reply that
+	// still qualified for direct chat sync. Queue it if that send failed.
+	if result == instantNoticeFailed && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
+		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
+		n.entryID = e.ID
+		n.instant = result
+		n.topic = e.Topic
+		n.workerLabel = e.feishuWorkerLabel
+		n.suppressMention = e.suppressFeishuMention
+	}
 }
 
 func isExternalQuote(q *Quote) bool {
@@ -275,30 +325,43 @@ func (sp *Super) jumpLink() string {
 // sent at most every 20 seconds, and normally held back while you are looking
 // at Collie (within 75 seconds of Seen) unless AlwaysNotify is on. Replies
 // originating from an external chat channel (e.g. Feishu /c, /collie, or a
-// tracked external origin) are exempt from the 75-second Web-active silence so
-// external triggers still receive their bot reply, while Web-originated notices
-// in the same batch remain suppressed.
+// tracked external origin) and failed immediate sends are exempt from the
+// 75-second Web-active silence so they still reach the fallback channel.
 func (sp *Super) sendNotifications() {
 	sp.mu.Lock()
 	if len(sp.notifyBuf) == 0 || time.Since(sp.notifyAt) < 20*time.Second {
 		sp.mu.Unlock()
 		return
 	}
-	notices := sp.notifyBuf
-	for i := range notices {
-		if notices[i].entryID != "" {
-			if e := sp.findEntryLocked(notices[i].entryID); e != nil {
-				if cleanTopic(notices[i].topic) == "" {
-					notices[i].topic = sp.effectiveEntryTopicDisplayLocked(e)
+	// Leave in-flight notices queued until the direct send reports its result.
+	// The rest of the batch can proceed without waiting for Feishu.
+	var notices []notice
+	deferred := sp.notifyBuf[:0]
+	for _, n := range sp.notifyBuf {
+		if n.instant == instantNoticeSending {
+			deferred = append(deferred, n)
+			continue
+		}
+		if n.entryID != "" {
+			if e := sp.findEntryLocked(n.entryID); e != nil {
+				if cleanTopic(n.topic) == "" {
+					n.topic = sp.effectiveEntryTopicDisplayLocked(e)
 				}
-				if strings.TrimSpace(notices[i].workerLabel) == "" {
-					notices[i].workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
+				if strings.TrimSpace(n.workerLabel) == "" {
+					n.workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
 				}
 			}
 		}
-		if !notices[i].externalOrigin {
-			notices[i].externalOrigin = sp.noticeHasExternalOriginLocked(notices[i])
+		if !n.externalOrigin {
+			n.externalOrigin = sp.noticeHasExternalOriginLocked(n)
 		}
+		notices = append(notices, n)
+	}
+	clear(sp.notifyBuf[len(deferred):])
+	sp.notifyBuf = deferred
+	if len(notices) == 0 {
+		sp.mu.Unlock()
+		return
 	}
 	url, toLark := sp.st.Settings.NotifyWebhook, sp.st.Settings.NotifyLark
 	alwaysNotify := sp.st.Settings.AlwaysNotify
@@ -306,12 +369,12 @@ func (sp *Super) sendNotifications() {
 	seenURL := sp.seenURL
 	feishuWS := sp.feishu
 	useFeishuWS := feishuWS != nil && feishuWS.CanSendFallback()
-	sp.notifyBuf, sp.notifyAt = nil, time.Now()
+	sp.notifyAt = time.Now()
 	sp.mu.Unlock()
 	if looking && !alwaysNotify {
 		var exempt []notice
 		for _, n := range notices {
-			if n.externalOrigin {
+			if n.externalOrigin || n.instant == instantNoticeFailed {
 				exempt = append(exempt, n)
 			}
 		}
@@ -325,7 +388,7 @@ func (sp *Super) sendNotifications() {
 	if useFeishuWS {
 		var pending []notice
 		for _, n := range notices {
-			if !n.instantSent {
+			if n.instant != instantNoticeSent {
 				pending = append(pending, n)
 			}
 		}
@@ -360,10 +423,7 @@ func (sp *Super) sendNotifications() {
 // pendingMaxAge bounds unanswered quick-option prompts and standalone --check
 // cards in the active pending queue to 24 hours so stale cards fade out of
 // active badges while remaining intact in the chat stream and briefings.
-const (
-	pendingMaxAge      = 24 * time.Hour
-	pendingCheckMaxAge = 24 * time.Hour
-)
+const pendingMaxAge = 24 * time.Hour
 
 // PendingItem is one active Collie message in chat:main (--opt or --check)
 // within pendingMaxAge that still awaits the human's answer or acknowledgement.
@@ -907,7 +967,7 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 		sp.st.Dismissed[id] = true
 		changed = true
 	}
-	if e != nil && e.Role == "collie" && len(cleanOptions(e.Options)) > 0 && (e.Pick == nil || e.Pick.State == PickStateReceded) {
+	if e != nil && isAction && (e.Pick == nil || e.Pick.State == PickStateReceded) {
 		e.Pick = &DecisionPick{State: "dismissed", At: now}
 		sp.persistEntryMutationLocked(e)
 		changed = true
@@ -1338,6 +1398,20 @@ func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
 			if e.Ref != "" {
 				fmt.Fprintf(&b, "ref: %s\n", e.Ref)
 			}
+			triggers := sp.entryTriggerRefsLocked(e.ID)
+			if len(triggers) > 0 {
+				fmt.Fprintf(&b, "triggers: %s\n", strings.Join(triggers, ", "))
+			}
+			var workers []string
+			for _, w := range sp.st.Workers {
+				if w != nil && w.OriginEntry == e.ID {
+					workers = append(workers, w.Name)
+				}
+			}
+			if len(workers) > 0 {
+				sort.Strings(workers)
+				fmt.Fprintf(&b, "workers: %s\n", strings.Join(workers, ", "))
+			}
 			if e.Re != nil && (e.Re.Entry != "" || e.Re.Text != "") {
 				fmt.Fprintf(&b, "in_reply_to: %s (%s): %s\n", e.Re.Entry, e.Re.Who, oneLine(e.Re.Text))
 			}
@@ -1376,7 +1450,8 @@ func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
 	}
 	wc := *w
 	now := sp.now()
-	isLocal := sp.isLocalMachine(w.Machine)
+	machine := workerMachineID(w)
+	isLocal := sp.isLocalMachine(machine)
 	lastActive := w.CreatedAt
 	for _, ts := range []time.Time{
 		w.ReportAt,
@@ -1406,6 +1481,11 @@ func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
 	if wc.OriginEntry != "" {
 		fmt.Fprintf(&b, "origin: %s\n", wc.OriginEntry)
 	}
+	machine = orStr(machine, "hub")
+	if !isLocal {
+		machine += " (remote worker)"
+	}
+	fmt.Fprintf(&b, "machine: %s  session: %s\n", machine, orStr(wc.Session, "-"))
 	fmt.Fprintf(&b, "status: %s  thread: %s  pane: %s  cwd: %s\ncreated: %s by %s\n", wc.Status, wc.Thread, wc.PaneID, wc.Cwd, wc.CreatedAt.Format("01-02 15:04"), wc.CreatedBy)
 	if !lastActive.IsZero() {
 		fmt.Fprintf(&b, "last active: %s (%s)\n", lastActive.Format("01-02 15:04"), formatShowAgo(now.Sub(lastActive)))
@@ -1427,11 +1507,56 @@ func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
 	if wc.Status == "working" || wc.Status == "starting" {
 		src = "visible"
 	}
-	if !isLocal {
-		fmt.Fprintf(&b, "\nmachine: %s (remote worker)", wc.Machine)
-	}
 	fmt.Fprintf(&b, "\nterminal: %s show --screen %s --source %s --lines 80\n", sp.cliBin(), wc.Name, src)
 	return b.String(), true
+}
+
+func (sp *Super) entryTriggerRefsLocked(entryID string) []string {
+	ids := map[string]bool{}
+	if sp.db != nil {
+		rows, err := sp.db.Query(`SELECT id FROM triggers WHERE json_extract(data, '$.entry') = ?`, entryID)
+		if err == nil {
+			for rows.Next() {
+				var id string
+				if err = rows.Scan(&id); err != nil {
+					break
+				}
+				ids[id] = true
+			}
+			if err == nil {
+				err = rows.Err()
+			}
+			rows.Close()
+		}
+		if err != nil {
+			log.Printf("show entry triggers: %v", err)
+		}
+	}
+	for _, t := range sp.st.Triggers {
+		if t == nil {
+			continue
+		}
+		if t.Entry == entryID {
+			ids[t.ID] = true
+		} else {
+			delete(ids, t.ID)
+		}
+	}
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ni, nj := idNum(out[i]), idNum(out[j])
+		if ni != nj {
+			return ni < nj
+		}
+		return out[i] < out[j]
+	})
+	for i, id := range out {
+		out[i] = "#" + id
+	}
+	return out
 }
 
 func (sp *Super) List() string {

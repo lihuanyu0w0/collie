@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -225,6 +226,78 @@ func TestTimerRunHistoryDispatchAttribution(t *testing.T) {
 	}
 }
 
+func TestTimerRunHistoryClosesWhenTargetWorkerStopsOrFails(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		want   string
+		cancel func(*testing.T, *Super, *Worker, time.Time)
+	}{
+		{
+			name: "stopped",
+			want: timerRunStatusSkipped,
+			cancel: func(t *testing.T, sp *Super, worker *Worker, _ time.Time) {
+				if status, body := sp.s.stopWorker(t.Context(), worker.Name, true); status != http.StatusOK {
+					t.Fatalf("stop worker: %d %v", status, body)
+				}
+			},
+		},
+		{
+			name: "startup failed",
+			want: timerRunStatusFailed,
+			cancel: func(t *testing.T, sp *Super, worker *Worker, now time.Time) {
+				sp.failStartingWorker(t.Context(), worker, "startup timed out", "", false, now)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sp, db, _ := newPendingTestEnv(t)
+			now := time.Now().Truncate(time.Second)
+			worker := &Worker{Name: "wk-cancel", Status: workerStatusStarting, Thread: mainThread, CreatedAt: now}
+			sp.st.Workers[worker.Name] = worker
+			tm := addDueTimerForTest(sp, "m1", "every 1h", worker.Name, "check build", now)
+			sp.mu.Lock()
+			sp.fireDueTimersLocked(now)
+			triggerID := tm.Runs[0].TriggerID
+			sp.mu.Unlock()
+			if tm.Runs[0].Status != timerRunStatusRunning {
+				t.Fatalf("initial run = %+v", tm.Runs[0])
+			}
+			tc.cancel(t, sp, worker, now.Add(time.Second))
+			if got := sp.st.trigger(triggerID); got.Status != "ignored" {
+				t.Fatalf("trigger = %+v", got)
+			}
+			assertRun := func(r TimerRun) {
+				t.Helper()
+				if r.Status != tc.want || r.EndedAt == nil || !strings.Contains(r.Summary, worker.Name) {
+					t.Fatalf("run = %+v, want %s with an end time and reason", r, tc.want)
+				}
+			}
+			assertRun(tm.Runs[0])
+
+			if err := sp.flushErr(); err != nil {
+				t.Fatal(err)
+			}
+			st, err := loadState(db, sp.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRun(st.Timers[0].Runs[0])
+
+			// Recurring timers can fire after the target has already ended.
+			sp.mu.Lock()
+			sp.fireDueTimersLocked(now.Add(time.Hour))
+			plan := tickPlan{deliveries: map[string][]*Trigger{}}
+			sp.routeQueuedTriggersLocked(&plan)
+			sp.mu.Unlock()
+			if len(plan.deliveries[worker.Name]) != 0 {
+				t.Fatalf("queued another delivery to the stopped worker: %+v", plan.deliveries)
+			}
+			assertRun(tm.Runs[0])
+		})
+	}
+}
+
 func TestTimerRunHistorySilentSettle(t *testing.T) {
 	_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "idle", "● Done.\n❯ ", false)
 	ctx := context.Background()
@@ -411,8 +484,8 @@ func TestTimerRunHistoryTerminalFailuresAndOrphanRecovery(t *testing.T) {
 	}
 	sp.mu.Unlock()
 
-	// 7) loadState converges >30m orphan running runs (both custom timers & routines) to failed,
-	//    while preserving fresh (<30m) running runs.
+	// 7) loadState settles old orphaned runs and fresh runs already ignored by
+	// older builds, while preserving fresh runs awaiting delivery.
 	dir := t.TempDir()
 	db, err := openDB(filepath.Join(dir, "orphan.db"))
 	if err != nil {
@@ -428,12 +501,14 @@ func TestTimerRunHistoryTerminalFailuresAndOrphanRecovery(t *testing.T) {
 		Text:      "orphan check",
 		NextRun:   now.Add(time.Hour),
 		Enabled:   true,
-		FireCount: 2,
+		FireCount: 3,
 		Runs: []TimerRun{
 			{TriggerID: "t-fresh", FiredAt: now.Add(-5 * time.Minute), Status: timerRunStatusRunning},
 			{TriggerID: "t-stale", FiredAt: now.Add(-35 * time.Minute), Status: timerRunStatusRunning},
+			{TriggerID: "t2", FiredAt: now.Add(-2 * time.Minute), Status: timerRunStatusRunning},
 		},
 	}}
+	st.Triggers = []*Trigger{{ID: "t2", Source: "timer", Ref: "m-orphan", Status: "ignored", At: now.Add(-2 * time.Minute)}}
 	if err := saveStateCached(db, st, nil, newFlushCache()); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +528,7 @@ func TestTimerRunHistoryTerminalFailuresAndOrphanRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadState: %v", err)
 	}
-	if len(reloaded.Timers) != 1 || len(reloaded.Timers[0].Runs) != 2 {
+	if len(reloaded.Timers) != 1 || len(reloaded.Timers[0].Runs) != 3 {
 		t.Fatalf("unexpected reloaded timers: %+v", reloaded.Timers)
 	}
 	if reloaded.Timers[0].Runs[0].Status != timerRunStatusRunning {
@@ -461,6 +536,9 @@ func TestTimerRunHistoryTerminalFailuresAndOrphanRecovery(t *testing.T) {
 	}
 	if reloaded.Timers[0].Runs[1].Status != timerRunStatusFailed || reloaded.Timers[0].Runs[1].EndedAt == nil {
 		t.Fatalf("stale >30m running run should converge to failed, got %+v", reloaded.Timers[0].Runs[1])
+	}
+	if run := reloaded.Timers[0].Runs[2]; run.Status != timerRunStatusFailed || run.EndedAt == nil {
+		t.Fatalf("previously ignored run should converge on startup, got %+v", run)
 	}
 	var rawRoutine string
 	if err := db.QueryRow(`SELECT v FROM kv WHERE k=?`, routineKVPrefix+routineMorningBrief).Scan(&rawRoutine); err != nil {

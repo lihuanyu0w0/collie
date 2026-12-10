@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -262,11 +263,7 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		if len(opts) == 0 && !e.Check {
 			return
 		}
-		maxAge := optMaxAge
-		if len(opts) == 0 && e.Check {
-			maxAge = pendingCheckMaxAge
-		}
-		if !now.IsZero() && !e.At.IsZero() && maxAge > 0 && now.Sub(e.At) > maxAge {
+		if !now.IsZero() && !e.At.IsZero() && optMaxAge > 0 && now.Sub(e.At) > optMaxAge {
 			return
 		}
 		if idx < 0 && e.Re != nil && e.Re.Entry != "" {
@@ -327,6 +324,54 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		return out[i].ID > out[j].ID
 	})
 	return out, superEntryIndex{byID: byID, idxByID: idxByID}
+}
+
+// staleFollowPending reads the full seven-day history, including newer replies
+// that can resolve an older card. The flush lock keeps entries from rolling out
+// of memory between the SQLite read and the in-memory overlay.
+func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
+	const maxAge = 7 * 24 * time.Hour
+	since := now.Add(-maxAge)
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+
+	byID := map[string]*Entry{}
+	if sp.db != nil {
+		if err := loadEntryRows(sp.db, `SELECT data, claps, downvoted, source_label, source_url, source_handoff
+			FROM entries WHERE at >= ? AND at <= ?`, func(e *Entry) { byID[e.ID] = e }, since.Unix(), now.Unix()); err != nil {
+			log.Printf("stale follow: read history: %v", err)
+		}
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	for _, e := range sp.st.Entries {
+		if e != nil && e.ID != "" {
+			byID[e.ID] = e
+		}
+	}
+	entries := make([]*Entry, 0, len(byID))
+	for _, e := range byID {
+		if !e.At.Before(since) && !e.At.After(now) {
+			entries = append(entries, e)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i].ID, entries[j].ID
+		if na, nb := idNum(a), idNum(b); na != nb {
+			return na < nb
+		}
+		return a < b
+	})
+	snapshot := State{Entries: entries, Dismissed: sp.st.Dismissed, Workers: sp.st.Workers}
+	items, _ := pendingForThread(&snapshot, mainThread, now, maxAge, sp.entryByIDCachedLocked)
+	cutoff := now.Add(-24 * time.Hour)
+	stale := items[:0]
+	for _, item := range items {
+		if !item.At.After(cutoff) {
+			stale = append(stale, item)
+		}
+	}
+	return stale
 }
 
 // resolvePendingChainForUserReplyLocked durably closes tracked --opt/--check
@@ -866,7 +911,7 @@ func (sp *Super) DismissAll(thread string, ids []string) []string {
 			sp.st.Dismissed[id] = true
 			changed = true
 		}
-		if e != nil && e.Role == "collie" && len(cleanOptions(e.Options)) > 0 && (e.Pick == nil || e.Pick.State == PickStateReceded) {
+		if e != nil && isAction && (e.Pick == nil || e.Pick.State == PickStateReceded) {
 			e.Pick = &DecisionPick{State: "dismissed", At: now}
 			sp.persistEntryMutationLocked(e)
 			changed = true

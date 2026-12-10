@@ -11174,6 +11174,9 @@ mark.mem-hl {
 
 .mem-dream { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 14px 16px; font-size: 13px; color: var(--fg-2); }
 .mem-dream b { font-weight: 500; color: var(--fg); }
+.mem-dream-outcome { color: var(--fg-2); font-weight: 500; }
+.mem-dream-outcome.is-ok { color: var(--ok-fg); }
+.mem-dream-outcome.is-failed { color: var(--danger-fg); }
 .mem-dream .grow, .mem-fold .grow, .mem-edit .grow { flex: 1; min-width: 0; }
 .mem-dream-sum {
   border-top: 1px solid var(--line);

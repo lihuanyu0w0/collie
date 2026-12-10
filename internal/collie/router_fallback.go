@@ -566,15 +566,13 @@ func (sp *Super) executeAutoQuotaFallback(
 	// Record a visible light notification event (ref != routerName so it is
 	// never filtered out as wakeup chatter) and mirror to configured channels.
 	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
-	sp.queueNotifyLocked("event", noticeText, "info", nil, false)
-	if n := len(sp.notifyBuf); n > 0 {
-		sp.notifyBuf[n-1].entryID = e.ID
-		sp.notifyBuf[n-1].suppressMention = true
+	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, false) {
+		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
+		n.entryID = e.ID
+		n.suppressMention = true
 	}
 	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
-	if instant && len(sp.notifyBuf) > 0 && sp.notifyBuf[len(sp.notifyBuf)-1].entryID == e.ID {
-		sp.notifyBuf[len(sp.notifyBuf)-1].instantSent = true
-	}
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
@@ -587,9 +585,9 @@ func (sp *Super) executeAutoQuotaFallback(
 	if err := sp.RestartRouter(ctx); err != nil {
 		log.Printf("router fallback restart: %v", err)
 	}
-	if instant && mgr != nil {
+	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
-		go mgr.SendReply(context.Background(), &eCopy, link)
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
 	if mgr != nil && len(superseded) > 0 {
 		for _, sid := range superseded {
@@ -683,9 +681,7 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	}
 
 	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
-	if instant && len(sp.notifyBuf) > 0 && sp.notifyBuf[len(sp.notifyBuf)-1].entryID == e.ID {
-		sp.notifyBuf[len(sp.notifyBuf)-1].instantSent = true
-	}
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.Options = slices.Clone(e.Options)
@@ -693,9 +689,9 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
-	if instant && mgr != nil {
+	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
-		go mgr.SendReply(context.Background(), &eCopy, link)
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
 	if mgr != nil && len(superseded) > 0 {
 		for _, sid := range superseded {

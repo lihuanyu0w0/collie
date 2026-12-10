@@ -655,6 +655,10 @@
 
     return out;
   }
+  function taskMatchesStatus(task, filter) {
+    if (filter === "archived") return !!task.isCollieEnded;
+    return !filter || task.stateBucket === filter;
+  }
   function scoreAndFilterTasks(pool, rawQuery, opts = {}) {
     const { statusFilter, textQuery } = parseTaskStatusPrefix(rawQuery);
     const terms = splitSearchTerms(textQuery).map((t) => t.toLowerCase());
@@ -663,11 +667,7 @@
     const matched = [];
     for (const t of pool) {
       if (recentOnly && !t.isRecentEligible) continue;
-      if (statusFilter === "archived") {
-        if (!t.isCollieEnded) continue;
-      } else if (statusFilter && t.stateBucket !== statusFilter) {
-        continue;
-      }
+      if (!taskMatchesStatus(t, statusFilter)) continue;
       const titleL = String(t.displayTitle || "").toLowerCase();
       const slugL = String(t.matchSlug || "").toLowerCase();
       const briefL = String(t.rawSearchBrief || "").toLowerCase();
@@ -698,8 +698,57 @@
     matched.sort((a, b) => (b.score - a.score) || ((b.timeMs || 0) - (a.timeMs || 0)));
     return matched;
   }
-  function searchTasksLocal(q) {
-    return scoreAndFilterTasks(collectSearchableTasks(), q, { recentOnly: false });
+  function searchTasksLocal(q, workerHits = []) {
+    const pool = collectSearchableTasks();
+    const local = scoreAndFilterTasks(pool, q);
+    if (!workerHits?.length) return local;
+    const { statusFilter, textQuery } = parseTaskStatusPrefix(q);
+    const byWorker = new Map(), byArchive = new Map();
+    for (const task of pool) {
+      const action = task.action;
+      if (action.kind !== "worker") continue;
+      if (!action.archiveOnly) byWorker.set(action.worker, task);
+      if (action.histId) byArchive.set(action.histId, task);
+    }
+    const matches = new Map(local.map((task) => [task.key, task]));
+    for (const hit of workerHits) {
+      if (hit?.kind !== "worker") continue;
+      const route = hit.route || {};
+      const worker = route.worker || hit.id;
+      if (!worker) continue;
+      const archive = route.session ? getHistIndex().bySessionLoose.get(transcriptLooseKey(route)) : null;
+      const known = byWorker.get(worker) || byArchive.get(archive?.id);
+      const status = route.status;
+      const ended = route.ended ?? ["gone", "stopped", "failed"].includes(status);
+      const stateBucket = ended || status === "done" ? "ended" : status === "blocked" ? "blocked" : "active";
+      const stateLabel = status === "failed" ? tx("st.execFailed", "执行失败")
+        : status === "error" ? tx("st.error", "出错")
+        : ended ? tx("search.taskStatusArchived", "已归档")
+        : status === "done" ? tx("st.done", "已完成")
+        : status === "blocked" ? tx("search.taskStatusBlocked", "等我处理")
+        : tx("search.taskStatusActive", "进行中");
+      const task = known || {
+        key: "indexed-worker:" + worker,
+        displayTitle: hit.title || worker,
+        matchSlug: worker,
+        stateBucket,
+        stateLabel,
+        dotCls: ended ? "archived" : status === "error" ? "blocked" : stateBucket,
+        isArchivedWorker: ended,
+        isCollieEnded: ended,
+        isAttn: stateBucket === "blocked" || status === "error",
+        timeMs: toValidTs(route.ended_at) || toValidTs(hit.at),
+        startedMs: toValidTs(route.created_at),
+        action: { kind: "worker", worker },
+      };
+      if (!taskMatchesStatus(task, statusFilter)) continue;
+      matches.set(task.key, {
+        ...task,
+        highlightQuery: textQuery,
+        briefSnippet: hit.snippet || matches.get(task.key)?.briefSnippet || "",
+      });
+    }
+    return [...matches.values()];
   }
   function collectArchivedWorkerTasks() {
     return collectSearchableTasks()

@@ -1137,6 +1137,18 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 		if sp.isChatDeleteHeldLocked(t, now) {
 			continue
 		}
+		if t.Source == "timer" && len(t.Targets) == 1 {
+			if w := sp.st.Workers[t.Targets[0]]; w != nil {
+				switch {
+				case w.Stopped:
+					sp.ignoreWorkerTriggerLocked(t, timerRunStatusSkipped, "目标任务已停止："+w.Name, now)
+					continue
+				case w.Ended && w.Status == workerStatusFailed:
+					sp.ignoreWorkerTriggerLocked(t, timerRunStatusFailed, "目标任务无法运行："+w.Name, now)
+					continue
+				}
+			}
+		}
 		if len(t.Targets) == 0 {
 			if t.Source != "worker" && t.Source != "chat" {
 				if th := sp.st.Threads[t.Thread]; th != nil {
@@ -1168,7 +1180,7 @@ func (sp *Super) captureRouterPresenceLocked(live map[string]liveAgent, localOK,
 		}
 		if ra.Status == "working" && !sp.routerStaleWorking {
 			sp.routerIdleSince = time.Time{}
-		} else if (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && len(sp.routerPendingAck) == 0 && !sp.routerLaunching && !sp.routerRetrying && !sp.handoverBusyLocked() && sp.dream == nil {
+		} else if (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && len(sp.routerPendingAck) == 0 && !sp.routerLaunching && !sp.routerRetrying && !sp.handoverBusyLocked() && sp.dream == nil && sp.routerNudgeInFlight == nil {
 			if sp.routerIdleSince.IsZero() {
 				sp.routerIdleSince = now
 			}
@@ -1495,7 +1507,7 @@ func (sp *Super) dispatchTickDeliveries(parent, ctx context.Context, live map[st
 		retrying := false
 		if target == routerName {
 			sp.mu.Lock()
-			retrying = sp.routerRetrying
+			retrying = sp.routerRetrying || sp.routerNudgeGraceActiveLocked()
 			sp.mu.Unlock()
 		}
 		routerBusy := target == routerName && (a.Status == "working" || retrying) && !routerStale
@@ -1585,7 +1597,7 @@ func (sp *Super) reconcileLiveBypassFlags(ctx context.Context, live map[string]l
 		if isStandaloneCustomKind(eff.RouterKind) {
 			// Standalone plugin router is managed by its plugin manifest rather than native CLI relaunch.
 		} else if isNativeBypassCheckedKind(rk) && (needsHeal || !sp.bypassVerified[ra.Pane]) {
-			idle := (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && !sp.routerRetrying
+			idle := (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && !sp.routerRetrying && sp.routerNudgeInFlight == nil
 			sess := strings.TrimSpace(ra.Session)
 			if sess == "" && needsHeal && sp.routerBypassSession != "" {
 				sess = sp.routerBypassSession

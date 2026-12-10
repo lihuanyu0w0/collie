@@ -560,7 +560,7 @@
     const past = !liveAgent
       ? (histByHint
         || (supW ? archiveForWorker(supW) : null)
-        || (!supW?.session && name ? (workerHist(name, supW?.created_at || 0) || getHistIndex().byName.get(name)?.[0]?.h || null) : null))
+        || (supW && !supW.session && name ? (workerHist(name, supW.created_at || 0) || getHistIndex().byName.get(name)?.[0]?.h || null) : null))
       : histByHint;
     const transcriptTarget = !liveAgent
       ? (past?.session ? past : (makeWorkerTranscriptTarget(supW, name) || past || null))
@@ -2223,9 +2223,12 @@
             if (!alive()) return;
             const nextCtx = resolveWorkerContext();
             const finalW = mergeWorkerDetail(nextCtx.supW || effW, detail);
-            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, wdWorkerName || finalW?.name || "");
+            // A worker outside the SSE snapshot may have an older namesake
+            // in history. Prefer the requested worker's own detail first.
+            const fallback = !finalW ? workerHist(wdWorkerName, 0) : null;
+            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, wdWorkerName || finalW?.name || "") || fallback;
             if (nextTarget) {
-              if (nextCtx.past?.id) wdHistId = nextCtx.past.id;
+              if (nextCtx.past?.id || fallback?.id) wdHistId = nextCtx.past?.id || fallback.id;
               loadWdHistory(nextTarget, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });
             } else {
               loadWdHistory(null, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });

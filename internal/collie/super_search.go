@@ -249,6 +249,9 @@ func (sp *Super) SearchScoped(thread, query string, limit int, scope, cursor str
 		total = len(hits)
 	}
 	hasMore := offset+consumed < count
+	if scope == searchScopeWorker || scope == searchScopeAll {
+		sp.addWorkerSearchRouteDetails(hits)
+	}
 	out.Results = hits
 	out.Total = total
 	out.HasMore = hasMore
@@ -256,6 +259,39 @@ func (sp *Super) SearchScoped(thread, query string, limit int, scope, cursor str
 		out.NextCursor = encodeSearchCursor(offset + consumed)
 	}
 	return out
+}
+
+// Add routing details from the current worker so existing FTS rows can be
+// opened and deduplicated by session without a search index rebuild.
+func (sp *Super) addWorkerSearchRouteDetails(hits []SearchHit) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.st == nil {
+		return
+	}
+	for i := range hits {
+		h := &hits[i]
+		if h.Kind != searchKindWorker {
+			continue
+		}
+		w := sp.st.Workers[h.ID]
+		if w == nil {
+			continue
+		}
+		var route map[string]any
+		if json.Unmarshal(h.Route, &route) != nil || route == nil {
+			continue
+		}
+		route["status"] = w.Status
+		route["ended"] = isEndedWorkerView(w)
+		route["session"] = w.Session
+		route["machine"] = workerMachineID(w)
+		route["created_at"] = w.CreatedAt
+		if !w.EndedAt.IsZero() {
+			route["ended_at"] = w.EndedAt
+		}
+		h.Route, _ = json.Marshal(route)
+	}
 }
 
 func (sp *Super) searchCount(query string, args []any) int {

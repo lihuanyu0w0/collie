@@ -27,6 +27,8 @@ type routerAckMockHerdr struct {
 	}
 	onPrompt   func(callNum int, target, text string)
 	onSendKeys func(pane string, keys []string)
+	promptErr  error
+	sendKeyErr error
 }
 
 func (m *routerAckMockHerdr) conn() *herdrConn {
@@ -110,9 +112,13 @@ func (m *routerAckMockHerdr) handle(method string, params map[string]any) (any, 
 		m.prompts = append(m.prompts, struct{ target, text string }{target: target, text: text})
 		n := len(m.prompts)
 		cb := m.onPrompt
+		err := m.promptErr
 		m.mu.Unlock()
 		if cb != nil {
 			cb(n, target, text)
+		}
+		if err != nil {
+			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
 	case "pane.send_keys":
@@ -128,9 +134,13 @@ func (m *routerAckMockHerdr) handle(method string, params map[string]any) (any, 
 			keys []string
 		}{pane: pane, keys: keys})
 		cb := m.onSendKeys
+		err := m.sendKeyErr
 		m.mu.Unlock()
 		if cb != nil {
 			cb(pane, keys)
+		}
+		if err != nil {
+			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
 	default:

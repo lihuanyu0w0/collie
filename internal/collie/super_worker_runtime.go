@@ -678,7 +678,7 @@ func (sp *Super) handleNoAgentTimeout(ctx context.Context, w *Worker, a liveAgen
 	sp.transitionWorkerStatusLocked(w, workerStatusFailed, workerTransitionNoAgentTimeout)
 	for _, t := range sp.st.Triggers {
 		if t.Status == "queued" && len(t.Targets) == 1 && t.Targets[0] == w.Name {
-			t.Status = "ignored"
+			sp.ignoreWorkerTriggerLocked(t, timerRunStatusFailed, "目标任务无法继续运行："+w.Name, now)
 		}
 	}
 	sp.changedLocked()

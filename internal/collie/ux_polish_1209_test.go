@@ -287,6 +287,27 @@ const expose = [
 vm.runInContext(appSrc.replace(bootMarker, expose + "\n})();"), ctx, { filename: "web/app.js" });
 const UX = ctx.__UX;
 
+// The last persisted dream outcome renders independently of the dream log.
+{
+  const base = { files: [], dreams: [], last_dream: "2026-12-09T04:00:00Z" };
+  for (const [lang, labels] of [
+    ["zh-CN", ["成功", "跳过", "失败", "已中断"]],
+    ["en", ["Succeeded", "Skipped", "Failed", "Interrupted"]],
+  ]) {
+    ctx.CollieI18n.setLang(lang, { notify: false, persist: false });
+    const statuses = [["ok", "ok"], ["skipped", "skipped"], ["failed", "failed"], ["recovered", "failed"]];
+    statuses.forEach(([outcome, tone], i) => {
+      const { html } = UX.renderMemoryHTML({ ...base, last_dream_outcome: outcome });
+      assert.ok(html.includes('<span class="mem-dream-outcome is-' + tone + '">' + labels[i] + '</span>'),
+        lang + " renders the last dream outcome " + outcome + " as plain text");
+    });
+    assert.ok(!UX.renderMemoryHTML(base).html.includes("mem-dream-outcome"), "legacy data has no outcome");
+    assert.ok(!UX.renderMemoryHTML({ ...base, dreaming: true, last_dream_outcome: "ok" }).html.includes("mem-dream-outcome"),
+      "current dream keeps the running banner");
+  }
+  ctx.CollieI18n.setLang("zh-CN", { notify: false, persist: false });
+}
+
 // Helper: WCAG 2.1 contrast ratio
 function hexLum(hex) {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);

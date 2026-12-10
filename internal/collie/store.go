@@ -724,15 +724,20 @@ func prependTimerRun(runs []TimerRun, run TimerRun) []TimerRun {
 	return out
 }
 
-func convergeOrphanTimerRuns(runs []TimerRun, now time.Time) bool {
+func convergeOrphanTimerRuns(runs []TimerRun, now time.Time, isIgnoredTrigger func(string) bool) bool {
 	changed := false
 	for i := range runs {
-		if runs[i].Status == timerRunStatusRunning && !runs[i].FiredAt.IsZero() && now.Sub(runs[i].FiredAt) > timerRunOrphanTimeout {
-			end := now
-			runs[i].Status = timerRunStatusFailed
-			runs[i].EndedAt = &end
-			changed = true
+		run := &runs[i]
+		if run.Status != timerRunStatusRunning {
+			continue
 		}
+		if (run.FiredAt.IsZero() || now.Sub(run.FiredAt) <= timerRunOrphanTimeout) && !isIgnoredTrigger(run.TriggerID) {
+			continue
+		}
+		end := now
+		run.Status = timerRunStatusFailed
+		run.EndedAt = &end
+		changed = true
 	}
 	return changed
 }

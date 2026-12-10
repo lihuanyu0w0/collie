@@ -135,7 +135,7 @@ func TestWorkerEventTopicPassthroughAndZeroBreakage(t *testing.T) {
 		t.Fatalf("watchdog quote broken: %+v", qWd)
 	}
 
-	// 2) Untagged worker keeps exact original event header format (no [topic: ...], omitted in JSON & Show).
+	// 2) Untagged worker links its entry and omits the empty topic in the prompt, JSON, and Show.
 	if err := sp.Report("wk-plain", "普通汇报内容"); err != nil {
 		t.Fatalf("Report(wk-plain): %v", err)
 	}
@@ -153,7 +153,10 @@ func TestWorkerEventTopicPassthroughAndZeroBreakage(t *testing.T) {
 	if strings.Contains(plainPrompt, "[topic:") {
 		t.Fatalf("untagged worker prompt should not include [topic:]:\n%s", plainPrompt)
 	}
-	wantPlainHeader := fmt.Sprintf("#%s · %s · worker · from wk-plain · %s\n", plainTrig.ID, mainThread, plainTrig.At.Format("15:04"))
+	if plainTrig.Entry == "" {
+		t.Fatal("worker report trigger must reference its entry")
+	}
+	wantPlainHeader := fmt.Sprintf("#%s · %s · worker · from wk-plain · entry %s · %s\n", plainTrig.ID, mainThread, plainTrig.Entry, plainTrig.At.Format("15:04"))
 	if !strings.Contains(plainPrompt, wantPlainHeader) {
 		t.Fatalf("untagged worker header altered:\nwant substring: %q\ngot:\n%s", wantPlainHeader, plainPrompt)
 	}

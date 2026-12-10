@@ -958,6 +958,21 @@
     return rowActionHtml ? `<div class="mem-task-row">${detailsHtml}${rowActionHtml}</div>` : detailsHtml;
   }
 
+  function renderDreamOutcome(outcome) {
+    let label;
+    switch (outcome) {
+      case "ok": label = tx("mem.dreamOutcomeOK", "成功"); break;
+      case "skipped": label = tx("mem.dreamOutcomeSkipped", "跳过"); break;
+      case "failed": label = tx("mem.dreamOutcomeFailed", "失败"); break;
+      case "recovered":
+        label = tx("mem.dreamOutcomeInterrupted", "已中断");
+        outcome = "failed";
+        break;
+      default: return "";
+    }
+    return `<span class="mem-dream-outcome is-${outcome}">${esc(label)}</span>`;
+  }
+
   function renderMemoryHTML(r, query = "", opts = null) {
     const staged = !!opts?.staged;
     const files = r.files || [];
@@ -965,11 +980,12 @@
     const terms = memQueryTerms(query);
     const searching = terms.length > 0;
     const by = (f) => files.filter(f);
+    const dreamOutcome = renderDreamOutcome(r.last_dream_outcome);
+    const lastDreamTime = r.last_dream && !["failed", "recovered"].includes(r.last_dream_outcome) ? dayTime(r.last_dream) : "";
+    const lastDream = [esc(lastDreamTime), dreamOutcome].filter(Boolean).join(" ") || esc(tx("mem.dreamNever", "还没有"));
+    const nextDream = r.next_dream ? tx("mem.dreamNextNote", "{time}（当天有新对话才会做）", { time: dayTime(r.next_dream) }) : tx("mem.dreamOff", "已关闭");
     const dream = r.dreaming ? tx("mem.dreamingBanner", "<b>Collie 正在做梦</b>：回顾最近的对话，整理记忆。整理完会自己醒来，期间的消息会先攒着。")
-      : esc(tx("mem.dreamLast", "上次做梦：{last}　·　下次：{next}", {
-          last: r.last_dream ? dayTime(r.last_dream) : tx("mem.dreamNever", "还没有"),
-          next: r.next_dream ? tx("mem.dreamNextNote", "{time}（当天有新对话才会做）", { time: dayTime(r.next_dream) }) : tx("mem.dreamOff", "已关闭"),
-        }));
+      : `${esc(tx("mem.dreamLastLabel", "上次做梦："))}${lastDream}${esc(tx("mem.dreamNext", "　·　下次：{next}", { next: nextDream }))}`;
     let matchedFiles = 0;
     let totalHits = 0;
     let searchOpenRemaining = MEM_SEARCH_OPEN_CAP;

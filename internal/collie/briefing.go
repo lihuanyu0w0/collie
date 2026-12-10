@@ -1277,23 +1277,13 @@ func (sp *Super) evalWeeklyReviewGate(now time.Time) routineSignal {
 }
 
 // evalStaleFollowGate checks stale items purely in Go (0 tokens):
-// (a) pending --opt / --check items unanswered for >= 24 hours,
+// (a) pending --opt / --check items unanswered for 24 hours to 7 days,
 // (b) open tasks in memory/tasks/ untouched for >= 48 hours.
 func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
-	pendingCutoff := now.Add(-24 * time.Hour)
 	taskCutoff := now.Add(-48 * time.Hour)
 	var summary []string
 
-	const staleFollowPendingMaxAge = 7 * 24 * time.Hour
-	sp.mu.Lock()
-	pending := sp.pendingForThreadWithMaxAgeLocked(mainThread, now, staleFollowPendingMaxAge)
-	sp.mu.Unlock()
-	var stalePending []PendingItem
-	for _, p := range pending {
-		if !p.At.IsZero() && !p.At.After(pendingCutoff) {
-			stalePending = append(stalePending, p)
-		}
-	}
+	stalePending := sp.staleFollowPending(now)
 	if len(stalePending) > 0 {
 		parts := make([]string, 0, min(len(stalePending), 5))
 		for i, p := range stalePending {

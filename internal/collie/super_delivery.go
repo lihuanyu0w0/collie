@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -645,6 +646,9 @@ func formatDeliverPrompt(target string, fresh bool, sessionPreamble string, word
 		if tp := cleanTopic(t.Topic); tp != "" {
 			fmt.Fprintf(&b, " · [topic: %s]", tp)
 		}
+		if t.Entry != "" {
+			fmt.Fprintf(&b, " · entry %s", t.Entry)
+		}
 		if t.Action == "candidate" {
 			b.WriteString(" · candidate (act only if a rule or memory says so; otherwise stay silent)")
 		}
@@ -980,7 +984,7 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 				routerKind = routerLive.Kind
 			}
 			routerSession = routerLive.Session
-			wasMidTurn = routerLive.Status == "working" && !routerStale
+			wasMidTurn = (routerLive.Status == "working" || sp.routerNudgeGraceActiveLocked()) && !routerStale
 			freshRouterTurnBoundary = !wasMidTurn && (routerLive.Status == "idle" || routerLive.Status == "done" || routerStale)
 		}
 		routerKind = normalizeRouterLiveKind(routerKind)
@@ -1140,6 +1144,12 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 		log.Printf("router delivered: triggers=%v pane=%s mid_turn=%v pre_user=%d", deliveredIDs, routerPane, wasMidTurn, preRouterUserCnt)
 	}
 	if target != routerName {
+		// A concurrent stop or startup failure may have cancelled queued work
+		// while the prompt RPC was in flight. Keep that terminal state.
+		list = slices.DeleteFunc(list, func(t *Trigger) bool { return t.Status == "ignored" })
+		if len(list) == 0 {
+			return
+		}
 		now := sp.now()
 		sp.touchWorkerActivityLocked(target, now, true)
 		sp.cancelWorkerRetryLocked(target)
@@ -1196,7 +1206,7 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 func (sp *Super) routerDeliveryBlockedLocked() bool {
 	restoring := sp.routerRestoredTurn != nil && (!sp.routerRestoredTurn.hotRestart || len(sp.routerPendingAck) > 0)
 	return sp.handoverBusyLocked() || sp.dream != nil || restoring ||
-		sp.routerInterruptedDelivery != nil || len(sp.routerDelivering) > 0
+		sp.routerInterruptedDelivery != nil || sp.routerNudgeInFlight != nil || len(sp.routerDelivering) > 0
 }
 
 func (sp *Super) clearRouterFreshLocked() {

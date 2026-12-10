@@ -16804,6 +16804,7 @@
   let searchQuery = "", searchHits = [], searchTotal = 0, searchHasMore = false, searchIdx = -1;
   let searchTasks = [], searchTasksExpanded = false, searchFlat = [];
   {
+    let searchWorkers = null, searchPending = false;
     const btn = $("#super-search-btn"), wrap = $("#super-search"), card = $("#super-search-card"), input = $("#super-search-input");
     const clearBtn = $("#super-search-clear"), closeBtn = $("#super-search-close");
     const metaEl = $("#super-search-meta"), panel = $("#super-search-panel");
@@ -16849,11 +16850,17 @@
       searchHits = Array.isArray(hits) ? hits : [];
       searchTotal = Number(total) || 0;
       searchHasMore = !!hasMore;
-      if (queryChanged) searchTasksExpanded = false;
+      if (queryChanged) {
+        searchTasksExpanded = false;
+        searchWorkers = null;
+      }
+      if (opts.workers !== undefined) searchWorkers = opts.workers;
+      searchPending = !!opts.pendingRemote;
       const isEmptyQuery = !q;
-      searchTasks = isEmptyQuery ? collectArchivedWorkerTasks() : searchTasksLocal(q);
+      const workerHasMore = !!searchWorkers?.has_more;
+      searchTasks = isEmptyQuery ? collectArchivedWorkerTasks() : searchTasksLocal(q, searchWorkers?.results);
       if (headEl) headEl.hidden = true;
-      if (isEmptyQuery && !searchTasks.length) {
+      if ((isEmptyQuery || searchPending) && !searchTasks.length && !searchHits.length) {
         searchFlat = [];
         if (metaEl) {
           metaEl.hidden = true;
@@ -16870,22 +16877,23 @@
       const totalCombined = searchTasks.length + chatTotal;
       const shownCombined = shownTasks.length + searchHits.length;
       if (!isEmptyQuery && !shownTasks.length && !searchHits.length) {
-        if (opts.pendingRemote) return;
         searchFlat = [];
         if (metaEl) {
           metaEl.hidden = false;
           metaEl.textContent = tx("search.countTotal", "{total} 条", { total: 0 });
         }
-        if (hintEl) hintEl.textContent = tx("search.hintEmpty", "换个关键词或减少筛选词试试");
+        if (hintEl) hintEl.textContent = workerHasMore
+          ? tx("search.hintWorkerMore", "还有任务命中，缩小关键词范围可查看")
+          : tx("search.hintEmpty", "换个关键词或减少筛选词试试");
         if (listEl) listEl.innerHTML = `<div class="ss-empty">${esc(tx("search.empty", "没有找到包含「{q}」的对话或任务", { q }))}</div>`;
         searchIdx = -1;
         showSearchPanel();
         input?.removeAttribute("aria-activedescendant");
         return;
       }
-      const partial = !opts.pendingRemote && (searchHasMore || shownTasks.length < searchTasks.length);
-      const shownCount = opts.pendingRemote ? shownTasks.length : shownCombined;
-      const totalCount = opts.pendingRemote ? searchTasks.length : totalCombined;
+      const partial = !searchPending && (searchHasMore || shownTasks.length < searchTasks.length);
+      const shownCount = searchPending ? shownTasks.length : shownCombined;
+      const totalCount = searchPending ? searchTasks.length : totalCombined;
       if (metaEl) {
         if (isEmptyQuery) {
           metaEl.hidden = true;
@@ -16900,7 +16908,9 @@
       if (hintEl) {
         hintEl.textContent = isEmptyQuery
           ? tx("search.hintArchived", "输入关键词搜索对话或任务 · 回车打开只读归档")
-          : partial
+          : workerHasMore
+            ? tx("search.hintWorkerMore", "还有任务命中，缩小关键词范围可查看")
+            : partial
             ? tx("search.hintMore", "共 {total} 条命中，当前展示 {shown} 条", { total: totalCount, shown: shownCount })
             : tx("search.hintJump", "回车或点击打开任务或定位消息");
       }
@@ -16926,8 +16936,11 @@
         });
       }
       if (shownTasks.length) {
+        const expandLabel = workerHasMore
+          ? tx("search.tasksExpandShown", "展开 {n} 个", { n: searchTasks.length })
+          : tx("search.tasksExpandAll", "展开全部 {n} 个", { n: searchTasks.length });
         const moreBtn = searchTasks.length > SEARCH_TASK_COLLAPSED_N
-          ? `<button type="button" class="ss-group-more" data-act="ss-tasks-toggle" aria-expanded="${searchTasksExpanded}">${esc(searchTasksExpanded ? tx("search.tasksCollapse", "收起") : tx("search.tasksExpandAll", "展开全部 {n} 个", { n: searchTasks.length }))}</button>`
+          ? `<button type="button" class="ss-group-more" data-act="ss-tasks-toggle" aria-expanded="${searchTasksExpanded}">${esc(searchTasksExpanded ? tx("search.tasksCollapse", "收起") : expandLabel)}</button>`
           : "";
         const groupTitle = isEmptyQuery
           ? tx("search.groupArchived", "已归档任务")
@@ -16976,16 +16989,15 @@
       showSearchPanel();
       syncSearchActive(false);
     };
-    window.__collieRefreshSearchResults = () => {
+    const refreshSearchResults = () => {
       if (superSearchOpen) {
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
+        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { pendingRemote: searchPending });
       }
     };
+    window.__collieRefreshSearchResults = refreshSearchResults;
     window.__collieRefreshSearchLang = () => {
       syncSearchBtnTitle();
-      if (superSearchOpen) {
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
-      }
+      refreshSearchResults();
     };
     const runSuperSearch = async (raw) => {
       const q = String(raw || "").trim();
@@ -16997,21 +17009,28 @@
       }
       const ctrl = new AbortController();
       searchAbort = ctrl;
-      try {
-        const res = await authFetch(`/api/super/search?q=${encodeURIComponent(q)}&limit=30`, {
+      const fetchScope = async (term, limit, scope = "") => {
+        const path = `/api/super/search?q=${encodeURIComponent(term)}&limit=${limit}` + (scope ? `&scope=${scope}` : "");
+        const res = await authFetch(path, {
           credentials: "same-origin",
           signal: ctrl.signal,
         });
+        if (seq !== searchSeq) return null;
         noteBuild(res.headers.get("X-Collie-Web"));
-        if (res.status === 401) { showLogin(); return; }
+        if (res.status === 401) { showLogin(); return null; }
         if (!res.ok) throw new Error(res.statusText);
-        const data = await res.json();
-        if (seq !== searchSeq || input.value.trim() !== q) return;
-        renderSearchResults(q, data.results || [], data.total || 0, !!data.has_more);
-      } catch (err) {
-        if (err?.name === "AbortError" || seq !== searchSeq) return;
-        if (input.value.trim() === q) renderSearchResults(q, [], 0, false);
-      }
+        return res.json();
+      };
+      const { textQuery } = parseTaskStatusPrefix(q);
+      const [chat, workers] = await Promise.allSettled([
+        fetchScope(q, 30),
+        textQuery ? fetchScope(textQuery, 50, "worker") : null,
+      ]);
+      if (seq !== searchSeq || input.value.trim() !== q) return;
+      const data = chat.status === "fulfilled" ? chat.value : null;
+      renderSearchResults(q, data?.results, data?.total, data?.has_more, {
+        workers: workers.status === "fulfilled" ? workers.value : null,
+      });
     };
     let searchCloseTimer = 0;
     let searchInputLastFocusedAt = 0;
@@ -17038,10 +17057,9 @@
       if (clearBtn) clearBtn.hidden = !input.value.length;
       if (wasHidden) searchTasksExpanded = false;
       if (q) {
-        if (q === searchQuery && (searchFlat.length || !panel.hidden)) showSearchPanel();
+        if (q === searchQuery && !searchPending && (searchFlat.length || !panel.hidden)) showSearchPanel();
         else {
-          const localNow = searchTasksLocal(q);
-          if (localNow.length) renderSearchResults(q, [], 0, false, { pendingRemote: true });
+          renderSearchResults(q, [], 0, false, { pendingRemote: true, workers: null });
           runSuperSearch(q);
         }
       } else {
@@ -17149,7 +17167,7 @@
         clearTimeout(searchTimer);
         searchAbort?.abort();
         searchSeq++;
-        renderSearchResults(q, preloaded.results, preloaded.total || preloaded.results.length, !!preloaded.has_more);
+        renderSearchResults(q, preloaded.results, preloaded.total || preloaded.results.length, !!preloaded.has_more, { workers: null });
         ensureHistoryLoaded();
         return true;
       }
@@ -17206,17 +17224,14 @@
       const raw = input.value;
       if (clearBtn) clearBtn.hidden = !raw.length;
       clearTimeout(searchTimer);
+      searchAbort?.abort();
+      searchSeq++;
       const q = raw.trim();
       if (!q) {
-        searchAbort?.abort();
-        searchSeq++;
         renderSearchResults("", [], 0, false);
         return;
       }
-      const localHits = searchTasksLocal(q);
-      if (localHits.length) {
-        renderSearchResults(q, [], 0, false, { pendingRemote: true });
-      }
+      renderSearchResults(q, [], 0, false, { pendingRemote: true, workers: null });
       searchTimer = setTimeout(() => runSuperSearch(raw), 180);
     };
     btn?.addEventListener("click", (e) => {
@@ -17292,7 +17307,7 @@
       if (toggle) {
         e.preventDefault();
         searchTasksExpanded = !searchTasksExpanded;
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
+        refreshSearchResults();
         input?.focus({ preventScroll: true });
         return;
       }
@@ -35861,6 +35876,21 @@
     return rowActionHtml ? `<div class="mem-task-row">${detailsHtml}${rowActionHtml}</div>` : detailsHtml;
   }
 
+  function renderDreamOutcome(outcome) {
+    let label;
+    switch (outcome) {
+      case "ok": label = tx("mem.dreamOutcomeOK", "成功"); break;
+      case "skipped": label = tx("mem.dreamOutcomeSkipped", "跳过"); break;
+      case "failed": label = tx("mem.dreamOutcomeFailed", "失败"); break;
+      case "recovered":
+        label = tx("mem.dreamOutcomeInterrupted", "已中断");
+        outcome = "failed";
+        break;
+      default: return "";
+    }
+    return `<span class="mem-dream-outcome is-${outcome}">${esc(label)}</span>`;
+  }
+
   function renderMemoryHTML(r, query = "", opts = null) {
     const staged = !!opts?.staged;
     const files = r.files || [];
@@ -35868,11 +35898,12 @@
     const terms = memQueryTerms(query);
     const searching = terms.length > 0;
     const by = (f) => files.filter(f);
+    const dreamOutcome = renderDreamOutcome(r.last_dream_outcome);
+    const lastDreamTime = r.last_dream && !["failed", "recovered"].includes(r.last_dream_outcome) ? dayTime(r.last_dream) : "";
+    const lastDream = [esc(lastDreamTime), dreamOutcome].filter(Boolean).join(" ") || esc(tx("mem.dreamNever", "还没有"));
+    const nextDream = r.next_dream ? tx("mem.dreamNextNote", "{time}（当天有新对话才会做）", { time: dayTime(r.next_dream) }) : tx("mem.dreamOff", "已关闭");
     const dream = r.dreaming ? tx("mem.dreamingBanner", "<b>Collie 正在做梦</b>：回顾最近的对话，整理记忆。整理完会自己醒来，期间的消息会先攒着。")
-      : esc(tx("mem.dreamLast", "上次做梦：{last}　·　下次：{next}", {
-          last: r.last_dream ? dayTime(r.last_dream) : tx("mem.dreamNever", "还没有"),
-          next: r.next_dream ? tx("mem.dreamNextNote", "{time}（当天有新对话才会做）", { time: dayTime(r.next_dream) }) : tx("mem.dreamOff", "已关闭"),
-        }));
+      : `${esc(tx("mem.dreamLastLabel", "上次做梦："))}${lastDream}${esc(tx("mem.dreamNext", "　·　下次：{next}", { next: nextDream }))}`;
     let matchedFiles = 0;
     let totalHits = 0;
     let searchOpenRemaining = MEM_SEARCH_OPEN_CAP;
@@ -40022,6 +40053,10 @@
 
     return out;
   }
+  function taskMatchesStatus(task, filter) {
+    if (filter === "archived") return !!task.isCollieEnded;
+    return !filter || task.stateBucket === filter;
+  }
   function scoreAndFilterTasks(pool, rawQuery, opts = {}) {
     const { statusFilter, textQuery } = parseTaskStatusPrefix(rawQuery);
     const terms = splitSearchTerms(textQuery).map((t) => t.toLowerCase());
@@ -40030,11 +40065,7 @@
     const matched = [];
     for (const t of pool) {
       if (recentOnly && !t.isRecentEligible) continue;
-      if (statusFilter === "archived") {
-        if (!t.isCollieEnded) continue;
-      } else if (statusFilter && t.stateBucket !== statusFilter) {
-        continue;
-      }
+      if (!taskMatchesStatus(t, statusFilter)) continue;
       const titleL = String(t.displayTitle || "").toLowerCase();
       const slugL = String(t.matchSlug || "").toLowerCase();
       const briefL = String(t.rawSearchBrief || "").toLowerCase();
@@ -40065,8 +40096,57 @@
     matched.sort((a, b) => (b.score - a.score) || ((b.timeMs || 0) - (a.timeMs || 0)));
     return matched;
   }
-  function searchTasksLocal(q) {
-    return scoreAndFilterTasks(collectSearchableTasks(), q, { recentOnly: false });
+  function searchTasksLocal(q, workerHits = []) {
+    const pool = collectSearchableTasks();
+    const local = scoreAndFilterTasks(pool, q);
+    if (!workerHits?.length) return local;
+    const { statusFilter, textQuery } = parseTaskStatusPrefix(q);
+    const byWorker = new Map(), byArchive = new Map();
+    for (const task of pool) {
+      const action = task.action;
+      if (action.kind !== "worker") continue;
+      if (!action.archiveOnly) byWorker.set(action.worker, task);
+      if (action.histId) byArchive.set(action.histId, task);
+    }
+    const matches = new Map(local.map((task) => [task.key, task]));
+    for (const hit of workerHits) {
+      if (hit?.kind !== "worker") continue;
+      const route = hit.route || {};
+      const worker = route.worker || hit.id;
+      if (!worker) continue;
+      const archive = route.session ? getHistIndex().bySessionLoose.get(transcriptLooseKey(route)) : null;
+      const known = byWorker.get(worker) || byArchive.get(archive?.id);
+      const status = route.status;
+      const ended = route.ended ?? ["gone", "stopped", "failed"].includes(status);
+      const stateBucket = ended || status === "done" ? "ended" : status === "blocked" ? "blocked" : "active";
+      const stateLabel = status === "failed" ? tx("st.execFailed", "执行失败")
+        : status === "error" ? tx("st.error", "出错")
+        : ended ? tx("search.taskStatusArchived", "已归档")
+        : status === "done" ? tx("st.done", "已完成")
+        : status === "blocked" ? tx("search.taskStatusBlocked", "等我处理")
+        : tx("search.taskStatusActive", "进行中");
+      const task = known || {
+        key: "indexed-worker:" + worker,
+        displayTitle: hit.title || worker,
+        matchSlug: worker,
+        stateBucket,
+        stateLabel,
+        dotCls: ended ? "archived" : status === "error" ? "blocked" : stateBucket,
+        isArchivedWorker: ended,
+        isCollieEnded: ended,
+        isAttn: stateBucket === "blocked" || status === "error",
+        timeMs: toValidTs(route.ended_at) || toValidTs(hit.at),
+        startedMs: toValidTs(route.created_at),
+        action: { kind: "worker", worker },
+      };
+      if (!taskMatchesStatus(task, statusFilter)) continue;
+      matches.set(task.key, {
+        ...task,
+        highlightQuery: textQuery,
+        briefSnippet: hit.snippet || matches.get(task.key)?.briefSnippet || "",
+      });
+    }
+    return [...matches.values()];
   }
   function collectArchivedWorkerTasks() {
     return collectSearchableTasks()
@@ -66789,7 +66869,7 @@
     const past = !liveAgent
       ? (histByHint
         || (supW ? archiveForWorker(supW) : null)
-        || (!supW?.session && name ? (workerHist(name, supW?.created_at || 0) || getHistIndex().byName.get(name)?.[0]?.h || null) : null))
+        || (supW && !supW.session && name ? (workerHist(name, supW.created_at || 0) || getHistIndex().byName.get(name)?.[0]?.h || null) : null))
       : histByHint;
     const transcriptTarget = !liveAgent
       ? (past?.session ? past : (makeWorkerTranscriptTarget(supW, name) || past || null))
@@ -68452,9 +68532,12 @@
             if (!alive()) return;
             const nextCtx = resolveWorkerContext();
             const finalW = mergeWorkerDetail(nextCtx.supW || effW, detail);
-            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, wdWorkerName || finalW?.name || "");
+            // A worker outside the SSE snapshot may have an older namesake
+            // in history. Prefer the requested worker's own detail first.
+            const fallback = !finalW ? workerHist(wdWorkerName, 0) : null;
+            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, wdWorkerName || finalW?.name || "") || fallback;
             if (nextTarget) {
-              if (nextCtx.past?.id) wdHistId = nextCtx.past.id;
+              if (nextCtx.past?.id || fallback?.id) wdHistId = nextCtx.past?.id || fallback.id;
               loadWdHistory(nextTarget, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });
             } else {
               loadWdHistory(null, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });

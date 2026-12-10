@@ -402,12 +402,19 @@ func TestShowSQLiteFallbackForTriggersAndEntriesAndRelaxedQuotes(t *testing.T) {
 	trig.Topic = "历史回查"
 	entryID := e.ID
 	trigID := trig.ID
+	sp.st.Workers["wk-zeta"] = &Worker{Name: "wk-zeta", OriginEntry: entryID, Kind: "claude", Machine: "test-node", Session: "test-session"}
+	sp.st.Workers["wk-alpha"] = &Worker{Name: "wk-alpha", OriginEntry: entryID, Kind: "claude"}
+	prompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{trig})
 	sp.mu.Unlock()
+	if !strings.Contains(prompt, " · entry "+entryID+" · ") {
+		t.Fatalf("event header does not link to %s:\n%s", entryID, prompt)
+	}
 
 	sp.flush()
 	sp.mu.Lock()
 	sp.st.Triggers = nil
 	sp.st.Entries = nil
+	liveTrig := sp.ingestLocked("chat", "chat:other", "you", "后续触发器", "", "", entryID)
 	sp.mu.Unlock()
 
 	// Show(t<id>) & Show(#t<id>) fall back to SQLite cleanly instead of 404.
@@ -423,6 +430,16 @@ func TestShowSQLiteFallbackForTriggersAndEntriesAndRelaxedQuotes(t *testing.T) {
 	outEntry, ok := sp.Show(entryID)
 	if !ok || !strings.Contains(outEntry, "entry "+entryID) || !strings.Contains(outEntry, "topic: 历史回查") || !strings.Contains(outEntry, longEntryText) {
 		t.Fatalf("Show(%s) SQLite entry lookup failed (ok=%v):\n%s", entryID, ok, outEntry)
+	}
+	for _, want := range []string{"triggers: #" + trigID + ", #" + liveTrig.ID, "workers: wk-alpha, wk-zeta"} {
+		if !strings.Contains(outEntry, want) {
+			t.Fatalf("Show(%s) is missing %q:\n%s", entryID, want, outEntry)
+		}
+	}
+	for name, want := range map[string]string{"wk-alpha": "machine: hub  session: -", "wk-zeta": "machine: test-node (remote worker)  session: test-session"} {
+		if out, ok := sp.Show(name); !ok || !strings.Contains(strings.SplitN(out, "\ntask:", 2)[0], want) {
+			t.Fatalf("Show(%s) header should include %q:\n%s", name, want, out)
+		}
 	}
 	rec := call("GET", "/api/super/show/"+entryID, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), longEntryText) {

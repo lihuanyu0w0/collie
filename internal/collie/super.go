@@ -112,7 +112,8 @@ type routerRuntime struct {
 	routerBlockedLoaded   bool
 	routerHandledTriggers map[string]time.Time // trigger IDs already handled by a router session (prevents duplicate re-delivery on switch/handover)
 	quotaModelProbe       func(ctx context.Context, canonKind string) *ModelInfo
-	routerNudged          bool // the watchdog interrupted this turn once already
+	routerNudged          bool       // the watchdog successfully interrupted and prompted this turn
+	routerNudgeInFlight   *liveAgent // identifies the watchdog attempt across asynchronous RPCs
 	routerUsage           ctxUsage
 	// The model and effort the running router was launched with (unknown after a hub restart).
 	routerRun                 *[2]string
@@ -1740,10 +1741,8 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 			sp.notifyBuf[len(sp.notifyBuf)-1].suppressMention = true
 		}
 	}
-	instant := sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
-	if instant && len(sp.notifyBuf) > 0 && sp.notifyBuf[len(sp.notifyBuf)-1].entryID == e.ID {
-		sp.notifyBuf[len(sp.notifyBuf)-1].instantSent = true
-	}
+	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	// #t17087: a new option card that duplicates an open card in the same
 	// thread auto-supersedes the older one(s) before the snapshot is served.
 	supersededIDs := sp.supersedeDuplicatesOnWriteLocked(e)
@@ -1776,9 +1775,9 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	if wroteTopic && dir != "" {
 		sp.writeMessages()
 	}
-	if instant && sp.integrations != nil {
+	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
-		go sp.integrations.SendReply(context.Background(), &eCopy, link)
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
 	if (scope.label != "" || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0 || len(progressedRecededIDs) > 0) && sp.db != nil {
 		// Save scoped cards and supersession/recede receipts promptly.
@@ -1823,9 +1822,8 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 // whenever Feishu WS fallback delivery is configured, mirrors it immediately
 // via OutboundIntegration (bypassing the 20s batch delay and 75s browser-seen
 // silence so high-priority events like incoming pal requests still trigger a
-// mobile push with <at>). The notice stays in notifyBuf (marked instantSent
-// when mirrored) so webhook/legacy-lark channels keep working without
-// double-sending to Feishu WS.
+// mobile push with <at>). The notice stays in notifyBuf so batch delivery can
+// handle the remaining channels and send to Feishu if mirroring fails.
 func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL string) *Entry {
 	if sp == nil {
 		return nil
@@ -1836,9 +1834,7 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	sp.mu.Lock()
 	e := sp.addEntryLocked("event", thread, text, ref, tone)
 	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
-	if instant && len(sp.notifyBuf) > 0 && sp.notifyBuf[len(sp.notifyBuf)-1].entryID == e.ID {
-		sp.notifyBuf[len(sp.notifyBuf)-1].instantSent = true
-	}
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	if cleanTopic(eCopy.Topic) == "" {
@@ -1847,11 +1843,10 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	if strings.TrimSpace(eCopy.feishuWorkerLabel) == "" {
 		eCopy.feishuWorkerLabel = sp.effectiveEntryWorkerLabelLocked(e)
 	}
-	mgr := sp.integrations
 	sp.mu.Unlock()
-	if instant && mgr != nil {
+	if instant {
 		link := sp.resolveJumpLink(seenURL, fallbackBaseURL)
-		go mgr.SendReply(context.Background(), &eCopy, link)
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
 	return e
 }

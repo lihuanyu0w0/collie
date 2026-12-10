@@ -1437,7 +1437,7 @@ func (sp *Super) stopRunawayWorker(ctx context.Context, ws workerRSSStat, now ti
 		if t != nil && t.Status == "queued" && contains(t.Targets, w.Name) {
 			t.Targets = remove(t.Targets, w.Name)
 			if len(t.Targets) == 0 {
-				t.Status = "ignored"
+				sp.ignoreWorkerTriggerLocked(t, timerRunStatusSkipped, "目标任务已停止："+w.Name, now)
 			}
 		}
 	}

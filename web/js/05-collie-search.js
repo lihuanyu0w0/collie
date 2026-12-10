@@ -15,6 +15,7 @@
   let searchQuery = "", searchHits = [], searchTotal = 0, searchHasMore = false, searchIdx = -1;
   let searchTasks = [], searchTasksExpanded = false, searchFlat = [];
   {
+    let searchWorkers = null, searchPending = false;
     const btn = $("#super-search-btn"), wrap = $("#super-search"), card = $("#super-search-card"), input = $("#super-search-input");
     const clearBtn = $("#super-search-clear"), closeBtn = $("#super-search-close");
     const metaEl = $("#super-search-meta"), panel = $("#super-search-panel");
@@ -60,11 +61,17 @@
       searchHits = Array.isArray(hits) ? hits : [];
       searchTotal = Number(total) || 0;
       searchHasMore = !!hasMore;
-      if (queryChanged) searchTasksExpanded = false;
+      if (queryChanged) {
+        searchTasksExpanded = false;
+        searchWorkers = null;
+      }
+      if (opts.workers !== undefined) searchWorkers = opts.workers;
+      searchPending = !!opts.pendingRemote;
       const isEmptyQuery = !q;
-      searchTasks = isEmptyQuery ? collectArchivedWorkerTasks() : searchTasksLocal(q);
+      const workerHasMore = !!searchWorkers?.has_more;
+      searchTasks = isEmptyQuery ? collectArchivedWorkerTasks() : searchTasksLocal(q, searchWorkers?.results);
       if (headEl) headEl.hidden = true;
-      if (isEmptyQuery && !searchTasks.length) {
+      if ((isEmptyQuery || searchPending) && !searchTasks.length && !searchHits.length) {
         searchFlat = [];
         if (metaEl) {
           metaEl.hidden = true;
@@ -81,22 +88,23 @@
       const totalCombined = searchTasks.length + chatTotal;
       const shownCombined = shownTasks.length + searchHits.length;
       if (!isEmptyQuery && !shownTasks.length && !searchHits.length) {
-        if (opts.pendingRemote) return;
         searchFlat = [];
         if (metaEl) {
           metaEl.hidden = false;
           metaEl.textContent = tx("search.countTotal", "{total} 条", { total: 0 });
         }
-        if (hintEl) hintEl.textContent = tx("search.hintEmpty", "换个关键词或减少筛选词试试");
+        if (hintEl) hintEl.textContent = workerHasMore
+          ? tx("search.hintWorkerMore", "还有任务命中，缩小关键词范围可查看")
+          : tx("search.hintEmpty", "换个关键词或减少筛选词试试");
         if (listEl) listEl.innerHTML = `<div class="ss-empty">${esc(tx("search.empty", "没有找到包含「{q}」的对话或任务", { q }))}</div>`;
         searchIdx = -1;
         showSearchPanel();
         input?.removeAttribute("aria-activedescendant");
         return;
       }
-      const partial = !opts.pendingRemote && (searchHasMore || shownTasks.length < searchTasks.length);
-      const shownCount = opts.pendingRemote ? shownTasks.length : shownCombined;
-      const totalCount = opts.pendingRemote ? searchTasks.length : totalCombined;
+      const partial = !searchPending && (searchHasMore || shownTasks.length < searchTasks.length);
+      const shownCount = searchPending ? shownTasks.length : shownCombined;
+      const totalCount = searchPending ? searchTasks.length : totalCombined;
       if (metaEl) {
         if (isEmptyQuery) {
           metaEl.hidden = true;
@@ -111,7 +119,9 @@
       if (hintEl) {
         hintEl.textContent = isEmptyQuery
           ? tx("search.hintArchived", "输入关键词搜索对话或任务 · 回车打开只读归档")
-          : partial
+          : workerHasMore
+            ? tx("search.hintWorkerMore", "还有任务命中，缩小关键词范围可查看")
+            : partial
             ? tx("search.hintMore", "共 {total} 条命中，当前展示 {shown} 条", { total: totalCount, shown: shownCount })
             : tx("search.hintJump", "回车或点击打开任务或定位消息");
       }
@@ -137,8 +147,11 @@
         });
       }
       if (shownTasks.length) {
+        const expandLabel = workerHasMore
+          ? tx("search.tasksExpandShown", "展开 {n} 个", { n: searchTasks.length })
+          : tx("search.tasksExpandAll", "展开全部 {n} 个", { n: searchTasks.length });
         const moreBtn = searchTasks.length > SEARCH_TASK_COLLAPSED_N
-          ? `<button type="button" class="ss-group-more" data-act="ss-tasks-toggle" aria-expanded="${searchTasksExpanded}">${esc(searchTasksExpanded ? tx("search.tasksCollapse", "收起") : tx("search.tasksExpandAll", "展开全部 {n} 个", { n: searchTasks.length }))}</button>`
+          ? `<button type="button" class="ss-group-more" data-act="ss-tasks-toggle" aria-expanded="${searchTasksExpanded}">${esc(searchTasksExpanded ? tx("search.tasksCollapse", "收起") : expandLabel)}</button>`
           : "";
         const groupTitle = isEmptyQuery
           ? tx("search.groupArchived", "已归档任务")
@@ -187,16 +200,15 @@
       showSearchPanel();
       syncSearchActive(false);
     };
-    window.__collieRefreshSearchResults = () => {
+    const refreshSearchResults = () => {
       if (superSearchOpen) {
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
+        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { pendingRemote: searchPending });
       }
     };
+    window.__collieRefreshSearchResults = refreshSearchResults;
     window.__collieRefreshSearchLang = () => {
       syncSearchBtnTitle();
-      if (superSearchOpen) {
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
-      }
+      refreshSearchResults();
     };
     const runSuperSearch = async (raw) => {
       const q = String(raw || "").trim();
@@ -208,21 +220,28 @@
       }
       const ctrl = new AbortController();
       searchAbort = ctrl;
-      try {
-        const res = await authFetch(`/api/super/search?q=${encodeURIComponent(q)}&limit=30`, {
+      const fetchScope = async (term, limit, scope = "") => {
+        const path = `/api/super/search?q=${encodeURIComponent(term)}&limit=${limit}` + (scope ? `&scope=${scope}` : "");
+        const res = await authFetch(path, {
           credentials: "same-origin",
           signal: ctrl.signal,
         });
+        if (seq !== searchSeq) return null;
         noteBuild(res.headers.get("X-Collie-Web"));
-        if (res.status === 401) { showLogin(); return; }
+        if (res.status === 401) { showLogin(); return null; }
         if (!res.ok) throw new Error(res.statusText);
-        const data = await res.json();
-        if (seq !== searchSeq || input.value.trim() !== q) return;
-        renderSearchResults(q, data.results || [], data.total || 0, !!data.has_more);
-      } catch (err) {
-        if (err?.name === "AbortError" || seq !== searchSeq) return;
-        if (input.value.trim() === q) renderSearchResults(q, [], 0, false);
-      }
+        return res.json();
+      };
+      const { textQuery } = parseTaskStatusPrefix(q);
+      const [chat, workers] = await Promise.allSettled([
+        fetchScope(q, 30),
+        textQuery ? fetchScope(textQuery, 50, "worker") : null,
+      ]);
+      if (seq !== searchSeq || input.value.trim() !== q) return;
+      const data = chat.status === "fulfilled" ? chat.value : null;
+      renderSearchResults(q, data?.results, data?.total, data?.has_more, {
+        workers: workers.status === "fulfilled" ? workers.value : null,
+      });
     };
     let searchCloseTimer = 0;
     let searchInputLastFocusedAt = 0;
@@ -249,10 +268,9 @@
       if (clearBtn) clearBtn.hidden = !input.value.length;
       if (wasHidden) searchTasksExpanded = false;
       if (q) {
-        if (q === searchQuery && (searchFlat.length || !panel.hidden)) showSearchPanel();
+        if (q === searchQuery && !searchPending && (searchFlat.length || !panel.hidden)) showSearchPanel();
         else {
-          const localNow = searchTasksLocal(q);
-          if (localNow.length) renderSearchResults(q, [], 0, false, { pendingRemote: true });
+          renderSearchResults(q, [], 0, false, { pendingRemote: true, workers: null });
           runSuperSearch(q);
         }
       } else {
@@ -360,7 +378,7 @@
         clearTimeout(searchTimer);
         searchAbort?.abort();
         searchSeq++;
-        renderSearchResults(q, preloaded.results, preloaded.total || preloaded.results.length, !!preloaded.has_more);
+        renderSearchResults(q, preloaded.results, preloaded.total || preloaded.results.length, !!preloaded.has_more, { workers: null });
         ensureHistoryLoaded();
         return true;
       }
@@ -417,17 +435,14 @@
       const raw = input.value;
       if (clearBtn) clearBtn.hidden = !raw.length;
       clearTimeout(searchTimer);
+      searchAbort?.abort();
+      searchSeq++;
       const q = raw.trim();
       if (!q) {
-        searchAbort?.abort();
-        searchSeq++;
         renderSearchResults("", [], 0, false);
         return;
       }
-      const localHits = searchTasksLocal(q);
-      if (localHits.length) {
-        renderSearchResults(q, [], 0, false, { pendingRemote: true });
-      }
+      renderSearchResults(q, [], 0, false, { pendingRemote: true, workers: null });
       searchTimer = setTimeout(() => runSuperSearch(raw), 180);
     };
     btn?.addEventListener("click", (e) => {
@@ -503,7 +518,7 @@
       if (toggle) {
         e.preventDefault();
         searchTasksExpanded = !searchTasksExpanded;
-        renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore);
+        refreshSearchResults();
         input?.focus({ preventScroll: true });
         return;
       }

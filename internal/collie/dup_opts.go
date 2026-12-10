@@ -181,7 +181,7 @@ func (sp *Super) dropNotifyBufLocked(ids map[string]bool) {
 	}
 	kept := sp.notifyBuf[:0]
 	for _, n := range sp.notifyBuf {
-		if n.entryID != "" && ids[n.entryID] && !n.instantSent {
+		if n.entryID != "" && ids[n.entryID] && n.instant != instantNoticeSent {
 			continue
 		}
 		kept = append(kept, n)

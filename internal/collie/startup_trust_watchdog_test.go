@@ -35,6 +35,355 @@ type stwMockPane struct {
 	omitAgent     bool
 }
 
+func TestRouterWatchdogUsesNudgeResultOnUnchangedScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		escErr    bool
+		promptErr bool
+		wantCalls int
+	}{
+		{name: "interrupt fails", escErr: true},
+		{name: "resume fails", promptErr: true, wantCalls: 1},
+		{name: "resume succeeds but stalls again", wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "working", "Waiting for a slow command", false)
+			rpcError := &HerdrError{Code: "unavailable", Message: "test recovers after an RPC failure"}
+			if tc.escErr {
+				mock.sendKeyErr = rpcError
+			}
+			if tc.promptErr {
+				mock.promptErr = rpcError
+			}
+			now := time.Now()
+			resumeAt := now.Add(time.Minute)
+			sp.nowFn = func() time.Time { return resumeAt }
+			wantNudged := !tc.escErr && !tc.promptErr
+			var askedAt, wantAskedAt, duringEscAskedAt time.Time
+			if wantNudged {
+				askedAt = now.Add(-5 * time.Minute)
+				wantAskedAt = resumeAt
+				sp.routerAskedAt = askedAt
+				mock.onSendKeys = func(pane string, _ []string) {
+					sp.routerSettled(t.Context(), pane)
+					sp.mu.Lock()
+					duringEscAskedAt = sp.routerAskedAt
+					sp.mu.Unlock()
+				}
+			}
+			live := map[string]liveAgent{
+				routerName: {Pane: mock.pane.paneID, Status: "working", Kind: "claude"},
+			}
+			sp.watchRouter(t.Context(), live, time.Minute, false, now)
+			sp.watchRouter(t.Context(), live, time.Minute, false, now.Add(time.Minute))
+			waitUntil(t, 6*time.Second, "router watchdog completes nudge", func() bool {
+				sp.mu.Lock()
+				defer sp.mu.Unlock()
+				return sp.routerNudgeInFlight == nil
+			})
+			sp.mu.Lock()
+			gotNudged := sp.routerNudged
+			gotAskedAt := sp.routerAskedAt
+			entries := append([]*Entry(nil), sp.st.Entries...)
+			sp.mu.Unlock()
+			if wantNudged && !duringEscAskedAt.Equal(askedAt) {
+				t.Fatalf("routerSettled during in-flight nudge altered routerAskedAt = %v, want %v", duringEscAskedAt, askedAt)
+			}
+			if gotNudged != wantNudged || !gotAskedAt.Equal(wantAskedAt) {
+				t.Fatalf("nudge state = %v, asked at %v, want %v and %v", gotNudged, gotAskedAt, wantNudged, wantAskedAt)
+			}
+			if got := mock.promptCount(); got != tc.wantCalls {
+				t.Fatalf("resume prompt calls = %d, want %d", got, tc.wantCalls)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("first watchdog result = %+v", entries)
+			}
+			first := entries[0]
+			if wantNudged {
+				if first.Tone != "info" || !strings.Contains(first.Text, "已自动打断") {
+					t.Fatalf("expected a successful nudge entry, got %+v", first)
+				}
+			} else if first.Tone != "error" || !strings.Contains(first.Text, "自动续跑未成功") {
+				t.Fatalf("expected immediate escalation, got %+v", first)
+			}
+			sp.watchRouter(t.Context(), live, time.Minute, false, now.Add(2*time.Minute))
+			sp.watchRouter(t.Context(), live, time.Minute, false, now.Add(3*time.Minute))
+			wantEntries := 1
+			if wantNudged {
+				wantEntries++
+			}
+			sp.mu.Lock()
+			entries = append([]*Entry(nil), sp.st.Entries...)
+			sp.mu.Unlock()
+			if n := len(entries); n != wantEntries || entries[n-1].Tone != "error" {
+				t.Fatalf("unchanged terminal must yield a single escalation, got %+v", entries)
+			}
+		})
+	}
+}
+
+func TestRouterWatchdogNudgeBlocksPostEscDeliveryAndEngineSwitch(t *testing.T) {
+	ctx := t.Context()
+	_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "working", "Waiting for a slow command", true)
+
+	askedAt := time.Now().Add(-5 * time.Minute)
+	sp.mu.Lock()
+	sp.bypassVerified = map[string]bool{mock.pane.paneID: true}
+	e1 := sp.addEntryLocked("user", mainThread, "请继续分析之前的构建", "", "")
+	e1.At = askedAt.Add(-time.Second)
+	t1 := sp.ingestLocked("chat", mainThread, "you", e1.Text, "", routerName, e1.ID)
+	t1.At = e1.At
+	t1.Status = "delivered"
+	t1.Targets = nil
+	sp.routerAskedAt = askedAt
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{t1.ID}
+	sp.routerTurnDeliverAfter = map[string]int64{t1.ID: idNum(e1.ID)}
+	sp.routerTurnPane = mock.pane.paneID
+	sp.routerTurnSession = mock.session
+	sp.pendingEngineSwitch = &pendingEngineSwitch{Kind: "codex", Label: "Codex"}
+	sp.mu.Unlock()
+
+	escSent := make(chan struct{})
+	var escOnce sync.Once
+	mock.onSendKeys = func(_ string, keys []string) {
+		if slices.Contains(keys, "esc") {
+			// Simulate herdr flipping the interrupted pane to idle during the 2s wait.
+			mock.setStatusScreen("idle", "❯ \n")
+			escOnce.Do(func() { close(escSent) })
+		}
+	}
+
+	now := time.Now()
+	liveWorking := map[string]liveAgent{
+		routerName: {Pane: mock.pane.paneID, Status: "working", Kind: "claude", Session: mock.session},
+	}
+	sp.watchRouter(ctx, liveWorking, time.Minute, false, now)
+	sp.watchRouter(ctx, liveWorking, time.Minute, false, now.Add(time.Minute))
+
+	select {
+	case <-escSent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for watchdog esc")
+	}
+
+	// Queue both a new human message and a worker report while the 2s post-Esc sleep is active.
+	sp.mu.Lock()
+	e2 := sp.addEntryLocked("user", mainThread, "顺便再看下另一个问题", "", "")
+	t2 := sp.ingestLocked("chat", mainThread, "you", e2.Text, "", routerName, e2.ID)
+	t3 := sp.ingestLocked("worker", mainThread, "wk-report", "report from wk-report:\ndone", "", routerName, "wk-report")
+	sp.mu.Unlock()
+
+	// Exercise concurrent ticks during the 2s post-Esc window under -race.
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sp.tick(ctx)
+		}()
+	}
+	wg.Wait()
+
+	sp.mu.Lock()
+	inFlight := sp.routerNudgeInFlight != nil
+	gotAsked := sp.routerAskedAt
+	gotTrigs := append([]string(nil), sp.routerTurnTriggers...)
+	t2Status := t2.Status
+	t3Status := t3.Status
+	pendingSwitch := sp.pendingEngineSwitch != nil
+	e1Silent := e1.SilentAck
+	sp.mu.Unlock()
+
+	if !inFlight {
+		t.Fatal("expected routerNudgeInFlight to still be active during the 2s post-Esc wait")
+	}
+	if got := mock.promptCount(); got != 0 {
+		t.Fatalf("prompts delivered during 2s post-Esc wait = %d (%q), want 0", got, mock.promptTexts())
+	}
+	if t2Status != "queued" || t3Status != "queued" {
+		t.Fatalf("queued triggers must stay queued during post-Esc wait: t2=%q t3=%q", t2Status, t3Status)
+	}
+	if !slices.Equal(gotTrigs, []string{t1.ID}) {
+		t.Fatalf("routerTurnTriggers overwritten during post-Esc wait: got %v, want [%s]", gotTrigs, t1.ID)
+	}
+	if !gotAsked.Equal(askedAt) {
+		t.Fatalf("routerAskedAt changed during post-Esc wait: got %v, want %v", gotAsked, askedAt)
+	}
+	if !pendingSwitch {
+		t.Fatal("pendingEngineSwitch must remain queued while routerNudgeInFlight is active")
+	}
+	if e1Silent {
+		t.Fatal("stalled turn must not be marked SilentAck while routerNudgeInFlight is active")
+	}
+
+	// Wait for the watchdog resume prompt to finish cleanly before test teardown.
+	waitUntil(t, 6*time.Second, "router watchdog completes resume prompt", func() bool {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return sp.routerNudgeInFlight == nil
+	})
+
+	prompts := mock.promptTexts()
+	if len(prompts) != 1 || !strings.Contains(prompts[0], routerRetryMark) {
+		t.Fatalf("expected only the watchdog resume prompt after post-Esc wait, got %q", prompts)
+	}
+	sp.mu.Lock()
+	gotNudged := sp.routerNudged
+	refreshedAsked := sp.routerAskedAt
+	gotTrigs = append([]string(nil), sp.routerTurnTriggers...)
+	sp.mu.Unlock()
+	if !gotNudged {
+		t.Fatal("expected routerNudged=true after resume prompt succeeded")
+	}
+	if !slices.Equal(gotTrigs, []string{t1.ID}) {
+		t.Fatalf("routerTurnTriggers lost after resume: got %v, want [%s]", gotTrigs, t1.ID)
+	}
+	if !refreshedAsked.After(askedAt) || time.Since(refreshedAsked) >= 4*time.Second {
+		t.Fatalf("expected routerAskedAt refreshed into 4s grace window, got %v (old %v)", refreshedAsked, askedAt)
+	}
+
+	// Also verify maybeExecutePendingEngineSwitch is blocked by routerNudgeInFlight even when routerAskedAt is zero.
+	sp.mu.Lock()
+	sp.routerAskedAt = time.Time{}
+	sp.routerNudgeInFlight = &liveAgent{Pane: mock.pane.paneID, Kind: "claude", Session: mock.session}
+	sp.pendingEngineSwitch = &pendingEngineSwitch{Kind: "codex", Label: "Codex"}
+	sp.mu.Unlock()
+	liveIdle := map[string]liveAgent{
+		routerName: {Pane: mock.pane.paneID, Status: "idle", Kind: "claude", Session: mock.session},
+	}
+	if sp.maybeExecutePendingEngineSwitch(ctx, liveIdle, time.Now()) {
+		t.Fatal("maybeExecutePendingEngineSwitch must not run while routerNudgeInFlight != nil")
+	}
+	sp.mu.Lock()
+	stillQueued := sp.pendingEngineSwitch != nil
+	sp.routerNudgeInFlight = nil
+	sp.mu.Unlock()
+	if !stillQueued {
+		t.Fatal("pendingEngineSwitch was cleared while routerNudgeInFlight != nil")
+	}
+}
+
+func TestRouterWatchdogNudgePostResumeIdleGraceWindow(t *testing.T) {
+	ctx := t.Context()
+	_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "working", "Waiting for a slow command", true)
+
+	askedAt := time.Now().Add(-5 * time.Minute)
+	sp.mu.Lock()
+	sp.bypassVerified = map[string]bool{mock.pane.paneID: true}
+	e1 := sp.addEntryLocked("user", mainThread, "帮我定位这个超时问题", "", "")
+	e1.At = askedAt.Add(-time.Second)
+	t1 := sp.ingestLocked("chat", mainThread, "you", e1.Text, "", routerName, e1.ID)
+	t1.At = e1.At
+	t1.Status = "delivered"
+	t1.Targets = nil
+	sp.routerAskedAt = askedAt
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{t1.ID}
+	sp.routerTurnDeliverAfter = map[string]int64{t1.ID: idNum(e1.ID)}
+	sp.routerTurnPane = mock.pane.paneID
+	sp.routerTurnSession = mock.session
+	sp.mu.Unlock()
+
+	// Keep the pane reporting "idle" even after the resume prompt returns,
+	// simulating the brief window before herdr flips status back to "working".
+	mock.onSendKeys = func(_ string, keys []string) {
+		if slices.Contains(keys, "esc") {
+			mock.setStatusScreen("idle", "❯ \n")
+		}
+	}
+
+	now := time.Now()
+	liveWorking := map[string]liveAgent{
+		routerName: {Pane: mock.pane.paneID, Status: "working", Kind: "claude", Session: mock.session},
+	}
+	sp.watchRouter(ctx, liveWorking, time.Minute, false, now)
+	sp.watchRouter(ctx, liveWorking, time.Minute, false, now.Add(time.Minute))
+
+	waitUntil(t, 6*time.Second, "router watchdog completes resume prompt", func() bool {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return sp.routerNudgeInFlight == nil
+	})
+
+	// Queue a background worker event during the post-resume idle grace window.
+	sp.mu.Lock()
+	tBg := sp.ingestLocked("worker", mainThread, "wk-bg", "report from wk-bg:\nbackground ok", "", routerName, "wk-bg")
+	sp.mu.Unlock()
+
+	// Tick while herdr STILL reports "idle": must NOT settle, must NOT clear routerNudged,
+	// and must NOT let a background trigger hijack or wipe the resumed turn's triggers.
+	sp.tick(ctx)
+
+	sp.mu.Lock()
+	gotNudged := sp.routerNudged
+	gotAsked := sp.routerAskedAt
+	gotTrigs := append([]string(nil), sp.routerTurnTriggers...)
+	e1Silent := e1.SilentAck
+	tBgStatus := tBg.Status
+	sp.mu.Unlock()
+
+	if gotAsked.IsZero() || !gotAsked.After(askedAt) {
+		t.Fatalf("routerSettled prematurely cleared routerAskedAt during post-resume grace window: got %v", gotAsked)
+	}
+	if !gotNudged {
+		t.Fatal("watchRouter prematurely cleared routerNudged during post-resume idle->working grace window")
+	}
+	if !slices.Equal(gotTrigs, []string{t1.ID}) {
+		t.Fatalf("routerTurnTriggers altered during post-resume grace window: got %v, want [%s]", gotTrigs, t1.ID)
+	}
+	if e1Silent {
+		t.Fatal("stalled user entry must not be marked SilentAck during post-resume grace window")
+	}
+	if tBgStatus != "queued" {
+		t.Fatalf("background trigger should wait during post-resume grace window, got status=%q", tBgStatus)
+	}
+	if got := mock.promptCount(); got != 1 {
+		t.Fatalf("expected only the resume prompt during grace window, got %d prompts", got)
+	}
+
+	// A human follow-up arriving during the post-resume idle grace window may deliver
+	// mid-turn, but must append to routerTurnTriggers instead of overwriting t1.
+	sp.mu.Lock()
+	e2 := sp.addEntryLocked("user", mainThread, "补充一条复现日志", "", "")
+	t2 := sp.ingestLocked("chat", mainThread, "you", e2.Text, "", routerName, e2.ID)
+	sp.mu.Unlock()
+
+	sp.tick(ctx)
+
+	sp.mu.Lock()
+	gotTrigs = append([]string(nil), sp.routerTurnTriggers...)
+	gotNudged = sp.routerNudged
+	sp.mu.Unlock()
+	if !slices.Equal(gotTrigs, []string{t1.ID, t2.ID}) {
+		t.Fatalf("mid-turn human follow-up during post-resume grace window must preserve prior triggers: got %v, want [%s %s]", gotTrigs, t1.ID, t2.ID)
+	}
+	if !gotNudged {
+		t.Fatal("routerNudged must remain true while resumed turn is still active")
+	}
+
+	// Once the turn actually finishes past the 4s grace window, routerSettled clears
+	// routerAskedAt and watchRouter resets routerNudged for the next turn.
+	sp.mu.Lock()
+	sp.routerPendingAck = nil
+	sp.routerAskedAt = time.Now().Add(-5 * time.Second)
+	sp.mu.Unlock()
+
+	liveIdle := map[string]liveAgent{
+		routerName: {Pane: mock.pane.paneID, Status: "idle", Kind: "claude", Session: mock.session},
+	}
+	sp.routerSettled(ctx, mock.pane.paneID)
+	sp.watchRouter(ctx, liveIdle, time.Minute, false, time.Now())
+
+	sp.mu.Lock()
+	finalAskedZero := sp.routerAskedAt.IsZero()
+	finalNudged := sp.routerNudged
+	sp.mu.Unlock()
+	if !finalAskedZero || finalNudged {
+		t.Fatalf("after real settlement past 4s grace window: routerAskedAt.IsZero()=%v routerNudged=%v, want true/false", finalAskedZero, finalNudged)
+	}
+}
+
 type stwMockHerdr struct {
 	mu           sync.Mutex
 	panes        []stwMockPane

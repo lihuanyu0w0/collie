@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS threads  (id TEXT PRIMARY KEY, last_at INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS workers  (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '', origin_entry TEXT NOT NULL DEFAULT '', data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS entries  (id TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS entries_thread ON entries(thread, n);
+CREATE INDEX IF NOT EXISTS entries_at ON entries(at);
 CREATE TABLE IF NOT EXISTS timers   (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS integrations (
     kind       TEXT PRIMARY KEY,
@@ -1017,8 +1018,12 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 	}
 	loadRows(db, `SELECT data FROM timers`, func(t *Timer) { st.Timers = append(st.Timers, t) })
 	loadNow := time.Now()
+	isIgnoredTrigger := func(id string) bool {
+		var status string
+		return id != "" && db.QueryRow(`SELECT status FROM triggers WHERE id = ?`, id).Scan(&status) == nil && status == "ignored"
+	}
 	for _, t := range st.Timers {
-		if t != nil && convergeOrphanTimerRuns(t.Runs, loadNow) {
+		if t != nil && convergeOrphanTimerRuns(t.Runs, loadNow, isIgnoredTrigger) {
 			if b, merr := json.Marshal(t); merr == nil {
 				_, _ = db.Exec(`INSERT INTO timers(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`, t.ID, string(b))
 			}
@@ -1030,7 +1035,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			continue
 		}
 		var rs routineState
-		if json.Unmarshal([]byte(raw), &rs) == nil && convergeOrphanTimerRuns(rs.Runs, loadNow) {
+		if json.Unmarshal([]byte(raw), &rs) == nil && convergeOrphanTimerRuns(rs.Runs, loadNow, isIgnoredTrigger) {
 			if b, merr := json.Marshal(rs); merr == nil {
 				raw = string(b)
 				_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, routineKVPrefix+kind, string(b))

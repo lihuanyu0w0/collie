@@ -902,6 +902,69 @@ func TestBriefingFormatAndStaleFollow24hTo7d(t *testing.T) {
 	}
 }
 
+func TestStaleFollowIncludesUnansweredCardsOutsideWorkingSet(t *testing.T) {
+	t.Parallel()
+	sp, db, _ := newPendingTestEnv(t)
+	now := time.Now().Truncate(time.Second)
+	add := func(role, thread, text string, age time.Duration, re *Quote, opts []string, check bool) *Entry {
+		e := sp.addEntryReplyLocked(role, thread, text, "", "", re, opts, check)
+		e.At = now.Add(-age)
+		return e
+	}
+	sp.mu.Lock()
+	opt := add("collie", "", "旧选项", 6*24*time.Hour, nil, []string{"执行", "暂缓"}, false)
+	check := add("collie", mainThread, "旧确认", 36*time.Hour, nil, nil, true)
+	atDay := add("collie", mainThread, "一天边界", 24*time.Hour, nil, nil, true)
+	atWeek := add("collie", mainThread, "七天边界", 7*24*time.Hour, nil, nil, true)
+	tooOld := add("collie", mainThread, "已超出七天", 7*24*time.Hour+time.Second, nil, nil, true)
+	fresh := add("collie", mainThread, "不到一天", 24*time.Hour-time.Second, nil, nil, true)
+	other := add("collie", "chat:other", "其他会话", 30*time.Hour, nil, nil, true)
+	handled := add("collie", mainThread, "已处理", 49*time.Hour, nil, nil, true)
+	answered := add("collie", mainThread, "已文字回复", 48*time.Hour, nil, []string{"继续", "暂停"}, false)
+	related := add("collie", mainThread, "引用链中间条目", 47*time.Hour, &Quote{Entry: answered.ID}, nil, false)
+	add("user", mainThread, "答复同一条链", 2*time.Hour, &Quote{Entry: related.ID}, nil, false)
+	sp.mu.Unlock()
+	sp.Dismiss(handled.ID)
+	sp.mu.Lock()
+	for i := 0; i < 605; i++ {
+		add("user", mainThread, "后续消息", time.Hour, nil, nil, false)
+	}
+	sp.mu.Unlock()
+	if err := sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadState(db, sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range reloaded.Entries {
+		if e.ID == opt.ID || e.ID == check.ID || e.ID == answered.ID {
+			t.Fatalf("fixture entry %s did not roll out of memory", e.ID)
+		}
+	}
+	if slices.Contains(reloaded.PendingIDs, opt.ID) || slices.Contains(reloaded.PendingIDs, check.ID) {
+		t.Fatalf("reloaded 24h pending IDs included stale cards: %v", reloaded.PendingIDs)
+	}
+	restarted := &Super{db: db, dir: sp.dir, st: reloaded}
+	var ids []string
+	for _, item := range restarted.staleFollowPending(now) {
+		ids = append(ids, item.ID)
+	}
+	if want := []string{opt.ID, atDay.ID, check.ID, atWeek.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("stale follow = %v, want %v", ids, want)
+	}
+	sig := restarted.evalStaleFollowGate(now)
+	line := strings.Join(sig.Summary, "\n")
+	if !sig.Fired || !strings.Contains(line, "（4 项）") {
+		t.Fatalf("stale follow summary = %+v", sig)
+	}
+	for _, e := range []*Entry{tooOld, fresh, other, handled, answered} {
+		if strings.Contains(line, e.Text) {
+			t.Fatalf("stale follow included %s: %s", e.ID, line)
+		}
+	}
+}
+
 func TestReversibleApplyRecommendedAndCheck24hFadeout(t *testing.T) {
 	t.Parallel()
 	// 1) CLI parseReply --reversible flag (default omitted/false; true when passed).

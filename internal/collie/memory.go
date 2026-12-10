@@ -2053,27 +2053,25 @@ func (sp *Super) sessionStart() string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "[collie] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md",
-		routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix)
-	if rep.OpenTasks > 0 {
-		fmt.Fprintf(&b, " (%d open task(s) indexed; open individual %s/tasks/<slug>.md files only on demand)", rep.OpenTasks, memPrefix)
-	} else {
-		b.WriteString(" (no open tasks)")
-	}
-	b.WriteString(". Then handle the events below.\n")
-	if note := prevUnflushed.startNote(memPrefix); note != "" {
-		b.WriteString(note)
-	}
-	if prevSnapshot != "" {
-		b.WriteString(prevSnapshot)
-	}
-	if sp.legacyMemory() {
+	fmt.Fprintf(&b, "[collie] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md. Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
+		routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix, memPrefix)
+	legacy := sp.legacyMemory()
+	if legacy {
 		legacyPath := "memory.md"
 		if rdir != "" {
 			legacyPath = filepath.ToSlash(filepath.Join(rdir, "memory.md"))
 		}
 		fmt.Fprintf(&b, "Also read %s. %s Do that once these events are handled.\n", legacyPath, migrateNote)
+	}
+	if palsBlock := sp.activePalsStartContext(); palsBlock != "" {
+		b.WriteString(palsBlock)
+	}
+	if rep.OpenTasks > 0 {
+		fmt.Fprintf(&b, "%d open task(s) indexed.\n", rep.OpenTasks)
 	} else {
+		b.WriteString("There are no open tasks.\n")
+	}
+	if !legacy {
 		if rep.UpFrontBytes > rep.UpFrontLimit {
 			fmt.Fprintf(&b, "The up-front files (instructions.md, notes/index.md, tasks/index.md) are %s (over the ~%d KB budget; files: %s): once these events are handled, bring them to ~%d KB (detail into notes/ or notes/archive/, finished work into tasks/done/).\n",
 				formatMemoryKB(rep.UpFrontBytes), rep.UpFrontLimit/1024, rep.formatUpFrontBreakdown(), rep.UpFrontLimit/1024)
@@ -2083,9 +2081,10 @@ func (sp *Super) sessionStart() string {
 				rep.formatOversized())
 		}
 	}
-	if palsBlock := sp.activePalsStartContext(); palsBlock != "" {
-		b.WriteString(palsBlock)
+	if note := prevUnflushed.startNote(memPrefix); note != "" {
+		b.WriteString(note)
 	}
+	b.WriteString(prevSnapshot)
 	return b.String()
 }
 

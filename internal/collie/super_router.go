@@ -246,6 +246,7 @@ func (sp *Super) resetRouterTurnStateLocked() {
 	sp.routerTurnPreUserCnt = 0
 	sp.routerPendingAck = nil
 	sp.routerNudged = false
+	sp.routerNudgeInFlight = nil
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 	sp.clearActiveTurnCheckpointLocked()
@@ -1287,7 +1288,8 @@ func routerScreenError(screen string) string {
 func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.mu.Lock()
 	asked := sp.routerAskedAt
-	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.routerInterruptedDelivery != nil || sp.hubUpdating {
+	// Escape from the watchdog can briefly make an interrupted turn look idle.
+	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.routerInterruptedDelivery != nil || sp.routerNudgeInFlight != nil || sp.hubUpdating {
 		sp.mu.Unlock()
 		return
 	}

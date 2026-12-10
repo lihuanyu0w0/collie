@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,6 +149,31 @@ func TestActivePalsStartContextAndRouterRule(t *testing.T) {
 	fullStart := sp.sessionStart()
 	if !strings.Contains(fullStart, "Active pals") || !strings.Contains(fullStart, "bob | Bob |") {
 		t.Fatalf("sessionStart() must include active pals block when active pals exist:\n%s", fullStart)
+	}
+	sp.ensureMemory()
+	if err := os.WriteFile(filepath.Join(sp.memDir(), "instructions.md"), []byte(strings.Repeat("Build and verify.\n", 900)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sp.memDir(), "tasks", "build.md"), []byte("# Build\n\nTask in progress.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp.mu.Lock()
+	sp.routerPrevUnflushed = &routerUnflushedPrev{Session: "previous-session"}
+	sp.addEntryLocked("user", mainThread, "Previous turn context", "", "")
+	sp.mu.Unlock()
+	nextStart := sp.sessionStart()
+	previousPrefix, _, previousHasPals := strings.Cut(fullStart, ctxBlock)
+	nextPrefix, _, nextHasPals := strings.Cut(nextStart, ctxBlock)
+	if !previousHasPals || !nextHasPals || previousPrefix != nextPrefix || !strings.Contains(nextPrefix, "Open individual") {
+		t.Fatalf("session-start prefix through Active pals should be stable:\n%s\n\n%s", fullStart, nextStart)
+	}
+	last := -1
+	for _, marker := range []string{"Active pals", "1 open task(s) indexed", "over the ~", "Previous session", unflushedSnapshotStartMarker, "Previous turn context"} {
+		i := strings.Index(nextStart, marker)
+		if i <= last {
+			t.Fatalf("preamble is missing or misorders %q:\n%s", marker, nextStart)
+		}
+		last = i
 	}
 
 	// 4) ROUTER.md Pals rule guides proactive confirmation-gated draft proposals without breaking confirmation guard.

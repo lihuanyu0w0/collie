@@ -527,7 +527,7 @@ func (sp *Super) failStartingWorker(ctx context.Context, w *Worker, reason, scre
 	sp.transitionWorkerStatusLocked(w, workerStatusFailed, workerTransitionStartupFailed)
 	for _, tr := range sp.st.Triggers {
 		if tr != nil && tr.Status == "queued" && len(tr.Targets) == 1 && tr.Targets[0] == name {
-			tr.Status = "ignored"
+			sp.ignoreWorkerTriggerLocked(tr, timerRunStatusFailed, "目标任务启动失败："+name, now)
 		}
 	}
 	trigBody := fmt.Sprintf("worker %s failed to start (%s): %s. Spawn a new worker to retry.", name, kind, reason)
@@ -836,18 +836,28 @@ func (sp *Super) checkStartingWorker(ctx context.Context, w *Worker, live map[st
 // hangs again, it tells the human instead of looping.
 func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, stall time.Duration, routerStale bool, now time.Time) {
 	a, ok := live[routerName]
-	if !ok || a.Status != "working" || routerStale {
-		sp.mu.Lock()
+	sp.mu.Lock()
+	if attempt := sp.routerNudgeInFlight; attempt != nil {
+		if ok && a.Pane == attempt.Pane && (a.Session == "" || attempt.Session == "" || a.Session == attempt.Session) {
+			// Escape can briefly report the pane as idle before the resume prompt.
+			sp.mu.Unlock()
+			return
+		}
+		sp.routerNudgeInFlight = nil
+		delete(sp.lastScreen, routerName)
+	}
+	if !ok || a.Pane == "" || a.Status != "working" || routerStale {
 		delete(sp.lastScreen, routerName)
 		if !ok || (a.Status != "working" && a.Status != "blocked") {
 			delete(sp.authWallPending, routerName)
 		}
-		if ok && (a.Status == "done" || a.Status == "idle" || routerStale) {
+		if ok && (routerStale || ((a.Status == "done" || a.Status == "idle") && sp.routerAskedAt.IsZero())) {
 			sp.routerNudged = false
 		}
 		sp.mu.Unlock()
 		return
 	}
+	sp.mu.Unlock()
 	res, err := sp.s.herdr.Read(ctx, a.Pane, "detection", "text", 0)
 	if err != nil {
 		return
@@ -869,41 +879,73 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	h := progressHash(res.Text)
 	sp.mu.Lock()
 	m := sp.lastScreen[routerName]
-	if m.hash != h {
-		sp.lastScreen[routerName] = screenMark{hash: h, since: time.Now()}
+	if m.since.IsZero() || m.hash != h {
+		sp.lastScreen[routerName] = screenMark{hash: h, since: now}
 		sp.mu.Unlock()
 		return
 	}
-	if m.flag || time.Since(m.since) < stall {
+	if m.flag || sp.routerNudgeInFlight != nil || now.Sub(m.since) < stall {
 		sp.mu.Unlock()
 		return
 	}
 	m.flag = true
 	sp.lastScreen[routerName] = m
-	mins := int(time.Since(m.since).Minutes())
+	mins := int(now.Sub(m.since).Minutes())
 	if sp.routerNudged {
 		sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 又卡住了（%d 分钟没有动静，自动打断过一次没好）；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
 		sp.mu.Unlock()
 		return
 	}
-	sp.routerNudged = true
-	sp.addSilentEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，已自动打断让它继续", mins), "", "info")
+	sp.routerNudgeInFlight = &a
 	sp.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": a.Pane, "keys": []string{"esc"}}, nil)
+	go sp.nudgeStalledRouter(&a, mins)
+}
+
+func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": attempt.Pane, "keys": []string{"esc"}}, nil)
+	if err == nil {
 		time.Sleep(2 * time.Second)
-		if err := sp.s.herdr.Prompt(ctx, routerName, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Collie interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins)); err != nil {
-			log.Printf("router nudge: %v", err)
+		sp.mu.Lock()
+		current := sp.routerNudgeInFlight == attempt
+		sp.mu.Unlock()
+		if !current {
 			return
 		}
-		sp.mu.Lock()
-		if sp.routerAskedAt.IsZero() {
-			sp.routerAskedAt = time.Now()
-		}
-		sp.mu.Unlock()
-	}()
+		err = sp.s.herdr.Prompt(ctx, attempt.Pane, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Collie interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins))
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.routerNudgeInFlight != attempt {
+		return
+	}
+	sp.routerNudgeInFlight = nil
+	if err != nil {
+		log.Printf("router nudge: %v", err)
+		sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
+		return
+	}
+	now := sp.now()
+	sp.routerNudged = true
+	m := sp.lastScreen[routerName]
+	m.flag = false
+	m.since = now
+	sp.lastScreen[routerName] = m
+	// Refresh routerAskedAt to grant a 4s settle grace window while herdr
+	// transitions from the brief post-Escape idle back to working.
+	sp.routerAskedAt = now
+	if len(sp.routerTurnTriggers) > 0 {
+		sp.saveActiveTurnCheckpointLocked()
+	}
+	sp.addSilentEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，已自动打断让它继续", mins), "", "info")
+}
+
+// routerNudgeGraceActiveLocked reports whether the router just received a
+// watchdog resume prompt and is still inside the 4s settle grace window before
+// herdr flips from idle back to working. Caller holds sp.mu.
+func (sp *Super) routerNudgeGraceActiveLocked() bool {
+	return sp.routerNudged && !sp.routerAskedAt.IsZero() && time.Since(sp.routerAskedAt) < 4*time.Second
 }
 
 // progressHash fingerprints a pane's screen for the watchdog, leaving out what

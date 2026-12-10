@@ -319,7 +319,7 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 		if t != nil && t.Status == "queued" && contains(t.Targets, wk.Name) {
 			t.Targets = remove(t.Targets, wk.Name)
 			if len(t.Targets) == 0 {
-				t.Status = "ignored"
+				sp.ignoreWorkerTriggerLocked(t, timerRunStatusSkipped, "目标任务已停止："+wk.Name, now)
 			}
 		}
 	}

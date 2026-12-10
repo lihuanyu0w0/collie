@@ -1453,8 +1453,8 @@ func TestPeerIncomingRequestNotificationAndCopy(t *testing.T) {
 		if strings.Contains(reqEntry.Text, "好友边牧") {
 			t.Fatalf("peer-req text must not contain legacy 好友边牧 wording: %q", reqEntry.Text)
 		}
-		if len(bufSnap) != 1 || bufSnap[0].entryID != reqEntry.ID || bufSnap[0].tone != "blocked" || !bufSnap[0].instantSent {
-			t.Fatalf("expected 1 instantSent blocked notice in notifyBuf, got %+v", bufSnap)
+		if len(bufSnap) != 1 || bufSnap[0].entryID != reqEntry.ID || bufSnap[0].tone != "blocked" || bufSnap[0].instant == 0 {
+			t.Fatalf("expected 1 blocked notice with an immediate send, got %+v", bufSnap)
 		}
 
 		// Verify immediate Feishu card push with <at>, orange header, copy, and Collie jump link.
@@ -1676,7 +1676,7 @@ func TestPeerIncomingRequestNotificationAndCopy(t *testing.T) {
 		hubA.sup.mu.Lock()
 		n1 := append([]notice(nil), hubA.sup.notifyBuf...)
 		hubA.sup.mu.Unlock()
-		if len(n1) != 1 || n1[0].tone != "blocked" || n1[0].entryID == "" || n1[0].instantSent || !strings.Contains(n1[0].text, "发来好狗友申请，点此审批") {
+		if len(n1) != 1 || n1[0].tone != "blocked" || n1[0].entryID == "" || n1[0].instant != 0 || !strings.Contains(n1[0].text, "发来好狗友申请，点此审批") {
 			t.Fatalf("expected 1 non-instant blocked notice in webhook outbox, got %+v", n1)
 		}
 

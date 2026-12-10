@@ -477,6 +477,7 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	pending := sp.routerPendingLocked(a.Kind, eff)
 	launching, retrying := sp.routerLaunching, sp.routerRetrying
 	pendingAck := len(sp.routerPendingAck) > 0
+	nudgeInFlight := sp.routerNudgeInFlight != nil
 	typing := now.Before(sp.webTypingUntil)
 	retryAfter := sp.pendingHandoverRetryAfter
 	sp.mu.Unlock()
@@ -525,7 +526,7 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	}
 	// Automatically and silently apply pending router settings (e.g. model switch)
 	// in the first safe idle window without requiring a manual banner click.
-	if pending && !paused && !hubUpdating && idle && !queued && asked.IsZero() && !pendingAck && !launching && !retrying && !typing &&
+	if pending && !paused && !hubUpdating && idle && !queued && asked.IsZero() && !pendingAck && !launching && !retrying && !nudgeInFlight && !typing &&
 		(retryAfter.IsZero() || !now.Before(retryAfter)) && sp.s != nil && sp.s.herdr != nil {
 		if sess != "" {
 			release, err := sp.sendHandoverPrompt(ctx, u)
@@ -562,7 +563,7 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	// Only between conversations: nothing queued, the last batch answered, and
 	// not right after a (re)start.
 	rotate, reason := shouldRotateForSize(u, at)
-	if !rotate || paused || hubUpdating || !idle || queued || !asked.IsZero() || (!launched.IsZero() && now.Sub(launched) < 5*time.Minute) || sess == "" {
+	if !rotate || paused || hubUpdating || !idle || queued || !asked.IsZero() || nudgeInFlight || (!launched.IsZero() && now.Sub(launched) < 5*time.Minute) || sess == "" {
 		return
 	}
 	release, err := sp.sendHandoverPrompt(ctx, u)
@@ -721,7 +722,7 @@ func (sp *Super) maybeRotateIdleColdRouter(ctx context.Context, live map[string]
 	routerKind := sp.st.Settings.RouterKind
 	at := sp.rotateAtLocked()
 	if at <= 0 || sp.st.Settings.Paused || sp.isHubUpdatingLocked() || sp.handover != nil || sp.dream != nil ||
-		sp.routerLaunching || sp.routerRetrying || !sp.routerAskedAt.IsZero() || len(sp.routerPendingAck) > 0 {
+		sp.routerLaunching || sp.routerRetrying || !sp.routerAskedAt.IsZero() || len(sp.routerPendingAck) > 0 || sp.routerNudgeInFlight != nil {
 		sp.mu.Unlock()
 		return false
 	}

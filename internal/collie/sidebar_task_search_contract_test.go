@@ -196,6 +196,10 @@ function makeEl(rawId) {
 }
 
 let pendingFetchResolve = null;
+const workerRequests = [];
+const workerDetailRequests = [];
+const transcriptRequests = [];
+let workerResults = [];
 const timers = new Map();
 let nextTimerId = 1;
 
@@ -284,7 +288,23 @@ function buildEnv() {
     getComputedStyle() { return { getPropertyValue() { return ""; } }; },
     getSelection() { return { isCollapsed: true, toString() { return ""; } }; },
     fetch: (url) => {
+      if (String(url).startsWith("/api/super/worker/")) {
+        const name = String(url).split("/").at(-1);
+        workerDetailRequests.push(name);
+        if (name === "wk-history-only") {
+          const worker = { name, kind: "codex", ended: true, status: "done", session: "sess-indexed-run", last_report: "Indexed report" };
+          return Promise.resolve({ ok: true, status: 200, headers: { get() { return ""; } }, json: async () => ({ worker }) });
+        }
+      }
+      if (String(url).startsWith("/api/transcript?")) {
+        transcriptRequests.push(new URL(String(url), "https://example.test").searchParams.get("session"));
+      }
       if (String(url).startsWith("/api/super/search")) {
+        if (String(url).includes("scope=worker")) {
+          const params = new URL(String(url), "https://example.test").searchParams;
+          workerRequests.push(params.get("q"));
+          return Promise.resolve({ ok: true, status: 200, headers: { get() { return ""; } }, json: async () => ({ results: workerResults }) });
+        }
         return new Promise((resolve) => { pendingFetchResolve = resolve; });
       }
       return Promise.resolve({ ok: true, status: 200, headers: { get() { return ""; } }, json: async () => ({ ok: true }) });
@@ -295,11 +315,11 @@ function buildEnv() {
   vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   const expose = "  globalThis.__ts = { setState: (s) => { state = s; }, setSup: (s) => { sup = normSup(s); }, setExt: (e) => { ext = e; }, setHist: (h) => { hist = h || []; }, setView: (v) => { view = v; }, getView: () => view, renderSide, searchTasksLocal, collectArchivedWorkerTasks, archiveForWorker, getSearchIdx: () => searchIdx, getSearchFlat: () => searchFlat, getActiveWorker: () => ({ key: activeWorkerKey, name: wdWorkerName, paneId: wdPaneId, histId: wdHistId, archiveOnly: wdArchiveOnly }), closeWorkerDrawer, readKbFlipPlan };\n})();";
   vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
-  return { ctx, doc, getEl, T: ctx.__ts };
+  return { ctx, doc, getEl, T: ctx.__ts, workerRequests, workerDetailRequests, transcriptRequests, setWorkerResults: (results) => { workerResults = results; } };
 }
 
 (async () => {
-  const { ctx, doc, getEl, T } = buildEnv();
+  const { ctx, doc, getEl, T, workerRequests, workerDetailRequests, transcriptRequests, setWorkerResults } = buildEnv();
   const base = Date.parse("2026-12-01T12:00:00Z");
   const iso = (minAgo) => new Date(base - minAgo * 60000).toISOString();
 
@@ -607,6 +627,50 @@ function buildEnv() {
   assert.equal(T.getActiveWorker().key, "h:h-ancient-worker", "clicking inline filtered archived worker opens read-only drawer");
   assert.equal(T.getActiveWorker().archiveOnly, true);
   assert.equal(ctx.location.hash, "#/collie", "clicking inline filtered archived worker never navigates to #/h/...");
+
+  // An FTS match in full worker text is absent from local summaries and history.
+  T.closeWorkerDrawer({ immediate: true });
+  getEl("#super-search-btn").dispatch("click", { button: 0 });
+  setWorkerResults([
+    { id: "wk-history-only", kind: "worker", title: "历史巡检", at: iso(60 * 48), snippet: "稀有索引标记出现在完整报告", route: { worker: "wk-history-only", status: "done", ended: true } },
+    { id: "cache-hotfix", kind: "worker", title: "仍在执行", at: iso(1), snippet: "稀有索引标记", route: { worker: "cache-hotfix", status: "blocked", ended: false } },
+  ]);
+  sInp.value = "已归档 稀有索引标记";
+  sInp.dispatch("input", {});
+  assert.equal(T.getSearchFlat().length, 0, "new query clears previous choices while remote search is pending");
+  for (const [id, timer] of Array.from(timers.entries())) {
+    if (timer.ms === 180) { timers.delete(id); timer.fn(); }
+  }
+  assert.equal(workerRequests.at(-1), "稀有索引标记", "worker FTS receives the keyword without the status prefix");
+  pendingFetchResolve({ ok: false, status: 503, headers: { get() { return ""; } } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getSearchFlat().length, 1, "worker results survive chat search failure and respect the archived filter");
+  assert.ok(ssList.innerHTML.includes("<mark>稀有索引标记</mark>出现在完整报告"), "indexed match uses its FTS snippet");
+  T.setHist([{ id: "h-earlier-indexed-name", name: "wk-history-only", kind: "codex", session: "sess-earlier-indexed-name", created_by: "collie", ended: iso(60 * 72) }]);
+  sInp.dispatch("keydown", { key: "Enter" });
+  assert.equal(T.getActiveWorker().name, "wk-history-only", "worker absent from the boot snapshot opens by name");
+  await new Promise((r) => setImmediate(r));
+  assert.ok(workerDetailRequests.includes("wk-history-only"), "drawer fetches full details when the worker is absent from the snapshot");
+  assert.ok(transcriptRequests.includes("sess-indexed-run"), "drawer opens the indexed run's transcript");
+  assert.ok(!transcriptRequests.includes("sess-earlier-indexed-name"), "drawer skips the earlier same-name archive");
+
+  // When the archive and worker FTS name the same session, retain one read-only row.
+  T.closeWorkerDrawer({ immediate: true });
+  getEl("#super-search-btn").dispatch("click", { button: 0 });
+  T.setHist([{ id: "h-ancient-worker", name: "db-migrate", label: "数据库分库迁移", kind: "claude", session: "sess-ancient", created_by: "collie", ended: iso(60 * 48) }]);
+  setWorkerResults([
+    { id: "db-migrate", kind: "worker", title: "数据库分库迁移", snippet: "分库切换", route: { worker: "db-migrate", status: "done", ended: true, session: "sess-ancient" } },
+  ]);
+  sInp.value = "分库";
+  sInp.dispatch("input", {});
+  for (const [id, timer] of Array.from(timers.entries())) {
+    if (timer.ms === 180) { timers.delete(id); timer.fn(); }
+  }
+  pendingFetchResolve({ ok: true, status: 200, headers: { get() { return ""; } }, json: async () => ({ results: [] }) });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getSearchFlat().length, 1, "matching indexed worker and archive are deduplicated by session");
+  assert.equal(T.getSearchFlat()[0].task.action.histId, "h-ancient-worker");
+  assert.equal(T.getSearchFlat()[0].task.action.archiveOnly, true);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

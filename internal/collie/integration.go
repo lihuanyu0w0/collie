@@ -1224,10 +1224,10 @@ func (m *IntegrationManager) SamplePull(ctx context.Context, kind string, req Sa
 
 // ---------------------------------------------------------------- outbound hooks
 
-// SendReply dispatches Collie's reply to any active OutboundIntegration.
-func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link string) {
+// SendReply dispatches Collie's reply and returns the channels that confirmed delivery.
+func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link string) []OutboundReceipt {
 	if m == nil || e == nil {
-		return
+		return nil
 	}
 	m.mu.Lock()
 	var outs []OutboundIntegration
@@ -1242,6 +1242,7 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 	}
 	m.mu.Unlock()
 
+	var receipts []OutboundReceipt
 	for _, out := range outs {
 		receipt, err := out.SendReply(ctx, e, link)
 		if err != nil {
@@ -1249,6 +1250,8 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 			continue
 		}
 		if receipt.ExternalID != "" {
+			receipt.Kind = out.Kind()
+			receipts = append(receipts, receipt)
 			if err := saveIntegrationMessage(m.db, IntegrationMessage{
 				EntryID:    e.ID,
 				Kind:       out.Kind(),
@@ -1261,6 +1264,7 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 			m.recordActivity(out.Kind())
 		}
 	}
+	return receipts
 }
 
 // SyncResolved updates any external card/message linked to entryID when it is

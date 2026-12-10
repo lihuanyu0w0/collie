@@ -285,23 +285,31 @@ func (sp *Super) settleRunningTimerTriggersWithLookupLocked(trigger func(string)
 		if trig == nil {
 			continue
 		}
-		timerID, rKinds := timerRunTargetsForTrigger(trig)
-		if timerID == "" && len(rKinds) == 0 {
-			continue
-		}
-		sp.updateRunsForTriggerLocked(trig, func(run *TimerRun) bool {
-			if run.Status != timerRunStatusRunning {
-				return false
-			}
-			end := now
-			run.Status = status
-			if sum != "" {
-				run.Summary = sum
-			}
-			run.EndedAt = &end
-			return true
-		})
+		sp.settleRunningTimerRunLocked(trig, status, sum, now)
 	}
+}
+
+func (sp *Super) settleRunningTimerRunLocked(trig *Trigger, status, summary string, now time.Time) {
+	sp.updateRunsForTriggerLocked(trig, func(run *TimerRun) bool {
+		if run.Status != timerRunStatusRunning {
+			return false
+		}
+		end := now
+		run.Status = status
+		if summary != "" {
+			run.Summary = summary
+		}
+		run.EndedAt = &end
+		return true
+	})
+}
+
+// ignoreWorkerTriggerLocked closes the run when the trigger loses its final
+// recipient. A run that already received a reply or was dispatched keeps it.
+func (sp *Super) ignoreWorkerTriggerLocked(trig *Trigger, status, reason string, now time.Time) {
+	trig.Status = "ignored"
+	sp.settleRunningTimerRunLocked(trig, status, cleanTimerRunSummary(reason), now)
+	sp.changedLocked()
 }
 
 func (sp *Super) routineRunsSnapshotLocked() map[string][]TimerRun {
