@@ -143,6 +143,12 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 		t.Fatalf("ROUTER.md missing timer-in-notes, one-rule-per-bullet, or disciplined --opt guidance:\n%s", routerStr)
 	}
 	for _, want := range []string{
+		"Pointer-first: pass path + item/section refs for on-disk reports/logs/plans/notes",
+		"inline this turn's short human decisions/hard constraints (and needed facts for remote `--machine`)",
+		"Lead/executor split: 3–5 sentences for single-point fixes/light checks (goal + files + verify cmd)",
+		"complex multi-file = hard boundaries, settled decisions & acceptance gates (workers own line-level steps)",
+		"long multi-stage = probe first, then main run",
+		"spawn footer sets local-only default",
 		"omit `--kind`/`--model`/`--effort` normally",
 		"memory/instructions.md",
 		"unavailable/failed host",
@@ -151,7 +157,7 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 		"light/mechanical/single-step checks lightly",
 	} {
 		if !strings.Contains(routerStr, want) {
-			t.Fatalf("ROUTER.md missing default model & light-work policy %q:\n%s", want, routerStr)
+			t.Fatalf("ROUTER.md missing dispatch slimming & default-model policy %q:\n%s", want, routerStr)
 		}
 	}
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)

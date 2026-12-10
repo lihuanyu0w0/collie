@@ -1,13 +1,16 @@
 package collie
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestValidateWorkerBriefExternalChannelTags(t *testing.T) {
@@ -396,11 +399,19 @@ func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T
 	}
 	spawnBlock := doc[spawnStart:spawnEnd]
 
-	// 1. Brief scales with task size; 2. Scope decouples code+local verification from CI/deploy/release/external actions;
-	// 3. Default model guards against unprompted costlier upgrades while allowing light/mechanical/single-step checks to finish lightly.
+	// 1. Pointer-first delta passing (with same-turn short human decisions/hard constraints
+	//    and remote --machine facts inlined);
+	// 2. Lead/executor split (3–5 sentences for single-point fixes/light checks, boundaries/decisions/gates
+	//    for complex multi-file work, probe-first + main-run for long multi-stage jobs);
+	// 3. Scope notes runtime default local-only footer & decouples downstream CI/deploy/release/external actions;
+	// 4. Default model guards against unprompted costlier upgrades while allowing light/mechanical/single-step checks lightly.
 	for _, want := range []string{
-		"2–4 direct sentences for light/single-step jobs (relevant pointers/constraints only)",
-		"reserve full briefs/checklists & targeted `notes/` refs for multi-step work",
+		"Pointer-first: pass path + item/section refs for on-disk reports/logs/plans/notes",
+		"inline this turn's short human decisions/hard constraints (and needed facts for remote `--machine`)",
+		"Lead/executor split: 3–5 sentences for single-point fixes/light checks (goal + files + verify cmd)",
+		"complex multi-file = hard boundaries, settled decisions & acceptance gates (workers own line-level steps)",
+		"long multi-stage = probe first, then main run",
+		"spawn footer sets local-only default",
 		"decouple code changes + local verification from CI/deploy/release/external actions",
 		"run downstream steps separately when asked",
 		"omit `--kind`/`--model`/`--effort` normally",
@@ -429,6 +440,245 @@ func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T
 	} {
 		if strings.Contains(doc, retired) {
 			t.Fatalf("ROUTER.md must not contain retired wording %q", retired)
+		}
+	}
+}
+
+func TestWorkerBriefDefaultScopeFooterPositiveAndPreserved(t *testing.T) {
+	t.Parallel()
+
+	// 1. Default scope sentence uses strictly positive framing (no prohibition stacking)
+	//    and covers local delivery + explicit opt-in for push/deploy/external/summary files.
+	scopeLower := strings.ToLower(workerBriefDefaultScopeNote)
+	for _, neg := range []string{"never", "don't", "do not", "avoid", "forbid", "must not", "cannot", "prohibit"} {
+		if strings.Contains(scopeLower, neg) {
+			t.Fatalf("workerBriefDefaultScopeNote must stay positive (found %q): %s", neg, workerBriefDefaultScopeNote)
+		}
+	}
+	for _, want := range []string{
+		"Default scope:",
+		"local edits and local verification",
+		"git push",
+		"production deploys/restarts",
+		"external messages",
+		"standalone summary files",
+		"only when explicitly requested in the task above",
+	} {
+		if !strings.Contains(workerBriefDefaultScopeNote, want) {
+			t.Fatalf("workerBriefDefaultScopeNote missing %q: %s", want, workerBriefDefaultScopeNote)
+		}
+	}
+
+	// 2. Both standard workers and windows-codex workers carry the default scope footer
+	//    while preserving existing heading, report command, and BLOCKED semantics.
+	stdBrief := workerBrief("/usr/local/bin/collie", &Worker{
+		Name:   "wk-scope-std",
+		Kind:   "claude",
+		Thread: mainThread,
+		Task:   "Fix edge case in router parser and run go test ./internal/collie.",
+	})
+	for _, want := range []string{
+		workerBriefFooterHeading + ` for worker "wk-scope-std" (thread ` + mainThread + `):`,
+		workerBriefDefaultScopeNote,
+		"`/usr/local/bin/collie report`",
+		"BLOCKED:",
+	} {
+		if !strings.Contains(stdBrief, want) {
+			t.Fatalf("standard workerBrief missing %q:\n%s", want, stdBrief)
+		}
+	}
+
+	winBrief := workerBrief("/opt/collie", &Worker{
+		Name:   "wk-scope-win",
+		Kind:   windowsCodexKind,
+		Thread: mainThread,
+		Task:   "Inspect Windows build script.",
+	})
+	for _, want := range []string{
+		workerBriefFooterHeading + ` for worker "wk-scope-win" (thread ` + mainThread + `):`,
+		workerBriefDefaultScopeNote,
+		"wsl.exe --distribution",
+		"BLOCKED:",
+	} {
+		if !strings.Contains(winBrief, want) {
+			t.Fatalf("windows-codex workerBrief missing %q:\n%s", want, winBrief)
+		}
+	}
+
+	// 3. Oversized (>6000 runes) worker brief spills only the task head and keeps
+	//    the full 4-line collaboration footer (including Default scope + report + BLOCKED).
+	hugeTask := strings.Repeat("Detailed multi-file context line for spill verification. ", 160)
+	hugeBrief := workerBrief("collie", &Worker{Name: "wk-scope-spill", Thread: mainThread, Task: hugeTask})
+	if idx := workerBriefFooterIndex(hugeBrief); idx <= 0 {
+		t.Fatalf("workerBriefFooterIndex failed to locate 4-line footer in raw brief")
+	}
+	trig := &Trigger{ID: "t48010", Source: "system", Thread: mainThread, From: routerName, Text: hugeBrief, At: time.Now()}
+	delivered := formatDeliverPrompt("wk-scope-spill", false, "", 200, "collie", []*Trigger{trig})
+	spillIdx := strings.Index(delivered, "[spilled; run `collie show t48010`]")
+	scopeIdx := strings.Index(delivered, workerBriefDefaultScopeNote)
+	blockedIdx := strings.Index(delivered, "BLOCKED:")
+	if spillIdx < 0 || scopeIdx < 0 || blockedIdx < 0 || !(spillIdx < scopeIdx && scopeIdx < blockedIdx) {
+		t.Fatalf("spilled brief must keep spill -> default scope -> BLOCKED order (spill=%d scope=%d blocked=%d)", spillIdx, scopeIdx, blockedIdx)
+	}
+}
+
+func TestSpawnBriefLengthWarningLocalRemoteAndNonBlocking(t *testing.T) {
+	t.Parallel()
+
+	// 1. Pure threshold & rune-counting unit cases (local <=2000 vs remote --machine <=4000).
+	if w := spawnBriefLengthWarning(strings.Repeat("a", spawnBriefWarnRunesLocal), false); w != "" {
+		t.Fatalf("local brief at exact %d ASCII runes should not warn, got %q", spawnBriefWarnRunesLocal, w)
+	}
+	if w := spawnBriefLengthWarning("  \n"+strings.Repeat("汉", spawnBriefWarnRunesLocal)+"\n\t ", false); w != "" {
+		t.Fatalf("local brief at exact %d CJK runes (with outer whitespace) should not warn, got %q", spawnBriefWarnRunesLocal, w)
+	}
+	if w := spawnBriefLengthWarning(strings.Repeat("汉", spawnBriefWarnRunesLocal+1), false); w == "" {
+		t.Fatalf("local brief at %d CJK runes must return soft warning", spawnBriefWarnRunesLocal+1)
+	} else {
+		for _, want := range []string{"2001 characters", "≤2000", "file paths"} {
+			if !strings.Contains(w, want) {
+				t.Fatalf("local brief warning missing %q: %q", want, w)
+			}
+		}
+	}
+	mixedLocal := strings.Repeat("中a🚀", 667) // 667 * 3 = 2001 runes
+	if utf8.RuneCountInString(mixedLocal) != spawnBriefWarnRunesLocal+1 {
+		t.Fatalf("test fixture rune count = %d, want %d", utf8.RuneCountInString(mixedLocal), spawnBriefWarnRunesLocal+1)
+	}
+	if w := spawnBriefLengthWarning(mixedLocal, false); !strings.Contains(w, "2001 characters") {
+		t.Fatalf("mixed CJK+ASCII+emoji local brief warning = %q, want 2001 characters", w)
+	}
+
+	// Remote --machine relaxes the threshold to 4,000 runes (compute/storage split).
+	if w := spawnBriefLengthWarning(strings.Repeat("汉", 2500), true); w != "" {
+		t.Fatalf("remote --machine brief at 2500 CJK runes must not warn, got %q", w)
+	}
+	if w := spawnBriefLengthWarning(strings.Repeat("x", spawnBriefWarnRunesRemote), true); w != "" {
+		t.Fatalf("remote --machine brief at exact %d runes must not warn, got %q", spawnBriefWarnRunesRemote, w)
+	}
+	if w := spawnBriefLengthWarning(strings.Repeat("远", spawnBriefWarnRunesRemote+1), true); w == "" {
+		t.Fatalf("remote --machine brief at %d CJK runes must return soft warning", spawnBriefWarnRunesRemote+1)
+	} else {
+		for _, want := range []string{"4001 characters", "≤4000", "--machine", "remote workers"} {
+			if !strings.Contains(w, want) {
+				t.Fatalf("remote brief warning missing %q: %q", want, w)
+			}
+		}
+	}
+
+	// 2. End-to-end POST /api/super/spawn + CLI writeResult formatting:
+	//    non-blocking 202 for oversized local & remote briefs, with distinct thresholds.
+	localMock := &livenessMockHerdr{}
+	remoteMock := &livenessMockHerdr{}
+	srv, sp := newLivenessTestEnv(t, localMock)
+	spawnKind := "claude"
+	if have := localAgents(srv.home, false); have != nil && !slices.Contains(have, spawnKind) {
+		if len(have) > 0 {
+			spawnKind = have[0]
+		} else {
+			sp.mu.Lock()
+			sp.st.Settings.EngineOverrides = map[string]EngineLaunchOverride{
+				"claude": {Command: "/bin/sh"},
+			}
+			sp.mu.Unlock()
+		}
+	}
+	srv.herdr.mu.Lock()
+	srv.herdr.remote["remote-box"] = &Machine{
+		ID:     "remote-box",
+		Name:   "remote-box",
+		Home:   srv.home,
+		Local:  false,
+		Online: true,
+		Agents: []string{"claude", "codex", spawnKind},
+		conn:   remoteMock.conn(),
+	}
+	srv.herdr.lastListOK["remote-box"] = true
+	srv.herdr.mu.Unlock()
+
+	spawnAndDecode := func(payload map[string]any) (int, []byte, map[string]any) {
+		t.Helper()
+		rec := callSuperSpawn(t, srv, payload)
+		raw := rec.Body.Bytes()
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal superSpawn response (%d): %v; body=%s", rec.Code, err, string(raw))
+		}
+		return rec.Code, raw, out
+	}
+
+	// 2a) Local brief at exact 2000 CJK runes -> 202 with NO warning.
+	code, _, out := spawnAndDecode(map[string]any{
+		"name": "wk-local-ok",
+		"kind": spawnKind,
+		"cwd":  srv.home,
+		"task": strings.Repeat("测", spawnBriefWarnRunesLocal),
+	})
+	if code != http.StatusAccepted || out["worker"] != "wk-local-ok" {
+		t.Fatalf("local 2000-rune spawn = (%d, %+v), want 202", code, out)
+	}
+	if w, exists := out["warning"]; exists && w != "" {
+		t.Fatalf("local 2000-rune spawn must not warn, got %v", w)
+	}
+
+	// 2b) Local brief at 2001 CJK runes -> still succeeds (202, non-blocking) with warning in JSON & CLI output.
+	code, raw, out := spawnAndDecode(map[string]any{
+		"name":  "wk-local-long",
+		"kind":  spawnKind,
+		"cwd":   srv.home,
+		"task":  strings.Repeat("测", spawnBriefWarnRunesLocal+1),
+		"topic": "2026-12-11 瘦身巡检",
+	})
+	if code != http.StatusAccepted || out["worker"] != "wk-local-long" {
+		t.Fatalf("local 2001-rune spawn must not be blocked: (%d, %+v)", code, out)
+	}
+	warnStr, _ := out["warning"].(string)
+	for _, want := range []string{"stripped date/time prefix", "2001 characters", "≤2000", "file paths"} {
+		if !strings.Contains(warnStr, want) {
+			t.Fatalf("local long spawn warning missing %q: %q", want, warnStr)
+		}
+	}
+	// Verify CLI writeResult prints the symmetric "warning: ..." header before the clean JSON payload.
+	var cliOut bytes.Buffer
+	writeResult(&cliOut, raw)
+	cliLines := strings.Split(strings.TrimSpace(cliOut.String()), "\n")
+	if len(cliLines) != 2 || !strings.HasPrefix(cliLines[0], "warning: ") || !strings.Contains(cliLines[0], "2001 characters") {
+		t.Fatalf("CLI writeResult format mismatch:\n%s", cliOut.String())
+	}
+	if strings.Contains(cliLines[1], `"warning"`) || !strings.Contains(cliLines[1], `"wk-local-long"`) {
+		t.Fatalf("CLI JSON line should omit top-level warning after printing it:\n%s", cliOut.String())
+	}
+
+	// 2c) Remote --machine brief at 2500 CJK runes -> 202 with NO warning (threshold relaxed to 4000).
+	code, _, out = spawnAndDecode(map[string]any{
+		"name":    "wk-remote-ok",
+		"kind":    spawnKind,
+		"machine": "remote-box",
+		"cwd":     srv.home,
+		"task":    strings.Repeat("远", 2500),
+	})
+	if code != http.StatusAccepted || out["worker"] != "wk-remote-ok" {
+		t.Fatalf("remote 2500-rune spawn = (%d, %+v), want 202", code, out)
+	}
+	if w, exists := out["warning"]; exists && w != "" {
+		t.Fatalf("remote 2500-rune spawn must not warn under 4000-rune remote threshold, got %v", w)
+	}
+
+	// 2d) Remote --machine brief at 4001 CJK runes -> still succeeds (202, non-blocking) with remote-tailored warning.
+	code, _, out = spawnAndDecode(map[string]any{
+		"name":    "wk-remote-long",
+		"kind":    spawnKind,
+		"machine": "remote-box",
+		"cwd":     srv.home,
+		"task":    strings.Repeat("远", spawnBriefWarnRunesRemote+1),
+	})
+	if code != http.StatusAccepted || out["worker"] != "wk-remote-long" {
+		t.Fatalf("remote 4001-rune spawn must not be blocked: (%d, %+v)", code, out)
+	}
+	remWarn, _ := out["warning"].(string)
+	for _, want := range []string{"4001 characters", "≤4000", "--machine", "remote workers"} {
+		if !strings.Contains(remWarn, want) {
+			t.Fatalf("remote 4001-rune spawn warning missing %q: %q", want, remWarn)
 		}
 	}
 }

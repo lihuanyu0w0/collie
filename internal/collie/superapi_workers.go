@@ -133,6 +133,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sup.mu.Lock()
 	wkCwd, cwdFallback := wk.Cwd, wk.cwdFallbackNote
+	wkMachine := wk.Machine
 	s.sup.mu.Unlock()
 	res := map[string]any{"worker": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd,
 		"note": "its agent is starting; you will get a [collie] event when it reports, finishes, gets blocked or fails. Tell the human it is on its way, not that it is done"}
@@ -148,8 +149,9 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	if wk.OriginEntry != "" {
 		res["origin_entry"] = wk.OriginEntry
 	}
-	if topicWarn != "" {
-		res["warning"] = topicWarn
+	briefWarn := spawnBriefLengthWarning(body.Task, strings.TrimSpace(wkMachine) != "")
+	if mergedWarn := joinWarnings(topicWarn, briefWarn); mergedWarn != "" {
+		res["warning"] = mergedWarn
 	}
 	writeJSON(w, 202, res)
 }
