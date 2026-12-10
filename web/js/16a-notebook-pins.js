@@ -20,9 +20,10 @@
     return { grp: "earlier", when: d.getFullYear() === y ? md : `${d.getFullYear()}/${md}` };
   }
   function notebookPinRowHTML(p, grouped) {
-    const sum = p.summary || tx("collie.pinnedMsg", "书签消息");
+    const rawSum = typeof stripNotebookInternalPrefix === "function" ? stripNotebookInternalPrefix(p.summary) : String(p.summary || "").trim();
+    const sum = rawSum || p.summary || tx("collie.pinnedMsg", "书签消息");
     const ti = pinTimeInfo(p.at, grouped);
-    const topic = cleanTopicText(p.topic);
+    const topic = typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(p.topic) : cleanTopicText(p.topic);
     const tip = topic ? `${sum} · ${topic}` : sum;
     const unpinLbl = tx("collie.unpin", "取消书签");
     return `<div class="np-pin-row${notesCurPinId === p.id ? " is-cur" : ""}" role="listitem" tabindex="0" data-goto-pin="${esc(p.id)}" title="${esc(tip)}" aria-label="${esc(sum.slice(0, 48))}">${ICON_BOOKMARK_SM}<span class="np-pin-txt">${esc(sum)}</span>${ti.when ? `<span class="np-pin-time">${esc(ti.when)}</span>` : ""}<button type="button" class="np-pin-unpin" data-unpin="${esc(p.id)}" title="${esc(unpinLbl)}" aria-label="${esc(unpinLbl)}">${ICON_X}</button></div>`;
@@ -75,7 +76,7 @@
     for (const [key, label] of [["today", tx("notes.pinToday", "今天")], ["yday", tx("notes.pinYesterday", "昨天")], ["week", tx("notes.pinWeek", "本周")], ["earlier", tx("notes.pinEarlier", "更早")]]) {
       const rows = buckets[key];
       if (!rows.length) continue;
-      html += `<div class="np-pin-grp"><span>${esc(label)}</span><span>${rows.length}</span></div>` +
+      html += `<div class="np-pin-grp"><span>${esc(label)}</span></div>` +
         rows.map((p) => notebookPinRowHTML(p, key === "today" || key === "yday")).join("");
     }
     listEl.innerHTML = html;

@@ -3355,13 +3355,13 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 .np-th-list {
   margin: 0; padding: 0;
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0;
 }
-.np-th-sublist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
+.np-th-sublist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .np-th-list > :not(.np-fold-more):not(.th-pop-item), .np-th-sublist > :not(.th-pop-item) { min-width: 0; max-width: 100%; }
 .np-th-list > .np-fold-more, .np-th-list > .th-pop-item, .np-th-sublist > .th-pop-item { min-width: 0; max-width: calc(100% + 12px); }
 .np-th-subhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
-.np-th-sec-inactive { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); min-width: 0; }
+.np-th-sec-inactive { margin-top: 8px; padding-top: 2px; border-top: 0; min-width: 0; }
 .np-th-sec-inactive.is-solo { margin-top: 2px; padding-top: 0; border-top: 0; }
 .np-th-inactive-toggle {
   width: calc(100% + 12px); max-width: calc(100% + 12px); margin: 0 -6px; padding: 3px 6px;
@@ -3421,8 +3421,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   cursor: pointer; transition: background .12s ease;
 }
 .th-row-wrap > .th-pop-item {
-  flex: 1; width: 100%; max-width: 100%; margin: 0; padding: 3.5px 6px;
+  flex: 1; width: 100%; max-width: 100%; margin: 0; padding: 4px 6px;
 }
+.th-row-wrap.has-task-toggle > .th-pop-item { padding-right: 2px; }
 .th-row-wrap > .th-pop-item:hover,
 .th-row-wrap > .th-pop-item.active,
 .th-row-wrap > .th-pop-item.active:hover { background: transparent; }
@@ -3430,7 +3431,39 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .th-pop-item:hover { background: var(--bg-2); }
 .th-pop-item.active { background: var(--bg-2); }
 .th-pop-item.active:hover { background: var(--bg-3); }
-.th-pop-item:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--fg) 22%, transparent); }
+.th-pop-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1.5px; box-shadow: none; }
+.th-task-toggle {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 2.5px;
+  min-inline-size: 24px; min-block-size: 24px;
+  padding: 2px 4px; margin: 0 2px 0 0;
+  border: 0; border-radius: 5px;
+  background: transparent; color: var(--fg-3);
+  cursor: pointer; white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+.th-task-toggle:hover { background: var(--bg-3); color: var(--fg); }
+.th-row-wrap.is-active:hover .th-task-toggle:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.th-task-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; color: var(--fg); background: var(--bg-3); }
+.th-card.is-open .th-task-toggle { color: var(--fg-2); }
+.th-task-toggle-stat {
+  font: 450 10px/1.2 var(--mono); font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.th-task-chev {
+  width: 10px; height: 10px; flex: none; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+  opacity: .72; transform: rotate(0deg);
+}
+.th-tail > .th-task-chev { color: var(--fg-3); margin-inline-start: 1px; }
+.th-card.is-open .th-tail > .th-task-chev { color: var(--fg-2); }
+.th-task-toggle:hover .th-task-chev,
+.th-card.is-open .th-task-chev { opacity: .94; }
+.th-card.is-open .th-task-chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .th-task-chev { transition: transform 200ms var(--np-ease, cubic-bezier(.24, .82, .30, 1)), opacity 140ms ease; }
+}
 .th-pop-main {
   display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 7px; align-items: center; min-width: 0;
 }
@@ -3438,11 +3471,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   grid-template-columns: 10px minmax(0, 1fr) auto; gap: 6px;
 }
 .th-pop-main > .np-task-ring { justify-self: center; overflow: visible; transition: opacity 120ms ease; }
-.th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg); transform-box: fill-box; }
+.th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg-2); transform-box: fill-box; }
 .th-pop-item.is-inactive .np-task-ring .np-ring-fl,
 .th-pop-item.is-idle .np-task-ring .np-ring-fl { stroke: var(--fg-3); }
-.th-pop-item.is-pending .np-task-ring .np-ring-fl,
-.th-pop-item.is-attn .np-task-ring .np-ring-fl { stroke: var(--attn); }
+.th-pop-item.is-pending-opt .np-task-ring .np-ring-fl,
+.th-pop-item.is-attn:not(.is-pending-check) .np-task-ring .np-ring-fl { stroke: var(--attn); }
+.th-pop-item.is-pending-check .np-task-ring .np-ring-fl { stroke: var(--fg-2); }
 .th-pop-item.is-stuck .np-task-ring .np-ring-fl { stroke: var(--danger); }
 .th-pop-dot {
   width: 5px; height: 5px; border-radius: 50%; justify-self: center;
@@ -3453,14 +3487,16 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .th-pop-dot.is-stuck {
   width: 5.5px; height: 5.5px; opacity: 1;
   background: var(--danger);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 16%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent);
 }
 .th-pop-dot.is-attn { background: var(--attn); opacity: .92; }
 .th-pop-item.is-pending-opt .th-pop-dot.is-attn {
   width: 5.5px; height: 5.5px; opacity: 1;
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--attn) 18%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--attn) 14%, transparent);
 }
-.th-pop-item.is-pending-check .th-pop-dot.is-attn { opacity: .82; }
+.th-pop-item.is-pending-check .th-pop-dot.is-attn {
+  background: var(--fg-2); opacity: .72; box-shadow: none;
+}
 .th-pop-dot.is-unread {
   background: var(--fg-3);
   background: color-mix(in oklab, var(--fg-2) 48%, var(--fg-3));
@@ -3477,12 +3513,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 .th-pop-dot.is-worker::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%;
-  border: 1.15px solid transparent; border-top-color: var(--fg);
-  animation: spin .95s linear infinite;
+  border: 1.15px solid transparent; border-top-color: var(--fg-2);
+  animation: spin 1.35s linear infinite;
 }
 .th-pop-dot.is-worker.is-stuck {
   width: 5.5px; height: 5.5px; background: var(--danger);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 16%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent);
 }
 .th-pop-dot.is-worker.is-stuck::after { display: none; }
 @media (prefers-reduced-motion: no-preference) {
@@ -3514,7 +3550,7 @@ html.is-idle .th-pop-dot.is-worker::after {
 }
 .th-pin-mark svg { width: 10.5px; height: 10.5px; stroke-width: 1.75; }
 .th-pop-item.is-stuck .th-pop-title,
-.th-pop-item.is-pending .th-pop-title { font-weight: 520; }
+.th-pop-item.is-pending-opt .th-pop-title { font-weight: 520; }
 .th-pop-item.is-unread .th-pop-title { color: var(--fg); font-weight: 500; }
 .th-pop-item.is-inactive .th-pop-title { color: var(--fg-2); }
 .th-pop-item.active .th-pop-title { color: var(--fg); font-weight: 550; }
@@ -3636,17 +3672,17 @@ html.is-idle .th-pop-dot.is-worker::after {
   }
 }
 @media (forced-colors: active) {
-  .th-pop-dot.is-stuck, .th-pop-dot.is-attn, .th-pop-dot.is-collie-busy, .np-dot.is-stuck, .np-dot.is-attn, .th-head-dot, .np-tab-dot { background: Highlight; opacity: 1; box-shadow: none; forced-color-adjust: none; }
-  .th-pop-dot.is-unread, .th-head-dot.is-unread-only, .np-tab-dot.is-unread-only { background: CanvasText; opacity: 1; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-stuck, .th-pop-item.is-pending-opt .th-pop-dot.is-attn, .np-dot.is-stuck, .np-dot.is-attn, .th-head-dot, .np-tab-dot { background: Highlight; opacity: 1; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-unread, .th-pop-dot.is-collie-busy, .th-pop-item.is-pending-check .th-pop-dot.is-attn, .th-head-dot.is-unread-only, .np-tab-dot.is-unread-only { background: CanvasText; opacity: 1; box-shadow: none; forced-color-adjust: none; }
   .th-pop-dot.is-waiting { background: transparent; border: 1.25px solid CanvasText; box-shadow: none; forced-color-adjust: none; }
   .th-pop-dot.is-idle, .np-dot.is-idle { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
-  .np-plan-row.is-ready .np-ring .np-ring-fl,
   .np-item.is-stuck .np-task-ring .np-ring-fl,
   .np-item.is-attn .np-task-ring .np-ring-fl,
   .th-pop-item.is-stuck .np-task-ring .np-ring-fl,
-  .th-pop-item.is-pending .np-task-ring .np-ring-fl,
-  .th-pop-item.is-attn .np-task-ring .np-ring-fl { stroke: Highlight; forced-color-adjust: none; }
+  .th-pop-item.is-pending-opt .np-task-ring .np-ring-fl,
+  .th-pop-item.is-attn:not(.is-pending-check) .np-task-ring .np-ring-fl { stroke: Highlight; forced-color-adjust: none; }
   .th-pin-btn.is-pinned, .th-pin-mark { color: Highlight; }
+  .th-task-toggle { color: ButtonText; }
   .np-pin-row.is-cur::before { background: Highlight; forced-color-adjust: none; }
   .th-pop-cue, .th-pop-date, .np-item-cue, .np-item-stat { border: 0; color: CanvasText; background: transparent; }
   .th-pop-cue.is-stuck, .th-pop-cue.is-opt, .np-item-cue.is-stuck, .np-item-cue.is-opt, .np-task-foot-btn.is-stuck, .np-adhoc-link.is-stuck { color: Highlight; }
@@ -3658,7 +3694,7 @@ html.is-idle .th-pop-dot.is-worker::after {
 @media (prefers-reduced-motion: reduce) {
   .head-text-btn, .notes-head-btn, .item-th-btn, .item-close-btn,
   .np-th-chev, .np-th-inactive-body-inner { transition: none; }
-  .th-row-wrap, .th-pin-btn, .th-pin-mark, .th-pop-dot, .th-pop-main > .np-task-ring, .th-wk-sub { transition: none; }
+  .th-row-wrap, .th-pin-btn, .th-pin-mark, .th-task-toggle, .th-task-chev, .th-pop-dot, .th-pop-main > .np-task-ring, .th-wk-sub { transition: none; }
   .th-pop-dot.is-collie-busy, .th-pop-dot.is-worker::after { animation: none; }
   .notes-head-btn.is-card-open { transform: none; }
   .item-th-btn:active, .item-close-btn:active { transform: none; }

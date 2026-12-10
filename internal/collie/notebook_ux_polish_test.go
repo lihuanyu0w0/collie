@@ -1,0 +1,492 @@
+package collie
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestWebNotebookUXPolishContracts verifies the three targeted Notebook UX
+// subtraction & interaction improvements across both web/ and docs/demo/:
+//  1. Quiet non-urgent states: only stuck (卡住) and decision-pending (--opt 待拍板)
+//     carry semantic danger/attn color; routine running, --check pending, OKR goals
+//     (ready/confirm), HTML artifact extensions, standalone workers, and timer focus
+//     stay strictly monochrome low-noise.
+//  2. Remove surface noise: strip internal prefixes (t:, topic:, task:, w:, worker:)
+//     across topic/task/plan/bookmark/worker labels, drop redundant internal borders
+//     (including dashed history divider), hide useless counters on active tabs, open
+//     reference sections, and bookmark groups, and use outline focus indicators.
+//  3. Fused topic direct drawer open: clicking the title/main button on a fused
+//     topic+task row opens the right-side thread drawer directly, while step
+//     expand/collapse is separated into a sibling .th-task-toggle trigger button
+//     with accessible state-neutral aria-label, WCAG target sizes, and in-place
+//     zero-rebuild toggling.
+func TestWebNotebookUXPolishContracts(t *testing.T) {
+	t.Parallel()
+	requireNode(t)
+	rootDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const rootDir = process.argv[1];
+const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
+const cssSrc = bundle.readWebAppCSS(rootDir);
+const demoCssSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.css"), "utf8");
+const appSrc = bundle.readWebAppJS(rootDir);
+const demoAppSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.js"), "utf8");
+const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
+const demoI18nSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "i18n.js"), "utf8");
+
+assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay synced with web CSS bundle");
+assert.equal(demoI18nSrc, i18nSrc, "docs/demo/i18n.js must stay synced with web/i18n.js");
+
+const ruleBody = (css, sel) => {
+  const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = css.match(new RegExp("(?:^|\\n)" + esc + "\\s*\\{([^}]*)\\}"));
+  assert.ok(m, "expected CSS rule for " + sel);
+  return m[1];
+};
+
+// ─── 1. Static CSS & i18n Contracts ───
+for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
+  // Item 1: Quiet non-urgent states (zero --attn on check, OKR ready/confirm, HTML ext, timer focus)
+  const checkDot = ruleBody(css, ".th-pop-item.is-pending-check .th-pop-dot.is-attn");
+  assert.ok(checkDot.includes("var(--fg-2)") && checkDot.includes("box-shadow: none"), label + ": --check dot retreats to monochrome --fg-2 without halo");
+  const checkRing = ruleBody(css, ".th-pop-item.is-pending-check .np-task-ring .np-ring-fl");
+  assert.ok(checkRing.includes("var(--fg-2)") && !checkRing.includes("--attn"), label + ": --check task ring stays monochrome");
+  assert.ok(css.includes(".th-pop-item.is-pending-opt .np-task-ring .np-ring-fl"), label + ": amber task ring scopes strictly to --opt");
+  assert.ok(!css.includes(".th-pop-item.is-pending .np-task-ring .np-ring-fl"), label + ": broad .is-pending amber ring removed");
+
+  const readyRing = ruleBody(css, ".np-plan-row.is-ready .np-ring .np-ring-fl");
+  assert.ok(!readyRing.includes("--attn") && readyRing.includes("var(--fg)"), label + ": OKR ready ring uses monochrome ink");
+  assert.ok(
+    css.includes(".np-plan-row.is-ready .np-plan-cue,\n.np-plan-row.is-confirm .np-plan-cue { color: var(--fg-2); font-weight: 450; }"),
+    label + ": OKR ready/confirm cue uses monochrome --fg-2 without --attn",
+  );
+  const htmlExt = ruleBody(css, ".np-file-ext.is-html");
+  assert.ok(!htmlExt.includes("--attn") && htmlExt.includes("var(--fg-3)"), label + ": HTML artifact extension uses monochrome --fg-3");
+  const timerAnim = css.match(/@keyframes np-timer-focus-fade\s*\{[\s\S]*?\}\s*\}/)?.[0] || "";
+  assert.ok(timerAnim.length > 0 && !timerAnim.includes("--attn"), label + ": timer focus fade stays monochrome without --attn");
+
+  // Item 2: Remove redundant borders & useless counters, crisp outline focus ring
+  const refSecPlus = ruleBody(css, ".np-ref-sec + .np-ref-sec");
+  assert.ok(refSecPlus.includes("border-top: 0"), label + ": lower reference sections separate with whitespace instead of extra hairlines");
+  const inactiveSec = ruleBody(css, ".np-th-sec-inactive");
+  assert.ok(inactiveSec.includes("border-top: 0") && !inactiveSec.includes("dashed"), label + ": history threads section removes dashed border");
+  assert.ok(ruleBody(css, ".np-task-sub + .np-task-sub").includes("border-top: 0"), label + ": multi-task sub-blocks remove extra border");
+  assert.ok(ruleBody(css, ".np-okr-group + .np-okr-group").includes("border-top: 0"), label + ": OKR objective groups remove extra border");
+  assert.ok(ruleBody(css, ".np-plan-foot").includes("border-top: 0"), label + ": OKR footer removes extra border");
+  assert.ok(css.includes('.np-slash-tab[aria-selected="true"] .np-tab-cnt { display: none; }'), label + ": active slash tab hides redundant count");
+  assert.ok(css.includes(".np-ref-sec:not(.is-folded) .np-sec-count { display: none; }"), label + ": open reference sections hide redundant counts");
+  const focusRule = ruleBody(css, ".th-pop-item:focus-visible");
+  assert.ok(focusRule.includes("outline:") && focusRule.includes("box-shadow: none"), label + ": .th-pop-item:focus-visible uses outline instead of box-shadow");
+
+  // Item 3: Independent .th-task-toggle & monochrome chevron with WCAG target sizing & reduced motion
+  const toggleRule = ruleBody(css, ".th-task-toggle");
+  assert.ok(
+    toggleRule.includes("min-inline-size: 24px") && toggleRule.includes("min-block-size: 24px") && toggleRule.includes("border: 0"),
+    label + ": desktop .th-task-toggle is frameless and >=24x24px",
+  );
+  assert.ok(css.includes(".th-card.is-open .th-task-chev { transform: rotate(90deg); }"), label + ": open card rotates monochrome step chevron");
+  assert.ok(css.includes(".notepane .th-task-toggle { position: relative; min-inline-size: 36px; min-block-size: 36px;"), label + ": coarse pointer bumps .th-task-toggle to 36x36px");
+  assert.ok(
+    /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.th-task-toggle\s*\{\s*color:\s*ButtonText;\s*\}/.test(css),
+    label + ": forced-colors styles .th-task-toggle with ButtonText",
+  );
+}
+
+for (const key of ['"notes.taskStepsAria"', '"notes.taskStepsExpandTitle"', '"notes.taskStepsCollapseTitle"']) {
+  assert.equal(i18nSrc.split(key).length - 1, 2, "i18n.js defines both zh and en for " + key);
+}
+
+// Zero colored OS emoji in modified notebook modules
+const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+for (const rel of [
+  "web/css/05-notebook-sidecard.css",
+  "web/js/16-notebook.js",
+  "web/js/16a-notebook-pins.js",
+  "web/js/16b-notebook-morph.js",
+]) {
+  assert.equal(emojiRe.test(fs.readFileSync(path.join(rootDir, rel), "utf8")), false, rel + " must contain zero colored emoji");
+}
+
+// ─── 2. Runtime VM Verification (web/app.js + docs/demo/app.js) ───
+async function runSuite(label, src) {
+  const storage = new Map();
+  let nowMs = Date.now();
+  const openedWorkers = [];
+
+  function makeClassList() {
+    const set = new Set();
+    return {
+      add: (...cs) => cs.forEach((c) => c && set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+      toString: () => [...set].join(" "),
+    };
+  }
+  function makeEl(id = "", tagName = "DIV") {
+    const listeners = new Map(), attrs = new Map(), styles = new Map();
+    const el = {
+      id, tagName, value: "", textContent: "", _innerHTML: "",
+      hidden: false, disabled: false, checked: false, open: false, inert: false, tabIndex: 0,
+      className: "", title: "", isConnected: true, offsetParent: {},
+      scrollTop: 0, scrollHeight: 400, clientHeight: 400, offsetWidth: 256, offsetHeight: 40,
+      dataset: {}, classList: makeClassList(), children: [], selectedOptions: [], options: [],
+      _qs: {}, _qsa: {},
+      style: {
+        transform: "", opacity: "", transition: "", height: "", maxHeight: "", clipPath: "", width: "",
+        setProperty(k, v) { styles.set(k, String(v)); },
+        getPropertyValue(k) { return styles.get(k) || ""; },
+        removeProperty(k) { styles.delete(k); },
+      },
+      get innerHTML() { return el._innerHTML; },
+      set innerHTML(v) { el._innerHTML = String(v ?? ""); },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      removeEventListener() {},
+      dispatch(t, ev = {}) {
+        const e = { type: t, target: el, currentTarget: el, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, composedPath: () => [el], ...ev };
+        for (const fn of [...(listeners.get(t) || [])]) fn(e);
+        return e;
+      },
+      querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
+      querySelectorAll(sel) { return el._qsa[sel] || []; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      closest() { return null; }, contains: (n) => n === el, matches: () => false,
+      append() {}, appendChild(c) { el.children.push(c); return c; }, remove() {}, after() {},
+      focus() {}, blur() {}, click() {}, scrollTo() {}, scrollIntoView() {},
+      showModal() { el.open = true; }, close() { el.open = false; },
+      getBoundingClientRect() { return { top: 0, bottom: 40, left: 0, right: 256, width: 256, height: 40 }; },
+    };
+    for (const _k of ["parentNode", "parentElement"]) Object.defineProperty(el, _k, { value: null, writable: true, enumerable: false, configurable: true });
+    return el;
+  }
+
+  const bySel = new Map();
+  const getEl = (sel) => {
+    if (!bySel.has(sel)) {
+      const el = makeEl(sel.startsWith("#") ? sel.slice(1) : sel);
+      el.parentElement = makeEl(sel + ":parent");
+      bySel.set(sel, el);
+    }
+    return bySel.get(sel);
+  };
+  for (const [formSel, inputSel] of [["#super-composer", "#super-input"], ["#composer", "#input"], ["#x-composer", "#x-input"], ["#td-composer", "#td-input"], ["#wd-composer", "#wd-input"]]) {
+    const f = getEl(formSel);
+    f._qs["textarea"] = getEl(inputSel);
+    f._qs[".send"] = makeEl(formSel + " .send");
+    f._qs[".files"] = makeEl(formSel + " .files");
+    f._qs[".attach"] = makeEl(formSel + " .attach");
+    f._qs['input[type="file"]'] = makeEl(formSel + " input[type=file]");
+  }
+  getEl("#re-draft")._qs[".re-t"] = makeEl("#re-draft .re-t");
+  getEl("#re-draft")._qs["button"] = makeEl("#re-draft button");
+  for (const hid of ["#file-view", "#thread-drawer", "#worker-drawer", "#super-search", "#collie-menu"]) getEl(hid).hidden = true;
+  getEl("#notes-pane").classList.add("is-hidden");
+
+  // Track live task card DOM for in-place toggle assertions
+  const thListEl = getEl("#collie-threads-list");
+  let liveCards = new Map();
+  let thListSetCount = 0;
+  Object.defineProperty(thListEl, "innerHTML", {
+    get() { return thListEl._innerHTML; },
+    set(v) {
+      thListSetCount++;
+      thListEl._innerHTML = String(v ?? "");
+      liveCards = new Map();
+      const re = /<div class="(th-card[^"]*)" role="listitem" data-np-task-card="([^"]+)" data-np-has-exp="([01])">/g;
+      let m;
+      while ((m = re.exec(thListEl._innerHTML)) !== null) {
+        const [, clsStr, tid, hasExp] = m;
+        const card = makeEl("card:" + tid);
+        for (const c of clsStr.split(/\s+/)) card.classList.add(c);
+        card.dataset.npTaskCard = tid;
+        card.dataset.npHasExp = hasExp;
+        const toggleBtn = makeEl("toggle:" + tid, "BUTTON");
+        toggleBtn.classList.add("th-task-toggle");
+        toggleBtn.setAttribute("aria-expanded", card.classList.contains("is-open") ? "true" : "false");
+        const exp = makeEl("exp:" + tid);
+        exp.inert = !card.classList.contains("is-open");
+        exp.setAttribute("aria-hidden", card.classList.contains("is-open") ? "false" : "true");
+        card._qs["[data-np-task-toggle]"] = toggleBtn;
+        card._qs[".np-task-exp"] = exp;
+        card._qs[".np-task-exp-inner"] = makeEl("exp-inner:" + tid);
+        liveCards.set(tid, card);
+      }
+      thListEl._qsa["[data-np-task-card]"] = [...liveCards.values()];
+    },
+  });
+  thListEl.querySelector = (sel) => {
+    const cm = /data-np-task-card="([^"]+)"/.exec(sel || "");
+    if (cm) return liveCards.get(cm[1].replace(/\\/g, "")) || null;
+    return null;
+  };
+  thListEl.querySelectorAll = (sel) => (sel === "[data-np-task-card]" ? [...liveCards.values()] : []);
+
+  const doc = {
+    documentElement: makeEl("html"),
+    body: makeEl("body"),
+    hidden: false, activeElement: null, hasFocus: () => true,
+    createElement: (tag) => makeEl(tag, tag.toUpperCase()),
+    createDocumentFragment: () => makeEl("frag"),
+    getElementById: (id) => getEl("#" + id),
+    querySelector: (sel) => (sel === "dialog[open]" ? null : getEl(sel)),
+    querySelectorAll: () => [],
+    addEventListener() {}, removeEventListener() {},
+  };
+
+  const ctx = {
+    console: { log() {}, info() {}, warn() {}, error() {} },
+    Math, Date, JSON, Set, Map, WeakMap, RegExp, Error, TypeError, Promise, URL, URLSearchParams, Object, Array, Number, String, Boolean, Intl,
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, queueMicrotask,
+    requestAnimationFrame: (fn) => { fn(nowMs); return 1; }, cancelAnimationFrame() {},
+    document: doc,
+    location: { hash: "#/collie", origin: "http://127.0.0.1:7788", href: "http://127.0.0.1:7788/#/collie", pathname: "/", search: "" },
+    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    navigator: { language: "zh-CN", languages: ["zh-CN"], platform: "MacIntel", clipboard: { writeText: async () => {} } },
+    isSecureContext: true, innerWidth: 1440, innerHeight: 900,
+    visualViewport: { height: 900, offsetTop: 0, addEventListener() {} },
+    CSS: { escape: (s) => String(s).replace(/([^\w-])/g, "\\$1"), supports: () => true },
+    HTMLDialogElement: { prototype: {} }, HTMLElement: Object, Element: Object, Node: Object,
+    Blob, Uint8Array, TextEncoder, TextDecoder, atob, AbortController,
+    crypto: { randomUUID: () => "nb-ux-polish-uuid" },
+    performance: { now: () => nowMs },
+    Event: class Event { constructor(t) { this.type = t; } },
+    CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    EventSource: class { addEventListener() {} close() {} },
+    Notification: class { static permission = "default"; static async requestPermission() { return "default"; } },
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    matchMedia: (q) => ({
+      get matches() {
+        if (q === "(min-width: 1px)") return true;
+        if (q.includes("prefers-reduced-motion: reduce")) return true;
+        if (q.includes("min-width: 1280px") && q.includes("hover: hover")) return ctx.innerWidth >= 1280;
+        if (q.includes("max-width: 760px")) return ctx.innerWidth <= 760;
+        return false;
+      },
+      addEventListener() {},
+    }),
+    getComputedStyle: () => ({ getPropertyValue: () => "" }),
+    getSelection: () => ({ isCollapsed: true, toString: () => "" }),
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }), text: async () => '{"ok":true}' }),
+  };
+  ctx.window = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+
+  const marker = "  boot();\n})();";
+  const hook = [
+    "  openWorkerDrawer = (o) => { globalThis.__openedWorkers.push(o); };",
+    "  globalThis.__T = {",
+    "    setView: (v) => { view = v; },",
+    "    setState: (st) => { localState = Object.assign({ agents: [], shells: [], workspaces: [], panes: [], ok: true }, st); state = mergedState(); },",
+    "    setSup: (s) => { sup = normSup(s); },",
+    "    setNotebookData: (d) => { notebookData = d; },",
+    "    syncNotebookVisibility, setNotesExpanded, renderNotebook, renderCollieThreadsMenu, renderNotebookPins, closeThreadDrawer,",
+    "    getActiveThreadRoot: () => activeThreadRoot,",
+    "    isTaskOpen,",
+    "  };",
+    "})();",
+  ].join("\n");
+  ctx.__openedWorkers = openedWorkers;
+  vm.runInContext(src.replace(marker, hook), ctx, { filename: label });
+  const T = ctx.__T;
+  ctx.window.CollieI18n.setLang("zh");
+  T.setView("collie");
+
+  const isoAgo = (min) => new Date(nowMs - min * 60000).toISOString();
+  const entries = [
+    // Topic 1: legacy "t:" prefix in entry topic, fused with task "多端同步重构"
+    { id: "e1", role: "user", text: "推进多端同步重构", at: isoAgo(18), topic: "t:多端同步重构" },
+    { id: "e2", role: "collie", text: "正在推进阶段 2，顺便确认一下清单", at: isoAgo(15), re: { entry: "e1" }, topic: "t:多端同步重构", check: true },
+    // Topic 2: normal running topic with labeled worker (no task)
+    { id: "e20", role: "user", text: "跑解析器回归", at: isoAgo(10), topic: "topic:解析器回归" },
+    { id: "e21", role: "collie", text: "已派后台任务运行", at: isoAgo(8), re: { entry: "e20" }, topic: "topic:解析器回归" },
+  ];
+  const workers = [
+    { name: "wk-parser", label: "跑边界回归", status: "working", pane_id: "p1", topic: "解析器回归", created_at: isoAgo(9) },
+    { name: "wk-adhoc", label: "临时索引扫描", status: "working", pane_id: "p2", created_at: isoAgo(4) },
+  ];
+  const agents = [
+    { pane_id: "p1", name: "wk-parser", status: "working", is_agent: true },
+    { pane_id: "p2", name: "wk-adhoc", status: "working", is_agent: true },
+  ];
+  const pending = [
+    { id: "e2", at: isoAgo(15), summary: "顺便确认一下清单", check: true, topic: "t:多端同步重构" },
+  ];
+  const pinned = [
+    { id: "e2", at: isoAgo(15), summary: "t:阶段 2 核对要点", topic: "t:多端同步重构", role: "collie" },
+  ];
+
+  T.setState({ agents });
+  T.setSup({ router: { status: "idle", alive: true }, entries, workers, pending, pinned });
+  T.setNotebookData({
+    date: "2026-12-10",
+    tasks: [
+      {
+        id: "tk-sync",
+        title: "t:多端同步重构",
+        tone: "active",
+        phases: [
+          { text: "协议定义", status: "done" },
+          { text: "增量游标", status: "doing" },
+          { text: "双端回归", status: "todo" },
+        ],
+        progress_done: 1,
+        progress_in_progress: 1,
+        progress_total: 3,
+        file_path: "~/.collie/router/memory/tasks/tk-sync.md",
+      },
+      {
+        id: "tk-solo",
+        title: "task:独立离线迁移",
+        tone: "idle",
+        phases: [{ text: "检查脚本", status: "done" }, { text: "执行迁移", status: "todo" }],
+        progress_done: 1,
+        progress_in_progress: 0,
+        progress_total: 2,
+        file_path: "~/.collie/router/memory/tasks/tk-solo.md",
+      },
+      {
+        id: "w:wk-adhoc",
+        kind: "ad_hoc",
+        ad_hoc: true,
+        title: "w:wk-adhoc",
+        tone: "active",
+        worker: "wk-adhoc",
+        workers: [{ name: "wk-adhoc", label: "临时索引扫描", status: "working" }],
+      },
+    ],
+    plans: [{ id: "g1", objective: "topic:O1 体验打磨", title: "t:完成小本本减法", status: "todo", state: "ready", file_path: "~/okr.md" }],
+    artifacts: [{ path: "~/preview.html", name: "preview.html", title: "预览页", ext: "html", at: isoAgo(3) }],
+    timers: [{ id: "tm1", spec: "daily 09:00", text: "每日巡检", next_run: new Date(nowMs + 3600000).toISOString() }],
+  });
+
+  T.syncNotebookVisibility({ immediate: true });
+  T.renderNotebook();
+  T.renderCollieThreadsMenu();
+  T.setNotesExpanded(true);
+  T.renderNotebookPins({ force: true });
+  T.setNotesExpanded(false);
+
+  const thHtml = thListEl.innerHTML;
+  const parseBtnAttrs = (html) => {
+    const ds = {};
+    for (const m of html.matchAll(/data-([a-z0-9-]+)="([^"]*)"/g)) {
+      ds[m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = m[2];
+    }
+    return ds;
+  };
+
+  // A) Internal prefixes stripped cleanly across topics, fused tasks, standalone tasks/workers, worker sub-row, plans, bookmarks
+  assert.ok(!thHtml.includes(">t:"), label + ": rendered topic list contains zero t: prefix");
+  assert.ok(!thHtml.includes(">topic:"), label + ": rendered topic list contains zero topic: prefix");
+  assert.ok(!thHtml.includes(">task:"), label + ": rendered topic list contains zero task: prefix");
+  assert.ok(!thHtml.includes(">w:wk-adhoc<"), label + ": standalone ad-hoc worker strips w: prefix");
+  assert.ok(thHtml.includes(">多端同步重构<") && thHtml.includes(">解析器回归<") && thHtml.includes(">独立离线迁移<"), label + ": clean titles rendered after prefix stripping");
+  assert.ok(thHtml.includes('class="th-wk-sub-txt">跑边界回归<'), label + ": worker sub-row shows clean label without raw worker slug prefix");
+  assert.ok(!getEl("#np-plans-list").innerHTML.includes(">t:") && getEl("#np-plans-list").innerHTML.includes(">完成小本本减法<"), label + ": plans strip internal prefix");
+
+  // Bookmarks expanded group omits redundant trailing count span & strips t: prefix
+  T.setNotesExpanded(true);
+  T.renderNotebookPins({ force: true });
+  const pinsHtml = getEl("#np-pins-list").innerHTML;
+  assert.ok(pinsHtml.includes('<div class="np-pin-grp"><span>今天</span></div>'), label + ": expanded bookmark group omits redundant count span");
+  assert.ok(!pinsHtml.includes(">t:") && pinsHtml.includes(">阶段 2 核对要点<"), label + ": bookmark summary strips t: prefix");
+  T.setNotesExpanded(false);
+
+  // B) Quiet non-urgent states: --check fused task uses monochrome ring (no is-attn), standalone running worker omits noisy 在跑 cue
+  const fusedCard = thHtml.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task-card="tk-sync"')) || "";
+  assert.ok(fusedCard.length > 0, label + ": t:多端同步重构 fused cleanly with task tk-sync");
+  assert.ok(fusedCard.includes('class="np-ring np-task-ring"') && !fusedCard.includes("np-task-ring is-attn"), label + ": --check fused task keeps monochrome ring (not amber is-attn)");
+  const adhocRow = (thHtml.match(/<button[^>]*data-th-standalone-worker="wk-adhoc"[\s\S]*?<\/button>/) || [""])[0];
+  assert.ok(adhocRow.length > 0 && !adhocRow.includes(">在跑<"), label + ": normal running standalone worker omits noisy 在跑 cue");
+
+  // C) Fused topic splits title click (direct drawer open) from sibling .th-task-toggle (step expand/collapse)
+  const fusedMainBtn = (fusedCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
+  const fusedToggleBtn = (fusedCard.match(/<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/) || [""])[0];
+  assert.ok(fusedMainBtn.includes('data-th-pick="e1"') && !fusedMainBtn.includes("data-np-task-toggle"), label + ": fused main button has data-th-pick and NO data-np-task-toggle");
+  assert.ok(
+    fusedToggleBtn.includes('data-np-task-toggle="tk-sync"') &&
+      fusedToggleBtn.includes('aria-expanded="false"') &&
+      fusedToggleBtn.includes('aria-label="多端同步重构 的任务步骤"') &&
+      fusedToggleBtn.includes(">1/3<") &&
+      fusedToggleBtn.includes('class="th-task-chev"'),
+    label + ": sibling .th-task-toggle exposes progress stat, monochrome chevron, and state-neutral aria-label",
+  );
+  assert.ok(fusedCard.includes("th-row-wrap") && fusedCard.includes("has-task-toggle"), label + ": fused row-wrap marks has-task-toggle");
+
+  // Click fused topic title/main button -> directly opens right-side thread drawer on e1!
+  const fakeMain = makeEl("fused-main", "BUTTON");
+  fakeMain.dataset = parseBtnAttrs(fusedMainBtn);
+  fakeMain.closest = (sel) => (sel === "[data-th-pick]" ? fakeMain : null);
+  thListEl.dispatch("click", { target: fakeMain });
+  assert.equal(T.getActiveThreadRoot(), "e1", label + ": clicking fused topic title/main button directly opens thread drawer e1");
+  assert.equal(T.isTaskOpen("tk-sync"), false, label + ": opening thread drawer does not unexpectedly toggle steps");
+  T.closeThreadDrawer({ immediate: true });
+
+  // Click independent .th-task-toggle -> expands/collapses steps in-place without opening drawer or rebuilding DOM!
+  const rendersBefore = thListSetCount;
+  const fakeToggle = makeEl("fused-toggle", "BUTTON");
+  fakeToggle.dataset = parseBtnAttrs(fusedToggleBtn);
+  fakeToggle.closest = (sel) => (sel === "[data-np-task-toggle]" ? fakeToggle : null);
+  thListEl.dispatch("click", { target: fakeToggle });
+  assert.equal(T.getActiveThreadRoot(), null, label + ": clicking .th-task-toggle does NOT open thread drawer");
+  assert.equal(openedWorkers.length, 0, label + ": clicking .th-task-toggle does NOT open worker drawer");
+  assert.equal(T.isTaskOpen("tk-sync"), true, label + ": clicking .th-task-toggle expands steps in-place");
+  assert.equal(thListSetCount, rendersBefore, label + ": toggling steps does NOT rebuild #collie-threads-list innerHTML");
+  const liveCard = liveCards.get("tk-sync");
+  assert.equal(liveCard.classList.contains("is-open"), true);
+  assert.equal(liveCard._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "true");
+  assert.equal(liveCard._qs["[data-np-task-toggle]"].title, "收起任务步骤");
+
+  // Click .th-task-toggle again -> collapses cleanly
+  thListEl.dispatch("click", { target: fakeToggle });
+  assert.equal(T.isTaskOpen("tk-sync"), false, label + ": second toggle collapses steps cleanly");
+  assert.equal(liveCard._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "false");
+  assert.equal(liveCard._qs["[data-np-task-toggle]"].title, "展开任务步骤");
+
+  // Standalone task without owning thread keeps toggle on main button with visual chevron
+  const soloCard = thHtml.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task-card="tk-solo"')) || "";
+  const soloMainBtn = (soloCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
+  assert.ok(
+    soloMainBtn.includes('data-np-task-toggle="tk-solo"') &&
+      soloMainBtn.includes('class="th-task-chev"') &&
+      !soloCard.includes('class="th-task-toggle"'),
+    label + ": standalone task keeps single toggle on main button with consistent visual chevron",
+  );
+}
+
+(async () => {
+  await runSuite("web/app.js", appSrc);
+  await runSuite("docs/demo/app.js", demoAppSrc);
+  console.log("OK_NOTEBOOK_UX_POLISH_CONTRACTS");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+
+	out, err := runNodeScript(t, script, rootDir)
+	if err != nil {
+		t.Fatalf("notebook UX polish contract test failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+	if !strings.Contains(string(out), "OK_NOTEBOOK_UX_POLISH_CONTRACTS") {
+		t.Fatalf("unexpected output: %s", string(out))
+	}
+}

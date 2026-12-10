@@ -3,6 +3,7 @@
   var ICON_NP_CONTINUE = '<svg class="np-task-foot-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 4.5L3 8l3.5 3.5M3.5 8h6.2a3.3 3.3 0 0 1 3.3 3.3v.7"/></svg>';
   var ICON_NP_DETAILS = '<svg class="np-task-foot-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2"/><path d="M5.2 6.8l1.8 1.5-1.8 1.5M8.4 9.8h2.4"/></svg>';
   var ICON_NP_FILE = '<svg class="np-task-foot-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.2h5.1L12.3 5.2v8.6a.9.9 0 0 1-.9.9H4.2a.9.9 0 0 1-.9-.9V3.1a.9.9 0 0 1 .9-.9z"/><path d="M9.1 2.3v3.1h3.1"/></svg>';
+  var ICON_TH_TASK_CHEV = '<svg class="th-task-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>';
   let inactiveThreadsOpen = false;
   function invalidateCollieThreadsMenu(opts) {
     if (!opts?.keepDomSig) thPopSig = "";
@@ -340,7 +341,7 @@
       for (let i = 0; i < srvWaitingTimers.length; i++) {
         const wt = srvWaitingTimers[i];
         if (!wt) continue;
-        const tk = normalizeTopicKey(cleanTopicText(wt.topic));
+        const tk = normalizeTopicKey(cleanNotebookTitle(wt.topic));
         const nr = validWaitingTimerTime(wt.next_run);
         if (!tk || !nr) continue;
         waitingByTopicKey.set(tk, pickEarlierTime(waitingByTopicKey.get(tk), nr));
@@ -418,7 +419,9 @@
       const indexRow = (r) => {
         if (r.th.rootId && !rowByRoot.has(r.th.rootId)) rowByRoot.set(r.th.rootId, r);
         if (r.th.topicKey && !rowByTopicKey.has(r.th.topicKey)) rowByTopicKey.set(r.th.topicKey, r);
-        const nt = normalizeTopicKey(r.th.title);
+        const cleanTk = normalizeTopicKey(cleanNotebookTitle(r.th.topic));
+        if (cleanTk && !rowByTopicKey.has(cleanTk)) rowByTopicKey.set(cleanTk, r);
+        const nt = normalizeTopicKey(cleanNotebookTitle(r.th.title) || r.th.title);
         if (nt && !rowByNormTitle.has(nt)) rowByNormTitle.set(nt, r);
       };
       for (let i = 0; i < allRows.length; i++) indexRow(allRows[i]);
@@ -447,7 +450,7 @@
         for (let i = 0; i < srvTopics.length; i++) {
           const st = srvTopics[i];
           if (!st || !st.root_id) continue;
-          const topicStr = cleanTopicText(st.topic);
+          const topicStr = cleanNotebookTitle(st.topic);
           const stTk = normalizeTopicKey(topicStr);
           let existing = (stTk && rowByTopicKey.get(stTk)) || rowByRoot.get(st.root_id) || null;
           if (!existing) {
@@ -511,7 +514,7 @@
           }
           const latestEnt = { id: st.latest_id || st.root_id, role: st.latest_role || "collie", at: st.latest_at || "" };
           const totalCount = Math.max(1, Number(st.total_count) || 1);
-          const title = topicStr || cleanTopicText(st.title) || tx("drawer.threadTitle", "话题线");
+          const title = topicStr || cleanNotebookTitle(st.title) || tx("drawer.threadTitle", "话题线");
           const rawPrev = cleanTopicText(st.preview);
           const preview = rawPrev && !isThreadPreviewRedundant(rawPrev, title, title)
             ? `${threadWhoLabel(latestEnt)}：${rawPrev}`
@@ -670,7 +673,7 @@
             if (matched) {
               attachTaskToRow(matched, nt);
             } else {
-              const taskTopic = cleanTopicText(nt.tk.title) || cleanTopicText(nt.tk.id);
+              const taskTopic = cleanNotebookTitle(nt.tk.title) || cleanNotebookTitle(nt.tk.id);
               const title = taskTopic || tx("notes.tabActive", "进行中");
               const tkKey = normalizeTopicKey(taskTopic);
               const pinKey = `task:${nt.tk.id || tkKey}`;
@@ -732,7 +735,7 @@
             if (owned) continue;
             const wName = nt.primaryWorker || nt.workers?.[0]?.name || "";
             if (!wName) continue;
-            const dispTitle = cleanTopicText(nt.tk.title || nt.workers?.[0]?.displayName || wName) || wName;
+            const dispTitle = cleanNotebookTitle(nt.tk.title || nt.workers?.[0]?.displayName || wName) || stripNotebookInternalPrefix(wName) || wName;
             const isStuck = nt.state === "stuck";
             const adHocW = wCtx.workerByName.get(wName);
             const adHocAt = Math.max(toValidTs(nt.tk.updated_at), toValidTs(adHocW?.report_at), toValidTs(adHocW?.created_at));
@@ -966,7 +969,7 @@
                 ? tx("notes.waitingAtCue", "等待 {time}", { time: waitingNextText })
                 : tx("notes.waitingCue", "等待中"),
             }
-          : (standaloneWorker ? { kind: "check", label: tx("notes.standaloneRunning", "在跑") } : null)));
+          : null));
       const srPrefix = urgentCue
         ? urgentCue.prefix
         : hasCollieBusy
@@ -988,37 +991,16 @@
       }
       const hasProgress = !!(hasTask && rowTasks.length && aggTotal > 0);
       const anyRowTaskActive = rowTasks.some((t) => (t.runningCount || 0) > 0 || t.state === "active");
-      const taskRingState = stuck ? "stuck" : pending ? "attn" : (hasActiveWorker || hasCollieBusy || anyRowTaskActive) ? "active" : "idle";
+      const taskRingState = stuck ? "stuck" : (pending && pendingKind === "opt") ? "attn" : (hasActiveWorker || hasCollieBusy || anyRowTaskActive) ? "active" : "idle";
       const leadHtml = hasProgress
         ? `${taskRingSVG(aggDone, aggDoing, aggTotal, taskRingState, aggRunning > 0 || hasActiveWorker)}${srPrefix ? `<span class="visually-hidden">${esc(srPrefix)}</span>` : ""}`
         : standaloneWorker
           ? `<span class="th-pop-dot is-worker${stuck ? " is-stuck" : ""}" aria-hidden="true"></span>${srPrefix ? `<span class="visually-hidden">${esc(srPrefix)}</span>` : ""}`
           : `<span class="th-pop-dot${dotCls ? " " + dotCls : ""}" aria-hidden="true"></span>${srPrefix ? `<span class="visually-hidden">${esc(srPrefix)}</span>` : ""}`;
-      const rowAt = toValidTs(r.latestAt) || toValidTs(th.latest?.at);
-      const crossDayDate = formatSubtleDayLabel(rowAt, { hideToday: true });
-      const fullDateTip = rowAt ? fullTime(rowAt) : "";
-      const dateHtml = crossDayDate
-        ? `<time class="th-pop-date" datetime="${esc(new Date(rowAt).toISOString())}" title="${esc(fullDateTip)}">${esc(crossDayDate)}</time>`
-        : "";
-      let cueHtml = "";
-      if (hasTask && rowTasks.length) {
-        const tailParts = [];
-        if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
-        if (hasProgress) {
-          tailParts.push(`<span class="th-pop-cue is-stat" aria-hidden="true">${aggDone}/${aggTotal}</span>`);
-        } else if (!cue && aggRunning > 1) {
-          tailParts.push(`<span class="th-pop-cue is-stat" aria-hidden="true">${esc(tx("notes.runningCount", "{n} 在跑", { n: aggRunning }))}</span>`);
-        }
-        const concise = tailParts.slice(0, 2);
-        if (dateHtml) concise.push(dateHtml);
-        if (concise.length) cueHtml = `<span class="th-tail">${concise.join("")}</span>`;
-      } else if (cue && dateHtml) {
-        cueHtml = `<span class="th-tail"><span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>${dateHtml}</span>`;
-      } else if (cue) {
-        cueHtml = `<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`;
-      } else if (dateHtml) {
-        cueHtml = dateHtml;
-      }
+      const cleanRowTopic = cleanNotebookTitle(th.topic);
+      const dispTitle = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || tx("drawer.threadTitle", "话题线");
+      const dispFullTitle = cleanNotebookTitle(th.fullTitle) || dispTitle;
+      const cleanRowTitle = dispTitle;
 
       // Task card accordion details (phases + Continue / Run details / Task file footer; supports 1..N tasks on one topic row)
       let taskExpHtml = "";
@@ -1049,7 +1031,7 @@
           if (taskWorkers && taskWorkers.length > 0) {
             const primaryW = taskWorkers[0];
             const wkTip = taskWorkers.map((w) => (w.label && w.label !== w.name ? `${w.label} (${w.name})` : w.name)).join(" · ");
-            footLeft.push(`<button type="button" class="np-task-foot-btn${t.state === "stuck" || t.stuckCount > 0 || (idx === 0 && stuck) ? " is-stuck" : ""}" data-np-task-worker="${esc(primaryW.name)}" data-np-worker="${esc(primaryW.name)}" data-np-title="${esc(t.tk?.title || th.title)}" data-np-note="${esc(t.tk?.note || "")}" data-np-entry="${esc(t.tk?.entry_id || "")}" data-np-path="${esc(t.tk?.path || "")}" title="${esc(wkTip)}">${ICON_NP_DETAILS}<span>${esc(tx("notes.taskWorkerView", "详情"))}</span></button>`);
+            footLeft.push(`<button type="button" class="np-task-foot-btn${t.state === "stuck" || t.stuckCount > 0 || (idx === 0 && stuck) ? " is-stuck" : ""}" data-np-task-worker="${esc(primaryW.name)}" data-np-worker="${esc(primaryW.name)}" data-np-title="${esc(cleanNotebookTitle(t.tk?.title) || dispTitle)}" data-np-note="${esc(t.tk?.note || "")}" data-np-entry="${esc(t.tk?.entry_id || "")}" data-np-path="${esc(t.tk?.path || "")}" title="${esc(wkTip)}">${ICON_NP_DETAILS}<span>${esc(tx("notes.taskWorkerView", "详情"))}</span></button>`);
           }
           const footDocHtml = t.filePath
             ? `<button type="button" class="np-task-foot-btn np-task-doc" data-np-task-doc="${esc(t.filePath)}" title="${esc(t.filePath)}">${ICON_NP_FILE}<span>${esc(tx("notes.taskFile", "任务"))}</span></button>`
@@ -1060,7 +1042,7 @@
           const footHtml = footParts.length ? `<div class="np-task-foot">${footParts.join("")}</div>` : "";
           const bodyHtml = `${phasesHtml}${stageHtml}${footHtml}`;
           if (!isMulti) return bodyHtml;
-          const subTitle = cleanTopicText(t.tk?.title) || subTaskId || (t.filePath ? String(t.filePath).split("/").pop() : "");
+          const subTitle = cleanNotebookTitle(t.tk?.title) || cleanNotebookTitle(subTaskId) || (t.filePath ? String(t.filePath).split("/").pop() : "");
           const subStat = t.progressTotal > 0 ? `<span class="np-task-sub-stat" aria-hidden="true">${t.progressDone}/${t.progressTotal}</span>` : "";
           const headHtml = subTitle ? `<div class="np-task-sub-head"><span class="np-task-sub-title" title="${esc(subTitle)}">${esc(subTitle)}</span>${subStat}</div>` : "";
           if (!headHtml && !bodyHtml) return "";
@@ -1075,52 +1057,94 @@
         }
       }
 
+      const isFusedExpandable = !!(hasTask && taskHasExp && th.rootId);
+      const stepStatText = hasProgress
+        ? `${aggDone}/${aggTotal}`
+        : (!cue && aggRunning > 1 ? tx("notes.runningCount", "{n} 在跑", { n: aggRunning }) : "");
+      const rowAt = toValidTs(r.latestAt) || toValidTs(th.latest?.at);
+      const crossDayDate = formatSubtleDayLabel(rowAt, { hideToday: true });
+      const fullDateTip = rowAt ? fullTime(rowAt) : "";
+      const dateHtml = crossDayDate
+        ? `<time class="th-pop-date" datetime="${esc(new Date(rowAt).toISOString())}" title="${esc(fullDateTip)}">${esc(crossDayDate)}</time>`
+        : "";
+      let cueHtml = "";
+      if (isFusedExpandable) {
+        const tailParts = [];
+        if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
+        if (dateHtml) tailParts.push(dateHtml);
+        if (tailParts.length > 1) cueHtml = `<span class="th-tail">${tailParts.join("")}</span>`;
+        else if (tailParts.length === 1) cueHtml = tailParts[0];
+      } else if (hasTask && rowTasks.length) {
+        const tailParts = [];
+        if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
+        if (stepStatText) tailParts.push(`<span class="th-pop-cue is-stat" aria-hidden="true">${esc(stepStatText)}</span>`);
+        const concise = tailParts.slice(0, 2);
+        if (dateHtml) concise.push(dateHtml);
+        if (taskHasExp) concise.push(ICON_TH_TASK_CHEV);
+        if (concise.length) cueHtml = `<span class="th-tail">${concise.join("")}</span>`;
+      } else if (cue && dateHtml) {
+        cueHtml = `<span class="th-tail"><span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>${dateHtml}</span>`;
+      } else if (cue) {
+        cueHtml = `<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`;
+      } else if (dateHtml) {
+        cueHtml = dateHtml;
+      }
+
+      const taskToggleBtnHtml = isFusedExpandable
+        ? `<button type="button" class="th-task-toggle" data-np-task-toggle="${esc(taskId)}" data-np-task="${esc(taskId)}" aria-expanded="${taskIsOpen ? "true" : "false"}" aria-label="${esc(tx("notes.taskStepsAria", "{title} 的任务步骤", { title: dispTitle }))}" title="${esc(taskIsOpen ? tx("notes.taskStepsCollapseTitle", "收起任务步骤") : tx("notes.taskStepsExpandTitle", "展开任务步骤"))}">${stepStatText ? `<span class="th-task-toggle-stat" aria-hidden="true">${esc(stepStatText)}</span>` : ""}${ICON_TH_TASK_CHEV}</button>`
+        : "";
+
       // Non-task topic live worker quick sub-row (1-click read-only worker peek)
       let workerSubHtml = "";
       if (!hasTask && !standaloneWorker && activeWorkers && activeWorkers.length > 0) {
         const pw = activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0];
         if (pw?.name) {
-          const wkDisp = pw.label && pw.label !== pw.name ? `${pw.name} · ${pw.label}` : pw.name;
-          workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(th.title)}" title="${esc(tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情"))}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span></button>`;
+          const wkLabel = cleanNotebookTitle(pw.label);
+          const wkDisp = wkLabel || stripNotebookInternalPrefix(pw.name) || pw.name;
+          const wkTitle = wkLabel && wkLabel !== pw.name
+            ? `${wkLabel} (${pw.name}) · ${tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")}`
+            : tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情");
+          workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(wkTitle)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span></button>`;
         }
       }
 
       const previewInner = (!hasTask && !standaloneWorker && th.preview) ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>` : "";
       const previewHtml = previewInner ? (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";
 
-      const cleanRowTopic = cleanTopicText(th.topic);
-      const cleanRowTitle = cleanTopicText(th.title);
       const canPin = !standaloneWorker && !!cleanRowTopic && !!cleanRowTitle;
       const pinKey = canPin ? normalizePinnedTopicKey(cleanRowTopic) : "";
       const pinTip = isPinned ? tx("notes.unpinTopicTitle", "取消置顶话题") : tx("notes.pinTopicTitle", "置顶此话题防沉底");
       const pinAria = isPinned ? tx("notes.unpinTopic", "取消置顶话题") : tx("notes.pinTopic", "置顶话题");
       const pinBtnHtml = canPin
-        ? `<button type="button" class="th-pin-btn${isPinned ? " is-pinned" : ""}" data-th-pin="${esc(pinKey)}" data-th-pin-root="${esc(th.rootId || "")}" data-th-pin-topic="${esc(cleanRowTopic)}" data-th-pin-title="${esc(th.title)}" aria-pressed="${isPinned ? "true" : "false"}" title="${esc(pinTip)}" aria-label="${esc(pinAria)}">${isPinned ? ICON_TOPIC_PIN_FILLED : ICON_TOPIC_PIN}</button>`
+        ? `<button type="button" class="th-pin-btn${isPinned ? " is-pinned" : ""}" data-th-pin="${esc(pinKey)}" data-th-pin-root="${esc(th.rootId || "")}" data-th-pin-topic="${esc(cleanRowTopic)}" data-th-pin-title="${esc(dispTitle)}" aria-pressed="${isPinned ? "true" : "false"}" title="${esc(pinTip)}" aria-label="${esc(pinAria)}">${isPinned ? ICON_TOPIC_PIN_FILLED : ICON_TOPIC_PIN}</button>`
         : "";
       // Alignment polish: place subtle pinned thumbtack AFTER the title so ALL topic titles align on the exact same left edge.
       const pinMarkHtml = isPinned ? `<span class="th-pin-mark" aria-hidden="true">${ICON_TOPIC_PIN_FILLED}</span>` : "";
 
       const cls = `th-pop-item${isAct ? " active" : ""}${stuck ? " is-stuck" : ""}${pending ? ` is-pending is-pending-${pendingKind}` : ""}${hasCollieBusy && !pending && !stuck ? " is-collie-busy" : ""}${unread && !pending && !stuck ? " is-unread" : ""}${waitingCueActive && !unread ? " is-waiting" : ""}${(isPinned || inProgress || hasTask || standaloneWorker || (unread && !isStub)) ? " is-active" : " is-inactive"}${hasTask ? " has-task" : ""}`;
       const rowAttrs = standaloneWorker && activeWorkers[0]?.name
-        ? `data-th-standalone-worker="${esc(activeWorkers[0].name)}" data-np-title="${esc(th.title)}" data-np-note="${esc(primaryTask?.tk?.note || "")}" data-np-entry="${esc(primaryTask?.tk?.entry_id || "")}"`
-        : (hasTask && taskHasExp)
-          ? `${th.rootId ? `data-th-pick="${esc(th.rootId)}" ` : ""}data-np-task-toggle="${esc(taskId)}" data-np-task="${esc(taskId)}" aria-expanded="${taskIsOpen ? "true" : "false"}"`
-          : `data-th-pick="${esc(th.rootId)}"`;
+        ? `data-th-standalone-worker="${esc(activeWorkers[0].name)}" data-np-title="${esc(dispTitle)}" data-np-note="${esc(primaryTask?.tk?.note || "")}" data-np-entry="${esc(primaryTask?.tk?.entry_id || "")}"`
+        : isFusedExpandable
+          ? `data-th-pick="${esc(th.rootId)}" data-np-task="${esc(taskId)}"`
+          : (hasTask && taskHasExp)
+            ? `data-np-task-toggle="${esc(taskId)}" data-np-task="${esc(taskId)}" aria-expanded="${taskIsOpen ? "true" : "false"}"`
+            : `data-th-pick="${esc(th.rootId)}"`;
       const rowMetaAttrs = `${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${hasTopic ? ' data-th-has-topic="1"' : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""}`;
-      const baseRowTitleTip = (hasTask && taskHasExp)
-        ? (taskIsOpen ? tx("notes.taskToggleCollapse", "{title} · 点击收起任务步骤", { title: th.title }) : tx("notes.taskToggleExpand", "{title} · 点击展开任务步骤", { title: th.title }))
+      const baseRowTitleTip = (hasTask && taskHasExp && !isFusedExpandable)
+        ? (taskIsOpen ? tx("notes.taskToggleCollapse", "{title} · 点击收起任务步骤", { title: dispTitle }) : tx("notes.taskToggleExpand", "{title} · 点击展开任务步骤", { title: dispTitle }))
         : (pinnedFallback && !th.rootId)
-          ? tx("notes.pinnedFallbackTip", "{title} · 点击查找历史对话", { title: th.title })
-          : (th.fullTitle || th.title);
+          ? tx("notes.pinnedFallbackTip", "{title} · 点击查找历史对话", { title: dispTitle })
+          : dispFullTitle;
       const rowTitleTip = crossDayDate && fullDateTip ? `${baseRowTitleTip} · ${fullDateTip}` : baseRowTitleTip;
       const cardAttr = hasTask ? ` data-np-task-card="${esc(taskId)}" data-np-has-exp="${taskHasExp ? "1" : "0"}"` : "";
 
       return `<div class="th-card${hasTask ? " has-task" : ""}${taskIsOpen ? " is-open" : ""}${isPinned ? " is-pinned" : ""}${standaloneTask ? " is-standalone-task" : ""}${standaloneWorker ? " is-standalone-worker" : ""}" role="listitem"${cardAttr}>
-        <div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}">
+        <div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${isFusedExpandable ? " has-task-toggle" : ""}">
           <button type="button" class="${cls}" ${rowAttrs}${rowMetaAttrs} title="${esc(rowTitleTip)}">
-            <div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(th.title)}</div>${pinMarkHtml}</div>${cueHtml}</div>
+            <div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>
             ${previewHtml}
           </button>
+          ${taskToggleBtnHtml}
           ${pinBtnHtml}
         </div>
         ${workerSubHtml}
@@ -1632,8 +1656,12 @@
       record(ev.from, at, true);
     };
     const thTopicKey = th.topicKey || normalizeTopicKey(th.topic);
-    if (thTopicKey) {
-      const topicWs = workersByTopic.get(thTopicKey);
+    const cleanThTopicKey = normalizeTopicKey(typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(th.topic) : th.topic);
+    const topicKeysToCheck = cleanThTopicKey && cleanThTopicKey !== thTopicKey
+      ? [thTopicKey, cleanThTopicKey].filter(Boolean)
+      : (thTopicKey ? [thTopicKey] : []);
+    for (let tki = 0; tki < topicKeysToCheck.length; tki++) {
+      const topicWs = workersByTopic.get(topicKeysToCheck[tki]);
       if (topicWs) {
         for (let i = 0; i < topicWs.length; i++) {
           const [name, w] = topicWs[i];
