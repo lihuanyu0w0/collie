@@ -996,8 +996,12 @@
     const isInPlace = !isPick && !!opts.inPlace && !!normRe?.entry;
     const scrollBottom = (isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false;
     const scBefore = scrollBottom && view === "collie" ? viewScroller("collie") : null;
-    const unreadBefore = (scrollBottom || !!skippedUnreadReturn) ? computeUnreadInfo(liveChatEntries(), readCursorId) : { firstUnreadId: "", count: 0 };
-    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && (
+    const unreadBefore = (scrollBottom || !!skippedUnreadReturn)
+      ? computeUnreadInfo(liveChatEntries(), readCursorId)
+      : { firstUnreadId: "", lastUnreadId: "", count: 0 };
+    const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
+      && isLastUnreadBottomVisible(scBefore, unreadBefore);
+    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
@@ -1094,7 +1098,7 @@
         const maxTop = Math.max(0, scAfter.scrollHeight - scAfter.clientHeight);
         const effST = Math.min(scAfter.scrollTop, maxTop);
         const visTop = scAfter.scrollTop + (er.top - sr.top) - effST;
-        if (visTop >= 0) {
+        if (sr.bottom > sr.top && er.bottom > er.top && visTop >= 0) {
           skippedUnreadReturn = null;
           updateSuperJump();
           maybeScheduleReadAtBottom({ fromUserAction: true });
