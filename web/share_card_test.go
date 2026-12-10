@@ -20,12 +20,19 @@ func TestShareCardEmbeddedAndDemoSynced(t *testing.T) {
 		if len(embedded) < 1024 {
 			t.Fatalf("embedded web/%s unexpectedly small (%d bytes)", rel, len(embedded))
 		}
+		rawWeb, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read web/%s: %v", rel, err)
+		}
+		if len(embedded) >= len(rawWeb) {
+			t.Fatalf("served web.FS %s (%d B) should be stripped smaller than raw web/%s (%d B)", rel, len(embedded), rel, len(rawWeb))
+		}
 		demoPath := filepath.Join("..", "docs", "demo", rel)
 		demoBytes, err := os.ReadFile(demoPath)
 		if err != nil {
 			t.Fatalf("read %s: %v (run `sh scripts/demo.sh`)", demoPath, err)
 		}
-		if !bytes.Equal(embedded, demoBytes) {
+		if !bytes.Equal(rawWeb, demoBytes) {
 			t.Fatalf("docs/demo/%s is out of sync with web/%s; run `sh scripts/demo.sh`", rel, rel)
 		}
 	}

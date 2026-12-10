@@ -28,12 +28,12 @@ import (
 func TestPerfP1P2FrontendContracts(t *testing.T) {
 	t.Parallel()
 
-	// 1) Verify P2a first-screen gzip savings (>50 KiB gz saved by removing share-card.js/css from index.html).
-	gzipLen := func(name string) int {
+	// 1) Verify P2a first-screen gzip savings (share-card.js/css removed from index.html AND stripped in BundleFS on demand).
+	gzipLenFS := func(fsys fs.FS, name string) int {
 		t.Helper()
-		raw, err := fs.ReadFile(FS, name)
+		raw, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			t.Fatalf("read web.FS %s: %v", name, err)
+			t.Fatalf("read %s: %v", name, err)
 		}
 		var buf bytes.Buffer
 		zw := gzip.NewWriter(&buf)
@@ -45,9 +45,16 @@ func TestPerfP1P2FrontendContracts(t *testing.T) {
 		}
 		return buf.Len()
 	}
-	scSavedGz := gzipLen("share-card.js") + gzipLen("share-card.css")
-	if scSavedGz < 50*1024 {
-		t.Fatalf("expected share-card.js + share-card.css gzip savings >= 50 KiB, got %d B", scSavedGz)
+	scRawGz := gzipLenFS(rawFS, "share-card.js") + gzipLenFS(rawFS, "share-card.css")
+	scServedGz := gzipLenFS(FS, "share-card.js") + gzipLenFS(FS, "share-card.css")
+	if scRawGz < 50*1024 {
+		t.Fatalf("expected raw share-card.js + share-card.css gzip size >= 50 KiB, got %d B", scRawGz)
+	}
+	if scServedGz < 45*1024 {
+		t.Fatalf("expected served share-card.js + share-card.css first-screen savings >= 45 KiB, got %d B", scServedGz)
+	}
+	if scServedGz >= scRawGz {
+		t.Fatalf("expected BundleFS-stripped share-card.* (%d B gz) to be smaller than raw (%d B gz)", scServedGz, scRawGz)
 	}
 	htmlBytes, err := fs.ReadFile(FS, "index.html")
 	if err != nil {
@@ -320,7 +327,8 @@ function buildSandbox(opts = {}) {
     "  globalThis.__T = {",
     "    boot, route, renderSuper, renderSide, renderNotebook, syncNotebookVisibility, setNotesExpanded, showLogin, snapCacheOpts,",
     "    armNotebookColdLoad, isNotebookColdLoading, applySuperUnreadAnchorScroll, scheduleCollieLayoutBatch,",
-    "    fetchSuperPeers, loadPeerAvatarMap, warmAutoIntegrations, ensureInboxPeersLoaded, loadAuto,",
+    "    fetchSuperPeers, loadPeerAvatarMap, warmAutoIntegrations, ensureInboxPeersLoaded, loadAuto, openPeerModal, refreshPeerModalData,",
+    "    modelsFor, resolveActiveQuotaContext, syncQuotaContext,",
     "    buildCollieSessionFilter, collectSearchableTasks, currentMdWorkerState, resolveInlineWorker, getCrewIndex,",
     "    openDevices, loadDevices, ensureShareCardLoaded, openShareCardForEntry, shareCardAssetUrl,",
     "    setView: (v) => { view = v; },",
@@ -761,6 +769,91 @@ function buildSandbox(opts = {}) {
     await env.T.boot();
     assert.equal(env.sideScroll.classList.contains("is-side-hydrating"), false, "P2-4: boot() / paintedFromCache clears .is-side-hydrating");
     assert.equal(env.notesPane.classList.contains("is-np-cold-hydrating"), false, "P2-4: boot() / paintedFromCache clears .is-np-cold-hydrating");
+  }
+
+  // ─── P3-1: /api/models empty/error passive backoff stops infinite warmDefaultModel -> syncQuotaContext loop ───
+  {
+    let modelsCalls = 0;
+    let mode = "empty";
+    const env = buildSandbox({
+      fetch: (url) => {
+        const mk = (obj) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(obj), json: async () => obj });
+        if (url.startsWith("/api/models?")) {
+          modelsCalls++;
+          if (mode === "error") return Promise.reject(new Error("offline"));
+          if (mode === "ok") return Promise.resolve(mk({ kind: "claude", default: "claude-sonnet-4", models: [{ id: "claude-sonnet-4", label: "Claude Sonnet 4" }], efforts: ["medium", "high"] }));
+          return Promise.resolve(mk({ kind: "claude", models: [], efforts: ["medium", "high"] }));
+        }
+        return Promise.resolve(mk({ ok: true }));
+      },
+    });
+    let quotaSyncCalls = 0;
+    env.ctx.window.__collieQuota = {
+      setContext() {
+        quotaSyncCalls++;
+        if (quotaSyncCalls < 20) env.T.resolveActiveQuotaContext();
+      },
+    };
+    env.T.setView("collie");
+    env.T.setBooted(true);
+    env.T.setSup({ router: { kind: "claude", alive: true, status: "idle" }, entries: [], workers: [], pending: [], pinned: [] });
+    // Trigger resolveActiveQuotaContext -> warmDefaultModel with empty server catalog: MUST stop after 1 request!
+    env.T.resolveActiveQuotaContext();
+    await env.flushMicrotasks(12);
+    assert.equal(modelsCalls, 1, "P3-1: empty /api/models catalog must not loop via warmDefaultModel -> syncQuotaContext");
+    // Repeated passive syncQuotaContext calls during cooldown window issue 0 additional fetches
+    env.T.syncQuotaContext();
+    env.T.resolveActiveQuotaContext();
+    await env.flushMicrotasks(10);
+    assert.equal(modelsCalls, 1, "P3-1: passive cooldown suppresses repeated /api/models retries");
+    // Explicit interactive call (non-passive) bypasses cooldown and recovers immediately once catalog is available
+    mode = "ok";
+    const recovered = await env.T.modelsFor("claude", "");
+    assert.equal(modelsCalls, 2, "P3-1: interactive modelsFor bypasses passive backoff");
+    assert.equal(recovered?.default, "claude-sonnet-4", "P3-1: interactive modelsFor recovers full catalog cleanly");
+  }
+
+  // ─── P3-2: openPeerModal + loadAuto('integrations') reuse fetchSuperPeers cache/ETag cleanly ───
+  {
+    let peersCalls = 0;
+    const env = buildSandbox({
+      fetch: (url, init) => {
+        const hdrs = init?.headers || {};
+        const mk = (obj, etag = "") => ({
+          ok: true, status: 200,
+          headers: { get: (k) => (String(k).toLowerCase() === "etag" ? etag : "application/json") },
+          text: async () => JSON.stringify(obj), json: async () => obj,
+        });
+        if (url === "/api/super/peers") {
+          peersCalls++;
+          if (hdrs["If-None-Match"] === '"peers-v2"') {
+            return Promise.resolve({ ok: false, status: 304, headers: { get: () => '"peers-v2"' }, text: async () => "" });
+          }
+          return Promise.resolve(mk({ hub_id: "h1", hub_name: "LocalHub", enabled: true, peers: [{ id: "p1", name: "PalOne", status: "active", mode: "advise" }], blocklist: [] }, '"peers-v2"'));
+        }
+        if (url === "/api/super/integrations") return Promise.resolve(mk({ integrations: [] }, '"int-v2"'));
+        if (url === "/api/super/plugins") return Promise.resolve(mk({ plugins: [] }, '"plg-v2"'));
+        return Promise.resolve(mk({ ok: true }));
+      },
+    });
+    const modalEl = env.ctx.document.getElementById("int-modal");
+    modalEl.open = false;
+    modalEl.showModal = () => { modalEl.open = true; };
+    modalEl.close = () => { modalEl.open = false; };
+    await env.T.loadPeerAvatarMap();
+    assert.equal(peersCalls, 1, "P3-2: initial cold-boot loadPeerAvatarMap fetches /api/super/peers once");
+    await env.T.openPeerModal("auto");
+    await env.flushMicrotasks(10);
+    assert.equal(peersCalls, 1, "P3-2: openPeerModal within 5s reuses fresh superPeersCache with zero duplicate request");
+    env.T.setView("auto");
+    env.T.setAutoTab("integrations");
+    await env.T.loadAuto("integrations");
+    await env.flushMicrotasks(10);
+    assert.equal(peersCalls, 1, "P3-2: loadAuto('integrations') within 5s reuses fresh superPeersCache with zero duplicate request");
+    // Explicit SSE-driven refreshPeerModalData() checks server via ETag (304) and retains data
+    await env.T.refreshPeerModalData();
+    assert.equal(peersCalls, 2, "P3-2: SSE refreshPeerModalData revalidates via ETag");
+    assert.equal(env.T.getPeersPayload()?.peers?.[0]?.name, "PalOne", "P3-2: cached peer list retained across 304");
   }
 
   console.log("OK_PERF_P1P2_FRONTEND");

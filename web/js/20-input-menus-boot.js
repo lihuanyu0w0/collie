@@ -3641,6 +3641,13 @@
     });
     const liveSup = await superP;
     if (loginSeq !== seqBeforeFetch) return;
+    if (liveSup?.plugins_summary) {
+      if ((liveSup.plugins_summary.total || 0) > 0 && !pluginsPayload) {
+        fetchAutoPlugins();
+      } else if (!liveSup.plugins_summary.total && typeof clearSidePluginsCache === "function") {
+        clearSidePluginsCache();
+      }
+    }
     if (!stateSettled) {
       await Promise.race([stateP, new Promise((r) => setTimeout(r, 40))]);
       if (loginSeq !== seqBeforeFetch) return;

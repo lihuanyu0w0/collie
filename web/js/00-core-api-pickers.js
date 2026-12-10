@@ -158,6 +158,7 @@
   var superPeersInflight = null;
   var superPeersCache = null;
   var superPeersFetchedAt = 0;
+  var superPeersFetchSeq = 0;
   function fetchSuperPeers(opts = {}) {
     const force = !!opts.force;
     const maxAgeMs = typeof opts.maxAgeMs === "number" ? opts.maxAgeMs : 0;
@@ -167,15 +168,16 @@
     }
     const useEtag = opts.etagKey !== false;
     if (useEtag && !superPeersCache) apiEtags.delete("peers");
+    const seq = ++superPeersFetchSeq;
     const p = api("/api/super/peers", useEtag ? { etagKey: "peers" } : undefined).then((pr) => {
       if (pr?._notModified) {
         if (superPeersCache) {
-          superPeersFetchedAt = Date.now();
+          if (seq === superPeersFetchSeq) superPeersFetchedAt = Date.now();
           return superPeersCache;
         }
         return pr;
       }
-      if (pr) {
+      if (pr && seq === superPeersFetchSeq) {
         superPeersCache = pr;
         superPeersFetchedAt = Date.now();
         if (seedPeerAvatarData(pr)) repaintPeerAvatarSurfaces();
@@ -577,6 +579,8 @@
   const modelInfo = {};
   const modelInfoResolved = {};
   const modelInfoAt = {};
+  const modelWarmRetryAt = {};
+  const modelWarmBackoffMs = {};
   function engineDisplayName(kind) {
     const raw = String(kind || "").trim();
     if (!raw) return "";
@@ -1176,6 +1180,7 @@
   }
   function clearSnapCache() {
     try { window.__collieCache?.clear?.(snapCacheOpts()); } catch {}
+    if (typeof clearSidePluginsCache === "function") clearSidePluginsCache();
   }
   function resetCachedHydration() {
     if (!hydratedFromCache && !cachePreAuth) return;
@@ -1397,6 +1402,7 @@
     }
     if (!r.hub && method !== "GET" && (String(path).startsWith("/api/super/") || String(path).startsWith("/api/memory/"))) {
       apiEtags.clear();
+      if (String(path).startsWith("/api/super/peers")) superPeersFetchedAt = 0;
     }
     return r.hub ? tagIds(data, r.hub.key) : data;
   }

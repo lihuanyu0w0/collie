@@ -81,7 +81,7 @@
       } else {
         el.innerHTML = "";
         el.title = "";
-        model = (await modelsFor(kind, "")).default || "";
+        model = (await modelsFor(kind, "", { passive: true })).default || "";
       }
     }
     if (el._key !== key) return;
@@ -376,7 +376,7 @@
         const warmKey = `${nk}|${id}`;
         if (chpWarmCatalogKeys.has(warmKey)) continue;
         chpWarmCatalogKeys.add(warmKey);
-        modelsFor(nk, "").then((info) => {
+        modelsFor(nk, "", { passive: true }).then((info) => {
           if (hasModelCatalog(info)) renderCollieHead();
         }).catch(() => {});
       }

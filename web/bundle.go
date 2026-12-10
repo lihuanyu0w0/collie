@@ -163,10 +163,97 @@ func stripJSCommentLines(src []byte) []byte {
 		}
 		return false
 	}
+	isJSPunct := func(c byte) bool {
+		switch c {
+		case ',', ';', '(', ')', '[', ']', '{', '}', ':', '?', '=', '+', '-', '*', '/', '%', '&', '|', '^', '~', '!', '<', '>':
+			return true
+		}
+		return false
+	}
+	canDropJSSpace := func(prev, next byte) bool {
+		if !isJSPunct(prev) && !isJSPunct(next) {
+			return false
+		}
+		if isIdentPart(prev) && isIdentPart(next) {
+			return false
+		}
+		switch prev {
+		case '+':
+			if next == '+' || next == '=' {
+				return false
+			}
+		case '-':
+			if next == '-' || next == '=' || next == '>' {
+				return false
+			}
+		case '/':
+			if next == '/' || next == '*' || next == '=' {
+				return false
+			}
+		case '*':
+			if next == '*' || next == '=' || next == '/' {
+				return false
+			}
+		case '=':
+			if next == '=' || next == '>' {
+				return false
+			}
+		case '!':
+			if next == '=' {
+				return false
+			}
+		case '<':
+			if next == '<' || next == '=' || next == '!' {
+				return false
+			}
+		case '>':
+			if next == '>' || next == '=' {
+				return false
+			}
+		case '&':
+			if next == '&' || next == '=' {
+				return false
+			}
+		case '|':
+			if next == '|' || next == '=' {
+				return false
+			}
+		case '?':
+			if next == '?' || next == '.' {
+				return false
+			}
+		case '%', '^':
+			if next == '=' {
+				return false
+			}
+		case '#', '@':
+			return false
+		}
+		if next == '#' || next == '@' {
+			return false
+		}
+		if isIdentPart(prev) && next == '/' {
+			return false
+		}
+		return true
+	}
 	trimTrailingHSpace := func() {
 		for len(out) > 0 && (out[len(out)-1] == ' ' || out[len(out)-1] == '\t' || out[len(out)-1] == '\r') {
 			out = out[:len(out)-1]
 		}
+	}
+	emitSafeNewline := func() {
+		if lineStart {
+			return
+		}
+		trimTrailingHSpace()
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			if last != '\n' && last != ';' && last != '{' && last != ',' && last != '(' && last != '[' {
+				out = append(out, '\n')
+			}
+		}
+		lineStart = true
 	}
 
 	i := 0
@@ -259,13 +346,7 @@ func stripJSCommentLines(src []byte) []byte {
 			continue
 		}
 		if c == '\n' {
-			if !lineStart {
-				trimTrailingHSpace()
-				if len(out) > 0 && out[len(out)-1] != '\n' {
-					out = append(out, '\n')
-				}
-				lineStart = true
-			}
+			emitSafeNewline()
 			i++
 			continue
 		}
@@ -286,11 +367,8 @@ func stripJSCommentLines(src []byte) []byte {
 				if p < n && src[p] != '\n' && src[p] != '\r' {
 					prev := out[len(out)-1]
 					next := src[p]
-					// No JS multi-character token starts with `, ; ( [ {` or
-					// ends with `, ; ) ] } {`, so horizontal spaces on those
-					// sides can never merge tokens or alter regex/ASI parsing.
-					if prev == ',' || prev == ';' || prev == '(' || prev == '[' || prev == '{' ||
-						next == ',' || next == ';' || next == ')' || next == ']' || next == '}' || next == '{' {
+					isBlockStart := next == '/' && p+1 < n && src[p+1] == '*'
+					if !isBlockStart && canDropJSSpace(prev, next) {
 						i = p
 						continue
 					}
@@ -307,13 +385,7 @@ func stripJSCommentLines(src []byte) []byte {
 					i++
 				}
 				if i < n && src[i] == '\n' {
-					if !lineStart {
-						trimTrailingHSpace()
-						if len(out) > 0 && out[len(out)-1] != '\n' {
-							out = append(out, '\n')
-						}
-						lineStart = true
-					}
+					emitSafeNewline()
 					i++
 				}
 				continue
@@ -927,10 +999,12 @@ type BundleFS struct {
 	htmlBytes []byte
 	htmlErr   error
 
-	i18nJS   strippedAsset
-	quotaJS  strippedAsset
-	cacheJS  strippedAsset
-	quotaCSS strippedAsset
+	i18nJS       strippedAsset
+	quotaJS      strippedAsset
+	cacheJS      strippedAsset
+	quotaCSS     strippedAsset
+	shareCardJS  strippedAsset
+	shareCardCSS strippedAsset
 }
 
 var (
@@ -1001,6 +1075,10 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 		return b.loadStrippedAsset(&b.cacheJS, name, stripJSCommentLines)
 	case "quota.css":
 		return b.loadStrippedAsset(&b.quotaCSS, name, stripServedCSS)
+	case "share-card.js":
+		return b.loadStrippedAsset(&b.shareCardJS, name, stripJSCommentLines)
+	case "share-card.css":
+		return b.loadStrippedAsset(&b.shareCardCSS, name, stripServedCSS)
 	default:
 		return nil, false, nil
 	}

@@ -161,6 +161,7 @@
   var superPeersInflight = null;
   var superPeersCache = null;
   var superPeersFetchedAt = 0;
+  var superPeersFetchSeq = 0;
   function fetchSuperPeers(opts = {}) {
     const force = !!opts.force;
     const maxAgeMs = typeof opts.maxAgeMs === "number" ? opts.maxAgeMs : 0;
@@ -170,15 +171,16 @@
     }
     const useEtag = opts.etagKey !== false;
     if (useEtag && !superPeersCache) apiEtags.delete("peers");
+    const seq = ++superPeersFetchSeq;
     const p = api("/api/super/peers", useEtag ? { etagKey: "peers" } : undefined).then((pr) => {
       if (pr?._notModified) {
         if (superPeersCache) {
-          superPeersFetchedAt = Date.now();
+          if (seq === superPeersFetchSeq) superPeersFetchedAt = Date.now();
           return superPeersCache;
         }
         return pr;
       }
-      if (pr) {
+      if (pr && seq === superPeersFetchSeq) {
         superPeersCache = pr;
         superPeersFetchedAt = Date.now();
         if (seedPeerAvatarData(pr)) repaintPeerAvatarSurfaces();
@@ -580,6 +582,8 @@
   const modelInfo = {};
   const modelInfoResolved = {};
   const modelInfoAt = {};
+  const modelWarmRetryAt = {};
+  const modelWarmBackoffMs = {};
   function engineDisplayName(kind) {
     const raw = String(kind || "").trim();
     if (!raw) return "";
@@ -1179,6 +1183,7 @@
   }
   function clearSnapCache() {
     try { window.__collieCache?.clear?.(snapCacheOpts()); } catch {}
+    if (typeof clearSidePluginsCache === "function") clearSidePluginsCache();
   }
   function resetCachedHydration() {
     if (!hydratedFromCache && !cachePreAuth) return;
@@ -1400,6 +1405,7 @@
     }
     if (!r.hub && method !== "GET" && (String(path).startsWith("/api/super/") || String(path).startsWith("/api/memory/"))) {
       apiEtags.clear();
+      if (String(path).startsWith("/api/super/peers")) superPeersFetchedAt = 0;
     }
     return r.hub ? tagIds(data, r.hub.key) : data;
   }
@@ -8414,7 +8420,7 @@
       } else {
         el.innerHTML = "";
         el.title = "";
-        model = (await modelsFor(kind, "")).default || "";
+        model = (await modelsFor(kind, "", { passive: true })).default || "";
       }
     }
     if (el._key !== key) return;
@@ -8709,7 +8715,7 @@
         const warmKey = `${nk}|${id}`;
         if (chpWarmCatalogKeys.has(warmKey)) continue;
         chpWarmCatalogKeys.add(warmKey);
-        modelsFor(nk, "").then((info) => {
+        modelsFor(nk, "", { passive: true }).then((info) => {
           if (hasModelCatalog(info)) renderCollieHead();
         }).catch(() => {});
       }
@@ -23593,12 +23599,21 @@
     const normKind = normModelKind(kind);
     const key = normKind + "@" + (machine || "");
     const force = !!opts?.refresh;
-    const stale = modelInfoAt[key] && (Date.now() - modelInfoAt[key] > MODEL_INFO_TTL_MS);
+    const passive = !!opts?.passive;
+    const now = Date.now();
+    const stale = modelInfoAt[key] && (now - modelInfoAt[key] > MODEL_INFO_TTL_MS);
     if (force || stale) {
       delete modelInfo[key];
       delete modelInfoAt[key];
     }
+    if (force || !passive) {
+      delete modelWarmRetryAt[key];
+      if (force) delete modelWarmBackoffMs[key];
+    }
     if (!modelInfo[key]) {
+      if (passive && !force && modelWarmRetryAt[key] && now < modelWarmRetryAt[key]) {
+        return modelInfoResolved[key] || emptyModelInfo(normKind);
+      }
       const q = new URLSearchParams({ kind: normKind });
       if (machine) q.set("machine", machine);
       if (force) q.set("refresh", "1");
@@ -23611,8 +23626,13 @@
         if (!failed && hasModelCatalog(normalized)) {
           modelInfoResolved[key] = normalized;
           modelInfoAt[key] = Date.now();
+          delete modelWarmRetryAt[key];
+          delete modelWarmBackoffMs[key];
         } else {
           if (modelInfo[key] === req) delete modelInfo[key];
+          const nextBackoff = Math.min(60000, (modelWarmBackoffMs[key] || 7500) * 2);
+          modelWarmBackoffMs[key] = nextBackoff;
+          modelWarmRetryAt[key] = Date.now() + nextBackoff;
           if (!hasModelCatalog(modelInfoResolved[key])) {
             delete modelInfoResolved[key];
           } else if (failed) {
@@ -23699,9 +23719,13 @@
     };
     const warmDefaultModel = (kind, machine = "") => {
       if (!kind || cachePreAuth) return;
-      const key = kind + "@" + (machine || "");
+      const normKind = typeof normModelKind === "function" ? normModelKind(kind) : kind;
+      const key = normKind + "@" + (machine || "");
       if (modelInfoResolved[key] || modelInfo[key]) return;
-      modelsFor(kind, machine || "").then(() => syncQuotaContext()).catch(() => {});
+      if (modelWarmRetryAt[key] && Date.now() < modelWarmRetryAt[key]) return;
+      modelsFor(normKind, machine || "", { passive: true }).then((info) => {
+        if (info && (info.default || hasModelCatalog(info))) syncQuotaContext();
+      }).catch(() => {});
     };
 
     const routerQuotaContext = (fallbackKind = "", fallbackModel = "", machine = "") => {
@@ -26149,11 +26173,13 @@
 
   function fetchAutoPlugins() {
     if (pluginsFetchPromise) return pluginsFetchPromise;
+    if (!pluginsPayload) apiEtags.delete("plugins");
     const gen = ++pluginsFetchGen;
     const p = api("/api/super/plugins", { etagKey: "plugins" }).then((plg) => {
       if (gen !== pluginsFetchGen) return pluginsPayload;
       if (plg && !plg._notModified) {
         pluginsPayload = plg;
+        writeSidePluginsCache(plg);
         if (autoCache.integrations) autoCache.integrations.pluginsData = plg;
       }
       return pluginsPayload;
@@ -26169,6 +26195,9 @@
   function syncPluginsOnSummaryChange() {
     if ((sup.plugins_summary?.total || 0) > 0 || (pluginsPayload?.plugins?.length || 0) > 0) {
       fetchAutoPlugins();
+    } else if (sup.plugins_summary && !sup.plugins_summary.total) {
+      clearSidePluginsCache();
+      renderSidePluginPages();
     }
   }
 
@@ -27086,7 +27115,7 @@
           ? await intWarmPromise.then((c) => [c?.intData || API_NOT_MODIFIED, c?.peersData || superPeersCache || API_NOT_MODIFIED])
           : await Promise.all([
               api("/api/super/integrations", { etagKey: "integrations" }),
-              fetchSuperPeers().catch(() => null),
+              fetchSuperPeers({ maxAgeMs: 5000 }).catch(() => null),
             ]);
         if (seq !== autoLoadSeq || view !== "auto" || autoTab !== "integrations") return;
         const nextInt = r?._notModified ? (autoCache.integrations?.intData || intPayload) : r;
@@ -27269,8 +27298,66 @@
   let _sidePluginsPendingClose = null;
   let _sidePluginsWired = false;
   let _sidePluginsPopWired = false;
+  var _sidePluginsCache = null;
+  var _sidePluginsCacheLoaded = false;
+  function readSidePluginsCache() {
+    if (!_sidePluginsCacheLoaded) {
+      _sidePluginsCacheLoaded = true;
+      try {
+        const raw = store.get("sidePlugins", null);
+        _sidePluginsCache = Array.isArray(raw) ? raw : null;
+      } catch {
+        _sidePluginsCache = null;
+      }
+    }
+    return _sidePluginsCache;
+  }
+  function writeSidePluginsCache(plg) {
+    const items = sidebarWebPlugins(plg).map((it) => {
+      const p = it.p || {};
+      const out = {
+        id: it.id,
+        name: it.name,
+        kind: it.kind || "service",
+        icon: it.icon || "",
+        state: p.state || "connected",
+        enabled: p.enabled !== false,
+      };
+      if (p.readonly) out.readonly = true;
+      if (p.capabilities && typeof p.capabilities === "object") {
+        const caps = {};
+        if (p.capabilities.start) caps.start = true;
+        if (p.capabilities.toggle) caps.toggle = true;
+        if (Object.keys(caps).length) out.capabilities = caps;
+      }
+      if (p.web_proxy_url) out.web_proxy_url = p.web_proxy_url;
+      else if (p.web_url) out.web_url = p.web_url;
+      return out;
+    });
+    _sidePluginsCache = items;
+    _sidePluginsCacheLoaded = true;
+    try {
+      if (items.length) store.set("sidePlugins", items);
+      else store.set("sidePlugins", null);
+    } catch {}
+  }
+  function clearSidePluginsCache() {
+    _sidePluginsCache = null;
+    _sidePluginsCacheLoaded = true;
+    try { store.set("sidePlugins", null); } catch {}
+  }
+  function hasCachedSidePlugins() {
+    if ((sup?.plugins_summary?.total || 0) <= 0) return false;
+    const cached = readSidePluginsCache();
+    return Array.isArray(cached) && cached.length > 0;
+  }
   function sidebarWebPlugins(plg = pluginsPayload) {
-    const list = Array.isArray(plg?.plugins) ? plg.plugins : [];
+    let list = Array.isArray(plg?.plugins) ? plg.plugins : null;
+    if (!list && plg == null && (sup?.plugins_summary?.total || 0) > 0) {
+      const cached = readSidePluginsCache();
+      if (Array.isArray(cached) && cached.length) list = cached;
+    }
+    if (!list) return [];
     const out = [];
     for (const p of list) {
       const href = pluginOpenWebHref(p);
@@ -27355,16 +27442,28 @@
       const sideRect = triggerEl?.closest?.(".side")?.getBoundingClientRect?.();
       const anchorRight = sideRect && sideRect.width > 0 && sideRect.right >= r.right ? sideRect.right : r.right;
       if (anchorRight + 8 + popW <= vw - 12) {
-        const top = Math.max(10, Math.min(vh - 128, Math.round(r.top - 4)));
         pop.style.left = `${Math.round(anchorRight + 8)}px`;
-        pop.style.top = `${top}px`;
-        pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        if (r.bottom > vh * 0.5) {
+          const bottom = Math.max(12, Math.round(vh - r.bottom));
+          pop.style.bottom = `${bottom}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, Math.round(r.bottom - 12)))}px`;
+        } else {
+          const top = Math.max(10, Math.min(vh - 128, Math.round(r.top - 4)));
+          pop.style.top = `${top}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        }
       } else {
         const left = Math.max(10, Math.min(vw - popW - 10, Math.round(r.left)));
-        const top = Math.max(10, Math.min(vh - 128, Math.round(r.bottom + 6)));
         pop.style.left = `${left}px`;
-        pop.style.top = `${top}px`;
-        pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        if (r.bottom > vh * 0.5) {
+          const bottom = Math.max(12, Math.round(vh - r.top + 6));
+          pop.style.bottom = `${bottom}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, Math.round(r.top - 16)))}px`;
+        } else {
+          const top = Math.max(10, Math.min(vh - 128, Math.round(r.bottom + 6)));
+          pop.style.top = `${top}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        }
       }
     } else {
       pop.style.left = "12px";
@@ -30829,11 +30928,12 @@
     });
   }
 
-  async function refreshPeerModalData() {
+  async function refreshPeerModalData(opts = {}) {
     if (!intModal?.open || intModalKind !== "peers" || !intModalDraft) return;
     const d = intModalDraft;
     try {
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers(opts);
+      if (!pr || pr._notModified) return;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       const prevSig = d._dataSig || "";
       const nextSig = peerDataSig(pr);
@@ -31964,9 +32064,17 @@
     resetIntModalChrome();
     stopPeerModalResources();
     const directHistoryPeerId = String(opts.historyPeerId || "").trim();
-    let data = peersPayload;
+    let data = peersPayload || superPeersCache;
     if (!directHistoryPeerId && (!data || opts.refresh)) {
-      try { data = await api("/api/super/peers"); peersPayload = data; } catch (err) { toast(err.message, "attn"); return; }
+      try {
+        const fetched = await fetchSuperPeers({ force: !!opts.refresh, maxAgeMs: opts.refresh ? 0 : 5000 });
+        if (fetched && !fetched._notModified) {
+          data = fetched;
+          peersPayload = fetched;
+        }
+      } catch (err) { toast(err.message, "attn"); return; }
+    } else if (!peersPayload && data) {
+      peersPayload = data;
     }
     if (!data) {
       data = { hub_id: "", hub_name: tx("peer.myCollie", "我的 Collie"), enabled: true, addrs: [], peers: [], blocklist: [] };
@@ -32080,8 +32188,8 @@
     } else if (tab === "card") {
       ensurePeerInvite(false);
     }
-    // Refresh live peers data in the background in case another device changed it.
-    refreshPeerModalData();
+    // Refresh live peers data in the background in case another device changed it (reuses fresh <5s cache).
+    refreshPeerModalData({ maxAgeMs: 5000 });
     if (d.focusNameOnce && !directHistoryPeerId) {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (intModal?.open && intModalKind === "peers" && intModalDraft === d) {
@@ -32453,7 +32561,7 @@
             const savedMode = peerModeInfo(res?.default_mode || next).id;
             d.genMode = savedMode;
             if (d.data) d.data.default_mode = savedMode;
-            const pr = await api("/api/super/peers").catch(() => null);
+            const pr = await fetchSuperPeers({ force: true }).catch(() => null);
             if (pr && intModal?.open && intModalKind === "peers" && intModalDraft === d) {
               peersPayload = pr;
               d.data = pr;
@@ -32491,7 +32599,7 @@
           patchPeerHeaderAndList();
           try {
             await api(`/api/super/peers/${encodeURIComponent(p.id)}`, { method: "PATCH", body: { mode: next } });
-            const pr = await api("/api/super/peers");
+            const pr = await fetchSuperPeers({ force: true });
             peersPayload = pr;
             if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
             d.data = pr;
@@ -32521,7 +32629,7 @@
     patchPeerHeaderAndList();
     try {
       await api(`/api/super/peers/${encodeURIComponent(pid)}`, { method: "PATCH", body: { status: nextStatus } });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (intModalDraft !== d) return;
       d.data = pr;
@@ -32623,7 +32731,7 @@
               ? { busy: false, ok: true, msg: okMsg }
               : { busy: false, ok: false, msg: res.error || tx("peer.pingFailed", "连接失败") };
             if (res.ok || res.link_mode === "pull_server" || res.degraded || res.status === "revoked_by_peer") {
-              const pr = await api("/api/super/peers").catch(() => null);
+              const pr = await fetchSuperPeers({ force: true }).catch(() => null);
               if (pr && intModalDraft === d) { peersPayload = pr; d.data = pr; d._dataSig = peerDataSig(pr); }
               if (view === "auto" && autoTab === "integrations") loadAuto();
             }
@@ -33320,7 +33428,7 @@
         method: "PATCH",
         body: { name: next },
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -33401,7 +33509,7 @@
         method: "PATCH",
         body: { note: next },
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -33564,7 +33672,7 @@
         method: "POST",
         body,
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (intModalDraft !== d) return;
       d.data = pr;
@@ -33636,7 +33744,7 @@
     syncPeerBioDisplay(next);
     try {
       await api("/api/super/peers/settings", { body: { bio: next } });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -34067,7 +34175,7 @@
       setText($("#peer-hub-name-text"), next);
       try {
         await api("/api/super/peers/settings", { body: { hub_name: next } });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
         d.data = pr;
@@ -34337,7 +34445,7 @@
         const res = await api("/api/super/peers/pair", {
           body: { invite_code: parsed.inviteCode || d.pasteRaw.trim(), name: d.pairName.trim(), mode: d.pairMode },
         });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
         d.data = pr;
@@ -34530,7 +34638,7 @@
           method: "POST",
           body: { block: !!block },
         });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (intModalDraft !== d) return;
         d.data = pr;
@@ -34555,7 +34663,7 @@
         patchPeerHeaderAndList();
         try {
           await api(`/api/super/peers/${encodeURIComponent(pid)}`, { method: "DELETE" });
-          const pr = await api("/api/super/peers");
+          const pr = await fetchSuperPeers({ force: true });
           peersPayload = pr;
           if (intModalDraft !== d) return;
           d.data = pr;
@@ -34589,7 +34697,7 @@
       patchPeerHeaderAndList();
       try {
         await api(`/api/super/peers/${encodeURIComponent(pid)}${block ? "?block=1" : ""}`, { method: "DELETE" });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (intModalDraft !== d) return;
         d.data = pr;
@@ -34612,7 +34720,7 @@
         const hid = btn.dataset.peerUnblock;
         try {
           await api(`/api/super/peers/blocklist/${encodeURIComponent(hid)}`, { method: "DELETE" });
-          const pr = await api("/api/super/peers");
+          const pr = await fetchSuperPeers({ force: true });
           peersPayload = pr;
           if (intModalDraft !== d) return;
           d.data = pr;
@@ -43824,7 +43932,7 @@
     } else {
       clearDetailModel();
     }
-    const info = await modelsFor(kind, machine || "").catch(() => ({}));
+    const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
     if (el._key !== key) return;
     applyDetailModelDisplay(el, formatRunModelDisplay(run, kind, info), kind, info);
     syncQuotaContext();
@@ -67483,7 +67591,7 @@
     } else {
       clearWdModelDisplay(true);
     }
-    const info = await modelsFor(kind, machine || "").catch(() => ({}));
+    const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
     if (!activeWorkerKey || wdModelKey !== key) return;
     if (catalogMissing(info)) {
       clearWdModelDisplay(true);
@@ -77474,6 +77582,13 @@
     });
     const liveSup = await superP;
     if (loginSeq !== seqBeforeFetch) return;
+    if (liveSup?.plugins_summary) {
+      if ((liveSup.plugins_summary.total || 0) > 0 && !pluginsPayload) {
+        fetchAutoPlugins();
+      } else if (!liveSup.plugins_summary.total && typeof clearSidePluginsCache === "function") {
+        clearSidePluginsCache();
+      }
+    }
     if (!stateSettled) {
       await Promise.race([stateP, new Promise((r) => setTimeout(r, 40))]);
       if (loginSeq !== seqBeforeFetch) return;

@@ -35,16 +35,19 @@ func TestSidebarAdaptivePagePluginsEntry(t *testing.T) {
 	sideCSS := string(sideCSSBytes)
 	i18nJS := string(i18nBytes)
 
-	// 1. Static placement, visual iron-rule, and demo-sync guardrails
-	autoIdx := strings.Index(indexHTML, `id="nav-auto"`)
+	// 1. Static placement (bottom-left low-frequency zone above side-foot / sr-foot, zero .side-scroll CLS), visual iron-rule, and demo-sync guardrails
+	sideNavEndIdx := strings.Index(indexHTML, "</nav>")
+	sideScrollIdx := strings.Index(indexHTML, `<div class="side-scroll">`)
 	sidePluginsIdx := strings.Index(indexHTML, `<div class="side-plugins" id="side-plugins" hidden></div>`)
-	if autoIdx < 0 || sidePluginsIdx < 0 || sidePluginsIdx <= autoIdx {
-		t.Fatalf("web/index.html must mount hidden #side-plugins directly below #nav-auto (auto=%d, plugins=%d)", autoIdx, sidePluginsIdx)
+	sideFootIdx := strings.Index(indexHTML, `<footer class="side-foot">`)
+	if sideNavEndIdx < 0 || sideScrollIdx < 0 || sidePluginsIdx < 0 || sideFootIdx < 0 || sidePluginsIdx <= sideScrollIdx || sidePluginsIdx >= sideFootIdx {
+		t.Fatalf("web/index.html must mount hidden #side-plugins in bottom-left zone below .side-scroll and above .side-foot (navEnd=%d, scroll=%d, plugins=%d, foot=%d)", sideNavEndIdx, sideScrollIdx, sidePluginsIdx, sideFootIdx)
 	}
-	railAutoIdx := strings.Index(indexHTML, `id="rail-auto"`)
+	srMidIdx := strings.Index(indexHTML, `<div class="sr-mid">`)
 	railPluginsIdx := strings.Index(indexHTML, `<div class="sr-plugins" id="rail-plugins" hidden></div>`)
-	if railAutoIdx < 0 || railPluginsIdx < 0 || railPluginsIdx <= railAutoIdx {
-		t.Fatalf("web/index.html must mount hidden #rail-plugins directly below #rail-auto (railAuto=%d, railPlugins=%d)", railAutoIdx, railPluginsIdx)
+	srFootIdx := strings.Index(indexHTML, `<div class="sr-foot">`)
+	if srMidIdx < 0 || railPluginsIdx < 0 || srFootIdx < 0 || railPluginsIdx <= srMidIdx || railPluginsIdx >= srFootIdx {
+		t.Fatalf("web/index.html must mount hidden #rail-plugins in bottom-left rail zone below .sr-mid and above .sr-foot (mid=%d, plugins=%d, foot=%d)", srMidIdx, railPluginsIdx, srFootIdx)
 	}
 	if !strings.Contains(indexHTML, `<div id="side-plugins-pop" class="side-plugins-pop" popover="auto" role="dialog"`) {
 		t.Fatal("web/index.html missing native popover #side-plugins-pop")
@@ -61,6 +64,7 @@ func TestSidebarAdaptivePagePluginsEntry(t *testing.T) {
 	popEnd := strings.Index(sideCSS[popIdx:], "}")
 	popRule := sideCSS[popIdx : popIdx+popEnd+1]
 	for _, want := range []string{
+		"inset: auto;",
 		"border: 1px solid var(--line-2);",
 		"box-shadow: none;",
 		"background: var(--bg);",
@@ -371,12 +375,15 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
   assert.equal(railPlugins.dataset.mode, "popover");
   assert.ok(railPlugins.innerHTML.includes('id="rail-plugins-btn"'), "narrow rail collapses to 1 icon trigger");
 
-  // Open popover from expanded sidebar trigger on desktop
+  // Open popover from expanded sidebar trigger at bottom-left on desktop (anchors upward from bottom)
+  navPluginsBtn.setRect({ left: 10, right: 260, top: 716, bottom: 746, width: 250, height: 30 });
   sidePlugins.dispatch("pointerdown", { target: navPluginsBtn });
   sidePlugins.dispatch("click", { target: navPluginsBtn, detail: 1 });
   assert.equal(T.isSidePluginsPopOpen(), true, "clicking #nav-plugins-btn opens #side-plugins-pop");
   assert.equal(navPluginsBtn.getAttribute("aria-expanded"), "true");
   assert.equal(pop.style.left, "268px", "desktop popover opens cleanly to the right of sidebar (260 + 8)");
+  assert.equal(pop.style.bottom, "54px", "bottom-left desktop popover anchors upward from viewport bottom (800 - 746)");
+  assert.equal(pop.style.top, "", "bottom-anchored desktop popover leaves top unset");
   assert.equal((pop.innerHTML.match(/class="spp-item"/g) || []).length, 3, "popover lists all 3 enabled page plugins");
   assert.ok(pop.innerHTML.includes('id="spp-manage-link"') && pop.innerHTML.includes('href="#/auto?tab=integrations"') && pop.innerHTML.includes("管理 ›"), "popover footer includes 管理 › jumping to integrations");
   // Ensure zero OS color emoji or iframe shell
@@ -390,12 +397,14 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
   assert.equal(T.isSidePluginsPopOpen(), false, "re-clicking trigger stays closed after native light-dismiss");
   assert.equal(navPluginsBtn.getAttribute("aria-expanded"), "false");
 
-  // Open from narrow rail button (tablet/collapsed desktop)
+  // Open from narrow rail button at bottom-left (tablet/collapsed desktop)
+  railPluginsBtn.setRect({ left: 10, right: 44, top: 610, bottom: 644, width: 34, height: 34 });
   railPlugins.dispatch("pointerdown", { target: railPluginsBtn });
   railPlugins.dispatch("click", { target: railPluginsBtn, detail: 1 });
   assert.equal(T.isSidePluginsPopOpen(), true, "narrow rail trigger opens #side-plugins-pop");
   assert.equal(railPluginsBtn.getAttribute("aria-expanded"), "true");
   assert.equal(pop.style.left, "52px", "narrow rail popover opens to the right of rail (44 + 8)");
+  assert.equal(pop.style.bottom, "156px", "bottom-left narrow rail popover anchors upward from bottom (800 - 644)");
 
   // Clicking a plugin link inside popover closes popover without preventDefault (lets native new tab open)
   const fakeItem = makeEl("", "A");
@@ -404,16 +413,17 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
   assert.equal(itemClickRes.prevented, false, "clicking plugin link must not preventDefault so browser opens new tab");
   assert.equal(T.isSidePluginsPopOpen(), false, "clicking plugin link closes popover");
 
-  // Mobile (390px): opens below trigger spanning sidebar width with 12px margin
+  // Mobile (390px): bottom-left trigger opens directly above trigger spanning sidebar width with 12px margin
   fakeInnerW = 390;
   fakeInnerH = 844;
-  navPluginsBtn.setRect({ left: 8, right: 382, top: 112, bottom: 150, width: 374, height: 38 });
+  navPluginsBtn.setRect({ left: 8, right: 382, top: 740, bottom: 778, width: 374, height: 38 });
   sidePlugins.dispatch("pointerdown", { target: navPluginsBtn });
   sidePlugins.dispatch("click", { target: navPluginsBtn, detail: 0 });
   assert.equal(T.isSidePluginsPopOpen(), true);
   assert.equal(pop.style.left, "12px", "mobile popover aligns with 12px horizontal gutter");
   assert.equal(pop.style.width, "366px", "mobile popover fits cleanly within 390px viewport");
-  assert.equal(pop.style.top, "156px", "mobile popover opens directly below trigger");
+  assert.equal(pop.style.bottom, "110px", "bottom-left mobile popover opens upward above trigger (844 - 740 + 6)");
+  assert.equal(pop.style.top, "", "upward mobile popover leaves top unset");
 
   // Clicking 管理 › closes popover and switches autoTab -> integrations
   T.setAutoTab("memory");
