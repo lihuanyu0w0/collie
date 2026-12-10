@@ -4,7 +4,11 @@
     lastLive = null;
     const box = $("#live");
     if (box) { box.hidden = true; box.innerHTML = ""; box._html = ""; }
-    $("#thread")?.classList?.remove("asking");
+    const th = $("#thread");
+    if (th) {
+      th.classList?.remove("asking");
+      if (typeof stopTlLiveTicker === "function") stopTlLiveTicker(th);
+    }
   }
   function resetChat(opts = null) {
     cancelChatPatchDraw();
@@ -176,7 +180,17 @@
       }
       drawLive(lv);
     });
-    es.addEventListener("gone", () => { if (!alive()) return; flushChatPatchDraw(); flushThreadStreamPacer(th); clearStartupFallback(th); clearDetailLive(); $("#gone").hidden = false; closeStream(); });
+    es.addEventListener("gone", () => {
+      if (!alive()) return;
+      flushChatPatchDraw();
+      flushThreadStreamPacer(th);
+      clearStartupFallback(th);
+      const needRedraw = !!(th._msgs?.length && typeof th._redraw === "function" && (th._lastLiveWorking || !th._isEnded));
+      clearDetailLive();
+      if (needRedraw) th._redraw();
+      $("#gone").hidden = false;
+      closeStream();
+    });
   }
   // Threads on a .viewer.chatbg scroll the viewer around them.
   const scroller = (el) => el.closest(".viewer.chatbg") || el;

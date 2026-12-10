@@ -2689,9 +2689,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   display: inline-flex; align-items: center; justify-content: center;
   min-inline-size: 26px; min-block-size: 26px; padding: 0 4px; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--fg-2); cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 .router-auth-note .ra-copy:hover { color: var(--fg); background: var(--st-tint); border-color: transparent; }
 .router-auth-note .ra-copy[data-copied] { color: var(--ok-fg); background: var(--ok-tint); border-color: transparent; }
+.router-auth-note .ra-copy[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); border-color: transparent; }
 .router-auth-note .ra-copy:focus-visible { outline: 2px solid var(--attn); outline-offset: 2px; }
 .router-auth-note .ra-copy svg { width: 14px; height: 14px; }
 .router-auth-note .ra-copy-tip {

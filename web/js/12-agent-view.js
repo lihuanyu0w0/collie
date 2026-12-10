@@ -2,7 +2,13 @@
   function renderHead() {
     const v = find(current);
     if (!v) {
-      if (view === "pane" && current) clearDetailLive();
+      if (view === "pane" && current) {
+        clearDetailLive();
+        const th = $("#thread");
+        if (th?._msgs?.length && typeof th._redraw === "function" && (th._lastLiveWorking || !th._isEnded)) {
+          th._redraw();
+        }
+      }
       return;
     }
     markSeen(v);
@@ -47,6 +53,13 @@
     st.className = "status " + stVal;
     st.title = stErr ? `${stText}：${stErr}` : "";
     st.innerHTML = `<span class="dot ${esc(stVal)}" aria-hidden="true"></span>${esc(stText)}`;
+    if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
+      clearDetailLive();
+      const th = $("#thread");
+      if (th?._msgs?.length && typeof th._redraw === "function" && (th._lastLiveWorking || !th._isEnded)) {
+        th._redraw();
+      }
+    }
     const ms = state.machines || [];
     const home = ms.find((m) => m.id === (v.machine || ""))?.home;
     const cwd = home && (v.cwd || "").startsWith(home) ? "~" + v.cwd.slice(home.length) : tilde(v.cwd);

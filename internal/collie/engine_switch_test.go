@@ -865,8 +865,8 @@ func TestSuperSwitchRouterEngineEffortHandling(t *testing.T) {
 	sp.mu.Lock()
 	got = sp.st.Settings
 	sp.mu.Unlock()
-	if got.RouterEffort != "xhigh" {
-		t.Fatalf("legacy inherit RouterEffort = %q, want xhigh (clamped from max)", got.RouterEffort)
+	if got.RouterEffort != "max" {
+		t.Fatalf("legacy inherit RouterEffort = %q, want max", got.RouterEffort)
 	}
 
 	// 5) Standalone plugin with efforts: explicit effort persists; legacy inherit clamps smoothly; explicit default clears.

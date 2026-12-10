@@ -292,9 +292,12 @@
     wdPeekNoteEl.hidden = hasTodos;
     if (wdTodoTriggerEl) wdTodoTriggerEl.hidden = !hasTodos;
     if (hasTodos) return;
-    const isLive = !!wdPaneId && !!find(wdPaneId);
-    const liveAgent = isLive ? find(wdPaneId) : null;
-    if (!isLive) {
+    const { supW, liveAgent: ctxLiveAgent } = resolveWorkerContext();
+    const paneMatch = wdPaneId ? find(wdPaneId) : null;
+    const liveAgent = ctxLiveAgent || (paneMatch?.is_agent ? paneMatch : null);
+    const effStatus = resolveEffectiveWorkerStatus(supW, paneMatch);
+    const isEnded = !paneMatch || !!supW?.ended || effStatus === "gone" || effStatus === "stopped" || effStatus === "failed" || (!liveAgent && effStatus === "shell");
+    if (isEnded) {
       wdWorkingNoteActive = false;
       wdWorkingNoteTail = "";
       if (wdPeekNoteEl._mode !== "plain") {
@@ -305,10 +308,8 @@
       }
       return;
     }
-    const { supW } = resolveWorkerContext();
-    const effStatus = resolveEffectiveWorkerStatus(supW, liveAgent);
     const liveNotAsking = !!(wdLastLive && wdLastLive.status === "blocked" && (wdLastLive.asking === false || wdLastLive.ask_silenced === true));
-    if (effStatus === "blocked" && isAgentAskVisible(liveAgent) && !liveNotAsking) {
+    if (effStatus === "blocked" && isAgentAskVisible(paneMatch) && !liveNotAsking) {
       wdWorkingNoteActive = false;
       const msg = tx("worker.peekBlocked", "等待你确认 · 请在上方审批");
       if (wdPeekNoteEl._mode !== "plain") {
@@ -318,6 +319,10 @@
         setText(wdPeekNoteEl, msg);
       }
       return;
+    }
+    if (wdWorkingNoteActive && effStatus !== "working" && effStatus !== "starting" && wdLastLive?.status !== "working") {
+      wdWorkingNoteActive = false;
+      wdWorkingNoteTail = "";
     }
     if (wdWorkingNoteActive) {
       const label = formatLocalizedStepText(wdWorkingNoteTail) || tx("st.working", "工作中…");
@@ -1483,14 +1488,21 @@
     return true;
   }
   function drawWdLive(l) {
-    if (!activeWorkerKey || !wdPaneId || !find(wdPaneId)) {
+    const paneMatch = wdPaneId ? find(wdPaneId) : null;
+    if (!activeWorkerKey || !wdPaneId || !paneMatch) {
+      clearWdLive(wdPaneId);
+      return;
+    }
+    const { supW, liveAgent } = resolveWorkerContext();
+    const effSt = resolveEffectiveWorkerStatus(supW, paneMatch);
+    if (supW?.ended || effSt === "gone" || effSt === "stopped" || effSt === "failed" || (!liveAgent && effSt === "shell")) {
       clearWdLive(wdPaneId);
       return;
     }
     wdLastLive = l;
     const isBlockedAsk = !!(l && l.status === "blocked" && !l.ask_silenced && l.asking !== false && l.approval);
     if (wdPaneId) {
-      if (l && (l.status === "working" || l.tail || isBlockedAsk)) {
+      if (l && (l.status === "working" || isBlockedAsk)) {
         wdLiveCache.set(wdPaneId, l);
         while (wdLiveCache.size > 24) wdLiveCache.delete(wdLiveCache.keys().next().value);
       } else {
@@ -1759,7 +1771,14 @@
     }
     const lastErr = (status === "error" || status === "retrying") ? effectiveAgentLastError(activePane, supW) : "";
     const retryCount = (status === "error" || status === "retrying") ? effectiveAgentRetryCount(activePane, supW) : 0;
+    const workerEnded = !!(supW?.ended || status === "gone" || status === "stopped" || status === "failed");
     const isLive = !!activePane;
+    if (workerEnded) {
+      clearWdLive(wdPaneId || wdLastLivePaneId);
+    } else if (isLive && wdWorkingNoteActive && status !== "working" && status !== "starting" && wdLastLive?.status !== "working") {
+      wdWorkingNoteActive = false;
+      wdWorkingNoteTail = "";
+    }
     const pastLbl = workerLabelOf(past) || (past?.title && !isDirtyHistTitle(past.title) ? cleanLabel(past.title) : "");
     const workerLbl = (activePane ? agentLabelOf(activePane) : "") || workerLabelOf(supW) || pastLbl;
     const dispTitle = workerLbl || name || (past ? histName(past) : "") || wdTaskTitle || (activePane ? title(activePane) : tx("worker.defaultTitle", "进行中任务"));
@@ -3727,10 +3746,14 @@
         setWorkerW(nextW);
         if (dragSnap && sc && view === "collie") applyColliePos(sc, dragSnap);
       };
+      let ended = false;
       const up = () => {
+        if (ended) return;
+        ended = true;
         grip.removeEventListener("pointermove", move);
         grip.removeEventListener("pointerup", up);
         grip.removeEventListener("pointercancel", up);
+        grip.removeEventListener("lostpointercapture", up);
         document.body.classList.remove("dragging");
         if (moved) {
           const finalW = _lastWorkerW || drawerDefaultW();
@@ -3748,6 +3771,7 @@
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", up, { once: true });
       grip.addEventListener("pointercancel", up, { once: true });
+      grip.addEventListener("lostpointercapture", up, { once: true });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || !activeWorkerKey || wdDrawer.hidden) return;

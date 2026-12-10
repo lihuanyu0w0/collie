@@ -307,7 +307,8 @@ func TestRouterEffortPreservedAcrossAllSwitchAndFallbackPaths(t *testing.T) {
 		kind, model, prev, want string
 	}{
 		{"codex", "gpt-5.4", "high", "high"},
-		{"codex", "gpt-5.4", "max", "xhigh"},
+		{"codex", "gpt-5.4", "max", "max"},
+		{windowsCodexKind, "gpt-5.4", "max", "max"},
 		{"codex", "gpt-5.4", "minimal", ""},
 		{"claude", "claude-opus-4-6", "max", "max"},
 		{"claude", "claude-opus-4-6", "auto", ""},
@@ -346,15 +347,15 @@ func TestRouterEffortPreservedAcrossAllSwitchAndFallbackPaths(t *testing.T) {
 	})
 	eff := sp.effectiveRouterSettingsLocked()
 	sp.mu.Unlock()
-	if eff.RouterKind != "codex" || eff.RouterModel != "gpt-5.4" || eff.RouterEffort != "xhigh" {
-		t.Fatalf("effectiveRouterSettingsLocked = (%s, %s, %s), want (codex, gpt-5.4, xhigh)", eff.RouterKind, eff.RouterModel, eff.RouterEffort)
+	if eff.RouterKind != "codex" || eff.RouterModel != "gpt-5.4" || eff.RouterEffort != "max" {
+		t.Fatalf("effectiveRouterSettingsLocked = (%s, %s, %s), want (codex, gpt-5.4, max)", eff.RouterKind, eff.RouterModel, eff.RouterEffort)
 	}
 
 	// 3) Manual / API engine switch (applyRouterEngineSwitch) inherits prev.RouterEffort when rawEffort == "".
 	now := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
 	res := sp.applyRouterEngineSwitch("codex", "gpt-5.4", "", now)
-	if res.settings.RouterEffort != "xhigh" {
-		t.Fatalf("applyRouterEngineSwitch inherited effort = %q, want xhigh (clamped from max)", res.settings.RouterEffort)
+	if res.settings.RouterEffort != "max" {
+		t.Fatalf("applyRouterEngineSwitch inherited effort = %q, want max", res.settings.RouterEffort)
 	}
 	resExplicit := sp.applyRouterEngineSwitch("claude", "sonnet", "medium", now)
 	if resExplicit.settings.RouterEffort != "medium" {

@@ -162,8 +162,7 @@ func alignEffortToChoices(choices []string, rawEffort string) string {
 // fallbackRouterEffort carries prevEffort across an engine/model switch or
 // automatic quota fallback when the target supports an independent effort
 // flag, clamping or dropping engine-incompatible values (e.g. pi/omp-only
-// "off"/"minimal"/"auto" on non-pi engines, "max" -> "xhigh" on Codex,
-// "xhigh"/"max" -> "high" on Doubao).
+// "off"/"minimal"/"auto" on non-pi engines, "xhigh"/"max" -> "high" on Doubao).
 func fallbackRouterEffort(kind, model, prevEffort string) string {
 	e := effectiveEffort(kind, model, prevEffort)
 	if e == "" {
@@ -175,16 +174,7 @@ func fallbackRouterEffort(kind, model, prevEffort string) string {
 	}
 	low := strings.ToLower(e)
 	switch canon {
-	case "codex", windowsCodexKind:
-		switch low {
-		case "low", "medium", "high", "xhigh":
-			return low
-		case "max":
-			return "xhigh"
-		default:
-			return ""
-		}
-	case "claude", "agy":
+	case "codex", windowsCodexKind, "claude", "agy":
 		switch low {
 		case "low", "medium", "high", "xhigh", "max":
 			return low

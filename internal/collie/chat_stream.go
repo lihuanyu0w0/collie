@@ -668,7 +668,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						live["asking"] = false
 					}
 				}
-			} else if status == "working" {
+			} else if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
 					live["tail"], live["meta"] = activityLine(dt)
 				}

@@ -61,8 +61,13 @@ const serveUsageHeader = "usage: collie [serve] [flags]                 run the 
 	"       collie approval consume --token <tok> --action <act> [--target <t>] [--payload-sha256 <64-hex>]  verify and consume an approval token\n" +
 	"       collie memory export|import …          export or import router memory (.zip)\n" +
 	"       collie prefs get|set …                read or update synced UI appearance & copy preferences\n" +
+	"       collie pin [ls|--off|--topic|dismiss] …  pin/unpin messages or topics, or dismiss pending reminders\n" +
+	"       collie dismiss [--all] [--thread ID] [<entry-id> ...]  dismiss pending reminders\n" +
+	"       collie quota [--machine M|--all] [--agent K] [--sync] [--json]  show subscription quota (read-only)\n" +
+	"       collie engines [ls|models <kind>] [--json]  inspect installed engines and models (read-only)\n" +
+	"       collie rename show|assistant|hub|machine|device …  view or update safe display names/aliases\n" +
 	"       collie search [--scope all|chat|worker|topic|memory|file] [--limit 10] [--thread ID] [--json] <query>  search history\n" +
-	"       collie reply|say|spawn|send|report|subscribe|stop|show|list|search|timer|hook|feishu|forge|peer|plugin|prefs|approval …\n\n"
+	"       collie reply|say|spawn|send|report|subscribe|stop|show|list|search|pin|dismiss|quota|engines|rename|timer|hook|feishu|forge|peer|plugin|prefs|approval …\n\n"
 
 func serve() {
 	home, _ := os.UserHomeDir()
