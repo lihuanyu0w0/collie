@@ -105,7 +105,7 @@ for (const [name, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCS
 for (const [name, html] of [["web/index.html", webHTML], ["docs/demo/index.html", demoHTML]]) {
   assert.ok(html.includes('id="collie-head-model"'), name + " missing #collie-head-model");
   assert.ok(html.includes('data-i18n-title="collie.head.popTitle"'), name + " missing collie.head.popTitle tooltip");
-  assert.ok(!html.includes('id="t-bar"') && !html.includes('id="t-toggle"'), name + " must omit static #t-bar default-dispatch pill from main composer");
+  assert.ok(html.includes('<div class="chips is-collapsed" id="t-bar" hidden>'), name + " must keep opt-in #t-bar dispatch capsule hidden by default");
 }
 
 // ─── 2. i18n bilingual parity & copy clarity ───

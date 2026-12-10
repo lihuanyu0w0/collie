@@ -1323,6 +1323,80 @@ progress.q-bar::-moz-progress-bar {
     position: absolute;
     inset: -6px -4px;
   }
+  .dispatch-quota::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+}
+
+/* ─── Composer Dispatch-Target Inline Quota % (0px height increase, frameless, unifies low/exhausted alert) ─── */
+.dispatch-quota {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  height: 24px;
+  padding: 0 5px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg-3);
+  font: 450 11.5px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity .16s ease, color .14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.dispatch-quota[hidden] {
+  display: none;
+}
+@starting-style {
+  .dispatch-quota:not([hidden]) {
+    opacity: 0;
+  }
+}
+.dispatch-quota:hover,
+.dispatch-quota[aria-expanded="true"] {
+  color: var(--fg-2);
+}
+.dispatch-quota.is-low {
+  color: color-mix(in srgb, var(--attn) 84%, var(--fg-2));
+}
+.dispatch-quota.is-low:hover,
+.dispatch-quota.is-low[aria-expanded="true"] {
+  color: var(--attn);
+}
+.dispatch-quota.is-exhausted {
+  color: color-mix(in srgb, var(--q-danger) 88%, var(--fg-2));
+}
+.dispatch-quota.is-exhausted:hover,
+.dispatch-quota.is-exhausted[aria-expanded="true"] {
+  color: var(--q-danger);
+}
+.dispatch-quota:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 36%, transparent);
+  outline-offset: -1px;
+}
+@media (max-width: 375px) {
+  .dispatch-quota {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+  #t-bar:not([hidden]) + .cbar-quota-alert {
+    padding: 0 4px;
+    gap: 4px;
+    font-size: 11px;
+    max-width: min(148px, 44%);
+  }
 }
 @media (orientation: landscape) and (min-width: 480px) and (max-width: 760px) and (max-height: 440px) and (pointer: coarse) {
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
@@ -1343,16 +1417,22 @@ progress.q-bar::-moz-progress-bar {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cbar-quota-alert {
+  .cbar-quota-alert,
+  .dispatch-quota {
     transition: none;
   }
 }
 @media (prefers-contrast: more) {
-  .cbar-quota-alert {
+  .cbar-quota-alert,
+  .dispatch-quota.is-low {
     color: var(--attn);
   }
-  .cbar-quota-alert.is-exhausted {
+  .cbar-quota-alert.is-exhausted,
+  .dispatch-quota.is-exhausted {
     color: var(--q-danger);
+  }
+  .dispatch-quota {
+    color: var(--fg-2);
   }
   .cbar-quota-alert .cqa-dot {
     opacity: 1;
@@ -1360,13 +1440,17 @@ progress.q-bar::-moz-progress-bar {
 }
 @media (forced-colors: active) {
   .cbar-quota-alert,
-  .cbar-quota-alert.is-exhausted {
+  .cbar-quota-alert.is-exhausted,
+  .dispatch-quota,
+  .dispatch-quota.is-low,
+  .dispatch-quota.is-exhausted {
     color: LinkText;
   }
   .cbar-quota-alert .cqa-dot {
     border: 2.5px solid CanvasText;
   }
-  .cbar-quota-alert:focus-visible {
+  .cbar-quota-alert:focus-visible,
+  .dispatch-quota:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }

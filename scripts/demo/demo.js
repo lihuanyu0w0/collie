@@ -207,7 +207,7 @@
   const demoAvatarFixtureRe = /^avatars\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp)$/i;
   const demoValidCoats = new Set(["border-collie", "shiba", "husky", "russian-blue", "ragdoll", "black-cat"]);
   const demoValidPhrasePacks = new Set(["collie", "minimal", "neko", "anime", "worker", "custom"]);
-  const demoUIPrefsAllowedKeys = new Set(["coat", "phrase_pack", "phrase_custom", "delegate_decision_enabled", "delegate_decision_label", "reset"]);
+  const demoUIPrefsAllowedKeys = new Set(["coat", "phrase_pack", "phrase_custom", "delegate_decision_enabled", "delegate_decision_label", "composer_dispatch_bar_enabled", "reset"]);
   const demoCleanDelegateLabel = (raw) => String(raw ?? "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
@@ -240,6 +240,7 @@
     phrase_custom: demoCleanPhraseCustom(demoReadLocalPref("phraseCustom", "")),
     delegate_decision_enabled: demoReadLocalPref("delegateDecisionEnabled", true) !== false,
     delegate_decision_label: demoCleanDelegateLabel(demoReadLocalPref("delegateDecisionLabel", "")).slice(0, 24),
+    composer_dispatch_bar_enabled: demoReadLocalPref("composerDispatchBarEnabled", false) === true,
     updated_at: 0,
   };
   const demoUIPrefsView = () => ({
@@ -248,6 +249,7 @@
     phrase_custom: demoUIPrefs.phrase_custom,
     delegate_decision_enabled: demoUIPrefs.delegate_decision_enabled,
     delegate_decision_label: demoUIPrefs.delegate_decision_label,
+    composer_dispatch_bar_enabled: demoUIPrefs.composer_dispatch_bar_enabled,
     updated_at: demoUIPrefs.updated_at,
   });
   const demoPeers = [
@@ -2110,6 +2112,7 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
         next.phrase_custom = "";
         next.delegate_decision_enabled = true;
         next.delegate_decision_label = "";
+        next.composer_dispatch_bar_enabled = false;
         touched = true;
       }
       if (Object.prototype.hasOwnProperty.call(body, "coat")) {
@@ -2149,6 +2152,13 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
           return json({ error: "delegate_decision_label_invalid", code: "delegate_decision_label_invalid", max: 24 }, 400);
         }
         next.delegate_decision_label = cleanLbl;
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "composer_dispatch_bar_enabled")) {
+        if (typeof body.composer_dispatch_bar_enabled !== "boolean") {
+          return json({ error: "invalid composer_dispatch_bar_enabled", code: "composer_dispatch_bar_enabled_invalid" }, 400);
+        }
+        next.composer_dispatch_bar_enabled = body.composer_dispatch_bar_enabled;
         touched = true;
       }
       if (touched) {

@@ -2045,6 +2045,12 @@ dialog::backdrop {
     min-width: 0;
     max-width: 30%;
   }
+  .app.is-kb-open #super-composer .cbox > .cbar > .chips:not(.is-collapsed) {
+    max-width: 42%;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbar > .chips > .dispatch-pill {
+    max-inline-size: 100%;
+  }
   .app.is-kb-open #super-composer .cbox > .cbar > .spacer { display: none; }
   .app.is-kb-open #super-composer .cbox > .cbar > .send {
     order: 5;
@@ -2152,6 +2158,9 @@ dialog::backdrop {
     flex: 0 1 auto;
     min-width: 0;
     max-width: 34%;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbar > .chips > .dispatch-pill {
+    max-inline-size: 100%;
   }
   .app.is-kb-open #super-composer .cbox > .cbar > .spacer { display: none; }
   .app.is-kb-open #super-composer .cbox > .cbar > .send {

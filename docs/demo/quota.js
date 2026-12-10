@@ -1353,8 +1353,11 @@
   let hostAPI = null;
   let hostToast = null;
   let hostGetContext = null;
+  let hostGetDispatchContext = null;
   let activeContext = { kind: "", model: "", machine: "", source: "" };
   let activeContextSig = "";
+  let dispatchContext = { enabled: false, kind: "", model: "", machine: "", source: "dispatch" };
+  let dispatchContextSig = "";
   let initialized = false;
   let wired = false;
   let snapshot = { updated_at: "", agents: [], machines: null, token_usage: null, usage_link: null, recent_worker_usage: [] };
@@ -1388,13 +1391,53 @@
     return true;
   }
 
-  function onContextChange() {
-    if (typeof hostGetContext !== "function") return false;
-    try {
-      return setContext(hostGetContext());
-    } catch {
-      return false;
+  function normDispatchContext(ctx) {
+    if (!ctx || typeof ctx !== "object") {
+      return { enabled: false, kind: "", model: "", machine: "", source: "dispatch" };
     }
+    const enabled = ctx.enabled === true;
+    const base = normActiveContext(ctx);
+    return {
+      enabled,
+      kind: enabled ? base.kind : "",
+      model: enabled ? base.model : "",
+      machine: enabled ? base.machine : "",
+      source: "dispatch",
+    };
+  }
+
+  function setDispatchContext(nextCtx, { silent = false } = {}) {
+    const norm = normDispatchContext(nextCtx);
+    const sig = `${norm.enabled ? 1 : 0}|${norm.kind}|${norm.model}|${norm.machine}`;
+    if (sig === dispatchContextSig) return false;
+    dispatchContextSig = sig;
+    dispatchContext = norm;
+    if (!silent) {
+      renderTriggers();
+      const pop = $("#quota-popover");
+      if (isPopoverOpen(pop)) renderPopoverBody();
+    }
+    return true;
+  }
+
+  function onContextChange() {
+    let changed = false;
+    if (typeof hostGetContext === "function") {
+      try {
+        if (setContext(hostGetContext(), { silent: true })) changed = true;
+      } catch {}
+    }
+    if (typeof hostGetDispatchContext === "function") {
+      try {
+        if (setDispatchContext(hostGetDispatchContext(), { silent: true })) changed = true;
+      } catch {}
+    }
+    if (changed) {
+      renderTriggers();
+      const pop = $("#quota-popover");
+      if (isPopoverOpen(pop)) renderPopoverBody();
+    }
+    return changed;
   }
 
   function hasNativePopover(el) {
@@ -1459,14 +1502,46 @@
     return composerAlertFromSummary(summarizeQuota(snap, nowMs, activeCtx));
   }
 
+  function dispatchQuotaFromSummary(dSum, enabled) {
+    const activeScoped = dSum && (dSum.scope === "model" || dSum.scope === "agent");
+    const directKnown = !!(enabled && dSum && dSum.known && !dSum.fallback && activeScoped && dSum.min !== null && Number.isFinite(dSum.min));
+    if (!directKnown) {
+      return { visible: false, level: "normal", pctText: "", min: null, tooltip: "", ariaLabel: "" };
+    }
+    const pctText = dSum.shortPct || `${dSum.min}%`;
+    const clickHint = tr("quota.composerClickHint", "点击查看订阅额度");
+    const tooltip = dSum.tooltip ? `${dSum.tooltip} · ${clickHint}` : `${pctText} · ${clickHint}`;
+    const ariaLabel = tooltip.includes(pctText) ? tooltip : `${pctText} · ${tooltip}`;
+    return {
+      visible: true,
+      level: dSum.level || "normal",
+      pctText,
+      min: dSum.min,
+      tooltip,
+      ariaLabel,
+    };
+  }
+
+  function dispatchQuotaState(snap, nowMs = Date.now(), dCtx = null) {
+    const norm = normDispatchContext(dCtx);
+    if (!norm.enabled || !norm.kind) {
+      return { visible: false, level: "normal", pctText: "", min: null, tooltip: "", ariaLabel: "" };
+    }
+    return dispatchQuotaFromSummary(summarizeQuota(snap, nowMs, norm), true);
+  }
+
   function renderTriggers(nowMs = Date.now()) {
-    const sum = summarizeQuota(effectiveSnapshot(), nowMs, activeContext);
+    const snap = effectiveSnapshot();
+    const sum = summarizeQuota(snap, nowMs, activeContext);
     const warn = sum.level === "low" || sum.level === "exhausted";
     const danger = sum.level === "exhausted";
     const muted = !!sum.muted;
     const isFallback = !!sum.fallback;
     const showRing = !!sum.known;
-    const composerAlert = composerAlertFromSummary(sum);
+    const dispatchQuota = dispatchQuotaState(snap, nowMs, dispatchContext);
+    const composerAlert = dispatchQuota.visible
+      ? { visible: false, level: "normal", text: "", tooltip: "", ariaLabel: "", min: sum?.min ?? null }
+      : composerAlertFromSummary(sum);
 
     // The sidebar footer and narrow-rail quota triggers carry only the q-ring,
     // whose own color/value already encodes low/exhausted state (#t16489).
@@ -1499,8 +1574,26 @@
       if (!showRing) railBtn.setAttribute("aria-expanded", "false");
     }
 
+    // Adjacent dispatch-target quota % (only visible when the dispatch bar toggle
+    // is enabled and the target engine/model has direct numeric quota data).
+    const dispatchBtn = $("#t-quota");
+    if (dispatchBtn) {
+      dispatchBtn.hidden = !dispatchQuota.visible;
+      dispatchBtn.classList.toggle("is-low", dispatchQuota.visible && dispatchQuota.level === "low");
+      dispatchBtn.classList.toggle("is-exhausted", dispatchQuota.visible && dispatchQuota.level === "exhausted");
+      dispatchBtn.textContent = dispatchQuota.visible ? dispatchQuota.pctText : "";
+      dispatchBtn.title = dispatchQuota.visible ? dispatchQuota.tooltip : "";
+      if (dispatchQuota.visible) {
+        dispatchBtn.setAttribute("aria-label", dispatchQuota.ariaLabel);
+      } else {
+        dispatchBtn.removeAttribute?.("aria-label");
+        dispatchBtn.setAttribute("aria-expanded", "false");
+      }
+    }
+
     // Main composer bottom-bar alert: stays completely hidden unless the active
-    // engine/model itself is genuinely low (<20%) or exhausted (0%/over).
+    // engine/model itself is genuinely low (<20%) or exhausted (0%/over) AND not
+    // already unified into the inline dispatch-target quota %.
     const composerBtn = $("#super-quota-alert");
     const composerText = $("#super-quota-alert-text");
     if (composerBtn) {
@@ -1520,7 +1613,8 @@
     const pop = $("#quota-popover");
     if (pop && isPopoverOpen(pop) && (
       (!showRing && ((navBtn && lastTrigger === navBtn) || (railBtn && lastTrigger === railBtn))) ||
-      (!composerAlert.visible && composerBtn && lastTrigger === composerBtn)
+      (!composerAlert.visible && composerBtn && lastTrigger === composerBtn) ||
+      (!dispatchQuota.visible && dispatchBtn && lastTrigger === dispatchBtn)
     )) {
       positionPopover(pop, null);
     }
@@ -1865,7 +1959,10 @@
       return;
     }
 
-    const sum = summarizeQuota(effectiveSnapshot(), nowMs, activeContext);
+    const dispatchBtn = $("#t-quota");
+    const useDispatchCtx = !!(lastTrigger && dispatchBtn && lastTrigger === dispatchBtn && dispatchContext.enabled && dispatchContext.kind);
+    const popCtx = useDispatchCtx ? dispatchContext : activeContext;
+    const sum = summarizeQuota(effectiveSnapshot(), nowMs, popCtx);
     const bn = sum.bottleneck;
     const isScopedActive = sum.scope === "model" || sum.scope === "agent";
     const bnTagText = isScopedActive
@@ -1918,7 +2015,7 @@
     }
 
     // 2. Honest hint when active engine context has no rolling quota data (both fallback & all-unavailable)
-    if ((sum.scope === "unavailable" || sum.scope === "fallback") && activeContext.kind) {
+    if ((sum.scope === "unavailable" || sum.scope === "fallback") && popCtx.kind) {
       const hintMuted = sum.scope === "fallback" ? !!sum.activeMuted : !!sum.muted;
       const hintCls = hintMuted ? "qp-ctx-hint is-unavailable" : "qp-ctx-hint";
       const reasonAttr = sum.unavailableKind ? ` data-quota-ctx-reason="${esc(sum.unavailableKind)}"` : "";
@@ -1933,7 +2030,7 @@
         : "";
       parts.push(`
         <div class="${hintCls}" data-quota-ctx-unavailable="true"${reasonAttr}${fallbackAttr}${fallbackMachAttr}${fallbackReasonAttr}>
-          ${esc(sum.summary || sum.activeReason || tr("quota.activeUnavailableBanner", "{agent} 暂未获取到额度", { agent: activeContext.kind }))}
+          ${esc(sum.summary || sum.activeReason || tr("quota.activeUnavailableBanner", "{agent} 暂未获取到额度", { agent: popCtx.kind }))}
         </div>
       `);
     }
@@ -2050,7 +2147,7 @@
     const navBtn = $("#nav-quota");
     const railBtn = $("#rail-quota");
     const supportsAnchor = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("position-area: block-start");
-    const anchor = resolveTrigger(triggerEl);
+    const anchor = resolveTrigger(triggerEl === $("#t-quota") ? null : triggerEl);
 
     if (supportsAnchor && anchor === navBtn && isVisibleTrigger(navBtn)) {
       pop.classList.add("pos-anchor-full");
@@ -2087,7 +2184,7 @@
   }
 
   function setExpandedAria(open) {
-    for (const btn of [$("#nav-quota"), $("#rail-quota"), $("#super-quota-alert")]) {
+    for (const btn of [$("#nav-quota"), $("#rail-quota"), $("#super-quota-alert"), $("#t-quota")]) {
       if (!btn) continue;
       btn.setAttribute("aria-expanded", open && btn === lastTrigger ? "true" : "false");
     }
@@ -2368,6 +2465,9 @@
     if (typeof hostGetContext === "function") {
       try { setContext(hostGetContext(), { silent: true }); } catch {}
     }
+    if (typeof hostGetDispatchContext === "function") {
+      try { setDispatchContext(hostGetDispatchContext(), { silent: true }); } catch {}
+    }
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     const visibleActive = activeEl && activeEl !== document.body && !pop.contains?.(activeEl) && isVisibleTrigger(activeEl)
       ? activeEl
@@ -2404,6 +2504,7 @@
     const navBtn = $("#nav-quota");
     const railBtn = $("#rail-quota");
     const composerBtn = $("#super-quota-alert");
+    const dispatchBtn = $("#t-quota");
     const pop = $("#quota-popover");
     const scrim = getScrim();
     const refreshBtn = $("#qp-refresh-btn");
@@ -2596,6 +2697,7 @@
     bindQuotaTrigger(navBtn);
     bindQuotaTrigger(railBtn);
     bindQuotaTrigger(composerBtn);
+    bindQuotaTrigger(dispatchBtn);
     refreshBtn?.addEventListener("click", () => manualRefresh());
     closeBtn?.addEventListener("click", () => {
       hidePopoverEl(pop);
@@ -3057,6 +3159,10 @@
       hostGetContext = opts.getContext;
       try { setContext(hostGetContext(), { silent: true }); } catch {}
     }
+    if (typeof opts.getDispatchContext === "function") {
+      hostGetDispatchContext = opts.getDispatchContext;
+      try { setDispatchContext(hostGetDispatchContext(), { silent: true }); } catch {}
+    }
     wireDOM();
     if (!initialized) {
       initialized = true;
@@ -3085,6 +3191,8 @@
     syncTriggers: renderTriggers,
     setContext,
     getContext: () => ({ ...activeContext }),
+    setDispatchContext,
+    getDispatchContext: () => ({ ...dispatchContext }),
     open: openQuota,
     close: () => hidePopoverEl($("#quota-popover")),
     refresh: manualRefresh,
@@ -3092,6 +3200,7 @@
     // Pure helpers exported for contract tests
     summarizeQuota,
     composerAlertState,
+    dispatchQuotaState,
     summarizeFreshness,
     collectOverAlerts,
     classifyUnavailableAgent,

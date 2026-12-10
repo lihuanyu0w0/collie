@@ -17,8 +17,8 @@ import (
 // Whitelisted cross-device UI appearance & copy preferences stored on the Hub
 // and broadcast over the existing /api/events + /api/super/events SSE stream.
 //
-// Security boundary: this surface strictly exposes ONLY the 5 non-privileged
-// appearance/copy fields below. Permissions, engines, models, webhooks, tokens,
+// Security boundary: this surface strictly exposes ONLY the 6 non-privileged
+// UI preference fields below. Permissions, engines, models, webhooks, tokens,
 // and unknown keys are rejected outright (HTTP 400).
 
 const (
@@ -146,12 +146,13 @@ func NormalizeThinkingPhraseCustom(raw string) string {
 // UIPrefsView is the canonical JSON payload returned by GET/PATCH /api/ui-prefs
 // and embedded in /api/super snapshots for real-time SSE synchronization.
 type UIPrefsView struct {
-	Coat                    string `json:"coat"`
-	PhrasePack              string `json:"phrase_pack"`
-	PhraseCustom            string `json:"phrase_custom"`
-	DelegateDecisionEnabled bool   `json:"delegate_decision_enabled"`
-	DelegateDecisionLabel   string `json:"delegate_decision_label"`
-	UpdatedAt               int64  `json:"updated_at"`
+	Coat                       string `json:"coat"`
+	PhrasePack                 string `json:"phrase_pack"`
+	PhraseCustom               string `json:"phrase_custom"`
+	DelegateDecisionEnabled    bool   `json:"delegate_decision_enabled"`
+	DelegateDecisionLabel      string `json:"delegate_decision_label"`
+	ComposerDispatchBarEnabled bool   `json:"composer_dispatch_bar_enabled"`
+	UpdatedAt                  int64  `json:"updated_at"`
 }
 
 func (s Settings) coat() string {
@@ -168,12 +169,13 @@ func (s Settings) phraseCustom() string {
 
 func (s Settings) uiPrefsView() UIPrefsView {
 	return UIPrefsView{
-		Coat:                    s.coat(),
-		PhrasePack:              s.phrasePack(),
-		PhraseCustom:            s.phraseCustom(),
-		DelegateDecisionEnabled: s.delegateDecisionEnabled(),
-		DelegateDecisionLabel:   s.delegateDecisionLabel(),
-		UpdatedAt:               s.UIPrefsUpdatedAt,
+		Coat:                       s.coat(),
+		PhrasePack:                 s.phrasePack(),
+		PhraseCustom:               s.phraseCustom(),
+		DelegateDecisionEnabled:    s.delegateDecisionEnabled(),
+		DelegateDecisionLabel:      s.delegateDecisionLabel(),
+		ComposerDispatchBarEnabled: s.ComposerDispatchBarEnabled,
+		UpdatedAt:                  s.UIPrefsUpdatedAt,
 	}
 }
 
@@ -205,13 +207,14 @@ func (s *Server) getUIPrefs(w http.ResponseWriter, r *http.Request) {
 }
 
 type uiPrefsPatch struct {
-	coat                    *string
-	phrasePack              *string
-	phraseCustom            *string
-	delegateDecisionEnabled *bool
-	delegateDecisionLabel   *string
-	reset                   bool
-	hasAnyField             bool
+	coat                       *string
+	phrasePack                 *string
+	phraseCustom               *string
+	delegateDecisionEnabled    *bool
+	delegateDecisionLabel      *string
+	composerDispatchBarEnabled *bool
+	reset                      bool
+	hasAnyField                bool
 }
 
 func decodeUIPrefsPatch(r *http.Request, w http.ResponseWriter) (uiPrefsPatch, int, map[string]any) {
@@ -318,6 +321,16 @@ func decodeUIPrefsPatch(r *http.Request, w http.ResponseWriter) (uiPrefsPatch, i
 			}
 			p.delegateDecisionLabel = newString(norm)
 			p.hasAnyField = true
+		case "composer_dispatch_bar_enabled":
+			if isJSONNull(rawVal) {
+				return p, http.StatusBadRequest, map[string]any{"error": "composer_dispatch_bar_enabled must be a boolean", "code": "composer_dispatch_bar_enabled_invalid"}
+			}
+			var b bool
+			if err := json.Unmarshal(rawVal, &b); err != nil {
+				return p, http.StatusBadRequest, map[string]any{"error": "composer_dispatch_bar_enabled must be a boolean", "code": "composer_dispatch_bar_enabled_invalid"}
+			}
+			p.composerDispatchBarEnabled = newBool(b)
+			p.hasAnyField = true
 		case "reset":
 			if isJSONNull(rawVal) {
 				return p, http.StatusBadRequest, map[string]any{"error": "reset must be a boolean", "code": "invalid_field"}
@@ -367,6 +380,7 @@ func (s *Server) patchUIPrefs(w http.ResponseWriter, r *http.Request) {
 		sp.st.Settings.PhraseCustom = ""
 		sp.st.Settings.DelegateDecisionEnabled = newBool(true)
 		sp.st.Settings.DelegateDecisionLabel = newString("")
+		sp.st.Settings.ComposerDispatchBarEnabled = false
 	}
 	if patch.coat != nil {
 		sp.st.Settings.Coat = *patch.coat
@@ -382,6 +396,9 @@ func (s *Server) patchUIPrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.delegateDecisionLabel != nil {
 		sp.st.Settings.DelegateDecisionLabel = newString(*patch.delegateDecisionLabel)
+	}
+	if patch.composerDispatchBarEnabled != nil {
+		sp.st.Settings.ComposerDispatchBarEnabled = *patch.composerDispatchBarEnabled
 	}
 	sp.st.Settings.bumpUIPrefsUpdatedAt(sp.now())
 	sp.changedLocked()

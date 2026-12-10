@@ -35,6 +35,8 @@ Subcommands:
           Show the quick delegate button on multi-option decision bars
       --delegate-label <text>
           Custom delegate button label (max 24 chars; empty restores locale default)
+      --composer-dispatch-bar <true|false>
+          Show the collapsible temporary dispatch override capsule and quota % in the composer bar
       --reset
           Reset all whitelisted UI preferences to defaults (applied before other flags)
       --json
@@ -155,6 +157,7 @@ func runPrefsSetCLI(
 	phraseCustomFile := fs.String("phrase-custom-file", "", "read custom thinking phrases from file ('-' for stdin)")
 	delegateEnabled := fs.String("delegate-enabled", "", "show decision-bar delegate button (true | false)")
 	delegateLabel := fs.String("delegate-label", "", "custom delegate button label (max 24 chars; empty restores default)")
+	composerDispatchBar := fs.String("composer-dispatch-bar", "", "show composer temporary dispatch override capsule and quota % (true | false)")
 	reset := fs.Bool("reset", false, "reset all whitelisted UI preferences to defaults")
 	asJSON := fs.Bool("json", false, "output raw JSON")
 	if err := fs.Parse(args); err != nil {
@@ -217,6 +220,13 @@ func runPrefsSetCLI(
 		}
 		payload["delegate_decision_label"] = norm
 	}
+	if seen["composer-dispatch-bar"] {
+		on, err := parsePrefsBool(*composerDispatchBar)
+		if err != nil {
+			return fmt.Errorf("--composer-dispatch-bar: %w", err)
+		}
+		payload["composer_dispatch_bar_enabled"] = on
+	}
 
 	if len(payload) == 0 {
 		return fmt.Errorf("no preference flags specified (try: collie prefs set --help)")
@@ -246,20 +256,21 @@ func writePrefsCLIOutput(out io.Writer, raw []byte, asJSON bool) error {
 	if labelDisplay == "" {
 		labelDisplay = "(default)"
 	}
-	fmt.Fprintf(out, "coat:                      %s\n", view.Coat)
-	fmt.Fprintf(out, "phrase_pack:               %s\n", view.PhrasePack)
+	fmt.Fprintf(out, "coat:                          %s\n", view.Coat)
+	fmt.Fprintf(out, "phrase_pack:                   %s\n", view.PhrasePack)
 	if view.PhraseCustom == "" {
-		fmt.Fprintf(out, "phrase_custom:             (empty)\n")
+		fmt.Fprintf(out, "phrase_custom:                 (empty)\n")
 	} else {
 		lines := strings.Split(view.PhraseCustom, "\n")
-		fmt.Fprintf(out, "phrase_custom:             (%d %s)\n", len(lines), pluralWord(len(lines), "line", "lines"))
+		fmt.Fprintf(out, "phrase_custom:                 (%d %s)\n", len(lines), pluralWord(len(lines), "line", "lines"))
 		for _, ln := range lines {
 			fmt.Fprintf(out, "  - %s\n", ln)
 		}
 	}
-	fmt.Fprintf(out, "delegate_decision_enabled: %t\n", view.DelegateDecisionEnabled)
-	fmt.Fprintf(out, "delegate_decision_label:   %s\n", labelDisplay)
-	fmt.Fprintf(out, "updated_at:                %d\n", view.UpdatedAt)
+	fmt.Fprintf(out, "delegate_decision_enabled:     %t\n", view.DelegateDecisionEnabled)
+	fmt.Fprintf(out, "delegate_decision_label:       %s\n", labelDisplay)
+	fmt.Fprintf(out, "composer_dispatch_bar_enabled: %t\n", view.ComposerDispatchBarEnabled)
+	fmt.Fprintf(out, "updated_at:                    %d\n", view.UpdatedAt)
 	return nil
 }
 

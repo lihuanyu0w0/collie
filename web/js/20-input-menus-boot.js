@@ -3666,7 +3666,7 @@
         });
       }
       connect();
-      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext });
+      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
       window.__collieShareCard?.init?.({ getContext: resolveShareCardContext, toast });
       loadHubs();
       checkUpdates();
@@ -3705,7 +3705,7 @@
       $("#app").hidden = false;
       setMode(mode);
       connect();
-      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext });
+      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
       window.__collieShareCard?.init?.({ getContext: resolveShareCardContext, toast });
       booted = false;
       view = undefined;

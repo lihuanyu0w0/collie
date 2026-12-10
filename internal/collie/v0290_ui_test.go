@@ -17,11 +17,11 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
 const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
 
-// 1) Static contract checks (static #t-bar removed from main composer; fallback lives in Settings)
-assert.ok(!htmlSrc.includes('id="t-bar"') && !htmlSrc.includes('id="t-toggle"'), "index.html must omit static default-dispatch capsule from main composer");
+// 1) Static contract checks (opt-in #t-bar stays hidden by default; fallback lives in Settings)
+assert.ok(htmlSrc.includes('<div class="chips is-collapsed" id="t-bar" hidden>') && htmlSrc.includes('id="t-toggle"') && htmlSrc.includes('id="t-controls" hidden') && htmlSrc.includes('id="t-reset"') && htmlSrc.includes('id="t-quota"'), "index.html must keep opt-in dispatch capsule hidden by default with controls, reset, and quota %");
 assert.ok(appSrc.includes("不同任务想用不同模型？直接在对话里告诉 Collie，说一遍就能记住。"), "settings fallback card must carry the pale-gray chat hint");
 assert.ok(appSrc.includes('id="fs-swap-toggle-btn"') && appSrc.includes('id="fs-swap-panel"'), "Feishu configured modal must provide inline swap bot entry");
-assert.ok(cssSrc.includes(".int-sec-head") && cssSrc.includes(".int-set-note"), "app.css must style swap button header and settings hint note");
+assert.ok(cssSrc.includes(".dispatch-pill") && cssSrc.includes(".dispatch-reset") && cssSrc.includes(".int-sec-head") && cssSrc.includes(".int-set-note"), "app.css must style dispatch capsule, swap button header, and settings hint note");
 
 function makeClassList() {
   const set = new Set();

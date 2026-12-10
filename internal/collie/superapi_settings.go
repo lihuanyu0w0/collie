@@ -124,6 +124,7 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 		ns.Coat = prev.Coat
 		ns.PhrasePack = prev.PhrasePack
 		ns.PhraseCustom = prev.PhraseCustom
+		ns.ComposerDispatchBarEnabled = prev.ComposerDispatchBarEnabled
 		ns.UIPrefsUpdatedAt = prev.UIPrefsUpdatedAt
 		if body.DelegateDecisionEnabled != nil || body.DelegateDecisionLabel != nil ||
 			ns.delegateDecisionEnabled() != prev.delegateDecisionEnabled() ||
