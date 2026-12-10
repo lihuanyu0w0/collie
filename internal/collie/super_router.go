@@ -229,6 +229,7 @@ func (sp *Super) handleRouterAuthWall(ctx context.Context, pane, kind string, wa
 	}
 	sp.recordRouterCLIAuthLocked(kind, wall.Reason)
 	sp.mu.Unlock()
+	sp.flush()
 	log.Printf("router stopped on underlying %s CLI sign-in wall (waiting=%v, rule=%s)", kind, wall.Waiting, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)))
 }
 
@@ -766,6 +767,7 @@ func (sp *Super) restartRouter(ctx context.Context, silent bool) error {
 	sp.mu.Lock()
 	sp.resetRouterForRestartLocked()
 	sp.mu.Unlock()
+	sp.flush()
 	sp.ensureRouterOpts(ctx, silent)
 	return nil
 }
@@ -1291,12 +1293,13 @@ func routerScreenError(screen string) string {
 func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.mu.Lock()
 	asked := sp.routerAskedAt
-	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.hubUpdating {
+	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.routerInterruptedDelivery != nil || sp.hubUpdating {
 		sp.mu.Unlock()
 		return
 	}
 	sp.hubDeliveries++
 	defer sp.finishHubDelivery()
+	defer sp.flush()
 	wasChat := sp.routerAskedChat
 	turnTriggers := append([]string(nil), sp.routerTurnTriggers...)
 	deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)
@@ -1349,7 +1352,8 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		}
 		sp.markRouterTriggersHandledLocked(handledPartial, sp.now())
 		sp.routerTurnTriggers = append([]string(nil), unansweredIDs...)
-		sp.saveActiveTurnCheckpointLocked()
+		// Leave the checkpoint intact until the remaining messages have an
+		// outcome. Screen reads and retry backoff can cross a Hub restart.
 	}
 	sp.mu.Unlock()
 	if backfillJob != nil {
@@ -1804,6 +1808,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 			sp.notifyPendingUpdateWakeLocked()
 		}
 		sp.mu.Unlock()
+		sp.flush()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1828,6 +1833,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 			sp.notifyPendingUpdateWakeLocked()
 		}
 		sp.mu.Unlock()
+		sp.flush()
 		return
 	}
 	sp.mu.Lock()
@@ -2738,8 +2744,8 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.routerTurnPane = ""
 		sp.routerTurnSession = ""
 		sp.routerTurnPreUserCnt = 0
-		sp.clearActiveTurnCheckpointLocked()
 	}
+	sp.saveActiveTurnCheckpointLocked()
 	log.Printf("router delivery requeued: triggers=%v requeued=%d pane=%s mid_turn=%v attempts=%d elapsed=%s",
 		due.TriggerIDs, requeued, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 	text := fmt.Sprintf("Collie 投递消息后连续 %d 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查 Collie 会话，或在 自动化 → 设置 里重启/切换引擎", due.Attempts)
@@ -2754,6 +2760,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	}
 	sp.mu.Unlock()
+	sp.flush()
 	return true
 }
 

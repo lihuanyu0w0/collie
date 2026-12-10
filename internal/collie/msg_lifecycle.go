@@ -1,9 +1,11 @@
 package collie
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"sort"
@@ -35,13 +37,27 @@ type missedHumanEntry struct {
 }
 
 type routerActiveTurnCheckpoint struct {
-	AskedAt      time.Time        `json:"asked_at"`
-	PaneID       string           `json:"pane_id,omitempty"`
-	Session      string           `json:"session,omitempty"`
-	PreUserCnt   int              `json:"pre_user_cnt,omitempty"`
-	Triggers     []string         `json:"triggers"`
-	DeliverAfter map[string]int64 `json:"deliver_after,omitempty"`
+	AskedAt      time.Time              `json:"asked_at"`
+	PaneID       string                 `json:"pane_id,omitempty"`
+	Session      string                 `json:"session,omitempty"`
+	PreUserCnt   int                    `json:"pre_user_cnt,omitempty"`
+	Triggers     []string               `json:"triggers"`
+	DeliverAfter map[string]int64       `json:"deliver_after,omitempty"`
+	Delivery     *routerDeliveryAttempt `json:"delivery,omitempty"`
 	hotRestart   bool
+}
+
+// routerDeliveryAttempt reserves the queued triggers of a single prompt across
+// process exit. It is replaced by the delivered turn in the post-send commit.
+type routerDeliveryAttempt struct {
+	At           time.Time `json:"at"`
+	PaneID       string    `json:"pane_id,omitempty"`
+	Kind         string    `json:"kind"`
+	Session      string    `json:"session,omitempty"`
+	PreUserCnt   int       `json:"pre_user_cnt,omitempty"`
+	Triggers     []string  `json:"triggers"`
+	DeliverAfter int64     `json:"deliver_after,omitempty"`
+	NewTurn      bool      `json:"new_turn,omitempty"`
 }
 
 var (
@@ -115,6 +131,61 @@ func (sp *Super) resolveHumanTargetEntryLocked(entryID string) (*Entry, *Entry) 
 
 // ---------------------------------------------------------------- persistence
 
+// Stage Router KV writes under mu for the next SQLite snapshot. An empty value
+// deletes the key. flushMu orders these snapshots with all other state flushes.
+func (sp *Super) setRouterKVLocked(key, value string) {
+	if sp.db == nil || sp.st == nil {
+		return
+	}
+	if current, ok := sp.st.routerKV[key]; ok && current == value {
+		return
+	}
+	if sp.st.routerKV == nil {
+		sp.st.routerKV = make(map[string]string)
+	}
+	sp.st.routerKV[key] = value
+	sp.markDirtyLocked()
+}
+
+func (sp *Super) stageSilentAckLocked(e *Entry, ack bool) {
+	if e == nil || e.SilentAck == ack {
+		return
+	}
+	e.SilentAck = ack
+	if _, ok := sp.entryCache[e.ID]; ok {
+		sp.entryCache[e.ID] = cloneEntry(e)
+	}
+	sp.markDirtyLocked()
+	for _, live := range sp.st.Entries {
+		if live == e {
+			return
+		}
+	}
+	if sp.st.offWindowAcks == nil {
+		sp.st.offWindowAcks = make(map[string]bool)
+	}
+	sp.st.offWindowAcks[e.ID] = ack
+}
+
+func (sp *Super) applyPendingSilentAckLocked(e *Entry) {
+	if ack, ok := sp.st.offWindowAcks[e.ID]; ok {
+		e.SilentAck = ack
+	}
+}
+
+func (sp *Super) clearSilentAckLocked(e *Entry) {
+	if e == nil || !e.SilentAck {
+		return
+	}
+	if _, pending := sp.st.offWindowAcks[e.ID]; pending {
+		sp.stageSilentAckLocked(e, false)
+		return
+	}
+	e.SilentAck = false
+	sp.persistEntryMutationLocked(e)
+	sp.markDirtyLocked()
+}
+
 func (sp *Super) routerMissedEntriesLocked() map[string]missedHumanEntry {
 	if sp == nil {
 		return nil
@@ -166,9 +237,7 @@ func (sp *Super) saveRouterMissedEntriesLocked() {
 	}
 	if len(list) == 0 {
 		sp.routerMissed = nil
-		if sp.db != nil {
-			sp.db.Exec(`DELETE FROM kv WHERE k=?`, kvRouterMissedEntriesKey)
-		}
+		sp.setRouterKVLocked(kvRouterMissedEntriesKey, "")
 		return
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -184,10 +253,8 @@ func (sp *Super) saveRouterMissedEntriesLocked() {
 		}
 		list = list[len(list)-maxRouterMissedEntries:]
 	}
-	if sp.db != nil {
-		if b, err := json.Marshal(list); err == nil {
-			sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, kvRouterMissedEntriesKey, string(b))
-		}
+	if b, err := json.Marshal(list); err == nil {
+		sp.setRouterKVLocked(kvRouterMissedEntriesKey, string(b))
 	}
 }
 
@@ -245,21 +312,7 @@ func (sp *Super) clearMissedForTriggersLocked(triggerIDs []string) bool {
 }
 
 func (sp *Super) saveActiveTurnCheckpointLocked() {
-	if sp == nil || sp.db == nil {
-		return
-	}
 	if sp.routerAskedAt.IsZero() || len(sp.routerTurnTriggers) == 0 {
-		sp.clearActiveTurnCheckpointLocked()
-		return
-	}
-	hasChat := false
-	for _, tid := range sp.routerTurnTriggers {
-		if t := sp.findTriggerLocked(tid); t != nil && t.Source == "chat" && normalizeThreadID(t.Thread) == mainThread && t.Status != "ignored" {
-			hasChat = true
-			break
-		}
-	}
-	if !hasChat {
 		sp.clearActiveTurnCheckpointLocked()
 		return
 	}
@@ -268,19 +321,33 @@ func (sp *Super) saveActiveTurnCheckpointLocked() {
 		PaneID:       strings.TrimSpace(sp.routerTurnPane),
 		Session:      strings.TrimSpace(sp.routerTurnSession),
 		PreUserCnt:   sp.routerTurnPreUserCnt,
-		Triggers:     append([]string(nil), sp.routerTurnTriggers...),
-		DeliverAfter: cloneDeliverAfter(sp.routerTurnDeliverAfter),
+		Triggers:     sp.routerTurnTriggers,
+		DeliverAfter: sp.routerTurnDeliverAfter,
+		Delivery:     sp.routerInterruptedDelivery,
 	}
+	sp.writeRouterTurnCheckpointLocked(cp)
+}
+
+func (sp *Super) writeRouterTurnCheckpointLocked(cp routerActiveTurnCheckpoint) {
 	if b, err := json.Marshal(&cp); err == nil {
-		sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, kvRouterActiveTurnKey, string(b))
+		sp.setRouterKVLocked(kvRouterActiveTurnKey, string(b))
 	}
 }
 
 func (sp *Super) clearActiveTurnCheckpointLocked() {
-	if sp == nil || sp.db == nil {
+	if sp.routerInterruptedDelivery == nil {
+		sp.setRouterKVLocked(kvRouterActiveTurnKey, "")
 		return
 	}
-	sp.db.Exec(`DELETE FROM kv WHERE k=?`, kvRouterActiveTurnKey)
+	// A turn can be reset while the result of a transport failure is still
+	// unknown. Keep that attempt available for the next recovery tick.
+	sp.writeRouterTurnCheckpointLocked(routerActiveTurnCheckpoint{Delivery: sp.routerInterruptedDelivery})
+}
+
+func (sp *Super) restoreRouterDeliveryCheckpointLocked(cp *routerActiveTurnCheckpoint) {
+	if cp.Delivery != nil && len(cp.Delivery.Triggers) > 0 && !cp.Delivery.At.IsZero() {
+		sp.routerInterruptedDelivery = cp.Delivery
+	}
 }
 
 func (sp *Super) loadActiveTurnCheckpointLocked() {
@@ -290,22 +357,40 @@ func (sp *Super) loadActiveTurnCheckpointLocked() {
 	var raw string
 	var cp routerActiveTurnCheckpoint
 	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, kvRouterActiveTurnKey).Scan(&raw) != nil ||
-		json.Unmarshal([]byte(raw), &cp) != nil ||
-		cp.AskedAt.IsZero() || len(cp.Triggers) == 0 {
+		json.Unmarshal([]byte(raw), &cp) != nil {
 		return
 	}
-	_, unanswered := sp.classifyChatTriggersLocked(cp.Triggers, cp.AskedAt, cp.DeliverAfter)
-	if len(unanswered) == 0 {
-		sp.clearActiveTurnCheckpointLocked()
+	sp.restoreRouterDeliveryCheckpointLocked(&cp)
+	if cp.AskedAt.IsZero() || len(cp.Triggers) == 0 {
 		return
 	}
-	ids := make([]string, 0, len(unanswered))
-	for _, t := range unanswered {
-		ids = append(ids, t.ID)
+	ids := make([]string, 0, len(cp.Triggers))
+	var hasChat, hasScheduled bool
+	for _, id := range cp.Triggers {
+		if t := sp.findTriggerLocked(id); deliveredToRouter(t) {
+			ids = append(ids, id)
+			hasChat = hasChat || t.Source == "chat"
+			if timer, routines := timerRunTargetsForTrigger(t); timer != "" || len(routines) > 0 {
+				hasScheduled = true
+			}
+		}
+	}
+	if len(ids) == 0 {
+		sp.saveActiveTurnCheckpointLocked()
+		return
+	}
+	// Completed replies normally need no further recovery. Scheduled
+	// triggers still need a chance to settle their run.
+	if !hasScheduled {
+		if _, unanswered := sp.classifyChatTriggersLocked(ids, cp.AskedAt, cp.DeliverAfter); len(unanswered) == 0 {
+			sp.saveActiveTurnCheckpointLocked()
+			return
+		}
 	}
 	cp.Triggers = ids
+	cp.Delivery = nil
 	sp.routerAskedAt = cp.AskedAt
-	sp.routerAskedChat = true
+	sp.routerAskedChat = hasChat
 	sp.routerTurnTriggers = append([]string(nil), ids...)
 	sp.routerTurnDeliverAfter = cloneDeliverAfter(cp.DeliverAfter)
 	sp.routerTurnPane = cp.PaneID
@@ -314,12 +399,118 @@ func (sp *Super) loadActiveTurnCheckpointLocked() {
 	sp.routerRestoredTurn = &cp
 }
 
+// recoverRouterDelivery checks the terminal before dispatching a queued batch
+// whose Hub exited during Prompt. Recovery uses the trigger headers in a
+// transcript written by the CLI and the existing missed/resend path when the
+// outcome cannot be established.
+func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, alive, localOK bool) {
+	if !localOK {
+		return
+	}
+	sp.mu.Lock()
+	delivery := sp.routerInterruptedDelivery
+	if delivery == nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
+		sp.mu.Unlock()
+		return
+	}
+	sp.hubDeliveries++
+	sp.mu.Unlock()
+	defer sp.finishHubDelivery()
+
+	var snap routerTranscriptSnap
+	if alive && sameRouterTurnSession(delivery.Session, delivery.PaneID, live) {
+		snap = sp.readRouterTranscriptSnapBounded(ctx, sp.s, delivery.Kind,
+			firstNonEmpty(live.Session, delivery.Session), firstNonEmpty(live.Pane, delivery.PaneID), sp.routerDir())
+	}
+	consumed := false
+	for _, user := range snap.recentUsers {
+		if user.seq > delivery.PreUserCnt && routerUserHasDeliveryHeaders(user.text, delivery.Triggers) {
+			consumed = true
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	sp.mu.Lock()
+	if sp.routerInterruptedDelivery != delivery {
+		sp.mu.Unlock()
+		return
+	}
+	var delivered []*Trigger
+	for _, id := range delivery.Triggers {
+		if t := sp.st.trigger(id); t != nil && t.Status == "queued" &&
+			(len(t.Targets) == 0 || slices.Contains(t.Targets, routerName)) {
+			delivered = append(delivered, t)
+		}
+	}
+	sp.routerInterruptedDelivery = nil
+	if len(delivered) > 0 {
+		for _, t := range delivered {
+			removeTriggerTarget(t, routerName)
+		}
+		ids := triggerIDSlice(delivered)
+		if consumed {
+			recovered := *delivery
+			recovered.Triggers = ids
+			recovered.PaneID = firstNonEmpty(live.Pane, delivery.PaneID)
+			recovered.Session = firstNonEmpty(live.Session, delivery.Session)
+			sp.clearRouterFreshLocked()
+			sp.recordRouterDeliveryLocked(delivered, &recovered)
+			sp.routerRestoredTurn = &routerActiveTurnCheckpoint{
+				PaneID: sp.routerTurnPane, Session: sp.routerTurnSession,
+			}
+		} else {
+			after := make(map[string]int64, len(ids))
+			for _, id := range ids {
+				after[id] = delivery.DeliverAfter
+			}
+			now := sp.now()
+			sp.markMissedChatTriggersLocked(ids, delivery.At, after, "restart", now)
+			sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+		}
+		sp.changedLocked()
+		log.Printf("router delivery recovered: triggers=%v consumed=%v", ids, consumed)
+	}
+	sp.saveActiveTurnCheckpointLocked()
+	sp.mu.Unlock()
+	sp.flush()
+}
+
+func routerUserHasDeliveryHeaders(text string, ids []string) bool {
+	if !strings.HasPrefix(text, "[collie] ") && !strings.Contains(text, "\n[collie] ") {
+		return false
+	}
+	for _, id := range ids {
+		if !strings.Contains(text, "\n#"+id+" · ") && !strings.HasPrefix(text, "#"+id+" · ") {
+			return false
+		}
+	}
+	return len(ids) > 0
+}
+
+func sameRouterTurnSession(session, pane string, live liveAgent) bool {
+	if liveSession := strings.TrimSpace(live.Session); session != "" && liveSession != "" {
+		return session == liveSession
+	}
+	livePane := strings.TrimSpace(live.Pane)
+	return pane == "" || livePane == "" || pane == livePane
+}
+
 // ---------------------------------------------------------------- per-trigger accounting
+
+// A batch can leave a trigger queued for another target after Router accepts it.
+// Check both fields when examining a trigger listed in a Router turn.
+func deliveredToRouter(t *Trigger) bool {
+	return t != nil && t.Status != "ignored" &&
+		(t.Status != "queued" || (len(t.Targets) > 0 && !slices.Contains(t.Targets, routerName)))
+}
 
 // classifyChatTriggersLocked partitions delivered human chat:main triggers in
 // triggerIDs into those already answered by a Collie reply vs those still
 // unanswered. Pure background triggers (worker/timer/system/webhook) and
-// ignored/queued triggers are excluded.
+// ignored triggers or those still queued for Router are excluded.
 func (sp *Super) classifyChatTriggersLocked(triggerIDs []string, asked time.Time, deliverAfter map[string]int64) (answered []*Trigger, unanswered []*Trigger) {
 	if sp == nil || sp.st == nil || len(triggerIDs) == 0 {
 		return nil, nil
@@ -341,7 +532,7 @@ func (sp *Super) classifyChatTriggersLocked(triggerIDs []string, asked time.Time
 		}
 		seenTrig[tid] = true
 		t := sp.findTriggerLocked(tid)
-		if t == nil || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread || t.Status == "ignored" || t.Status == "queued" {
+		if !deliveredToRouter(t) || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
 		chatTrigs = append(chatTrigs, t)
@@ -424,10 +615,7 @@ func (sp *Super) markMissedChatTriggersLocked(triggerIDs []string, asked time.Ti
 		if !isHumanActionableEntry(e) {
 			return
 		}
-		if e.SilentAck {
-			e.SilentAck = false
-			sp.persistEntryMutationLocked(e)
-		}
+		sp.stageSilentAckLocked(e, false)
 		m[e.ID] = missedHumanEntry{
 			EntryID:   e.ID,
 			TriggerID: trigID,
@@ -492,46 +680,16 @@ func (sp *Super) reconcileRestoredRouterTurnLocked(live map[string]liveAgent, lo
 		return
 	}
 	cp := sp.routerRestoredTurn
-	_, unanswered := sp.classifyChatTriggersLocked(sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter)
-	if len(unanswered) == 0 && !cp.hotRestart {
-		sp.routerRestoredTurn = nil
-		sp.routerAskedAt = time.Time{}
-		sp.routerAskedChat = false
-		sp.routerTurnTriggers = nil
-		sp.routerTurnDeliverAfter = nil
-		sp.routerTurnPane = ""
-		sp.routerTurnSession = ""
-		sp.routerTurnPreUserCnt = 0
-		sp.clearActiveTurnCheckpointLocked()
-		return
-	}
 	ra, alive := live[routerName]
 	if !alive {
 		if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating {
 			return
 		}
-		ids := triggerIDSlice(unanswered)
-		allTurnIDs := append([]string(nil), sp.routerTurnTriggers...)
-		asked := sp.routerAskedAt
-		da := cloneDeliverAfter(sp.routerTurnDeliverAfter)
-		sp.routerRestoredTurn = nil
-		sp.resetRouterTurnStateLocked()
-		sp.markMissedChatTriggersLocked(ids, asked, da, "restart", now)
-		sp.settleRunningTimerTriggersLocked(allTurnIDs, timerRunStatusFailed, "", now)
+		sp.missRestoredRouterTurnLocked(now)
 		return
 	}
-	sessionChanged := cp.Session != "" && strings.TrimSpace(ra.Session) != "" && strings.TrimSpace(ra.Session) != cp.Session
-	paneChanged := cp.PaneID != "" && strings.TrimSpace(ra.Pane) != "" && strings.TrimSpace(ra.Pane) != cp.PaneID &&
-		(cp.Session == "" || strings.TrimSpace(ra.Session) == "" || strings.TrimSpace(ra.Session) != cp.Session)
-	if sessionChanged || paneChanged {
-		ids := triggerIDSlice(unanswered)
-		allTurnIDs := append([]string(nil), sp.routerTurnTriggers...)
-		asked := sp.routerAskedAt
-		da := cloneDeliverAfter(sp.routerTurnDeliverAfter)
-		sp.routerRestoredTurn = nil
-		sp.resetRouterTurnStateLocked()
-		sp.markMissedChatTriggersLocked(ids, asked, da, "restart", now)
-		sp.settleRunningTimerTriggersLocked(allTurnIDs, timerRunStatusFailed, "", now)
+	if !sameRouterTurnSession(cp.Session, cp.PaneID, ra) {
+		sp.missRestoredRouterTurnLocked(now)
 		return
 	}
 	if cp.hotRestart {
@@ -551,6 +709,13 @@ func (sp *Super) reconcileRestoredRouterTurnLocked(live map[string]liveAgent, lo
 	// routerSettled so screen/transcript checks determine restart-drop vs silent_ack.
 }
 
+func (sp *Super) missRestoredRouterTurnLocked(now time.Time) {
+	ids, asked, deliverAfter := sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter
+	sp.resetRouterTurnStateLocked()
+	sp.markMissedChatTriggersLocked(ids, asked, deliverAfter, "restart", now)
+	sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+}
+
 // reconcileCrashedRouterTurnLocked catches an unexpected router pane exit while
 // a human chat turn was active, marking unanswered triggers as missed instead
 // of silently dropping them on the next relaunch. Caller holds sp.mu.
@@ -558,7 +723,7 @@ func (sp *Super) reconcileCrashedRouterTurnLocked(routerAlive, localOK bool, now
 	if sp == nil || !localOK || routerAlive || sp.routerRestoredTurn != nil {
 		return
 	}
-	if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating {
+	if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
 		return
 	}
 	if sp.routerAskedAt.IsZero() && !sp.routerRetrying && len(sp.routerPendingAck) == 0 {
@@ -907,14 +1072,8 @@ func (sp *Super) ResendEntry(entryID string) (triggerID string, state string, al
 	if strings.TrimSpace(text) == "" {
 		text = sp.rebuildChatTriggerTextLocked(primary)
 	}
-	if primary.SilentAck {
-		primary.SilentAck = false
-		sp.persistEntryMutationLocked(primary)
-	}
-	if paired != nil && paired.SilentAck {
-		paired.SilentAck = false
-		sp.persistEntryMutationLocked(paired)
-	}
+	sp.clearSilentAckLocked(primary)
+	sp.clearSilentAckLocked(paired)
 	sp.clearMissedEntryLocked(canonID)
 	if paired != nil {
 		sp.clearMissedEntryLocked(paired.ID)
@@ -979,14 +1138,8 @@ func (sp *Super) AskReplyEntry(entryID string) (triggerID string, state string, 
 		sp.mu.Unlock()
 		return "", "", false, errMsgNotAcked
 	}
-	if primary.SilentAck {
-		primary.SilentAck = false
-		sp.persistEntryMutationLocked(primary)
-	}
-	if paired != nil && paired.SilentAck {
-		paired.SilentAck = false
-		sp.persistEntryMutationLocked(paired)
-	}
+	sp.clearSilentAckLocked(primary)
+	sp.clearSilentAckLocked(paired)
 	sp.clearMissedEntryLocked(canonID)
 	if paired != nil {
 		sp.clearMissedEntryLocked(paired.ID)

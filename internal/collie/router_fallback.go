@@ -110,19 +110,15 @@ func (sp *Super) setRouterFallbackLocked(st *routerFallbackState) {
 	sp.routerFallbackLoaded = true
 	if st == nil || (!st.Active && !st.AutoSwitchUsed && len(st.ExhaustedKeys) == 0) {
 		sp.routerFallback = nil
-		if sp.db != nil {
-			sp.db.Exec(`DELETE FROM kv WHERE k=?`, kvRouterFallbackKey)
-		}
+		sp.setRouterKVLocked(kvRouterFallbackKey, "")
 		return
 	}
 	cp := st.clone()
 	cp.FromKind = normalizeRouterWebKind(cp.FromKind)
 	cp.ToKind = normalizeRouterWebKind(cp.ToKind)
 	sp.routerFallback = cp
-	if sp.db != nil {
-		if b, err := json.Marshal(cp); err == nil {
-			sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, kvRouterFallbackKey, string(b))
-		}
+	if b, err := json.Marshal(cp); err == nil {
+		sp.setRouterKVLocked(kvRouterFallbackKey, string(b))
 	}
 }
 
@@ -163,9 +159,7 @@ func (sp *Super) setRouterBlockedTriggersLocked(ids []string) {
 	sp.routerBlockedLoaded = true
 	if len(ids) == 0 {
 		sp.routerBlockedTriggers = nil
-		if sp.db != nil {
-			sp.db.Exec(`DELETE FROM kv WHERE k=?`, kvRouterBlockedTriggersKey)
-		}
+		sp.setRouterKVLocked(kvRouterBlockedTriggersKey, "")
 		return
 	}
 	dedup := make([]string, 0, len(ids))
@@ -179,10 +173,8 @@ func (sp *Super) setRouterBlockedTriggersLocked(ids []string) {
 		dedup = dedup[len(dedup)-40:]
 	}
 	sp.routerBlockedTriggers = dedup
-	if sp.db != nil {
-		if b, err := json.Marshal(dedup); err == nil {
-			sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, kvRouterBlockedTriggersKey, string(b))
-		}
+	if b, err := json.Marshal(dedup); err == nil {
+		sp.setRouterKVLocked(kvRouterBlockedTriggersKey, string(b))
 	}
 }
 
@@ -572,6 +564,7 @@ func (sp *Super) executeAutoQuotaFallback(
 	sp.routerErr = nil
 	sp.requeueTriggersForRouterLocked(blocked)
 	sp.clearBlockedTriggersLocked()
+	sp.clearActiveTurnCheckpointLocked()
 	superseded := sp.resolveOpenSwitchCardsLocked("已自动切至备用 "+toLabel, now)
 
 	// Record a visible light notification event (ref != routerName so it is
@@ -679,6 +672,7 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	}
 	if reuseID != "" {
 		sp.mu.Unlock()
+		sp.flush()
 		return
 	}
 
@@ -929,6 +923,7 @@ func (sp *Super) RestorePrimaryRouter(ctx context.Context) (kind, model string, 
 	sp.changedLocked()
 	mgr := sp.integrations
 	sp.mu.Unlock()
+	sp.flush()
 
 	go func() {
 		if err := sp.writeRouterFiles(); err != nil {

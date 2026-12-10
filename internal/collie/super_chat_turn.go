@@ -180,7 +180,7 @@ func (sp *Super) markSilentAckTriggersLocked(triggerIDs []string, asked time.Tim
 		}
 		seenTrig[tid] = true
 		t := sp.findTriggerLocked(tid)
-		if t == nil || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread || t.Status == "ignored" || t.Status == "queued" {
+		if !deliveredToRouter(t) || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread {
 			continue
 		}
 		chatTrigs = append(chatTrigs, t)
@@ -197,10 +197,7 @@ func (sp *Super) markSilentAckTriggersLocked(triggerIDs []string, asked time.Tim
 		if e == nil || e.ID == "" || normalizeThreadID(e.Thread) != mainThread {
 			return
 		}
-		if !e.SilentAck {
-			e.SilentAck = true
-			sp.persistEntryMutationLocked(e)
-		}
+		sp.stageSilentAckLocked(e, true)
 		if !seenAck[e.ID] {
 			seenAck[e.ID] = true
 			acked = append(acked, e.ID)

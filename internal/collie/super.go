@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,7 +85,7 @@ type routerRuntime struct {
 	routerSilentAck        *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
 	routerMissed           map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
 	routerMissedLoaded     bool
-	routerRestoredTurn     *routerActiveTurnCheckpoint // active human turn restored from SQLite across a Hub restart, awaiting first-tick reconciliation
+	routerRestoredTurn     *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
 	routerTurnPane         string                      // pane ID of the active router turn (for restart-drop detection)
 	routerTurnSession      string                      // session ID of the active router turn (for restart-drop detection)
 	routerTurnPreUserCnt   int                         // router transcript user message count before active turn delivery
@@ -286,6 +287,7 @@ type dreamHandover struct {
 // /say deduplication, approval tokens, entry cache, away notification outbox,
 // and browser presence. Guarded by Super.mu.
 type deliveryQueue struct {
+	routerInterruptedDelivery    *routerDeliveryAttempt  // durable attempt awaiting a prompt result or recovery
 	routerDelivering             map[string]bool         // trigger IDs currently mid-flight in deliverWithLive for router
 	routerPendingAck             []pendingRouterDelivery // post-delivery consumption verification queue for the router
 	routerAckSeq                 uint64                  // monotonic id generator for pendingRouterDelivery entries
@@ -715,13 +717,17 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	// state (stacks accumulated before this feature or cards written through
 	// direct entry paths) so the first snapshot after upgrade is clean.
 	sp.mu.Lock()
+	dirtyGen := sp.dirtyGen
 	if !sp.loadHubRestartCheckpointLocked() {
 		sp.loadActiveTurnCheckpointLocked()
 	}
 	reconciledIDs := sp.reconcileDuplicateOptionsLocked(time.Now())
+	startupDirty := sp.dirtyGen != dirtyGen
 	sp.mu.Unlock()
-	if len(reconciledIDs) > 0 {
+	if startupDirty || len(reconciledIDs) > 0 {
 		sp.flush()
+	}
+	if len(reconciledIDs) > 0 {
 		if sp.integrations != nil {
 			summary := "相同选项组已被更新的重复提问自动顶替"
 			for _, id := range reconciledIDs {
@@ -739,9 +745,13 @@ func newSuper(s *Server, dir string) (*Super, error) {
 // ---------------------------------------------------------------- state plumbing
 
 func (sp *Super) changedLocked() {
+	sp.markDirtyLocked()
+	sp.broadcastSSELocked()
+}
+
+func (sp *Super) markDirtyLocked() {
 	sp.dirty = true
 	sp.dirtyGen++
-	sp.broadcastSSELocked()
 }
 
 // broadcastSSELocked wakes live /api/super/events SSE subscribers for ephemeral
@@ -828,6 +838,8 @@ func cloneStateForFlush(st *State) *State {
 		return nil
 	}
 	cp := &State{
+		routerKV:        cloneStringMap(st.routerKV),
+		offWindowAcks:   maps.Clone(st.offWindowAcks),
 		Seq:             st.Seq,
 		ChatRevision:    st.ChatRevision,
 		Pinned:          slices.Clone(st.Pinned),
@@ -1043,6 +1055,11 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	}
 	for k, v := range searchDelta {
 		sp.saved.search[k] = v
+	}
+	for id, ack := range snap.offWindowAcks {
+		if current, ok := sp.st.offWindowAcks[id]; ok && current == ack {
+			delete(sp.st.offWindowAcks, id)
+		}
 	}
 	if delCount > 0 {
 		if len(sp.deletedTimers) <= delCount {
@@ -1567,10 +1584,7 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	sp.routerSilentAck = nil
 	if re != nil && strings.TrimSpace(re.Entry) != "" {
 		reIDClean := strings.TrimSpace(re.Entry)
-		if ref := sp.findEntryLocked(reIDClean); ref != nil && ref.SilentAck {
-			ref.SilentAck = false
-			sp.persistEntryMutationLocked(ref)
-		}
+		sp.clearSilentAckLocked(sp.findEntryLocked(reIDClean))
 		sp.clearMissedEntryLocked(reIDClean)
 	}
 	var explicitReTrig *Trigger
@@ -2038,6 +2052,7 @@ func (sp *Super) findEntryLocked(eid string) *Entry {
 		var e Entry
 		if sp.db.QueryRow(`SELECT data FROM entries WHERE id = ?`, eid).Scan(&raw) == nil &&
 			json.Unmarshal([]byte(raw), &e) == nil {
+			sp.applyPendingSilentAckLocked(&e)
 			return &e
 		}
 	}

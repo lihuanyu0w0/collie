@@ -538,6 +538,7 @@ type tickPlan struct {
 	paused                bool
 	askPermissions        bool
 	routerAlive           bool
+	routerTurnChanged     bool
 	wakeRouterAfterHerdr  bool
 	blockedRouterPane     string
 	blockedRouterKind     string
@@ -575,11 +576,16 @@ func (sp *Super) tick(parent context.Context) {
 	now := sp.now()
 	localOK := answered[""]
 	sp.reconcileRouterHandoverAndDuplicates(ctx, live, routerCandidates, localOK, now)
+	router, routerAlive := live[routerName]
+	sp.recoverRouterDelivery(ctx, router, routerAlive, localOK)
 
 	// Phase 1 (lock-only snapshot & pure state transitions, zero external I/O):
 	// fire due timers, reconcile worker lifecycle state, route queued triggers,
 	// and update router presence/idle watermarks.
 	plan := sp.snapshotTickState(live, liveByPane, answered, localOK, snapAt, now)
+	if plan.routerTurnChanged {
+		sp.flush()
+	}
 
 	// Phase 2 (lock-free I/O + narrow lock commits):
 	// remember unnamed panes, screen-check blocked router/worker panes for CLI
@@ -1154,8 +1160,10 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 func (sp *Super) updateRouterPresenceLocked(live map[string]liveAgent, localOK, herdrRecovered bool, now time.Time, plan *tickPlan) {
 	ra, routerAlive := live[routerName]
 	plan.routerAlive = routerAlive
+	before := sp.dirtyGen
 	sp.reconcileRestoredRouterTurnLocked(live, localOK, now)
 	sp.reconcileCrashedRouterTurnLocked(routerAlive, localOK, now)
+	plan.routerTurnChanged = sp.dirtyGen != before
 	if routerAlive {
 		sp.routerWasAlive = true
 		if ra.Status == "blocked" {

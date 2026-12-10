@@ -901,8 +901,7 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 		return
 	}
 	sp.mu.Lock()
-	if sp.hubUpdating || (target == routerName && (sp.handoverBusyLocked() || sp.dream != nil ||
-		(sp.routerRestoredTurn != nil && sp.routerRestoredTurn.hotRestart && len(sp.routerPendingAck) > 0))) {
+	if sp.hubUpdating || (target == routerName && sp.routerDeliveryBlockedLocked()) {
 		sp.mu.Unlock()
 		return
 	}
@@ -1040,13 +1039,38 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 	bin := sp.binForTarget(target)
 	prompt := formatDeliverPrompt(target, fresh, preamble, words, bin, promptList)
 
+	routerDelivery := routerDeliveryAttempt{
+		PaneID: strings.TrimSpace(routerPane), Kind: routerKind, Session: strings.TrimSpace(routerSession),
+		PreUserCnt: preRouterUserCnt, Triggers: reservedRouterIDs, DeliverAfter: deliverAfterEntryNum,
+	}
+	if len(reservedRouterIDs) > 0 {
+		routerDelivery.At = sp.now()
+		sp.mu.Lock()
+		routerDelivery.NewTurn = freshRouterTurnBoundary && len(sp.routerPendingAck) == 0
+		attempt := routerDelivery
+		sp.routerInterruptedDelivery = &attempt
+		sp.saveActiveTurnCheckpointLocked()
+		sp.mu.Unlock()
+		if err := sp.flushErr(); err != nil {
+			// Prompt has not been sent. Leave the triggers queued and clear the
+			// preparation in memory so the next flush can persist the queue.
+			sp.mu.Lock()
+			sp.routerInterruptedDelivery = nil
+			sp.saveActiveTurnCheckpointLocked()
+			sp.mu.Unlock()
+			return
+		}
+	}
+
 	pctx, pcancel := sp.deliveryPromptContext(ctx)
 	defer pcancel()
 
 	err := sp.s.herdr.Prompt(pctx, target, prompt)
 	var he *HerdrError
+	directRouterPrompt := false
 	if err != nil && target == routerName && errors.As(err, &he) && isAgentBlockedWorkingErr(he) {
 		if pane, stale := sp.routerStalePane(); stale && pane != "" {
+			directRouterPrompt = true
 			if err2 := sp.s.herdr.PromptPaneDirect(pctx, pane, prompt); err2 == nil {
 				log.Printf("deliver to %s: recovered from stale working status on %s via direct dispatch", target, pane)
 				routerPane = pane
@@ -1067,73 +1091,39 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 			}
 		}
 	}
-	if err != nil && errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
+	if target == routerName {
+		// Keep the reservation through the post-send SQLite commit. An
+		// interrupted commit leaves the recorded attempt for recovery.
+		defer sp.flush()
+	}
+	if err != nil {
+		if target == routerName {
+			sp.mu.Lock()
+			// A transport failure can occur after Prompt was accepted.
+			// Leave its attempt for reconciliation on the next tick.
+			if !directRouterPrompt && errors.As(err, &he) {
+				sp.routerInterruptedDelivery = nil
+				sp.saveActiveTurnCheckpointLocked()
+			}
+			sp.mu.Unlock()
+		}
+		if !errors.As(err, &he) || (he.Code != "agent_blocked" && he.Code != "agent_not_ready") {
+			log.Printf("deliver to %s: %v", target, err)
+		}
 		return
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if err != nil {
-		log.Printf("deliver to %s: %v", target, err)
-		return
-	}
-	if fresh {
-		sp.routerFresh = false
-		sp.routerPrevUnflushed = nil
-		sp.resetRouterBaselineLocked(true)
-	}
 	if target == routerName {
 		now := sp.now()
-		sp.cancelRouterRetryLocked()
-		sp.routerStaleWorking = false
-		sp.routerIdleScreen = screenMark{}
-		sp.routerIdleSince = time.Time{}
-		sp.routerWorkingSince = now
-		hasChat := false
-		deliveredIDs := make([]string, 0, len(list))
-		for _, t := range list {
-			if t.ID != "" {
-				deliveredIDs = append(deliveredIDs, t.ID)
-			}
-			if t.Source == "chat" {
-				hasChat = true
-			}
+		routerDelivery.At = now
+		routerDelivery.PaneID = strings.TrimSpace(routerPane)
+		routerDelivery.NewTurn = freshRouterTurnBoundary && len(sp.routerPendingAck) == 0
+		if fresh {
+			sp.clearRouterFreshLocked()
 		}
-		if hasChat {
-			sp.routerSilentAck = nil
-			sp.clearMissedForTriggersLocked(deliveredIDs)
-		}
-		sp.routerRestoredTurn = nil
-		startNewTurn := sp.routerAskedAt.IsZero() || (freshRouterTurnBoundary && len(sp.routerPendingAck) == 0)
-		if startNewTurn {
-			sp.routerAskedAt = now // a message mid-turn keeps the turn's start
-			sp.routerAskedChat = hasChat
-			sp.routerTurnTriggers = deliveredIDs
-			sp.routerTurnDeliverAfter = make(map[string]int64, len(deliveredIDs))
-			sp.routerTurnPane = routerPane
-			sp.routerTurnSession = routerSession
-			sp.routerTurnPreUserCnt = preRouterUserCnt
-		} else {
-			if hasChat {
-				sp.routerAskedChat = true
-			}
-			if routerPane != "" {
-				sp.routerTurnPane = routerPane
-			}
-			if routerSession != "" {
-				sp.routerTurnSession = routerSession
-			}
-			sp.routerTurnTriggers = append(sp.routerTurnTriggers, deliveredIDs...)
-			if len(sp.routerTurnTriggers) > 40 {
-				sp.routerTurnTriggers = append([]string(nil), sp.routerTurnTriggers[len(sp.routerTurnTriggers)-40:]...)
-			}
-			if sp.routerTurnDeliverAfter == nil {
-				sp.routerTurnDeliverAfter = make(map[string]int64, len(deliveredIDs))
-			}
-		}
-		for _, id := range deliveredIDs {
-			sp.routerTurnDeliverAfter[id] = deliverAfterEntryNum
-		}
-		sp.saveActiveTurnCheckpointLocked()
+		sp.recordRouterDeliveryLocked(list, &routerDelivery)
+		deliveredIDs := routerDelivery.Triggers
 		sp.recordRouterPromptLocked(prompt)
 		sp.routerAckSeq++
 		sp.routerPendingAck = append(sp.routerPendingAck, pendingRouterDelivery{
@@ -1194,12 +1184,77 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 		}
 	}
 	for _, t := range list {
-		t.Targets = remove(t.Targets, target)
-		if len(t.Targets) == 0 {
-			t.Status = "delivered"
-		}
+		removeTriggerTarget(t, target)
+	}
+	if target == routerName {
+		sp.routerInterruptedDelivery = nil
+		sp.saveActiveTurnCheckpointLocked()
 	}
 	sp.changedLocked()
+}
+
+func (sp *Super) routerDeliveryBlockedLocked() bool {
+	restoring := sp.routerRestoredTurn != nil && (!sp.routerRestoredTurn.hotRestart || len(sp.routerPendingAck) > 0)
+	return sp.handoverBusyLocked() || sp.dream != nil || restoring ||
+		sp.routerInterruptedDelivery != nil || len(sp.routerDelivering) > 0
+}
+
+func (sp *Super) clearRouterFreshLocked() {
+	sp.routerFresh = false
+	sp.routerPrevUnflushed = nil
+	sp.resetRouterBaselineLocked(true)
+}
+
+func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt) {
+	sp.cancelRouterRetryLocked()
+	sp.routerStaleWorking = false
+	sp.routerIdleScreen = screenMark{}
+	sp.routerIdleSince = time.Time{}
+	sp.routerWorkingSince = delivery.At
+	deliveredIDs := delivery.Triggers
+	hasChat := false
+	for _, t := range list {
+		if t.Source == "chat" {
+			hasChat = true
+			break
+		}
+	}
+	if hasChat {
+		sp.routerSilentAck = nil
+		sp.clearMissedForTriggersLocked(deliveredIDs)
+	}
+	sp.routerRestoredTurn = nil
+	startNewTurn := sp.routerAskedAt.IsZero() || delivery.NewTurn
+	if startNewTurn {
+		sp.routerAskedAt = delivery.At // a message mid-turn keeps the turn's start
+		sp.routerAskedChat = hasChat
+		sp.routerTurnTriggers = nil
+		sp.routerTurnDeliverAfter = make(map[string]int64, len(deliveredIDs))
+		sp.routerTurnPane = delivery.PaneID
+		sp.routerTurnSession = delivery.Session
+		sp.routerTurnPreUserCnt = delivery.PreUserCnt
+	} else {
+		sp.routerAskedChat = sp.routerAskedChat || hasChat
+		sp.routerTurnPane = firstNonEmpty(delivery.PaneID, sp.routerTurnPane)
+		sp.routerTurnSession = firstNonEmpty(delivery.Session, sp.routerTurnSession)
+		if sp.routerTurnDeliverAfter == nil {
+			sp.routerTurnDeliverAfter = make(map[string]int64, len(deliveredIDs))
+		}
+	}
+	sp.routerTurnTriggers = append(sp.routerTurnTriggers, deliveredIDs...)
+	if len(sp.routerTurnTriggers) > 40 {
+		sp.routerTurnTriggers = append([]string(nil), sp.routerTurnTriggers[len(sp.routerTurnTriggers)-40:]...)
+	}
+	for _, id := range deliveredIDs {
+		sp.routerTurnDeliverAfter[id] = delivery.DeliverAfter
+	}
+}
+
+func removeTriggerTarget(t *Trigger, target string) {
+	t.Targets = remove(t.Targets, target)
+	if len(t.Targets) == 0 {
+		t.Status = "delivered"
+	}
 }
 
 func remove(list []string, v string) []string {

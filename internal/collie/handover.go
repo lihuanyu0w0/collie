@@ -956,6 +956,7 @@ func (sp *Super) RequestHandover(ctx context.Context) (int, error) {
 	sp.addSilentEntryLocked("event", mainThread, fmt.Sprintf("Collie 的上下文用了 %d%%，正在把要记住的事写进记忆，马上换一个新会话", u.Pct()), "", "info")
 	sp.mu.Unlock()
 	sp.setActiveHandover(hNew)
+	sp.flush()
 	return u.Pct(), nil
 }
 

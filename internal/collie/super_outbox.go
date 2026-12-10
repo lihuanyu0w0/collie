@@ -407,6 +407,7 @@ func (sp *Super) entryByIDCachedLocked(id string) *Entry {
 	}
 	if sp.db != nil {
 		if e := loadEntryByID(sp.db, id); e != nil {
+			sp.applyPendingSilentAckLocked(e)
 			if sp.entryCache == nil {
 				sp.entryCache = map[string]*Entry{}
 			}
@@ -736,6 +737,8 @@ func (sp *Super) ClapEntry(entryID string, delta int, setVal *int) (int, bool, e
 	if !isValidEntryID(id) {
 		return 0, false, errors.New("invalid entry_id")
 	}
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 
@@ -807,6 +810,8 @@ func (sp *Super) DownvoteEntry(entryID string, setVal *bool) (bool, int, bool, e
 	if !isValidEntryID(id) {
 		return false, 0, false, errors.New("invalid entry_id")
 	}
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 

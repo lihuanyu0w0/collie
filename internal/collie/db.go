@@ -1628,6 +1628,39 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 		}
 	}
 
+	// Off-window entries only need the settlement bit updated. Keep any other
+	// fields in the row intact, and do not reinsert a deleted message.
+	for id, ack := range st.offWindowAcks {
+		if err != nil {
+			break
+		}
+		if ack {
+			_, err = tx.Exec(`UPDATE entries SET data=json_set(data,'$.silent_ack',json('true')) WHERE id=?`, id)
+		} else {
+			_, err = tx.Exec(`UPDATE entries SET data=json_remove(data,'$.silent_ack') WHERE id=?`, id)
+		}
+	}
+
+	// Update the checkpoint in the same commit as delivery and settlement
+	// rows. The flush writer owns both, including snapshots from chat deletion.
+	for k, v := range st.routerKV {
+		if err != nil {
+			break
+		}
+		if cache != nil {
+			if cached, ok := cache.kv[k]; ok && cached == v {
+				continue
+			}
+		}
+		if v == "" {
+			if _, err = tx.Exec(`DELETE FROM kv WHERE k=?`, k); err == nil && nextKV != nil {
+				nextKV[k] = v
+			}
+		} else {
+			putKV(k, v)
+		}
+	}
+
 	for _, id := range deletedTimers {
 		if err != nil {
 			break
