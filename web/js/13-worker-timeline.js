@@ -105,7 +105,7 @@
       }
       if (ctx.supW?.ended) return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: true, liveTail: "" };
       const st = resolveEffectiveWorkerStatus(ctx.supW, activePane);
-      if (st === "gone" || st === "stopped") return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: true, liveTail: "" };
+      if (st === "gone" || st === "stopped" || st === "failed" || (!ctx.liveAgent && st === "shell")) return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: true, liveTail: "" };
       const isRetrying = st === "retrying" || wdLastLive?.status === "retrying";
       const liveStreamWorking = !isRetrying && wdLastLive?.status === "working";
       const isWorking = !isRetrying && (st === "working" || st === "starting" || liveStreamWorking);
@@ -125,6 +125,7 @@
       const curW = current ? findWorkerForPane(current, curAgent) : null;
       if (!curAgent || curW?.ended) return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: true, liveTail: "" };
       const st = resolveEffectiveWorkerStatus(curW, curAgent);
+      if (st === "gone" || st === "stopped" || st === "failed" || (!curAgent.is_agent && st === "shell")) return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: true, liveTail: "" };
       const isRetrying = st === "retrying" || lastLive?.status === "retrying";
       const liveStreamWorking = !isRetrying && lastLive?.status === "working";
       const isWorking = !isRetrying && (st === "working" || st === "starting" || liveStreamWorking);
@@ -1607,6 +1608,20 @@
   }
   let lastLive = null;
   function drawLive(l) {
+    if (current) {
+      const curAg = find(current);
+      const curW = findWorkerForPane(current, curAg);
+      const curSt = curAg ? resolveEffectiveWorkerStatus(curW, curAg) : "";
+      if (curW?.ended || (curAg && (curSt === "gone" || curSt === "stopped" || curSt === "failed" || (!curAg.is_agent && curSt === "shell")))) {
+        const th = $("#thread");
+        const wasWorking = !!th?._lastLiveWorking;
+        clearDetailLive();
+        if (wasWorking && th?._msgs?.length && typeof th._redraw === "function") {
+          queueMicrotask(() => { if (current && curMode() === "chat") th._redraw?.(); });
+        }
+        return;
+      }
+    }
     lastLive = l;
     const isBlockedAsk = !!(l && l.status === "blocked" && !l.ask_silenced && l.asking !== false && l.approval);
     if (current && l && l.status && typeof syncSuperAskFromLive === "function") {

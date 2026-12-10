@@ -1976,6 +1976,7 @@ html.is-idle .inplace-receipt .rr-ico {
 .md-code-bar .md-copy-btn.is-done,
 .md-code-bar .md-copy-btn.is-done:hover,
 .md-code-bar .md-copy-btn.is-done:focus-visible {
+  opacity: 1;
   color: var(--ok-fg);
   background: var(--ok-tint);
   font-weight: 550;

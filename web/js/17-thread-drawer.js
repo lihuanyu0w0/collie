@@ -3399,10 +3399,14 @@
         setThreadW(nextW);
         if (dragSnap && sc && view === "collie") applyColliePos(sc, dragSnap);
       };
+      let ended = false;
       const up = () => {
+        if (ended) return;
+        ended = true;
         grip.removeEventListener("pointermove", move);
         grip.removeEventListener("pointerup", up);
         grip.removeEventListener("pointercancel", up);
+        grip.removeEventListener("lostpointercapture", up);
         document.body.classList.remove("dragging");
         if (moved) {
           const finalW = _lastThreadW || parseInt(getComputedStyle(tdDrawer).getPropertyValue("--thread-w")) || drawerDefaultW();
@@ -3419,6 +3423,7 @@
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", up, { once: true });
       grip.addEventListener("pointercancel", up, { once: true });
+      grip.addEventListener("lostpointercapture", up, { once: true });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || !activeThreadRoot || tdDrawer.hidden) return;

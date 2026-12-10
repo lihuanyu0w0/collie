@@ -91,6 +91,35 @@ func (s *Server) superLater(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "pinned": body.On, "on": body.On})
 }
 
+type superPinsView struct {
+	Pinned       []PinnedItem  `json:"pinned"`
+	PinnedTopics []string      `json:"pinned_topics"`
+	Pending      []PendingItem `json:"pending"`
+}
+
+func (s *Server) superPins(w http.ResponseWriter, r *http.Request) {
+	v := superPinsView{
+		Pinned:       []PinnedItem{},
+		PinnedTopics: []string{},
+		Pending:      []PendingItem{},
+	}
+	if sp := s.sup; sp != nil {
+		now := sp.now()
+		sp.mu.Lock()
+		if p := sp.pinnedLocked(); len(p) > 0 {
+			v.Pinned = p
+		}
+		if pt := sp.pinnedTopicsLocked(); len(pt) > 0 {
+			v.PinnedTopics = pt
+		}
+		if pend := sp.pendingLocked(now); len(pend) > 0 {
+			v.Pending = pend
+		}
+		sp.mu.Unlock()
+	}
+	writeJSONETag(w, r, v)
+}
+
 func (s *Server) superPin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID     string `json:"id"`

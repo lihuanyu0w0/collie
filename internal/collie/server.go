@@ -76,10 +76,12 @@ type Server struct {
 	// Signature is (catalogID, serverHome) -> matching desktop bundle present.
 	onbDesktopProbe func(id, home string) bool
 
-	startRetryInterval    time.Duration // optional test override (default 600ms)
-	nameTakenDelay        time.Duration // optional test override (default 150ms)
-	authWatchInitialDelay time.Duration // optional test override (default 2.5s)
-	authWatchPollInterval time.Duration // optional test override (default 1.5s)
+	startRetryInterval        time.Duration // optional test override (default 600ms)
+	nameTakenDelay            time.Duration // optional test override (default 150ms)
+	authWatchInitialDelay     time.Duration // optional test override (default 2.5s)
+	authWatchPollInterval     time.Duration // optional test override (default 1.5s)
+	customCommandReadyTimeout time.Duration // optional test override (default 60s)
+	customCommandPollInterval time.Duration // optional test override (default 250ms)
 
 	bcastMu sync.Mutex
 	bcast   *stateBroadcaster
@@ -479,6 +481,7 @@ func pairedDeviceAllowed(r *http.Request, d *Device) bool {
 	}
 	switch r.Pattern {
 	case "GET /api/version", "GET /api/agent-plugins", "POST /api/update",
+		"GET /api/quota", "GET /api/models", "GET /api/identity",
 		"GET /api/ui-prefs", "PATCH /api/ui-prefs",
 		"GET /api/memory/export", "POST /api/memory/import",
 		"POST /api/super/report", "POST /api/super/reply", "POST /api/super/react",
@@ -486,6 +489,7 @@ func pairedDeviceAllowed(r *http.Request, d *Device) bool {
 		"POST /api/super/spawn", "POST /api/super/send", "POST /api/super/say",
 		"POST /api/super/apply-recommended", // checked in the handler
 		"GET /api/super/show/{id}", "GET /api/super/list", "GET /api/super/worker/{name}",
+		"GET /api/super/pins", "GET /api/super/engines",
 		"GET /api/super/triggers", "GET /api/super/events", "GET /api/super/search",
 		"GET /api/super/earlier", "GET /api/super/notebook",
 		"GET /api/super/memory", "GET /api/super/memory/file", "GET /api/super/memory/done", "GET /api/super/memory/search",
@@ -1634,7 +1638,15 @@ func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine,
 		return paneID, wsID, nil
 	}
 
-	deadline := time.Now().Add(60 * time.Second)
+	readyTimeout := s.customCommandReadyTimeout
+	if readyTimeout <= 0 {
+		readyTimeout = 60 * time.Second
+	}
+	pollInterval := s.customCommandPollInterval
+	if pollInterval <= 0 {
+		pollInterval = 250 * time.Millisecond
+	}
+	deadline := time.Now().Add(readyTimeout)
 	for poll := 0; ; poll++ {
 		var info struct {
 			Agent struct {
@@ -1680,22 +1692,50 @@ func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine,
 			}
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			if rr, rerr := s.herdr.Read(ctx, paneID, "recent_unwrapped", "text", 20); rerr == nil {
-				if why := isCustomCommandFatalLine(rr.Text); why != "" {
-					return paneID, wsID, errors.New(why)
-				}
-				if why := deathReason(rr.Text); why != "" {
-					return paneID, wsID, errors.New(why)
-				}
+			if !time.Now().After(deadline) && errors.Is(ctx.Err(), context.Canceled) {
+				return paneID, wsID, ctx.Err()
 			}
-			return paneID, wsID, errors.New(herdrKind + " custom command did not become ready in time")
+			return paneID, wsID, s.customCommandTimeoutErr(ctx, paneID, herdrKind, readyTimeout)
 		}
 		select {
 		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return paneID, wsID, s.customCommandTimeoutErr(ctx, paneID, herdrKind, readyTimeout)
+			}
 			return paneID, wsID, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(pollInterval):
 		}
 	}
+}
+
+func (s *Server) customCommandTimeoutErr(ctx context.Context, paneID, herdrKind string, timeout time.Duration) error {
+	rctx := ctx
+	var cancel context.CancelFunc
+	if rctx == nil || rctx.Err() != nil {
+		rctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+	}
+	if rr, rerr := s.herdr.Read(rctx, paneID, "recent_unwrapped", "text", 20); rerr == nil {
+		if why := isCustomCommandFatalLine(rr.Text); why != "" {
+			return errors.New(why)
+		}
+		if wall, ok := detectCLIAuthWall(rr.Text); ok {
+			return &CLIAuthRequiredError{
+				Kind:    herdrKind,
+				Reason:  wall.Reason,
+				Rule:    wall.Rule,
+				Waiting: wall.Waiting,
+			}
+		}
+		if why := deathReason(rr.Text); why != "" {
+			return errors.New(why)
+		}
+	}
+	durLabel := timeout.String()
+	if timeout >= time.Second && timeout%time.Second == 0 {
+		durLabel = fmt.Sprintf("%ds", int(timeout/time.Second))
+	}
+	return fmt.Errorf("%s custom command did not become ready in time (%s)", herdrKind, durLabel)
 }
 
 // startBridgeAgent starts `collie _bridge <kind>` inside a fresh Herdr pane

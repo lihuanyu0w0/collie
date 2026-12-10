@@ -2087,10 +2087,14 @@
       setFileW(nextW);
       if (dragSnap && sc && view === "collie") applyColliePos(sc, dragSnap);
     };
+    let ended = false;
     const up = () => {
+      if (ended) return;
+      ended = true;
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", up);
+      grip.removeEventListener("lostpointercapture", up);
       document.body.classList.remove("dragging");
       if (moved) {
         const finalW = _lastFileW || drawerDefaultW();
@@ -2107,6 +2111,7 @@
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up, { once: true });
     grip.addEventListener("pointercancel", up, { once: true });
+    grip.addEventListener("lostpointercapture", up, { once: true });
   });
 
   function bindDrawerSheetDrag(drawerEl, scrimEl, zones, isOpenFn, closeFn, opts = null) {

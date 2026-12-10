@@ -1319,8 +1319,10 @@ a { color: inherit; }
 }
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
-  border: 0; background: transparent; color: var(--fg-2); flex: none;
+  border: 0; background: transparent; color: var(--fg-2); flex: none; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+.icon-btn svg { pointer-events: none; }
 .icon-btn:hover { background: var(--st-tint); color: var(--fg); }
 .icon-btn.on, .icon-btn.active { background: var(--st-tint-strong); color: var(--fg); }
 .icon-btn[data-copied], .icon-btn[data-copied]:hover,
@@ -4759,9 +4761,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   display: inline-flex; align-items: center; justify-content: center;
   min-inline-size: 26px; min-block-size: 26px; padding: 0 4px; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--fg-2); cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 .router-auth-note .ra-copy:hover { color: var(--fg); background: var(--st-tint); border-color: transparent; }
 .router-auth-note .ra-copy[data-copied] { color: var(--ok-fg); background: var(--ok-tint); border-color: transparent; }
+.router-auth-note .ra-copy[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); border-color: transparent; }
 .router-auth-note .ra-copy:focus-visible { outline: 2px solid var(--attn); outline-offset: 2px; }
 .router-auth-note .ra-copy svg { width: 14px; height: 14px; }
 .router-auth-note .ra-copy-tip {
@@ -6572,6 +6576,13 @@ dialog#launch {
 }
 body.dragging .app, body.dragging .side-drawer, body.dragging .sd-inner, body.dragging .threadpane, body.dragging .td-inner { transition: none !important; }
 body.dragging { cursor: col-resize; user-select: none; }
+body.dragging::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover-fallback);
+  cursor: col-resize;
+}
 
 .drawer-scrim,
 .file-scrim,
@@ -6617,11 +6628,27 @@ body.dragging { cursor: col-resize; user-select: none; }
   contain: layout style paint;
 }
 .sd-grip, .fv-grip, .td-grip, .wd-grip {
-  position: absolute; left: -4px; top: 0; bottom: 0; width: 8px;
+  position: absolute; left: 0; top: 0; bottom: 0; width: 8px;
   cursor: col-resize; z-index: 5;
 }
-.sd-grip:hover, body.dragging .sd-grip {
-  background: linear-gradient(90deg, transparent 3px, var(--line-2) 3px, var(--line-2) 5px, transparent 5px);
+.sd-grip::after, .fv-grip::after, .td-grip::after, .wd-grip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.sd-grip:hover::after,
+.fv-grip:hover::after,
+.td-grip:hover::after,
+.wd-grip:hover::after,
+body.dragging :is(.sd-grip, .fv-grip, .td-grip, .wd-grip)::after {
+  opacity: 1;
 }
 .sd-handle, .fv-handle, .td-handle, .wd-handle { display: none; }
 .sd-handle-pill, .fv-handle-pill, .td-handle-pill, .wd-handle-pill {
@@ -7843,9 +7870,10 @@ a.td-worker.is-ended:hover { color: var(--fg-2); }
 .td-act {
   display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px;
   border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); font-size: 11.5px;
-  transition: background .12s, color .12s;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.td-act:hover { background: var(--bg-3); color: var(--fg); }
+.td-act:hover { background: var(--st-tint); color: var(--fg); }
 .td-act:focus-visible, .td-branch-ref:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 14%, transparent); }
 .td-act svg { width: 13px; height: 13px; stroke-width: 1.8; }
 .td-branch-ref {
@@ -19474,6 +19502,7 @@ html.is-idle .inplace-receipt .rr-ico {
 .md-code-bar .md-copy-btn.is-done,
 .md-code-bar .md-copy-btn.is-done:hover,
 .md-code-bar .md-copy-btn.is-done:focus-visible {
+  opacity: 1;
   color: var(--ok-fg);
   background: var(--ok-tint);
   font-weight: 550;

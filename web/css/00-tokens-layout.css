@@ -1319,8 +1319,10 @@ a { color: inherit; }
 }
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
-  border: 0; background: transparent; color: var(--fg-2); flex: none;
+  border: 0; background: transparent; color: var(--fg-2); flex: none; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+.icon-btn svg { pointer-events: none; }
 .icon-btn:hover { background: var(--st-tint); color: var(--fg); }
 .icon-btn.on, .icon-btn.active { background: var(--st-tint-strong); color: var(--fg); }
 .icon-btn[data-copied], .icon-btn[data-copied]:hover,

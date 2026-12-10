@@ -716,6 +716,8 @@ func (sp *Super) workerDead(ctx context.Context, w *Worker) {
 	log.Printf("worker %s: no agent in its pane %s; marked failed", w.Name, w.PaneID)
 	if why != "" {
 		w.LastError = clip(strings.TrimSpace(why), 200)
+	} else if strings.TrimSpace(w.LastError) == "" {
+		w.LastError = clip(fmt.Sprintf("%s agent exited or failed to start in pane", orStr(strings.TrimSpace(w.Kind), "worker")), 200)
 	}
 	sp.ingestLocked("worker", w.Thread, w.Name, fmt.Sprintf(
 		"worker %s failed: %s isn't running in its pane (it never started, or it quit), so its task was not delivered. Last lines on its screen:\n%s\nFix the cause or tell the human; spawn a new worker to retry.",
