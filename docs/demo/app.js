@@ -3459,7 +3459,7 @@
   function applyLiveSuper(rawSup, opts = {}) {
     const fromCacheReconcile = !!opts.fromCacheReconcile;
     const fromResume = pendingResumeAnchor && !fromCacheReconcile;
-    if (fromResume) pendingResumeAnchor = false;
+    if (pendingResumeAnchor) pendingResumeAnchor = false;
     const prevHydrated = hydratedFromCache && !liveSuperSynced;
     const hadSyncedBefore = liveSuperSynced;
     const prevNotifyConn = hasAnyNotifyChannelConnected();
@@ -3600,6 +3600,7 @@
         const rawState = stRes.status === "fulfilled" ? stRes.value : null;
         const nextState = rawState && !rawState._notModified ? rawState : null;
         const rawSup = supRes.status === "fulfilled" ? supRes.value : null;
+        let supUpToDate = !!(rawSup && rawSup._notModified);
         if (rawSup && !rawSup._notModified) {
           const incoming = rawSup;
           const skipStale = liveSuperGen > reqGen && latestEntryNum(sup.entries) >= latestEntryNum(incoming.entries);
@@ -3607,6 +3608,13 @@
             const wasCached = hydratedFromCache && !liveSuperSynced;
             applyLiveSuper(incoming, { fromCacheReconcile: wasCached, allowNotify: false, liveState: nextState });
             return;
+          }
+          supUpToDate = true;
+        }
+        if (supUpToDate && pendingResumeAnchor) {
+          pendingResumeAnchor = false;
+          if (view === "collie" && !document.hidden && !isMainChatObscuredForRead(true) && isUserRecentlyActive()) {
+            maybeScheduleReadAtBottom({ deferCursor: true, allowVisibleTail: true });
           }
         }
         if (nextState) {
@@ -3793,10 +3801,11 @@
     const now = Date.now();
     const evHealthy = isMainSSEHealthy(now);
     const needReconnect = !evHealthy || hiddenMs >= RESUME_SSE_RECYCLE_MS;
-    if (needReconnect || hiddenMs >= RESUME_REVALIDATE_MS) armResumeAnchor();
+    const needRevalidate = needReconnect || (hydratedFromCache && !liveSuperSynced);
+    if (needRevalidate) armResumeAnchor();
     if (needReconnect) connect();
     reconnectActiveAuxStreams(needReconnect);
-    if (needReconnect || (hydratedFromCache && !liveSuperSynced)) {
+    if (needRevalidate) {
       silentRevalidateOnResume("visible");
     }
     if (hiddenMs >= 3000) {
@@ -5070,6 +5079,8 @@
     setReply(e, { mode: "quote" });
   }
   const AT_BOTTOM_PX = 36;
+  const UNREAD_BOTTOM_VIS_PAD = 8;
+  const UNREAD_SCROLL_BOTTOM_PAD = 2;
   const CHAT_READ_KEY = "chatReadEntryId";
   const UNREAD_TOP_PAD = 14;
   const CHAT_READ_DEBOUNCE_MS = 450;
@@ -5083,6 +5094,7 @@
   let readSyncTimer = 0;
   let pendingReadSyncId = "";
   let pendingReadDeferCursor = false;
+  let pendingReadAllowVisibleTail = false;
   let scrollReadTimer = 0;
   let lastUserActiveAt = 0;
   function isWindowUnfocused() {
@@ -5248,6 +5260,7 @@
     if (readSyncTimer) { clearTimeout(readSyncTimer); readSyncTimer = 0; }
     pendingReadSyncId = "";
     pendingReadDeferCursor = false;
+    pendingReadAllowVisibleTail = false;
   }
   function clearScrollReadTimer() {
     if (scrollReadTimer) { clearTimeout(scrollReadTimer); scrollReadTimer = 0; }
@@ -5260,6 +5273,7 @@
     const deferCursor = pendingReadDeferCursor;
     pendingReadSyncId = "";
     pendingReadDeferCursor = false;
+    pendingReadAllowVisibleTail = false;
     if (deferCursor) applyPendingReadCursor(sendId);
     sendChatReadNow(sendId, keepalive);
   }
@@ -5269,6 +5283,7 @@
     const n = entryIdNum(id);
     if (n <= 0) return;
     const deferCursor = !!opts.deferCursor && !opts.immediate;
+    const allowVisibleTail = !!opts.allowVisibleTail;
     if (!deferCursor) applyPendingReadCursor(id);
     const targetId = deferCursor
       ? (n > entryIdNum(readCursorId) ? id : readCursorId)
@@ -5279,8 +5294,12 @@
     if (entryIdNum(targetId) > entryIdNum(pendingReadSyncId)) {
       pendingReadSyncId = targetId;
       pendingReadDeferCursor = deferCursor;
+      pendingReadAllowVisibleTail = deferCursor && allowVisibleTail;
     } else if (!deferCursor) {
       pendingReadDeferCursor = false;
+      pendingReadAllowVisibleTail = false;
+    } else if (allowVisibleTail) {
+      pendingReadAllowVisibleTail = true;
     }
     if (opts.immediate) {
       flushPendingChatRead(!!opts.keepalive);
@@ -5291,13 +5310,17 @@
       readSyncTimer = 0;
       const sendId = pendingReadSyncId;
       const shouldApply = pendingReadDeferCursor;
+      const allowTail = pendingReadAllowVisibleTail;
       pendingReadSyncId = "";
       pendingReadDeferCursor = false;
+      pendingReadAllowVisibleTail = false;
       if (!sendId) return;
       if (shouldApply) {
         const sc = $("#super-thread")?.parentElement;
-        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn
-          || (sc && sc.clientHeight > 0 && (sc.scrollHeight - sc.scrollTop - sc.clientHeight) > AT_BOTTOM_PX)) {
+        const inReadZone = !sc || sc.clientHeight <= 0
+          || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX
+          || (allowTail && isCollieInVisibleTailReadZone(sc));
+        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !inReadZone) {
           return;
         }
         applyPendingReadCursor(sendId);
@@ -10465,22 +10488,27 @@
     if (e.role === "event" && (e.tone === "error" || e.tone === "blocked")) return true;
     return false;
   };
-  let _unreadInfoCache = { key: "", val: { firstUnreadId: "", count: 0 } };
+  let _unreadInfoCache = { key: "", val: { firstUnreadId: "", lastUnreadId: "", count: 0 } };
   function computeUnreadInfo(allEntries = liveChatEntries(), cursorId = readCursorId) {
     const curN = entryIdNum(cursorId);
-    if (curN <= 0) return { firstUnreadId: "", count: 0 };
+    if (curN <= 0) return { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const entries = allEntries || [];
     const key = `${curN}|${entriesFingerprint(entries)}`;
     if (key === _unreadInfoCache.key) return _unreadInfoCache.val;
-    let firstUnreadId = "", count = 0;
+    let firstUnreadId = "", lastUnreadId = "", lastUnreadN = 0, count = 0;
     for (const e of entries) {
       if (!isSubstantiveUnread(e)) continue;
-      if (entryIdNum(e.id) > curN) {
+      const n = entryIdNum(e.id);
+      if (n > curN) {
         if (!firstUnreadId) firstUnreadId = e.id;
+        if (n >= lastUnreadN) {
+          lastUnreadN = n;
+          lastUnreadId = e.id;
+        }
         count++;
       }
     }
-    const val = { firstUnreadId, count };
+    const val = { firstUnreadId, lastUnreadId, count };
     _unreadInfoCache = { key, val };
     return val;
   }
@@ -15194,6 +15222,30 @@
     const visTop = sc.scrollTop + (er.top - sr.top) - effST;
     return visTop >= -48;
   }
+  function collieJumpHideDist() {
+    return narrow() ? SUPER_JUMP_DIST_MOBILE : SUPER_JUMP_DIST;
+  }
+  function isLastUnreadBottomVisible(sc = viewScroller("collie"), unreadInfo = null, opts = null) {
+    const box = opts?.box || $("#super-thread");
+    if (anchorWin || !sc || !box || sc.clientHeight <= 0) return false;
+    if (typeof sc.getBoundingClientRect !== "function") return false;
+    const info = unreadInfo || computeUnreadInfo(liveChatEntries(), readCursorId);
+    if (!info || info.count <= 0 || !info.lastUnreadId) return false;
+    const lastEl = findUnreadRowEl(box, info.lastUnreadId);
+    if (!lastEl || typeof lastEl.getBoundingClientRect !== "function") return false;
+    const sr = sc.getBoundingClientRect();
+    const lr = lastEl.getBoundingClientRect();
+    if (sr.bottom <= sr.top || lr.bottom <= lr.top) return false;
+    const pad = typeof opts?.pad === "number" ? opts.pad : UNREAD_BOTTOM_VIS_PAD;
+    return lr.bottom <= sr.bottom + pad;
+  }
+  function isCollieInVisibleTailReadZone(sc = viewScroller("collie"), unreadInfo = null, box = $("#super-thread")) {
+    if (anchorWin || !sc || sc.clientHeight <= 0) return false;
+    const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+    if (dist <= AT_BOTTOM_PX) return true;
+    if (dist > collieJumpHideDist()) return false;
+    return isLastUnreadBottomVisible(sc, unreadInfo, { box, pad: UNREAD_SCROLL_BOTTOM_PAD });
+  }
   function maybeScheduleReadAtBottom(opts = {}) {
     if (anchorWin || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
     if (!opts?.fromUserAction && !isUserRecentlyActive()) return;
@@ -15204,7 +15256,7 @@
     const sc = $("#super-thread")?.parentElement;
     if (!sc || sc.clientHeight <= 0) return;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    if (dist > AT_BOTTOM_PX) return;
+    if (dist > AT_BOTTOM_PX && (!opts?.allowVisibleTail || !isCollieInVisibleTailReadZone(sc))) return;
     commitChatRead(latestId, opts);
     updateSuperJump();
   }
@@ -15231,6 +15283,11 @@
     if (collieScrollDir < 0) return;
     const unreadNow = computeUnreadInfo();
     if (!unreadNow.count) return;
+    if (dist <= collieJumpHideDist() && isLastUnreadBottomVisible(sc, unreadNow, { pad: UNREAD_SCROLL_BOTTOM_PAD })) {
+      maybeScheduleReadAtBottom({ fromUserAction: true, allowVisibleTail: true });
+      renderSide();
+      return;
+    }
     const box = $("#super-thread");
     if (!box) return;
     const msgs = box.querySelectorAll(".msg[data-id], .event[data-id]");
@@ -23035,7 +23092,7 @@
         if (sawUser && performance.now() >= programmaticScrollUntil) {
           noteUserActive();
           if (_hasAnyTopicCursorUnread) syncTopicReadFromMainViewport({ fromUserScroll: true });
-          maybeScheduleReadAtBottom({ fromUserAction: true });
+          maybeScheduleReadAtBottom({ fromUserAction: true, allowVisibleTail: collieScrollDir >= 0 });
           scheduleScrollReadCheck(260);
           maybePrefetchOlder({ fromUserScroll: true });
           maybePrefetchNewer();
@@ -23157,7 +23214,7 @@
     const resumePassiveReadOnUserInteract = () => {
       if (document.hidden || cachePreAuth || isLoginVisible() || isMainChatObscuredForRead(true)) return;
       if (flushPendingUnreadAnchor()) return;
-      if (!pendingResumeAnchor) maybeScheduleReadAtBottom({ deferCursor: true });
+      if (!pendingResumeAnchor) maybeScheduleReadAtBottom({ deferCursor: true, allowVisibleTail: true });
       if (view === "collie" && _hasAnyTopicCursorUnread) {
         syncTopicReadFromMainViewport({ allowDwellArm: true });
       }
@@ -24408,8 +24465,12 @@
     const isInPlace = !isPick && !!opts.inPlace && !!normRe?.entry;
     const scrollBottom = (isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false;
     const scBefore = scrollBottom && view === "collie" ? viewScroller("collie") : null;
-    const unreadBefore = (scrollBottom || !!skippedUnreadReturn) ? computeUnreadInfo(liveChatEntries(), readCursorId) : { firstUnreadId: "", count: 0 };
-    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && (
+    const unreadBefore = (scrollBottom || !!skippedUnreadReturn)
+      ? computeUnreadInfo(liveChatEntries(), readCursorId)
+      : { firstUnreadId: "", lastUnreadId: "", count: 0 };
+    const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
+      && isLastUnreadBottomVisible(scBefore, unreadBefore);
+    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
@@ -24506,7 +24567,7 @@
         const maxTop = Math.max(0, scAfter.scrollHeight - scAfter.clientHeight);
         const effST = Math.min(scAfter.scrollTop, maxTop);
         const visTop = scAfter.scrollTop + (er.top - sr.top) - effST;
-        if (visTop >= 0) {
+        if (sr.bottom > sr.top && er.bottom > er.top && visTop >= 0) {
           skippedUnreadReturn = null;
           updateSuperJump();
           maybeScheduleReadAtBottom({ fromUserAction: true });

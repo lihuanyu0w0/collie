@@ -49,22 +49,27 @@
     if (e.role === "event" && (e.tone === "error" || e.tone === "blocked")) return true;
     return false;
   };
-  let _unreadInfoCache = { key: "", val: { firstUnreadId: "", count: 0 } };
+  let _unreadInfoCache = { key: "", val: { firstUnreadId: "", lastUnreadId: "", count: 0 } };
   function computeUnreadInfo(allEntries = liveChatEntries(), cursorId = readCursorId) {
     const curN = entryIdNum(cursorId);
-    if (curN <= 0) return { firstUnreadId: "", count: 0 };
+    if (curN <= 0) return { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const entries = allEntries || [];
     const key = `${curN}|${entriesFingerprint(entries)}`;
     if (key === _unreadInfoCache.key) return _unreadInfoCache.val;
-    let firstUnreadId = "", count = 0;
+    let firstUnreadId = "", lastUnreadId = "", lastUnreadN = 0, count = 0;
     for (const e of entries) {
       if (!isSubstantiveUnread(e)) continue;
-      if (entryIdNum(e.id) > curN) {
+      const n = entryIdNum(e.id);
+      if (n > curN) {
         if (!firstUnreadId) firstUnreadId = e.id;
+        if (n >= lastUnreadN) {
+          lastUnreadN = n;
+          lastUnreadId = e.id;
+        }
         count++;
       }
     }
-    const val = { firstUnreadId, count };
+    const val = { firstUnreadId, lastUnreadId, count };
     _unreadInfoCache = { key, val };
     return val;
   }

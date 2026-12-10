@@ -322,6 +322,30 @@
     const visTop = sc.scrollTop + (er.top - sr.top) - effST;
     return visTop >= -48;
   }
+  function collieJumpHideDist() {
+    return narrow() ? SUPER_JUMP_DIST_MOBILE : SUPER_JUMP_DIST;
+  }
+  function isLastUnreadBottomVisible(sc = viewScroller("collie"), unreadInfo = null, opts = null) {
+    const box = opts?.box || $("#super-thread");
+    if (anchorWin || !sc || !box || sc.clientHeight <= 0) return false;
+    if (typeof sc.getBoundingClientRect !== "function") return false;
+    const info = unreadInfo || computeUnreadInfo(liveChatEntries(), readCursorId);
+    if (!info || info.count <= 0 || !info.lastUnreadId) return false;
+    const lastEl = findUnreadRowEl(box, info.lastUnreadId);
+    if (!lastEl || typeof lastEl.getBoundingClientRect !== "function") return false;
+    const sr = sc.getBoundingClientRect();
+    const lr = lastEl.getBoundingClientRect();
+    if (sr.bottom <= sr.top || lr.bottom <= lr.top) return false;
+    const pad = typeof opts?.pad === "number" ? opts.pad : UNREAD_BOTTOM_VIS_PAD;
+    return lr.bottom <= sr.bottom + pad;
+  }
+  function isCollieInVisibleTailReadZone(sc = viewScroller("collie"), unreadInfo = null, box = $("#super-thread")) {
+    if (anchorWin || !sc || sc.clientHeight <= 0) return false;
+    const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+    if (dist <= AT_BOTTOM_PX) return true;
+    if (dist > collieJumpHideDist()) return false;
+    return isLastUnreadBottomVisible(sc, unreadInfo, { box, pad: UNREAD_SCROLL_BOTTOM_PAD });
+  }
   function maybeScheduleReadAtBottom(opts = {}) {
     if (anchorWin || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
     if (!opts?.fromUserAction && !isUserRecentlyActive()) return;
@@ -332,7 +356,7 @@
     const sc = $("#super-thread")?.parentElement;
     if (!sc || sc.clientHeight <= 0) return;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    if (dist > AT_BOTTOM_PX) return;
+    if (dist > AT_BOTTOM_PX && (!opts?.allowVisibleTail || !isCollieInVisibleTailReadZone(sc))) return;
     commitChatRead(latestId, opts);
     updateSuperJump();
   }
@@ -359,6 +383,11 @@
     if (collieScrollDir < 0) return;
     const unreadNow = computeUnreadInfo();
     if (!unreadNow.count) return;
+    if (dist <= collieJumpHideDist() && isLastUnreadBottomVisible(sc, unreadNow, { pad: UNREAD_SCROLL_BOTTOM_PAD })) {
+      maybeScheduleReadAtBottom({ fromUserAction: true, allowVisibleTail: true });
+      renderSide();
+      return;
+    }
     const box = $("#super-thread");
     if (!box) return;
     const msgs = box.querySelectorAll(".msg[data-id], .event[data-id]");

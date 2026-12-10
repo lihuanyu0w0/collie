@@ -798,7 +798,7 @@
   function applyLiveSuper(rawSup, opts = {}) {
     const fromCacheReconcile = !!opts.fromCacheReconcile;
     const fromResume = pendingResumeAnchor && !fromCacheReconcile;
-    if (fromResume) pendingResumeAnchor = false;
+    if (pendingResumeAnchor) pendingResumeAnchor = false;
     const prevHydrated = hydratedFromCache && !liveSuperSynced;
     const hadSyncedBefore = liveSuperSynced;
     const prevNotifyConn = hasAnyNotifyChannelConnected();
@@ -939,6 +939,7 @@
         const rawState = stRes.status === "fulfilled" ? stRes.value : null;
         const nextState = rawState && !rawState._notModified ? rawState : null;
         const rawSup = supRes.status === "fulfilled" ? supRes.value : null;
+        let supUpToDate = !!(rawSup && rawSup._notModified);
         if (rawSup && !rawSup._notModified) {
           const incoming = rawSup;
           const skipStale = liveSuperGen > reqGen && latestEntryNum(sup.entries) >= latestEntryNum(incoming.entries);
@@ -946,6 +947,13 @@
             const wasCached = hydratedFromCache && !liveSuperSynced;
             applyLiveSuper(incoming, { fromCacheReconcile: wasCached, allowNotify: false, liveState: nextState });
             return;
+          }
+          supUpToDate = true;
+        }
+        if (supUpToDate && pendingResumeAnchor) {
+          pendingResumeAnchor = false;
+          if (view === "collie" && !document.hidden && !isMainChatObscuredForRead(true) && isUserRecentlyActive()) {
+            maybeScheduleReadAtBottom({ deferCursor: true, allowVisibleTail: true });
           }
         }
         if (nextState) {
@@ -1132,10 +1140,11 @@
     const now = Date.now();
     const evHealthy = isMainSSEHealthy(now);
     const needReconnect = !evHealthy || hiddenMs >= RESUME_SSE_RECYCLE_MS;
-    if (needReconnect || hiddenMs >= RESUME_REVALIDATE_MS) armResumeAnchor();
+    const needRevalidate = needReconnect || (hydratedFromCache && !liveSuperSynced);
+    if (needRevalidate) armResumeAnchor();
     if (needReconnect) connect();
     reconnectActiveAuxStreams(needReconnect);
-    if (needReconnect || (hydratedFromCache && !liveSuperSynced)) {
+    if (needRevalidate) {
       silentRevalidateOnResume("visible");
     }
     if (hiddenMs >= 3000) {
@@ -2409,6 +2418,8 @@
     setReply(e, { mode: "quote" });
   }
   const AT_BOTTOM_PX = 36;
+  const UNREAD_BOTTOM_VIS_PAD = 8;
+  const UNREAD_SCROLL_BOTTOM_PAD = 2;
   const CHAT_READ_KEY = "chatReadEntryId";
   const UNREAD_TOP_PAD = 14;
   const CHAT_READ_DEBOUNCE_MS = 450;
@@ -2422,6 +2433,7 @@
   let readSyncTimer = 0;
   let pendingReadSyncId = "";
   let pendingReadDeferCursor = false;
+  let pendingReadAllowVisibleTail = false;
   let scrollReadTimer = 0;
   let lastUserActiveAt = 0;
   function isWindowUnfocused() {
@@ -2587,6 +2599,7 @@
     if (readSyncTimer) { clearTimeout(readSyncTimer); readSyncTimer = 0; }
     pendingReadSyncId = "";
     pendingReadDeferCursor = false;
+    pendingReadAllowVisibleTail = false;
   }
   function clearScrollReadTimer() {
     if (scrollReadTimer) { clearTimeout(scrollReadTimer); scrollReadTimer = 0; }
@@ -2599,6 +2612,7 @@
     const deferCursor = pendingReadDeferCursor;
     pendingReadSyncId = "";
     pendingReadDeferCursor = false;
+    pendingReadAllowVisibleTail = false;
     if (deferCursor) applyPendingReadCursor(sendId);
     sendChatReadNow(sendId, keepalive);
   }
@@ -2608,6 +2622,7 @@
     const n = entryIdNum(id);
     if (n <= 0) return;
     const deferCursor = !!opts.deferCursor && !opts.immediate;
+    const allowVisibleTail = !!opts.allowVisibleTail;
     if (!deferCursor) applyPendingReadCursor(id);
     const targetId = deferCursor
       ? (n > entryIdNum(readCursorId) ? id : readCursorId)
@@ -2618,8 +2633,12 @@
     if (entryIdNum(targetId) > entryIdNum(pendingReadSyncId)) {
       pendingReadSyncId = targetId;
       pendingReadDeferCursor = deferCursor;
+      pendingReadAllowVisibleTail = deferCursor && allowVisibleTail;
     } else if (!deferCursor) {
       pendingReadDeferCursor = false;
+      pendingReadAllowVisibleTail = false;
+    } else if (allowVisibleTail) {
+      pendingReadAllowVisibleTail = true;
     }
     if (opts.immediate) {
       flushPendingChatRead(!!opts.keepalive);
@@ -2630,13 +2649,17 @@
       readSyncTimer = 0;
       const sendId = pendingReadSyncId;
       const shouldApply = pendingReadDeferCursor;
+      const allowTail = pendingReadAllowVisibleTail;
       pendingReadSyncId = "";
       pendingReadDeferCursor = false;
+      pendingReadAllowVisibleTail = false;
       if (!sendId) return;
       if (shouldApply) {
         const sc = $("#super-thread")?.parentElement;
-        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn
-          || (sc && sc.clientHeight > 0 && (sc.scrollHeight - sc.scrollTop - sc.clientHeight) > AT_BOTTOM_PX)) {
+        const inReadZone = !sc || sc.clientHeight <= 0
+          || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX
+          || (allowTail && isCollieInVisibleTailReadZone(sc));
+        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !inReadZone) {
           return;
         }
         applyPendingReadCursor(sendId);

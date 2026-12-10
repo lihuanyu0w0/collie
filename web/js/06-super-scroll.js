@@ -418,7 +418,7 @@
         if (sawUser && performance.now() >= programmaticScrollUntil) {
           noteUserActive();
           if (_hasAnyTopicCursorUnread) syncTopicReadFromMainViewport({ fromUserScroll: true });
-          maybeScheduleReadAtBottom({ fromUserAction: true });
+          maybeScheduleReadAtBottom({ fromUserAction: true, allowVisibleTail: collieScrollDir >= 0 });
           scheduleScrollReadCheck(260);
           maybePrefetchOlder({ fromUserScroll: true });
           maybePrefetchNewer();
@@ -540,7 +540,7 @@
     const resumePassiveReadOnUserInteract = () => {
       if (document.hidden || cachePreAuth || isLoginVisible() || isMainChatObscuredForRead(true)) return;
       if (flushPendingUnreadAnchor()) return;
-      if (!pendingResumeAnchor) maybeScheduleReadAtBottom({ deferCursor: true });
+      if (!pendingResumeAnchor) maybeScheduleReadAtBottom({ deferCursor: true, allowVisibleTail: true });
       if (view === "collie" && _hasAnyTopicCursorUnread) {
         syncTopicReadFromMainViewport({ allowDwellArm: true });
       }
