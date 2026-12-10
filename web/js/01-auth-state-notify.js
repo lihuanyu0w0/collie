@@ -1022,6 +1022,8 @@
           if (intPayload) fetchAutoPlugins();
           else loadAuto();
         }
+      } else if (nextPlugSum !== prevPlugSum) {
+        syncPluginsOnSummaryChange();
       }
       if (view === "auto" && autoTab === "inbox") {
         const nextInboxKey = `${sup.queued}:${(sup.entries || []).length}:${sup.entries?.[sup.entries.length - 1]?.id || ""}`;

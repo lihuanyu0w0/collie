@@ -139,6 +139,7 @@
             <span class="nav-right nav-auto-pills" hidden><span class="count-pill attn" id="nav-int-err" hidden></span><span class="count-pill" id="nav-queue" hidden></span></span>
           </span>
         </a>
+        <div class="side-plugins" id="side-plugins" hidden></div>
       </nav>
 
       <div class="side-scroll">
@@ -223,6 +224,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg>
           <span class="sr-badge-dot" id="rail-auto-dot" aria-hidden="true" hidden></span>
         </a>
+        <div class="sr-plugins" id="rail-plugins" hidden></div>
       </div>
       <div class="sr-mid">
         <div class="sr-sep" id="rail-live-sep" aria-hidden="true" hidden></div>
@@ -410,6 +412,7 @@
           <textarea id="super-input" rows="1" data-i18n-placeholder="collie.inputPlaceholder" placeholder="告诉 Collie 你要做什么…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" class="cbar-quota-alert" id="super-quota-alert" aria-controls="quota-popover" aria-expanded="false" hidden><span class="cqa-dot" aria-hidden="true"></span><span class="cqa-text" id="super-quota-alert-text"></span></button>
             <span class="spacer"></span>
             <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
           </div>
@@ -1180,6 +1183,9 @@
 
 <div id="collie-head-pop" class="collie-pop chp-pop" popover="auto" role="dialog"
      data-i18n-aria="collie.head.popAria" aria-label="Collie 模型与上下文"></div>
+
+<div id="side-plugins-pop" class="side-plugins-pop" popover="auto" role="dialog"
+     data-i18n-aria="side.pluginPages" aria-label="插件页面"></div>
 
 <!-- ───────────── mobile connect dialog (QR pairing + notification channels) ───────────── -->
 <dialog id="mobile-connect-sheet" class="sheet mobile-connect-sheet" aria-labelledby="mc-title">

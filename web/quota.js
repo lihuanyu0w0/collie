@@ -1434,6 +1434,31 @@
     if (level === "exhausted") el.classList.add("is-exhausted");
   }
 
+  function composerAlertFromSummary(sum) {
+    const activeScoped = sum && (sum.scope === "model" || sum.scope === "agent");
+    const urgent = !!(sum && sum.known && !sum.fallback && activeScoped && (sum.level === "low" || sum.level === "exhausted"));
+    if (!urgent) {
+      return { visible: false, level: "normal", text: "", tooltip: "", ariaLabel: "", min: sum?.min ?? null };
+    }
+    const text = sum.level === "exhausted"
+      ? tr("quota.composerExhausted", "额度已触限")
+      : tr("quota.composerLow", "额度仅剩 {pct}", { pct: sum.shortPct });
+    const clickHint = tr("quota.composerClickHint", "点击查看订阅额度");
+    const tooltip = sum.tooltip ? `${sum.tooltip} · ${clickHint}` : clickHint;
+    return {
+      visible: true,
+      level: sum.level,
+      text,
+      tooltip,
+      ariaLabel: tooltip,
+      min: sum.min,
+    };
+  }
+
+  function composerAlertState(snap, nowMs = Date.now(), activeCtx = null) {
+    return composerAlertFromSummary(summarizeQuota(snap, nowMs, activeCtx));
+  }
+
   function renderTriggers(nowMs = Date.now()) {
     const sum = summarizeQuota(effectiveSnapshot(), nowMs, activeContext);
     const warn = sum.level === "low" || sum.level === "exhausted";
@@ -1441,6 +1466,7 @@
     const muted = !!sum.muted;
     const isFallback = !!sum.fallback;
     const showRing = !!sum.known;
+    const composerAlert = composerAlertFromSummary(sum);
 
     // The sidebar footer and narrow-rail quota triggers carry only the q-ring,
     // whose own color/value already encodes low/exhausted state (#t16489).
@@ -1473,8 +1499,29 @@
       if (!showRing) railBtn.setAttribute("aria-expanded", "false");
     }
 
+    // Main composer bottom-bar alert: stays completely hidden unless the active
+    // engine/model itself is genuinely low (<20%) or exhausted (0%/over).
+    const composerBtn = $("#super-quota-alert");
+    const composerText = $("#super-quota-alert-text");
+    if (composerBtn) {
+      composerBtn.hidden = !composerAlert.visible;
+      composerBtn.classList.toggle("is-low", composerAlert.visible && composerAlert.level === "low");
+      composerBtn.classList.toggle("is-exhausted", composerAlert.visible && composerAlert.level === "exhausted");
+      if (composerText) composerText.textContent = composerAlert.visible ? composerAlert.text : "";
+      composerBtn.title = composerAlert.visible ? composerAlert.tooltip : "";
+      if (composerAlert.visible) {
+        composerBtn.setAttribute("aria-label", composerAlert.ariaLabel);
+      } else {
+        composerBtn.removeAttribute?.("aria-label");
+        composerBtn.setAttribute("aria-expanded", "false");
+      }
+    }
+
     const pop = $("#quota-popover");
-    if (!showRing && pop && isPopoverOpen(pop) && (lastTrigger === navBtn || lastTrigger === railBtn)) {
+    if (pop && isPopoverOpen(pop) && (
+      (!showRing && ((navBtn && lastTrigger === navBtn) || (railBtn && lastTrigger === railBtn))) ||
+      (!composerAlert.visible && composerBtn && lastTrigger === composerBtn)
+    )) {
       positionPopover(pop, null);
     }
 
@@ -2040,7 +2087,7 @@
   }
 
   function setExpandedAria(open) {
-    for (const btn of [$("#nav-quota"), $("#rail-quota")]) {
+    for (const btn of [$("#nav-quota"), $("#rail-quota"), $("#super-quota-alert")]) {
       if (!btn) continue;
       btn.setAttribute("aria-expanded", open && btn === lastTrigger ? "true" : "false");
     }
@@ -2356,6 +2403,7 @@
 
     const navBtn = $("#nav-quota");
     const railBtn = $("#rail-quota");
+    const composerBtn = $("#super-quota-alert");
     const pop = $("#quota-popover");
     const scrim = getScrim();
     const refreshBtn = $("#qp-refresh-btn");
@@ -2547,6 +2595,7 @@
 
     bindQuotaTrigger(navBtn);
     bindQuotaTrigger(railBtn);
+    bindQuotaTrigger(composerBtn);
     refreshBtn?.addEventListener("click", () => manualRefresh());
     closeBtn?.addEventListener("click", () => {
       hidePopoverEl(pop);
@@ -3042,6 +3091,7 @@
     getSnapshot: () => snapshot,
     // Pure helpers exported for contract tests
     summarizeQuota,
+    composerAlertState,
     summarizeFreshness,
     collectOverAlerts,
     classifyUnavailableAgent,

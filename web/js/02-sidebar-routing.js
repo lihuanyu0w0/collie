@@ -487,6 +487,7 @@
     }
     const navAutoPills = nie?.closest?.(".nav-auto-pills") || navQueue?.closest?.(".nav-auto-pills") || $(".nav-auto-pills");
     if (navAutoPills) navAutoPills.hidden = true;
+    if (typeof renderSidePluginPages === "function") renderSidePluginPages();
     syncSideActive({ skipBadge: true });
   }
 

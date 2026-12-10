@@ -1806,4 +1806,329 @@ img.av-bitmap { object-fit: cover; }
 }
 .side-nav .nav-right { min-height: 20px; }
 
+/* Adaptive sidebar page-plugin entry (0: hidden; 1-2: faint inline external links; >=3: 1-row light popover) */
+.side-plugins {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  opacity: 1;
+  transition: opacity .16s ease;
+}
+.side-plugins[hidden] { display: none; }
+@starting-style {
+  .side-plugins:not([hidden]) { opacity: 0; }
+}
+.side.is-plan-a .nav-plugin-link,
+.side.is-plan-a .nav-plugin-trigger {
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.side.is-plan-a .nav-plugin-link:hover,
+.side.is-plan-a .nav-plugin-link:focus-visible,
+.side.is-plan-a .nav-plugin-trigger:hover,
+.side.is-plan-a .nav-plugin-trigger:focus-visible,
+.side.is-plan-a .nav-plugin-trigger[aria-expanded="true"] {
+  background: var(--st-tint);
+  color: var(--fg);
+}
+.side.is-plan-a .nav-plugin-link:focus-visible,
+.side.is-plan-a .nav-plugin-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
+  outline-offset: -1px;
+}
+.side.is-plan-a .nav-plugin-link .nav-ico-lite,
+.side.is-plan-a .nav-plugin-trigger .nav-ico-lite {
+  width: 26px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  background: transparent;
+  border: 0;
+  flex: none;
+  transition: color .12s;
+}
+.side.is-plan-a .nav-plugin-link .nav-ico-lite svg,
+.side.is-plan-a .nav-plugin-trigger .nav-ico-lite svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side.is-plan-a .nav-plugin-link .name,
+.side.is-plan-a .nav-plugin-trigger .name {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 420;
+  color: var(--fg-3);
+  transition: color .12s;
+}
+.side.is-plan-a .nav-plugin-link:hover .name,
+.side.is-plan-a .nav-plugin-link:focus-visible .name,
+.side.is-plan-a .nav-plugin-link:hover .nav-ico-lite,
+.side.is-plan-a .nav-plugin-link:focus-visible .nav-ico-lite,
+.side.is-plan-a .nav-plugin-trigger:hover .name,
+.side.is-plan-a .nav-plugin-trigger:focus-visible .name,
+.side.is-plan-a .nav-plugin-trigger[aria-expanded="true"] .name,
+.side.is-plan-a .nav-plugin-trigger:hover .nav-ico-lite,
+.side.is-plan-a .nav-plugin-trigger:focus-visible .nav-ico-lite,
+.side.is-plan-a .nav-plugin-trigger[aria-expanded="true"] .nav-ico-lite {
+  color: var(--fg);
+}
+.side.is-plan-a .nav-plugin-ext,
+.side.is-plan-a .nav-plugin-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-3);
+  opacity: .56;
+  flex: none;
+  transition: opacity .12s, color .12s;
+}
+.side.is-plan-a .nav-plugin-ext svg,
+.side.is-plan-a .nav-plugin-chev svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side.is-plan-a .nav-plugin-link:hover .nav-plugin-ext,
+.side.is-plan-a .nav-plugin-link:focus-visible .nav-plugin-ext,
+.side.is-plan-a .nav-plugin-trigger:hover .nav-plugin-chev,
+.side.is-plan-a .nav-plugin-trigger:focus-visible .nav-plugin-chev,
+.side.is-plan-a .nav-plugin-trigger[aria-expanded="true"] .nav-plugin-chev {
+  color: var(--fg-2);
+  opacity: .92;
+}
+@media (max-width: 760px) {
+  .side.is-plan-a .nav-plugin-link,
+  .side.is-plan-a .nav-plugin-trigger {
+    min-height: 38px;
+    padding: 7px 10px;
+  }
+}
+@media (min-width: 761px) {
+  .sr-plugins {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    opacity: 1;
+    transition: opacity .16s ease;
+  }
+  .sr-plugins[hidden] { display: none; }
+  @starting-style {
+    .sr-plugins:not([hidden]) { opacity: 0; }
+  }
+  .sr-plugin-trigger[aria-expanded="true"] {
+    background: var(--st-tint-strong);
+    color: var(--fg);
+  }
+}
+
+/* Light popover for >=3 enabled page plugins (desktop 1px hairline zero shadow, pure GPU opacity fade) */
+#side-plugins-pop {
+  position: fixed;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: none;
+  width: min(244px, calc(100vw - 24px));
+  max-height: min(360px, calc(var(--vh, 100dvh) - 24px));
+  overflow: hidden;
+  flex-direction: column;
+  box-sizing: border-box;
+  z-index: var(--z-popover-fallback);
+  opacity: 0;
+  transition-property: opacity, display, overlay;
+  transition-duration: .15s;
+  transition-timing-function: ease;
+  transition-behavior: allow-discrete;
+}
+#side-plugins-pop:not(:popover-open):not(.\:popover-open) {
+  display: none;
+}
+#side-plugins-pop:is(:popover-open, .\:popover-open) {
+  display: flex;
+  opacity: 1;
+}
+@starting-style {
+  #side-plugins-pop:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+#side-plugins-pop::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+.spp-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.spp-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  text-decoration: none;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 450;
+  transition: background .12s, color .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.spp-item:hover,
+.spp-item:focus-visible {
+  background: var(--st-tint);
+  color: var(--fg);
+}
+.spp-item:focus-visible,
+.spp-manage:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
+  outline-offset: -1px;
+}
+.spp-ico {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  flex: none;
+  transition: color .12s;
+}
+.spp-ico svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.spp-item:hover .spp-ico,
+.spp-item:focus-visible .spp-ico {
+  color: var(--fg);
+}
+.spp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spp-ext {
+  display: inline-flex;
+  align-items: center;
+  color: var(--fg-3);
+  opacity: .56;
+  flex: none;
+  transition: opacity .12s, color .12s;
+}
+.spp-ext svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.spp-item:hover .spp-ext,
+.spp-item:focus-visible .spp-ext {
+  color: var(--fg-2);
+  opacity: .92;
+}
+.spp-foot {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.spp-manage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  text-decoration: none;
+  color: var(--fg-3);
+  font-size: 12px;
+  font-weight: 450;
+  transition: background .12s, color .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.spp-manage:hover,
+.spp-manage:focus-visible {
+  background: var(--st-tint);
+  color: var(--fg);
+}
+@media (max-width: 760px) {
+  .spp-item {
+    min-height: 40px;
+    padding: 8px 10px;
+    font-size: 13.5px;
+  }
+  .spp-manage {
+    min-height: 38px;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-plugins,
+  .sr-plugins,
+  #side-plugins-pop {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  #side-plugins-pop {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .spp-item,
+  .spp-manage,
+  .side.is-plan-a .nav-plugin-link,
+  .side.is-plan-a .nav-plugin-trigger {
+    color: LinkText;
+  }
+}
+
+
 
