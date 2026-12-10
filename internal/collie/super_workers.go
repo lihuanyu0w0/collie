@@ -787,6 +787,13 @@ func cleanIntentSummary(task string) string {
 	return firstLine(task)
 }
 
+// workerBriefDefaultScopeNote is the positive default delivery boundary appended
+// inside the "Local collaboration notes" footer of every freshly spawned worker.
+// Carrying this baseline at runtime keeps routine spawn briefs slim without
+// conflicting with tasks that explicitly request push, deploy, external sends,
+// or standalone summary files.
+const workerBriefDefaultScopeNote = "- Default scope: local edits and local verification; perform git push, production deploys/restarts, external messages, or standalone summary files only when explicitly requested in the task above."
+
 // workerBrief builds the first task prompt handed to a freshly spawned
 // Worker. The task body leads; the closing notes are plain, neutral local CLI
 // collaboration guidance (keeping the stable "Local collaboration notes" footer
@@ -798,6 +805,8 @@ func workerBrief(bin string, w *Worker) string {
 	b.WriteString(task)
 	b.WriteString("\n\n")
 	fmt.Fprintf(&b, "%s for worker %q (thread %s):\n", workerBriefFooterHeading, w.Name, w.Thread)
+	b.WriteString(workerBriefDefaultScopeNote)
+	b.WriteByte('\n')
 	if canonicalSessionKind(w.Kind) == windowsCodexKind {
 		// The backend shell is native Windows, not the Herdr/WSL shell.
 		// The bridge exports the originating distro and Collie data directory.

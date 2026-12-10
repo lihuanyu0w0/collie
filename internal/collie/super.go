@@ -1397,6 +1397,36 @@ func normalizeTopicInput(raw string) (topic, warn string, err error) {
 	return cleaned, warn, nil
 }
 
+const (
+	// spawnBriefWarnRunesLocal is the soft rune threshold above which local
+	// `collie spawn` briefs emit a non-blocking hint to prefer file-path pointers
+	// over pasting large on-disk bodies inline.
+	spawnBriefWarnRunesLocal = 2000
+	// spawnBriefWarnRunesRemote relaxes the soft rune threshold for remote
+	// `--machine` workers whose filesystem is separate from the Hub and may
+	// legitimately require extra inline context.
+	spawnBriefWarnRunesRemote = 4000
+)
+
+// spawnBriefLengthWarning returns a non-blocking soft warning when a spawn
+// brief exceeds the rune threshold (2,000 locally; 4,000 for remote --machine
+// workers), mirroring reply's soft length warning without ever blocking real
+// large tasks.
+func spawnBriefLengthWarning(task string, remote bool) string {
+	n := utf8.RuneCountInString(strings.TrimSpace(task))
+	limit := spawnBriefWarnRunesLocal
+	if remote {
+		limit = spawnBriefWarnRunesRemote
+	}
+	if n <= limit {
+		return ""
+	}
+	if remote {
+		return fmt.Sprintf("brief is %d characters; remote --machine spawn briefs are usually ≤%d. Fine when remote workers need extra inline context; otherwise keep only essential facts or split into a probe + main run", n, limit)
+	}
+	return fmt.Sprintf("brief is %d characters; local spawn briefs are usually ≤%d. Fine for genuinely complex work; otherwise pass on-disk file paths + section refs instead of pasting large bodies inline", n, limit)
+}
+
 func joinWarnings(parts ...string) string {
 	var out []string
 	for _, p := range parts {

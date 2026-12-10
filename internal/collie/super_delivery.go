@@ -568,7 +568,7 @@ func workerBriefFooterIndex(text string) int {
 	if !strings.HasPrefix(foot, workerBriefFooterMarker+" for worker ") {
 		return -1
 	}
-	if strings.Contains(foot[2:], "\n\n") || !strings.Contains(foot, "\n- ") || strings.Count(foot[2:], "\n") > 3 {
+	if strings.Contains(foot[2:], "\n\n") || !strings.Contains(foot, "\n- ") || strings.Count(strings.TrimRight(foot[2:], "\n"), "\n") > 4 {
 		return -1
 	}
 	return idx
