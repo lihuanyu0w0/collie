@@ -734,6 +734,11 @@ func (sp *Super) checkRoutinesAt(_ context.Context, now time.Time, _ map[string]
 			}
 		}
 	}
+
+	// Standalone daytime decision card for pending dream skill suggestions
+	// (aligned with morning_brief.At when enabled, or 09:30 when disabled;
+	// pure-Go zero-token no-op whenever no pending suggestions exist).
+	sp.checkDreamSkillsAt(now, morningCfg)
 }
 
 func routineTriggeredRun(trig *Trigger, now time.Time) *TimerRun {
@@ -907,12 +912,34 @@ func hasDreamExplicitAttentionPrefix(l string) bool {
 func dreamAttentionLines(content string) []string {
 	var explicit []string
 	var fallback []string
+	inFence := false
+	inSkillBlock := false
 	for _, raw := range strings.Split(content, "\n") {
-		l := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), ">-*• "))
-		if l == "" || strings.HasPrefix(l, "#") || isDreamStatsLine(l) {
+		if isDreamFenceLine(raw) {
+			inFence = !inFence
+			inSkillBlock = false
 			continue
 		}
-		if isDreamStructuredLine(l) || hasDreamExplicitAttentionPrefix(l) {
+		if inFence {
+			continue
+		}
+		if _, rest, ok := classifyDreamSkillPrefix(raw); ok {
+			// Skill candidates/fixes/resolutions are extracted separately in full
+			// and persisted in kv; never mix or truncate them in attention hits.
+			inSkillBlock = (rest == "")
+			continue
+		}
+		if inSkillBlock {
+			if _, ok := isDreamListContinuation(raw); ok {
+				continue
+			}
+			inSkillBlock = false
+		}
+		l := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), ">-*• "))
+		if l == "" || strings.HasPrefix(l, "#") || isDreamStatsLine(l) || isDreamStructuredLine(l) {
+			continue
+		}
+		if hasDreamExplicitAttentionPrefix(l) {
 			if len(explicit) < 3 {
 				explicit = append(explicit, clip(oneLine(l), 140))
 			}
@@ -1575,7 +1602,7 @@ func buildRoutinePrompt(bin, kind string, now time.Time, signals []string) strin
 		fmt.Fprintf(&b, "Send a 30-second mobile-scannable morning brief combining big-picture tracks and near-24h progress via `%s reply` in the human's language (use rich blocks like `metrics`/`steps` when helpful; omit any empty section):\n"+
 			"1. Active long-term tracks — cross-check memory/notes/*.md and memory/tasks/*.md; one crisp line per active track stating its current stage and what remains to reach the next milestone.\n"+
 			"2. Completed in the last 24h — scan memory/tasks/done/ and memory/messages.md; synthesize key numbers and artifact paths instead of dumping a raw log.\n"+
-			"3. In-flight & pending decisions — list running workers, blocked items, and any flagged anomalies or skill suggestions from the latest dreams/ journal. Anti-duplicate `--opt` rule: if an item already has an open pending decision card earlier in chat, remind in plain text only and do NOT attach duplicate `--opt` buttons for the same unresolved decision.\n"+
+			"3. In-flight & pending decisions — list running workers, blocked items, and any flagged environment anomalies or attention items from the latest dreams/ journal. Anti-duplicate `--opt` rule: if an item already has an open pending decision card earlier in chat, remind in plain text only and do NOT attach duplicate `--opt` buttons for the same unresolved decision.\n"+
 			"4. Today's scheduled checkpoints — list upcoming timers due today (omit if none).\n"+
 			"Stay silent if verification shows nothing needs attention.", bin)
 	case routineWeeklyReview:

@@ -52,6 +52,8 @@ func routineQuoteLabel(ref string) string {
 		return "主动参谋"
 	case "routine:" + routineMorningWeekly:
 		return "每周复盘 + 每日晨报"
+	case "routine:" + routineDreamSkills:
+		return "Skill 自进化建议"
 	default:
 		return "推荐定时"
 	}
@@ -266,6 +268,7 @@ func (sp *Super) settleRunningTimerTriggersLocked(triggerIDs []string, status, s
 	if sp == nil || len(triggerIDs) == 0 {
 		return
 	}
+	sp.settleDreamSkillsTriggersLocked(triggerIDs, status, now)
 	sum := cleanTimerRunSummary(summary)
 	seen := make(map[string]bool, len(triggerIDs))
 	for _, tid := range triggerIDs {

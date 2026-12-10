@@ -268,6 +268,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: pickedLabel, At: now}
 		sp.untrackPendingLocked(pickTarget.ID)
 		sp.persistEntryMutationLocked(pickTarget)
+		sp.resolveDreamSkillsForEntryLocked(pickTarget.ID, classifyDreamSkillDecisionReason("picked", pickedLabel), now)
 		entryID = pickTarget.ID
 		sp.changedLocked()
 		resolvedPickTarget = wasResolvable

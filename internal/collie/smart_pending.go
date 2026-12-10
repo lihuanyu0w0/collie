@@ -436,6 +436,7 @@ func (sp *Super) resolveQuotedPendingLocked(target *Entry, thread, text string, 
 	sp.st.Dismissed[target.ID] = true
 	sp.untrackPendingLocked(target.ID)
 	sp.persistEntryMutationLocked(target)
+	sp.resolveDreamSkillsForEntryLocked(target.ID, classifyDreamSkillDecisionReason("custom", text), now)
 	sp.dropNotifyBufLocked(map[string]bool{target.ID: true})
 	sp.changedLocked()
 	return true
@@ -862,6 +863,7 @@ func (sp *Super) DismissAll(thread string, ids []string) []string {
 			sp.persistEntryMutationLocked(e)
 			changed = true
 		}
+		sp.resolveDreamSkillsForEntryLocked(id, "dismissed", now)
 		sp.revokeApprovalForEntryLocked(id)
 		if changed {
 			dismissed = append(dismissed, id)
@@ -989,6 +991,7 @@ func (sp *Super) ApplyRecommended(thread string, ids []string) ([]AppliedRecomme
 		e.Pick = &DecisionPick{State: "picked", Text: pickedLabel, At: now}
 		sp.untrackPendingLocked(e.ID)
 		sp.persistEntryMutationLocked(e)
+		sp.resolveDreamSkillsForEntryLocked(e.ID, classifyDreamSkillDecisionReason("picked", pickedLabel), now)
 		dropSet[e.ID] = true
 		swept := sp.supersedeExactPeersOnPickLocked(e, now)
 		for _, sid := range swept {

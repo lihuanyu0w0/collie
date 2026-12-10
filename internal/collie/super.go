@@ -270,6 +270,8 @@ type dreamHandover struct {
 	routineDates              map[string]string        // official routine kind → last evaluated local YYYY-MM-DD
 	routineStates             map[string]*routineState // official routine kind → cached routineState (incl. recent runs)
 	proactiveState            *routineState            // cached multi-run daytime state for proactive_checkin
+	dreamSkills               dreamSkillStore          // persisted pending/surfaced/resolved skill suggestions extracted from dreams/
+	dreamSkillsLoaded         bool                     // true once dreamSkills has been lazy-loaded from kv
 	hubUpdating               bool                     // set during the guarded Hub cutover
 	hubDeliveries             int                      // delivery and acknowledgement work admitted before cutover
 	hubDeliveriesDrained      chan struct{}            // closed when those operations finish
@@ -1593,6 +1595,7 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	sp.cancelRouterRetryLocked()
 	sp.clearBlockedTriggersLocked()
 	sp.attributeTimerReplyLocked(reID, effReID, e.ID, text, sp.now())
+	sp.attributeDreamSkillsReplyLocked(reID, effReID, e, sp.now())
 	e.feishuOriginChain = originChain
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL

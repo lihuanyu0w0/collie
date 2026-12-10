@@ -102,13 +102,28 @@ func TestFinishDreamSilentDiskOnlyAndBriefingReadsSkills(t *testing.T) {
 		t.Fatalf("dream failure/blocked must not push Lark notification, got:\n%s", string(raw))
 	}
 
-	// Journal remains intact on disk and daytime briefing naturally reads skill suggestions from dreams/.
+	// Journal remains intact on disk: latestDreamAttention now focuses strictly on
+	// environment anomalies/attention lines (excluding skill lines), while skill
+	// suggestions are extracted in full and persisted in kv for the daytime card.
 	sp.flush()
 	if _, err := loadState(db, sp.dir); err != nil {
 		t.Fatal(err)
 	}
-	if name, hits := sp.latestDreamAttention(at.Add(-time.Hour), time.Local); name != journalName(at)+".md" || len(hits) != 2 {
-		t.Fatalf("latestDreamAttention = (%q, %v), want (%q, 2 skill lines)", name, hits, journalName(at)+".md")
+	if name, hits := sp.latestDreamAttention(at.Add(-time.Hour), time.Local); name != "" || len(hits) != 0 {
+		t.Fatalf("latestDreamAttention must exclude skill lines, got (%q, %v)", name, hits)
+	}
+	pendingSkills := sp.pendingDreamSkillSuggestions()
+	if len(pendingSkills) != 3 {
+		t.Fatalf("pendingDreamSkillSuggestions len = %d, want 3 (2 create + 1 fix): %+v", len(pendingSkills), pendingSkills)
+	}
+	// Nighttime tick right after dream stays 0-trigger / 0-noise; daytime window emits standalone card trigger.
+	sp.checkRoutinesAt(context.Background(), at.Add(5*time.Minute), nil, false)
+	if got := routineTriggers(sp, "routine:"+routineDreamSkills); len(got) != 0 {
+		t.Fatalf("nighttime checkRoutinesAt unexpectedly fired dream_skills: %+v", got)
+	}
+	sp.checkRoutinesAt(context.Background(), time.Date(2026, 11, 24, 9, 5, 0, 0, time.Local), nil, false)
+	if got := routineTriggers(sp, "routine:"+routineDreamSkills); len(got) != 1 {
+		t.Fatalf("daytime dream_skills triggers = %d, want 1", len(got))
 	}
 }
 
