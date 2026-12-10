@@ -23704,8 +23704,51 @@
   }
   let target = null, targetDefault = null, targetExpanded = false, _renderTargetSig = "";
   let lastTargetEffState = { hideEff: false, eff: "", defOwn: "", modelLabel: "", machineName: "", manyMachines: false };
+  var _composerDispatchBarEnabled = null;
+  function composerDispatchBarEnabled() {
+    if (_composerDispatchBarEnabled === null) {
+      _composerDispatchBarEnabled = typeof store !== "undefined" ? store.get("composerDispatchBarEnabled", false) === true : false;
+    }
+    return _composerDispatchBarEnabled === true;
+  }
+  function applyComposerDispatchBarPref(nextEnabled, opts = {}) {
+    const on = nextEnabled === true;
+    const prev = composerDispatchBarEnabled();
+    const changed = prev !== on;
+    _composerDispatchBarEnabled = on;
+    if (opts.persist !== false && typeof store !== "undefined") {
+      store.set("composerDispatchBarEnabled", on);
+    }
+    if (changed && !on) {
+      target = null;
+      targetExpanded = false;
+      _renderTargetSig = "";
+      if (pickOpen && $("#t-controls")?.contains(pickOpen)) closePick();
+    } else if (changed) {
+      _renderTargetSig = "";
+    }
+    const bar = $("#t-bar");
+    if (bar) bar.hidden = !on;
+    if (on) {
+      if (changed || !targetDefault) void renderTarget(!targetDefault);
+      else updateDispatchBar();
+    } else {
+      updateDispatchBar();
+    }
+    if (changed && opts.rerender && typeof renderPrefs === "function" && typeof view !== "undefined" && view === "prefs") {
+      renderPrefs();
+    }
+    return changed;
+  }
   function targetOverrideFlags() {
     const d = targetDefault || { machine: "", kind: "claude", model: "", effort: "" };
+    if (!composerDispatchBarEnabled()) {
+      return {
+        any: false,
+        machineChanged: false, kindChanged: false, modelChanged: false, effortChanged: false,
+        t: { ...d }, d, model: d.model || "", eff: "",
+      };
+    }
     const t = targetNow();
     const { model, effort, d: md } = modelNow(t);
     const machineChanged = t.machine !== d.machine;
@@ -23722,7 +23765,23 @@
   }
   function updateDispatchBar() {
     const bar = $("#t-bar"), toggle = $("#t-toggle"), lbl = $("#t-toggle-lbl"), controls = $("#t-controls"), reset = $("#t-reset");
-    if (!bar || !toggle || !controls) return;
+    const enabled = composerDispatchBarEnabled();
+    if (bar) bar.hidden = !enabled;
+    if (!enabled) {
+      if (controls) controls.hidden = true;
+      if (bar) bar.classList.add("is-collapsed");
+      if (toggle) {
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.classList.remove("is-override");
+      }
+      if (reset) reset.hidden = true;
+      syncQuotaContext();
+      return;
+    }
+    if (!bar || !toggle || !controls) {
+      syncQuotaContext();
+      return;
+    }
     const ov = targetOverrideFlags();
     const expanded = targetExpanded;
     bar.classList.toggle("is-collapsed", !expanded);
@@ -23883,6 +23942,37 @@
 
     return routerQuotaContext("", "", "");
   }
+  function resolveDispatchQuotaContext() {
+    if (!composerDispatchBarEnabled()) {
+      return { enabled: false, kind: "", model: "", machine: "", source: "dispatch" };
+    }
+    if (!targetDefault && !target) {
+      return { enabled: true, kind: "", model: "", machine: "", source: "dispatch" };
+    }
+    const normKind = (k) => {
+      const s = String(k || "").trim().toLowerCase();
+      if (s === "antigravity") return "agy";
+      if (s === "cursor-agent") return "cursor";
+      if (s === "oh-my-pi") return "omp";
+      return s;
+    };
+    const t = targetNow();
+    const { model: chosenModel } = modelNow(t);
+    const kind = normKind(t.kind);
+    const machine = t.machine || "";
+    let model = chosenModel || "";
+    if (kind && !model) {
+      const info = modelInfoResolved[kind + "@" + machine] || modelInfoResolved[kind + "@"];
+      model = info?.default || "";
+      if (!model && !cachePreAuth) {
+        const key = kind + "@" + machine;
+        if (!modelInfoResolved[key] && !modelInfo[key]) {
+          modelsFor(kind, machine).then(() => syncQuotaContext()).catch(() => {});
+        }
+      }
+    }
+    return { enabled: true, kind, model, machine, source: "dispatch" };
+  }
   function syncQuotaContext() {
     try { window.__collieQuota?.onContextChange?.(); } catch {}
   }
@@ -23901,8 +23991,18 @@
         targetDefault = { machine: s.worker_machine || "", kind: s.worker_kind === "antigravity" ? "agy" : s.worker_kind === "oh-my-pi" ? "omp" : s.worker_kind || "claude", model: s.worker_model || "", effort: s.worker_effort || "" };
       } catch { targetDefault ||= { machine: "", kind: "claude", model: "", effort: "" }; }
     }
-    const mSel = $("#t-machine"), kSel = $("#t-kind");
-    if (!$("#t-bar") || !mSel || !kSel) { syncQuotaContext(); return; }
+    const bar = $("#t-bar"), mSel = $("#t-machine"), kSel = $("#t-kind");
+    if (!composerDispatchBarEnabled()) {
+      if (bar) bar.hidden = true;
+      const defMach = targetDefault?.machine || "";
+      if (!pluginCatalogByMachine.has(defMach)) {
+        loadAgentPlugins(defMach).catch(() => {});
+      }
+      syncQuotaContext();
+      return;
+    }
+    if (bar) bar.hidden = false;
+    if (!bar || !mSel || !kSel) { syncQuotaContext(); return; }
     const t = targetNow();
     const ms = (state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true }]).filter((m) => !m.hub && (m.local ? state.ok !== false : m.online || m.id === t.machine));
     if (!pluginCatalogByMachine.has(t.machine || "")) {
@@ -24000,21 +24100,29 @@
   }
   const pick = (o) => { target = { ...(target || {}), ...o }; };
   $("#t-toggle")?.addEventListener("click", () => {
+    if (!composerDispatchBarEnabled()) return;
     targetExpanded = !targetExpanded;
     if (!targetExpanded) closePick();
     updateDispatchBar();
   });
-  $("#t-reset")?.addEventListener("click", () => resetTargetOverride());
+  $("#t-reset")?.addEventListener("click", () => {
+    if (!composerDispatchBarEnabled()) return;
+    resetTargetOverride();
+  });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && targetExpanded && !pickOpen && !document.querySelector("dialog[open]")) {
       targetExpanded = false;
       updateDispatchBar();
     }
   });
-  $("#t-machine")?.addEventListener("change", (e) => { pick({ machine: e.target.value }); renderTarget(); });
-  $("#t-kind")?.addEventListener("change", (e) => { pick({ kind: e.target.value, model: undefined, effort: undefined }); renderTarget(); });
-  $("#t-model")?.addEventListener("change", (e) => { pick({ model: e.target.value, effort: undefined }); renderModelChips(); });
-  $("#t-effort")?.addEventListener("change", (e) => { pick({ effort: e.target.value || undefined }); renderModelChips(); });
+  $("#t-machine")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ machine: e.target.value }); renderTarget(); });
+  $("#t-kind")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ kind: e.target.value, model: undefined, effort: undefined }); renderTarget(); });
+  $("#t-model")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ model: e.target.value, effort: undefined }); renderModelChips(); });
+  $("#t-effort")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ effort: e.target.value || undefined }); renderModelChips(); });
+  {
+    const initBar = $("#t-bar");
+    if (initBar) initBar.hidden = !composerDispatchBarEnabled();
+  }
   const targetNow = () => {
     const d = targetDefault || { machine: "", kind: "claude", model: "", effort: "" };
     const t = { ...d };
@@ -40975,6 +41083,7 @@
     devMode: () => !!store.get("devMode", false),
     delegateDecisionEnabled: () => delegateDecisionEnabled(),
     delegateDecisionLabel: () => delegateDecisionCustomLabel(),
+    composerDispatchBarEnabled: () => composerDispatchBarEnabled(),
   };
   const darkMQ = matchMedia("(prefers-color-scheme: dark)");
   function syncThemeColor(t, dark, coatId = prefs.coat()) {
@@ -41052,6 +41161,9 @@
         label: store.get("delegateDecisionLabel", ""),
       }, { persist: false, rerender: true });
     }
+    if (!ev.key || ev.key === "collie.composerDispatchBarEnabled") {
+      applyComposerDispatchBarPref(store.get("composerDispatchBarEnabled", false) === true, { persist: false, rerender: true });
+    }
   });
   var uiPrefsSynced = false;
   var uiPrefsUpdatedAt = 0;
@@ -41104,6 +41216,15 @@
     if (body._prefsSig) body._prefsSig = computePrefsSig();
     return true;
   }
+  function syncDispatchBarSwitchUI() {
+    const body = $("#prefs-body");
+    if (!body) return false;
+    const swEl = body.querySelector?.('button.switch[data-dispatch-bar-pref="enabled"]');
+    if (!swEl) return false;
+    swEl.setAttribute?.("aria-checked", composerDispatchBarEnabled() ? "true" : "false");
+    if (body._prefsSig) body._prefsSig = computePrefsSig();
+    return true;
+  }
   function buildLegacyUIPrefsMigrationPatch(srv) {
     const patch = {};
     const localCoat = prefs.coat();
@@ -41131,13 +41252,19 @@
     if (localDelLabel && !srvDelLabel) {
       patch.delegate_decision_label = localDelLabel;
     }
+    const localDispatchBar = store.get("composerDispatchBarEnabled", false) === true;
+    const srvDispatchBar = srv.composer_dispatch_bar_enabled === true;
+    if (localDispatchBar === true && srvDispatchBar === false) {
+      patch.composer_dispatch_bar_enabled = true;
+    }
     return patch;
   }
   function applyUIPrefsFromHub(raw, opts = {}) {
     if (!raw || typeof raw !== "object" || opts.hydrating) return false;
     const hasOwn = (k) => Object.prototype.hasOwnProperty.call(raw, k);
     const hasAnyKnown = hasOwn("coat") || hasOwn("phrase_pack") || hasOwn("phrase_custom")
-      || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label") || hasOwn("updated_at");
+      || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label")
+      || hasOwn("composer_dispatch_bar_enabled") || hasOwn("updated_at");
     if (!hasAnyKnown) return false;
 
     const srvUpdatedAt = typeof raw.updated_at === "number" && Number.isFinite(raw.updated_at) ? raw.updated_at : 0;
@@ -41221,7 +41348,12 @@
       }
     }
 
-    if (view === "prefs" && (coatChanged || phraseChanged || delChanged)) {
+    let dispatchBarChanged = false;
+    if (hasOwn("composer_dispatch_bar_enabled") && typeof raw.composer_dispatch_bar_enabled === "boolean" && canApplyField("composer_dispatch_bar_enabled")) {
+      dispatchBarChanged = applyComposerDispatchBarPref(raw.composer_dispatch_bar_enabled === true, { persist: true, rerender: false });
+    }
+
+    if (view === "prefs" && (coatChanged || phraseChanged || delChanged || dispatchBarChanged)) {
       const focusedDel = document.activeElement?.id === "prefs-delegate-label";
       const needDelRender = delChanged && opts.deferSuperRender && !focusedDel;
       if (needDelRender && !focusedCustom) {
@@ -41232,10 +41364,11 @@
         let needFullRender = false;
         if (coatChanged && !syncCoatPickerUI()) needFullRender = true;
         if (phraseChanged && !syncPhrasePickerUI({ preserveTextarea: focusedCustom, immediate: true })) needFullRender = true;
+        if (dispatchBarChanged && !syncDispatchBarSwitchUI()) needFullRender = true;
         if (needFullRender && !focusedCustom && !focusedDel) renderPrefs();
       }
     }
-    return coatChanged || phraseChanged || delChanged;
+    return coatChanged || phraseChanged || delChanged || dispatchBarChanged;
   }
   async function loadUIPrefs(force = false) {
     if (uiPrefsLoadPromise && !force) return uiPrefsLoadPromise;
@@ -41629,6 +41762,7 @@
     return [
       curLang(), prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
       `del:${delegateDecisionPrefSig()}`,
+      `dbar:${composerDispatchBarEnabled() ? 1 : 0}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
       `id:${identityProfile.rev}:${identityProfile.loaded ? 1 : 0}`,
       `set:${setSig}`, `m:${machSig}`,
@@ -41763,6 +41897,7 @@
     const delDefault = delegateDecisionDefaultLabel();
     const delPlaceholder = tx("prefs.delegateLabelPlaceholder", "{def}（如：从第一性原理出发）", { def: delDefault });
     const delLabelRowHtml = delEnabled ? `<div class="pref pref-delegate-label"><div class="pl"><label for="prefs-delegate-label"><b>${esc(tx("prefs.delegateLabel", "委托键文案"))}</b></label><small>${esc(tx("prefs.delegateLabelSub", "留空自动回退默认「{def}」，跨设备同步，最多 {max} 字", { def: delDefault, max: DELEGATE_DECISION_MAX_RUNES }))}</small></div><div class="prefs-delegate-ctl"><div class="prefs-delegate-row"><input type="text" id="prefs-delegate-label" class="prefs-delegate-input" maxlength="48" autocomplete="off" placeholder="${esc(delPlaceholder)}" value="${esc(delCustom)}"><span class="prefs-delegate-cnt" id="prefs-delegate-cnt">${runeCount(delCustom)}/${DELEGATE_DECISION_MAX_RUNES}</span><button type="button" class="btn small primary prefs-delegate-save" data-delegate-act="save-label">${esc(tx("prefs.delegateLabelSave", "保存"))}</button></div><div class="prefs-delegate-err" id="prefs-delegate-err" role="alert"></div></div></div>` : "";
+    const dispatchBarOn = composerDispatchBarEnabled();
     const appearancePanelHtml = `<div class="prefs">
       ${identityCardHtml}
       <div class="card"><div class="card-h">${esc(tx("prefs.appearance", "外观"))}</div>
@@ -41778,6 +41913,7 @@
         ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "超过 3 步时收成一行，只露出最后一步")), sw("fold", prefs.fold()))}
         ${row(esc(tx("prefs.delegateDecision", "决策条委托键")), esc(tx("prefs.delegateDecisionSub", "在多选项决策条末尾显示 1 个快捷委托键，一键把决定权交回 Collie")), `<button type="button" class="switch" role="switch" aria-checked="${delEnabled}" data-delegate-pref="enabled" aria-label="${esc(tx("prefs.delegateDecision", "决策条委托键"))}"></button>`)}
         ${delLabelRowHtml}
+        ${row(esc(tx("prefs.composerDispatchBar", "输入框临时派活栏")), esc(tx("prefs.composerDispatchBarSub", "在输入框底部显示可折叠的临时派活覆盖胶囊与当前派活模型额度，跨设备同步（默认关闭）")), `<button type="button" class="switch" role="switch" aria-checked="${dispatchBarOn}" data-dispatch-bar-pref="enabled" aria-label="${esc(tx("prefs.composerDispatchBar", "输入框临时派活栏"))}"></button>`)}
       </div>
       <div class="card"><div class="card-h">${esc(tx("dev.title", "设备"))}</div>
         ${row(esc(tx("side.devicesConn", "设备与连接")), esc(devSummary), `<a class="btn small" href="#/devices">${esc(tx("prefs.manageDevices", "管理设备与配对"))}</a>`)}
@@ -41986,7 +42122,24 @@
       delegateLabelLastReq = null;
     }
   }
+  async function saveComposerDispatchBarEnabled(nextEnabled) {
+    const on = !!nextEnabled;
+    applyComposerDispatchBarPref(on, { persist: true, rerender: false });
+    if (!syncDispatchBarSwitchUI()) renderPrefs();
+    try {
+      await syncUIPrefsPatch({ composer_dispatch_bar_enabled: on }, { throwOnError: true });
+      toast(tx("common.saved", "已保存"));
+    } catch (err) {
+      toast(err?.status ? (err.message || tx("common.saveFailed", "保存失败")) : tx("prefs.delegateSavedLocal", "已在当前设备生效（网络恢复后可再次保存同步全端）"), "attn");
+    }
+  }
   $("#prefs-body").addEventListener("click", (e) => {
+    const swDispatchBar = e.target.closest?.('button.switch[data-dispatch-bar-pref="enabled"]');
+    if (swDispatchBar && !swDispatchBar.disabled) {
+      const next = swDispatchBar.getAttribute("aria-checked") !== "true";
+      void saveComposerDispatchBarEnabled(next);
+      return;
+    }
     const swDel = e.target.closest?.('button.switch[data-delegate-pref="enabled"]');
     if (swDel && !swDel.disabled) {
       const next = swDel.getAttribute("aria-checked") !== "true";
@@ -77751,7 +77904,7 @@
         });
       }
       connect();
-      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext });
+      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
       window.__collieShareCard?.init?.({ getContext: resolveShareCardContext, toast });
       loadHubs();
       checkUpdates();
@@ -77790,7 +77943,7 @@
       $("#app").hidden = false;
       setMode(mode);
       connect();
-      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext });
+      window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
       window.__collieShareCard?.init?.({ getContext: resolveShareCardContext, toast });
       booted = false;
       view = undefined;

@@ -846,6 +846,10 @@ type Settings struct {
 	// PhraseCustom stores sanitized newline-delimited custom thinking phrases
 	// (up to 60 lines, 48 runes/line). Empty falls back to collie on display.
 	PhraseCustom string `json:"phrase_custom,omitempty"`
+	// ComposerDispatchBarEnabled controls whether the collapsible temporary
+	// dispatch-override capsule (and adjacent dispatch-target quota %) is shown
+	// in the main Collie composer bar. Defaults to false (off).
+	ComposerDispatchBarEnabled bool `json:"composer_dispatch_bar_enabled,omitempty"`
 	// UIPrefsUpdatedAt records the last Unix-ms write timestamp for whitelisted
 	// UI preferences. 0 indicates no explicit write yet (enabling one-time
 	// migration of non-default legacy localStorage values on first open).

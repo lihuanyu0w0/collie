@@ -43,8 +43,11 @@ func TestComposerLowQuotaLightAlert(t *testing.T) {
 	if !strings.Contains(indexHTML, `id="super-quota-alert" aria-controls="quota-popover" aria-expanded="false" hidden`) {
 		t.Fatal("web/index.html missing hidden #super-quota-alert trigger inside #super-composer .cbar")
 	}
-	if strings.Contains(indexHTML, `id="t-bar"`) {
-		t.Fatal("web/index.html must keep #super-composer pure without a persistent tier/model bar")
+	if !strings.Contains(indexHTML, `<div class="chips is-collapsed" id="t-bar" hidden>`) {
+		t.Fatal("web/index.html must keep #t-bar hidden by default inside #super-composer .cbar")
+	}
+	if !strings.Contains(indexHTML, `id="t-quota" aria-controls="quota-popover" aria-expanded="false" hidden`) {
+		t.Fatal("web/index.html missing hidden #t-quota trigger inside #t-bar")
 	}
 	for _, want := range []string{
 		".cbar-quota-alert {",

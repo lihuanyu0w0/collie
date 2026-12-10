@@ -60,7 +60,7 @@ func TestUIPrefsAPIWhitelistValidationAndPersistence(t *testing.T) {
 	}
 	if initView.Coat != DefaultCoatID || initView.PhrasePack != DefaultThinkingPackID ||
 		initView.PhraseCustom != "" || !initView.DelegateDecisionEnabled ||
-		initView.DelegateDecisionLabel != "" || initView.UpdatedAt != 0 {
+		initView.DelegateDecisionLabel != "" || initView.ComposerDispatchBarEnabled || initView.UpdatedAt != 0 {
 		t.Fatalf("unexpected initial UIPrefsView: %+v", initView)
 	}
 
@@ -130,6 +130,9 @@ func TestUIPrefsAPIWhitelistValidationAndPersistence(t *testing.T) {
 		{`{"delegate_decision_enabled":null}`, "delegate_decision_enabled_invalid"},
 		{`{"delegate_decision_label":null}`, "delegate_decision_label_invalid"},
 		{string(tooLongBody), "delegate_decision_label_invalid"},
+		{`{"composer_dispatch_bar_enabled":"true"}`, "composer_dispatch_bar_enabled_invalid"},
+		{`{"composer_dispatch_bar_enabled":null}`, "composer_dispatch_bar_enabled_invalid"},
+		{`{"composer_dispatch_bar_enabled":1}`, "composer_dispatch_bar_enabled_invalid"},
 		{`null`, "invalid_json"},
 		{`[]`, "invalid_json"},
 		{`{"coat":"shiba"}{"coat":"husky"}`, "invalid_json"},
@@ -195,11 +198,12 @@ func TestUIPrefsAPIWhitelistValidationAndPersistence(t *testing.T) {
 	}
 	rawCustom := strings.Join(customLines, "\r\n")
 	patchPayload, _ := json.Marshal(map[string]any{
-		"coat":                      "shiba",
-		"phrase_pack":               "custom",
-		"phrase_custom":             rawCustom,
-		"delegate_decision_enabled": false,
-		"delegate_decision_label":   "  \u202e原神，\t启动！\u200b  ",
+		"coat":                          "shiba",
+		"phrase_pack":                   "custom",
+		"phrase_custom":                 rawCustom,
+		"delegate_decision_enabled":     false,
+		"delegate_decision_label":       "  \u202e原神，\t启动！\u200b  ",
+		"composer_dispatch_bar_enabled": true,
 	})
 	rec = doReq(http.MethodPatch, "/api/ui-prefs", string(patchPayload), s.token)
 	if rec.Code != http.StatusOK {
@@ -226,7 +230,8 @@ func TestUIPrefsAPIWhitelistValidationAndPersistence(t *testing.T) {
 		t.Fatalf("line 3 XSS literal = %q", gotLines[3])
 	}
 	if normView.Coat != "shiba" || normView.PhrasePack != "custom" ||
-		normView.DelegateDecisionEnabled || normView.DelegateDecisionLabel != "原神， 启动！" {
+		normView.DelegateDecisionEnabled || normView.DelegateDecisionLabel != "原神， 启动！" ||
+		!normView.ComposerDispatchBarEnabled {
 		t.Fatalf("unexpected normalized view: %+v", normView)
 	}
 
@@ -277,7 +282,8 @@ func TestUIPrefsAPIWhitelistValidationAndPersistence(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &resetView)
 	if resetView.Coat != "ragdoll" || resetView.PhrasePack != DefaultThinkingPackID ||
 		resetView.PhraseCustom != "" || !resetView.DelegateDecisionEnabled ||
-		resetView.DelegateDecisionLabel != "" || resetView.UpdatedAt <= normView.UpdatedAt {
+		resetView.DelegateDecisionLabel != "" || resetView.ComposerDispatchBarEnabled ||
+		resetView.UpdatedAt <= normView.UpdatedAt {
 		t.Fatalf("unexpected reset+coat view: %+v (prev updated_at=%d)", resetView, normView.UpdatedAt)
 	}
 }
@@ -337,7 +343,7 @@ func TestUIPrefsSSEBroadcast(t *testing.T) {
 	}
 
 	// PATCH /api/ui-prefs and confirm live SSE push without reconnect.
-	body := `{"coat":"black-cat","phrase_pack":"custom","phrase_custom":"第一句…\n第二句…","delegate_decision_enabled":true,"delegate_decision_label":"原神，启动！"}`
+	body := `{"coat":"black-cat","phrase_pack":"custom","phrase_custom":"第一句…\n第二句…","delegate_decision_enabled":true,"delegate_decision_label":"原神，启动！","composer_dispatch_bar_enabled":true}`
 	patchReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, ts.URL+"/api/ui-prefs", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +367,8 @@ func TestUIPrefsSSEBroadcast(t *testing.T) {
 					sv.UIPrefs.PhrasePack != "custom" ||
 					sv.UIPrefs.PhraseCustom != "第一句…\n第二句…" ||
 					!sv.UIPrefs.DelegateDecisionEnabled ||
-					sv.UIPrefs.DelegateDecisionLabel != "原神，启动！" {
+					sv.UIPrefs.DelegateDecisionLabel != "原神，启动！" ||
+					!sv.UIPrefs.ComposerDispatchBarEnabled {
 					t.Fatalf("unexpected broadcasted ui_prefs: %+v", sv.UIPrefs)
 				}
 				if sv.DelegateDecision == nil || !sv.DelegateDecision.Enabled || sv.DelegateDecision.Label != "原神，启动！" {
@@ -423,7 +430,7 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prefs --help failed: %v", err)
 	}
-	for _, want := range []string{"border-collie", "shiba", "husky", "russian-blue", "ragdoll", "black-cat", "minimal", "neko", "anime", "worker", "custom", "--coat", "--phrase-pack", "--phrase-custom-file", "--delegate-enabled", "--delegate-label", "--reset"} {
+	for _, want := range []string{"border-collie", "shiba", "husky", "russian-blue", "ragdoll", "black-cat", "minimal", "neko", "anime", "worker", "custom", "--coat", "--phrase-pack", "--phrase-custom-file", "--delegate-enabled", "--delegate-label", "--composer-dispatch-bar", "--reset"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("prefs --help missing %q:\n%s", want, out)
 		}
@@ -438,17 +445,18 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		t.Fatalf("unmarshal get --json: %v (%s)", err, out)
 	}
-	if v.Coat != DefaultCoatID || v.PhrasePack != DefaultThinkingPackID || v.UpdatedAt != 0 {
+	if v.Coat != DefaultCoatID || v.PhrasePack != DefaultThinkingPackID || v.ComposerDispatchBarEnabled || v.UpdatedAt != 0 {
 		t.Fatalf("unexpected get --json: %+v", v)
 	}
 
-	// 3) set with coat, custom phrases, space-separated --delegate-enabled false, and label.
+	// 3) set with coat, custom phrases, space-separated --delegate-enabled false, --composer-dispatch-bar true, and label.
 	out, _, err = run("", "set",
 		"--coat", "shiba",
 		"--phrase-pack", "custom",
 		"--phrase-custom", "正在翻源码…\n正在跑单测…",
 		"--delegate-enabled", "false",
 		"--delegate-label", "原神，启动！",
+		"--composer-dispatch-bar", "true",
 		"--json",
 	)
 	if err != nil {
@@ -458,7 +466,7 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v.Coat != "shiba" || v.PhrasePack != "custom" || v.PhraseCustom != "正在翻源码…\n正在跑单测…" ||
-		v.DelegateDecisionEnabled || v.DelegateDecisionLabel != "原神，启动！" || v.UpdatedAt <= 0 {
+		v.DelegateDecisionEnabled || v.DelegateDecisionLabel != "原神，启动！" || !v.ComposerDispatchBarEnabled || v.UpdatedAt <= 0 {
 		t.Fatalf("unexpected set result: %+v", v)
 	}
 
@@ -497,7 +505,7 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 
 	// Human-readable get output works cleanly.
 	out, _, err = run("", "get")
-	if err != nil || !strings.Contains(out, "coat:") || !strings.Contains(out, "shiba") {
+	if err != nil || !strings.Contains(out, "coat:") || !strings.Contains(out, "shiba") || !strings.Contains(out, "composer_dispatch_bar_enabled: true") {
 		t.Fatalf("human get failed: err=%v out=%q", err, out)
 	}
 
@@ -508,7 +516,7 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(out), &v)
 	if v.Coat != DefaultCoatID || v.PhrasePack != DefaultThinkingPackID || v.PhraseCustom != "" ||
-		!v.DelegateDecisionEnabled || v.DelegateDecisionLabel != "" || v.UpdatedAt <= 0 {
+		!v.DelegateDecisionEnabled || v.DelegateDecisionLabel != "" || v.ComposerDispatchBarEnabled || v.UpdatedAt <= 0 {
 		t.Fatalf("unexpected reset result: %+v", v)
 	}
 
@@ -522,6 +530,7 @@ func TestCLIPrefsGetSetResetAndSecurity(t *testing.T) {
 		{"set", "--phrase-custom", "a", "--phrase-custom-file", tmpFile},
 		{"set", "--delegate-enabled", "maybe"},
 		{"set", "--delegate-label", strings.Repeat("甲", MaxDelegateDecisionLabelRunes+1)},
+		{"set", "--composer-dispatch-bar", "maybe"},
 		{"set", "stray-positional"},
 		{"get", "stray-positional"},
 		{"delete"},
@@ -737,6 +746,7 @@ function runSuite(label, src) {
       "    flushPhraseCustomHubSync, resetUIPrefsSyncState,",
       "    normSup, applyLiveSuper, renderSuper, replyOptsMarkup,",
       "    delegateDecisionEnabled, delegateDecisionLabel, delegateDecisionCustomLabel,",
+      "    composerDispatchBarEnabled, saveComposerDispatchBarEnabled,",
       "    resolveThinkingPhrasePool, resolveSuperWorkingText,",
       "    setLiveSynced: (v) => { liveSuperSynced = v; },",
       "    setSup: (s) => { sup = s; },",
@@ -757,6 +767,7 @@ function runSuite(label, src) {
         phrase_custom: "",
         delegate_decision_enabled: true,
         delegate_decision_label: "",
+        composer_dispatch_bar_enabled: false,
         updated_at: 0,
       };
       const env = bootEnv([
@@ -766,6 +777,7 @@ function runSuite(label, src) {
         ["collie.phraseCustom", JSON.stringify("自定义迁移一…\n自定义迁移二…")],
         ["collie.delegateDecisionEnabled", JSON.stringify(false)],
         ["collie.delegateDecisionLabel", JSON.stringify("旧委托文案")],
+        ["collie.composerDispatchBarEnabled", JSON.stringify(true)],
       ], async (u, method, body) => {
         if (u.includes("/api/ui-prefs") && method === "PATCH") {
           hubState = { ...hubState, ...body, updated_at: 1001 };
@@ -785,6 +797,7 @@ function runSuite(label, src) {
       assert.equal(env.patchCalls[0].phrase_custom, "自定义迁移一…\n自定义迁移二…");
       assert.equal(env.patchCalls[0].delegate_decision_enabled, false);
       assert.equal(env.patchCalls[0].delegate_decision_label, "旧委托文案");
+      assert.equal(env.patchCalls[0].composer_dispatch_bar_enabled, true);
 
       // Idempotent: a second updated_at === 0 snapshot does NOT re-migrate.
       env.U.applyUIPrefsFromHub({ coat: "border-collie", phrase_pack: "collie", phrase_custom: "", delegate_decision_enabled: true, delegate_decision_label: "", updated_at: 0 }, { fromSSE: true });
@@ -824,6 +837,7 @@ function runSuite(label, src) {
           phrase_custom: "<img src=x onerror=alert(1)>\n第二句自定义…",
           delegate_decision_enabled: true,
           delegate_decision_label: "<b>原神，启动！</b>",
+          composer_dispatch_bar_enabled: true,
           updated_at: 2000,
         },
       });
@@ -833,6 +847,8 @@ function runSuite(label, src) {
       assert.equal(env.storage.get("collie.coat"), JSON.stringify("black-cat"), label + ": SSE updates localStorage coat cache");
       assert.equal(env.storage.get("collie.phrasePack"), JSON.stringify("custom"), label + ": SSE updates localStorage phrasePack cache");
       assert.equal(env.storage.get("collie.delegateDecisionLabel"), JSON.stringify("<b>原神，启动！</b>"), label + ": SSE updates delegate cache");
+      assert.equal(env.storage.get("collie.composerDispatchBarEnabled"), JSON.stringify(true), label + ": SSE updates composerDispatchBar cache");
+      assert.equal(env.U.composerDispatchBarEnabled(), true, label + ": SSE enables composerDispatchBar in memory");
       assert.equal(env.U.delegateDecisionLabel(), "<b>原神，启动！</b>");
 
       // Check decision bar markup escapes XSS payload safely.
@@ -857,6 +873,8 @@ function runSuite(label, src) {
       assert.equal(html.includes("<img src=x onerror=alert(1)>"), false, label + ": prefs HTML must not contain unescaped img tag");
       assert.equal(html.includes("&lt;img src=x onerror=alert(1)&gt;"), true, label + ": prefs HTML escapes custom phrase");
       assert.equal(html.includes("&lt;b&gt;原神，启动！&lt;/b&gt;"), true, label + ": prefs HTML escapes delegate label");
+      assert.equal(html.includes('data-dispatch-bar-pref="enabled"'), true, label + ": prefs HTML renders composer dispatch bar switch");
+      assert.equal(html.includes('aria-checked="true" data-dispatch-bar-pref="enabled"'), true, label + ": composer dispatch bar switch reflects SSE true");
     }
 
     // D) Device-local preferences stay strictly local (never PATCH /api/ui-prefs);

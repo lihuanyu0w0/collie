@@ -253,8 +253,51 @@
   }
   let target = null, targetDefault = null, targetExpanded = false, _renderTargetSig = "";
   let lastTargetEffState = { hideEff: false, eff: "", defOwn: "", modelLabel: "", machineName: "", manyMachines: false };
+  var _composerDispatchBarEnabled = null;
+  function composerDispatchBarEnabled() {
+    if (_composerDispatchBarEnabled === null) {
+      _composerDispatchBarEnabled = typeof store !== "undefined" ? store.get("composerDispatchBarEnabled", false) === true : false;
+    }
+    return _composerDispatchBarEnabled === true;
+  }
+  function applyComposerDispatchBarPref(nextEnabled, opts = {}) {
+    const on = nextEnabled === true;
+    const prev = composerDispatchBarEnabled();
+    const changed = prev !== on;
+    _composerDispatchBarEnabled = on;
+    if (opts.persist !== false && typeof store !== "undefined") {
+      store.set("composerDispatchBarEnabled", on);
+    }
+    if (changed && !on) {
+      target = null;
+      targetExpanded = false;
+      _renderTargetSig = "";
+      if (pickOpen && $("#t-controls")?.contains(pickOpen)) closePick();
+    } else if (changed) {
+      _renderTargetSig = "";
+    }
+    const bar = $("#t-bar");
+    if (bar) bar.hidden = !on;
+    if (on) {
+      if (changed || !targetDefault) void renderTarget(!targetDefault);
+      else updateDispatchBar();
+    } else {
+      updateDispatchBar();
+    }
+    if (changed && opts.rerender && typeof renderPrefs === "function" && typeof view !== "undefined" && view === "prefs") {
+      renderPrefs();
+    }
+    return changed;
+  }
   function targetOverrideFlags() {
     const d = targetDefault || { machine: "", kind: "claude", model: "", effort: "" };
+    if (!composerDispatchBarEnabled()) {
+      return {
+        any: false,
+        machineChanged: false, kindChanged: false, modelChanged: false, effortChanged: false,
+        t: { ...d }, d, model: d.model || "", eff: "",
+      };
+    }
     const t = targetNow();
     const { model, effort, d: md } = modelNow(t);
     const machineChanged = t.machine !== d.machine;
@@ -271,7 +314,23 @@
   }
   function updateDispatchBar() {
     const bar = $("#t-bar"), toggle = $("#t-toggle"), lbl = $("#t-toggle-lbl"), controls = $("#t-controls"), reset = $("#t-reset");
-    if (!bar || !toggle || !controls) return;
+    const enabled = composerDispatchBarEnabled();
+    if (bar) bar.hidden = !enabled;
+    if (!enabled) {
+      if (controls) controls.hidden = true;
+      if (bar) bar.classList.add("is-collapsed");
+      if (toggle) {
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.classList.remove("is-override");
+      }
+      if (reset) reset.hidden = true;
+      syncQuotaContext();
+      return;
+    }
+    if (!bar || !toggle || !controls) {
+      syncQuotaContext();
+      return;
+    }
     const ov = targetOverrideFlags();
     const expanded = targetExpanded;
     bar.classList.toggle("is-collapsed", !expanded);
@@ -432,6 +491,37 @@
 
     return routerQuotaContext("", "", "");
   }
+  function resolveDispatchQuotaContext() {
+    if (!composerDispatchBarEnabled()) {
+      return { enabled: false, kind: "", model: "", machine: "", source: "dispatch" };
+    }
+    if (!targetDefault && !target) {
+      return { enabled: true, kind: "", model: "", machine: "", source: "dispatch" };
+    }
+    const normKind = (k) => {
+      const s = String(k || "").trim().toLowerCase();
+      if (s === "antigravity") return "agy";
+      if (s === "cursor-agent") return "cursor";
+      if (s === "oh-my-pi") return "omp";
+      return s;
+    };
+    const t = targetNow();
+    const { model: chosenModel } = modelNow(t);
+    const kind = normKind(t.kind);
+    const machine = t.machine || "";
+    let model = chosenModel || "";
+    if (kind && !model) {
+      const info = modelInfoResolved[kind + "@" + machine] || modelInfoResolved[kind + "@"];
+      model = info?.default || "";
+      if (!model && !cachePreAuth) {
+        const key = kind + "@" + machine;
+        if (!modelInfoResolved[key] && !modelInfo[key]) {
+          modelsFor(kind, machine).then(() => syncQuotaContext()).catch(() => {});
+        }
+      }
+    }
+    return { enabled: true, kind, model, machine, source: "dispatch" };
+  }
   function syncQuotaContext() {
     try { window.__collieQuota?.onContextChange?.(); } catch {}
   }
@@ -450,8 +540,18 @@
         targetDefault = { machine: s.worker_machine || "", kind: s.worker_kind === "antigravity" ? "agy" : s.worker_kind === "oh-my-pi" ? "omp" : s.worker_kind || "claude", model: s.worker_model || "", effort: s.worker_effort || "" };
       } catch { targetDefault ||= { machine: "", kind: "claude", model: "", effort: "" }; }
     }
-    const mSel = $("#t-machine"), kSel = $("#t-kind");
-    if (!$("#t-bar") || !mSel || !kSel) { syncQuotaContext(); return; }
+    const bar = $("#t-bar"), mSel = $("#t-machine"), kSel = $("#t-kind");
+    if (!composerDispatchBarEnabled()) {
+      if (bar) bar.hidden = true;
+      const defMach = targetDefault?.machine || "";
+      if (!pluginCatalogByMachine.has(defMach)) {
+        loadAgentPlugins(defMach).catch(() => {});
+      }
+      syncQuotaContext();
+      return;
+    }
+    if (bar) bar.hidden = false;
+    if (!bar || !mSel || !kSel) { syncQuotaContext(); return; }
     const t = targetNow();
     const ms = (state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true }]).filter((m) => !m.hub && (m.local ? state.ok !== false : m.online || m.id === t.machine));
     if (!pluginCatalogByMachine.has(t.machine || "")) {
@@ -549,21 +649,29 @@
   }
   const pick = (o) => { target = { ...(target || {}), ...o }; };
   $("#t-toggle")?.addEventListener("click", () => {
+    if (!composerDispatchBarEnabled()) return;
     targetExpanded = !targetExpanded;
     if (!targetExpanded) closePick();
     updateDispatchBar();
   });
-  $("#t-reset")?.addEventListener("click", () => resetTargetOverride());
+  $("#t-reset")?.addEventListener("click", () => {
+    if (!composerDispatchBarEnabled()) return;
+    resetTargetOverride();
+  });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && targetExpanded && !pickOpen && !document.querySelector("dialog[open]")) {
       targetExpanded = false;
       updateDispatchBar();
     }
   });
-  $("#t-machine")?.addEventListener("change", (e) => { pick({ machine: e.target.value }); renderTarget(); });
-  $("#t-kind")?.addEventListener("change", (e) => { pick({ kind: e.target.value, model: undefined, effort: undefined }); renderTarget(); });
-  $("#t-model")?.addEventListener("change", (e) => { pick({ model: e.target.value, effort: undefined }); renderModelChips(); });
-  $("#t-effort")?.addEventListener("change", (e) => { pick({ effort: e.target.value || undefined }); renderModelChips(); });
+  $("#t-machine")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ machine: e.target.value }); renderTarget(); });
+  $("#t-kind")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ kind: e.target.value, model: undefined, effort: undefined }); renderTarget(); });
+  $("#t-model")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ model: e.target.value, effort: undefined }); renderModelChips(); });
+  $("#t-effort")?.addEventListener("change", (e) => { if (!composerDispatchBarEnabled()) return; pick({ effort: e.target.value || undefined }); renderModelChips(); });
+  {
+    const initBar = $("#t-bar");
+    if (initBar) initBar.hidden = !composerDispatchBarEnabled();
+  }
   const targetNow = () => {
     const d = targetDefault || { machine: "", kind: "claude", model: "", effort: "" };
     const t = { ...d };

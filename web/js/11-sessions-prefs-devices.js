@@ -1716,6 +1716,7 @@
     devMode: () => !!store.get("devMode", false),
     delegateDecisionEnabled: () => delegateDecisionEnabled(),
     delegateDecisionLabel: () => delegateDecisionCustomLabel(),
+    composerDispatchBarEnabled: () => composerDispatchBarEnabled(),
   };
   const darkMQ = matchMedia("(prefers-color-scheme: dark)");
   function syncThemeColor(t, dark, coatId = prefs.coat()) {
@@ -1793,6 +1794,9 @@
         label: store.get("delegateDecisionLabel", ""),
       }, { persist: false, rerender: true });
     }
+    if (!ev.key || ev.key === "collie.composerDispatchBarEnabled") {
+      applyComposerDispatchBarPref(store.get("composerDispatchBarEnabled", false) === true, { persist: false, rerender: true });
+    }
   });
   var uiPrefsSynced = false;
   var uiPrefsUpdatedAt = 0;
@@ -1845,6 +1849,15 @@
     if (body._prefsSig) body._prefsSig = computePrefsSig();
     return true;
   }
+  function syncDispatchBarSwitchUI() {
+    const body = $("#prefs-body");
+    if (!body) return false;
+    const swEl = body.querySelector?.('button.switch[data-dispatch-bar-pref="enabled"]');
+    if (!swEl) return false;
+    swEl.setAttribute?.("aria-checked", composerDispatchBarEnabled() ? "true" : "false");
+    if (body._prefsSig) body._prefsSig = computePrefsSig();
+    return true;
+  }
   function buildLegacyUIPrefsMigrationPatch(srv) {
     const patch = {};
     const localCoat = prefs.coat();
@@ -1872,13 +1885,19 @@
     if (localDelLabel && !srvDelLabel) {
       patch.delegate_decision_label = localDelLabel;
     }
+    const localDispatchBar = store.get("composerDispatchBarEnabled", false) === true;
+    const srvDispatchBar = srv.composer_dispatch_bar_enabled === true;
+    if (localDispatchBar === true && srvDispatchBar === false) {
+      patch.composer_dispatch_bar_enabled = true;
+    }
     return patch;
   }
   function applyUIPrefsFromHub(raw, opts = {}) {
     if (!raw || typeof raw !== "object" || opts.hydrating) return false;
     const hasOwn = (k) => Object.prototype.hasOwnProperty.call(raw, k);
     const hasAnyKnown = hasOwn("coat") || hasOwn("phrase_pack") || hasOwn("phrase_custom")
-      || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label") || hasOwn("updated_at");
+      || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label")
+      || hasOwn("composer_dispatch_bar_enabled") || hasOwn("updated_at");
     if (!hasAnyKnown) return false;
 
     const srvUpdatedAt = typeof raw.updated_at === "number" && Number.isFinite(raw.updated_at) ? raw.updated_at : 0;
@@ -1962,7 +1981,12 @@
       }
     }
 
-    if (view === "prefs" && (coatChanged || phraseChanged || delChanged)) {
+    let dispatchBarChanged = false;
+    if (hasOwn("composer_dispatch_bar_enabled") && typeof raw.composer_dispatch_bar_enabled === "boolean" && canApplyField("composer_dispatch_bar_enabled")) {
+      dispatchBarChanged = applyComposerDispatchBarPref(raw.composer_dispatch_bar_enabled === true, { persist: true, rerender: false });
+    }
+
+    if (view === "prefs" && (coatChanged || phraseChanged || delChanged || dispatchBarChanged)) {
       const focusedDel = document.activeElement?.id === "prefs-delegate-label";
       const needDelRender = delChanged && opts.deferSuperRender && !focusedDel;
       if (needDelRender && !focusedCustom) {
@@ -1973,10 +1997,11 @@
         let needFullRender = false;
         if (coatChanged && !syncCoatPickerUI()) needFullRender = true;
         if (phraseChanged && !syncPhrasePickerUI({ preserveTextarea: focusedCustom, immediate: true })) needFullRender = true;
+        if (dispatchBarChanged && !syncDispatchBarSwitchUI()) needFullRender = true;
         if (needFullRender && !focusedCustom && !focusedDel) renderPrefs();
       }
     }
-    return coatChanged || phraseChanged || delChanged;
+    return coatChanged || phraseChanged || delChanged || dispatchBarChanged;
   }
   async function loadUIPrefs(force = false) {
     if (uiPrefsLoadPromise && !force) return uiPrefsLoadPromise;
@@ -2370,6 +2395,7 @@
     return [
       curLang(), prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
       `del:${delegateDecisionPrefSig()}`,
+      `dbar:${composerDispatchBarEnabled() ? 1 : 0}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
       `id:${identityProfile.rev}:${identityProfile.loaded ? 1 : 0}`,
       `set:${setSig}`, `m:${machSig}`,
@@ -2504,6 +2530,7 @@
     const delDefault = delegateDecisionDefaultLabel();
     const delPlaceholder = tx("prefs.delegateLabelPlaceholder", "{def}（如：从第一性原理出发）", { def: delDefault });
     const delLabelRowHtml = delEnabled ? `<div class="pref pref-delegate-label"><div class="pl"><label for="prefs-delegate-label"><b>${esc(tx("prefs.delegateLabel", "委托键文案"))}</b></label><small>${esc(tx("prefs.delegateLabelSub", "留空自动回退默认「{def}」，跨设备同步，最多 {max} 字", { def: delDefault, max: DELEGATE_DECISION_MAX_RUNES }))}</small></div><div class="prefs-delegate-ctl"><div class="prefs-delegate-row"><input type="text" id="prefs-delegate-label" class="prefs-delegate-input" maxlength="48" autocomplete="off" placeholder="${esc(delPlaceholder)}" value="${esc(delCustom)}"><span class="prefs-delegate-cnt" id="prefs-delegate-cnt">${runeCount(delCustom)}/${DELEGATE_DECISION_MAX_RUNES}</span><button type="button" class="btn small primary prefs-delegate-save" data-delegate-act="save-label">${esc(tx("prefs.delegateLabelSave", "保存"))}</button></div><div class="prefs-delegate-err" id="prefs-delegate-err" role="alert"></div></div></div>` : "";
+    const dispatchBarOn = composerDispatchBarEnabled();
     const appearancePanelHtml = `<div class="prefs">
       ${identityCardHtml}
       <div class="card"><div class="card-h">${esc(tx("prefs.appearance", "外观"))}</div>
@@ -2519,6 +2546,7 @@
         ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "超过 3 步时收成一行，只露出最后一步")), sw("fold", prefs.fold()))}
         ${row(esc(tx("prefs.delegateDecision", "决策条委托键")), esc(tx("prefs.delegateDecisionSub", "在多选项决策条末尾显示 1 个快捷委托键，一键把决定权交回 Collie")), `<button type="button" class="switch" role="switch" aria-checked="${delEnabled}" data-delegate-pref="enabled" aria-label="${esc(tx("prefs.delegateDecision", "决策条委托键"))}"></button>`)}
         ${delLabelRowHtml}
+        ${row(esc(tx("prefs.composerDispatchBar", "输入框临时派活栏")), esc(tx("prefs.composerDispatchBarSub", "在输入框底部显示可折叠的临时派活覆盖胶囊与当前派活模型额度，跨设备同步（默认关闭）")), `<button type="button" class="switch" role="switch" aria-checked="${dispatchBarOn}" data-dispatch-bar-pref="enabled" aria-label="${esc(tx("prefs.composerDispatchBar", "输入框临时派活栏"))}"></button>`)}
       </div>
       <div class="card"><div class="card-h">${esc(tx("dev.title", "设备"))}</div>
         ${row(esc(tx("side.devicesConn", "设备与连接")), esc(devSummary), `<a class="btn small" href="#/devices">${esc(tx("prefs.manageDevices", "管理设备与配对"))}</a>`)}
@@ -2727,7 +2755,24 @@
       delegateLabelLastReq = null;
     }
   }
+  async function saveComposerDispatchBarEnabled(nextEnabled) {
+    const on = !!nextEnabled;
+    applyComposerDispatchBarPref(on, { persist: true, rerender: false });
+    if (!syncDispatchBarSwitchUI()) renderPrefs();
+    try {
+      await syncUIPrefsPatch({ composer_dispatch_bar_enabled: on }, { throwOnError: true });
+      toast(tx("common.saved", "已保存"));
+    } catch (err) {
+      toast(err?.status ? (err.message || tx("common.saveFailed", "保存失败")) : tx("prefs.delegateSavedLocal", "已在当前设备生效（网络恢复后可再次保存同步全端）"), "attn");
+    }
+  }
   $("#prefs-body").addEventListener("click", (e) => {
+    const swDispatchBar = e.target.closest?.('button.switch[data-dispatch-bar-pref="enabled"]');
+    if (swDispatchBar && !swDispatchBar.disabled) {
+      const next = swDispatchBar.getAttribute("aria-checked") !== "true";
+      void saveComposerDispatchBarEnabled(next);
+      return;
+    }
     const swDel = e.target.closest?.('button.switch[data-delegate-pref="enabled"]');
     if (swDel && !swDel.disabled) {
       const next = swDel.getAttribute("aria-checked") !== "true";
