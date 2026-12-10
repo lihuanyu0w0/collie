@@ -372,3 +372,63 @@ func TestRouterDocSlimBudgetAndNoRepeatedConfirmWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	sp.bin = "collie"
+	if err := sp.writeRouterFiles(); err != nil {
+		t.Fatalf("writeRouterFiles: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > 9216 {
+		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(b))
+	}
+	doc := string(b)
+
+	spawnStart := strings.Index(doc, "- `spawn ")
+	spawnEnd := strings.Index(doc, "\n- `send ")
+	if spawnStart < 0 || spawnEnd <= spawnStart {
+		t.Fatalf("ROUTER.md missing spawn guidance block:\n%s", doc)
+	}
+	spawnBlock := doc[spawnStart:spawnEnd]
+
+	// 1. Brief scales with task size; 2. Scope decouples code+local verification from CI/deploy/release/external actions;
+	// 3. Default model guards against unprompted costlier upgrades while allowing light/mechanical/single-step checks to finish lightly.
+	for _, want := range []string{
+		"2–4 direct sentences for light/single-step jobs (relevant pointers/constraints only)",
+		"reserve full briefs/checklists & targeted `notes/` refs for multi-step work",
+		"decouple code changes + local verification from CI/deploy/release/external actions",
+		"run downstream steps separately when asked",
+		"omit `--kind`/`--model`/`--effort` normally",
+		"costlier switches/upgrades user-directed",
+		"light/mechanical/single-step checks lightly",
+		"lower `--effort` on default model",
+	} {
+		if !strings.Contains(spawnBlock, want) {
+			t.Fatalf("ROUTER.md spawn block missing %q:\n%s", want, spawnBlock)
+		}
+	}
+
+	// Keep spawn guidance strictly positive (no shouty prohibition stacking that leaks into worker briefs).
+	spawnLower := strings.ToLower(spawnBlock)
+	for _, neg := range []string{"never", "don't", "do not", "avoid", "forbid", "must not"} {
+		if strings.Contains(spawnLower, neg) {
+			t.Fatalf("ROUTER.md spawn block should stay strictly positive (found %q):\n%s", neg, spawnBlock)
+		}
+	}
+
+	// Old one-size-fits-all boilerplate and shouty model-lock phrasing stay retired.
+	for _, retired := range []string{
+		"self-contained brief (prior context, goal, constraints, expected deliverable",
+		"Strictly respect the human's default agent/model/effort",
+		"NEVER override or upgrade",
+	} {
+		if strings.Contains(doc, retired) {
+			t.Fatalf("ROUTER.md must not contain retired wording %q", retired)
+		}
+	}
+}

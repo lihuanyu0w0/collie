@@ -143,15 +143,15 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 		t.Fatalf("ROUTER.md missing timer-in-notes, one-rule-per-bullet, or disciplined --opt guidance:\n%s", routerStr)
 	}
 	for _, want := range []string{
-		"Strictly respect the human's default agent/model/effort from settings",
-		"Only pass",
+		"omit `--kind`/`--model`/`--effort` normally",
 		"memory/instructions.md",
-		"unavailable or actually failed on that",
-		"NEVER override or upgrade to another (especially",
-		"subjective quality preferences in `notes/agents.md`",
+		"unavailable/failed host",
+		"costlier switches/upgrades user-directed",
+		"`notes/agents.md` = quirks",
+		"light/mechanical/single-step checks lightly",
 	} {
 		if !strings.Contains(routerStr, want) {
-			t.Fatalf("ROUTER.md missing strict default model policy %q:\n%s", want, routerStr)
+			t.Fatalf("ROUTER.md missing default model & light-work policy %q:\n%s", want, routerStr)
 		}
 	}
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
