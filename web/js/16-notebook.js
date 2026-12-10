@@ -40,6 +40,29 @@
   function isAdHocNotebookTask(tk) {
     return Boolean(tk && (tk.ad_hoc === true || tk.kind === "ad_hoc" || (!tk.kind && String(tk.id || "").startsWith("w:"))));
   }
+  function stripNotebookInternalPrefix(raw) {
+    let s = typeof raw === "string" ? raw.trim() : "";
+    while (s) {
+      const low = s.toLowerCase();
+      if (low.startsWith("topic:")) { s = s.slice(6).trim(); continue; }
+      if (low.startsWith("t:")) { s = s.slice(2).trim(); continue; }
+      if (low.startsWith("task:")) { s = s.slice(5).trim(); continue; }
+      if (low.startsWith("worker:")) { s = s.slice(7).trim(); continue; }
+      if (low.startsWith("w:") && /^w:[a-z0-9_.-]/i.test(s)) { s = s.slice(2).trim(); continue; }
+      if (low.startsWith("root:") || low.startsWith("r:")) {
+        const sub = (low.startsWith("root:") ? s.slice(5) : s.slice(2)).trim();
+        if (!sub || /^[a-z]?\d+$/i.test(sub)) return "";
+        s = sub;
+        continue;
+      }
+      return s;
+    }
+    return "";
+  }
+  function cleanNotebookTitle(raw) {
+    const stripped = stripNotebookInternalPrefix(raw);
+    return typeof cleanTopicText === "function" ? cleanTopicText(stripped) : stripped;
+  }
   function isTaskOpen(id) {
     const k = String(id || "").trim();
     if (!k) return false;
@@ -130,7 +153,7 @@
       const wName = workers[0]?.name || String(tk?.worker || "").trim();
       const stuckWorkers = workers.filter((x) => x.isStuck);
       const runningCount = workers.filter((x) => x.isRunning).length;
-      const rawEntry = String(tk?.entry_id || "").trim(), titleStr = String(tk?.title || "").trim();
+      const rawEntry = String(tk?.entry_id || "").trim(), titleStr = cleanNotebookTitle(tk?.title) || String(tk?.title || "").trim();
       const pendItem = (rawEntry ? pendById.get(rawEntry) : null)
         || pendList.find((p) => (workerNames.some((n) => p.summary?.includes(n) || p.topic?.includes(n))) || (titleStr.length >= 3 && (p.topic === titleStr || p.summary?.includes(titleStr))))
         || null;
@@ -188,7 +211,7 @@
       if (!threadRootId && titleKey) {
         if (tInfo) {
           for (const th of (tInfo.allThreads || tInfo.threads)?.values() || []) {
-            const thKey = th.topicKey || normalizeTopicKey(th.topic) || normalizeTopicKey(th.title);
+            const thKey = normalizeTopicKey(cleanNotebookTitle(th.topic) || cleanNotebookTitle(th.title)) || th.topicKey;
             if (thKey && thKey === titleKey && isTopicHasOwningThread(th)) {
               threadRootId = th.rootId;
               if (!targetEntryId) targetEntryId = entryKey(th.latest) || th.rootId;
@@ -198,7 +221,7 @@
         }
         if (!threadRootId && srvTopics.length) {
           const st = srvTopics.find((x) => {
-            const stk = normalizeTopicKey(cleanTopicText(x?.topic) || cleanTopicText(x?.title));
+            const stk = normalizeTopicKey(cleanNotebookTitle(x?.topic) || cleanNotebookTitle(x?.title));
             return stk && stk === titleKey && (x.topic || Number(x.total_count) >= 2);
           });
           if (st) {
@@ -487,7 +510,12 @@
       const open = canExpand && isTaskOpen(id);
       card.classList.toggle("is-open", open);
       const btn = card.querySelector?.("[data-np-task-toggle]");
-      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (btn) {
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        if (btn.classList?.contains("th-task-toggle")) {
+          btn.title = open ? tx("notes.taskStepsCollapseTitle", "收起任务步骤") : tx("notes.taskStepsExpandTitle", "展开任务步骤");
+        }
+      }
       if (expEl) {
         expEl.setAttribute("aria-hidden", open ? "false" : "true");
         if ("inert" in expEl) expEl.inert = !open;
@@ -624,7 +652,12 @@
       if (isLiveCard) {
         card.classList.toggle("is-open", willOpen);
         const btn = card.querySelector?.("[data-np-task-toggle]");
-        if (btn) btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        if (btn) {
+          btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+          if (btn.classList?.contains("th-task-toggle")) {
+            btn.title = willOpen ? tx("notes.taskStepsCollapseTitle", "收起任务步骤") : tx("notes.taskStepsExpandTitle", "展开任务步骤");
+          }
+        }
         const exp = card.querySelector?.(".np-task-exp");
         if (exp) {
           exp.setAttribute("aria-hidden", willOpen ? "false" : "true");
@@ -756,19 +789,22 @@
             const st = p.state || (p.status === "done" ? "done" : p.status === "doing" ? "doing" : "waiting");
             const rowCls = st === "ready" ? " is-ready" : st === "confirm" ? " is-confirm" : st === "done" ? " is-done" : st === "doing" ? " is-doing" : "";
             const cue = planCueText(p);
+            const planTitle = stripNotebookInternalPrefix(p.title) || String(p.title || "");
+            const planObj = stripNotebookInternalPrefix(p.objective) || String(p.objective || "");
             const fp = p.file_path || okrFilePath, lineNum = Number(p.line) > 0 ? String(Number(p.line)) : "";
-            const aria = [p.title, cue].filter(Boolean).join(" · "), tip = [p.objective, p.title, p.trigger_detail || p.detail || cue].filter(Boolean).join(" · ");
-            return `<li><button type="button" class="np-plan-row${rowCls}" data-np-plan="${esc(p.id || "")}" data-np-file-path="${esc(fp)}" data-np-anchor-kind="item" data-np-anchor-title="${esc(p.title || "")}" data-np-anchor-obj="${esc(p.objective || "")}" data-np-anchor-line="${esc(lineNum)}" aria-label="${esc(aria)}" title="${esc(tip)}"><div class="np-plan-main">${planRingSVG(p)}<span class="np-plan-title">${esc(p.title)}</span>${cue ? `<span class="np-plan-cue">${esc(cue)}</span>` : "<span></span>"}</div></button></li>`;
+            const aria = [planTitle, cue].filter(Boolean).join(" · "), tip = [planObj, planTitle, p.trigger_detail || p.detail || cue].filter(Boolean).join(" · ");
+            return `<li><button type="button" class="np-plan-row${rowCls}" data-np-plan="${esc(p.id || "")}" data-np-file-path="${esc(fp)}" data-np-anchor-kind="item" data-np-anchor-title="${esc(p.title || "")}" data-np-anchor-obj="${esc(p.objective || "")}" data-np-anchor-line="${esc(lineNum)}" aria-label="${esc(aria)}" title="${esc(tip)}"><div class="np-plan-main">${planRingSVG(p)}<span class="np-plan-title">${esc(planTitle)}</span>${cue ? `<span class="np-plan-cue">${esc(cue)}</span>` : "<span></span>"}</div></button></li>`;
           };
           if (npPlansListEl) npPlansListEl.innerHTML = topPlans.length ? topPlans.map(planRowHTML).join("") : `<li class="np-empty">${esc(tx("notes.emptyPlans", "暂无目标"))}</li>`;
           if (npPlansGroupsEl) {
             npPlansGroupsEl.innerHTML = planGroups.map((g) => {
               const objLine = Number(g.line) > 0 ? String(Number(g.line)) : "", objFp = okrFilePath || g.items?.[0]?.file_path || "";
+              const objTitle = stripNotebookInternalPrefix(g.title) || String(g.title || "");
               const cntSpan = `<span class="np-okr-obj-cnt">${g.items.filter((it) => it && (it.status === "done" || it.state === "done")).length}/${g.items.length}</span>`;
-              const headHtml = g.title
+              const headHtml = objTitle
                 ? (objFp
-                  ? `<h4 class="np-okr-obj"><button type="button" class="np-okr-obj-btn" data-np-okr-obj="${esc(g.id || "")}" data-np-file-path="${esc(objFp)}" data-np-anchor-kind="heading" data-np-anchor-title="${esc(g.title)}" data-np-anchor-line="${esc(objLine)}" title="${esc(g.title)}"><span class="np-okr-obj-txt">${esc(g.title)}</span>${cntSpan}</button></h4>`
-                  : `<h4 class="np-okr-obj" title="${esc(g.title)}"><span class="np-okr-obj-txt">${esc(g.title)}</span>${cntSpan}</h4>`)
+                  ? `<h4 class="np-okr-obj"><button type="button" class="np-okr-obj-btn" data-np-okr-obj="${esc(g.id || "")}" data-np-file-path="${esc(objFp)}" data-np-anchor-kind="heading" data-np-anchor-title="${esc(g.title)}" data-np-anchor-line="${esc(objLine)}" title="${esc(objTitle)}"><span class="np-okr-obj-txt">${esc(objTitle)}</span>${cntSpan}</button></h4>`
+                  : `<h4 class="np-okr-obj" title="${esc(objTitle)}"><span class="np-okr-obj-txt">${esc(objTitle)}</span>${cntSpan}</h4>`)
                 : "";
               return `<div class="np-okr-group">${headHtml}<ul class="np-list" role="list">${g.items.map(planRowHTML).join("")}</ul></div>`;
             }).join("");

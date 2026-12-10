@@ -390,6 +390,21 @@ function createHarness(label, appSrc) {
     assert.ok(hit, label + ": fused task row " + taskId + " not found");
     const fakeBtn = makeEl("BUTTON");
     fakeBtn.dataset = parseBtnAttrs(hit);
+    fakeBtn.closest = (sel) => {
+      if (sel === "[data-np-task-toggle]" && fakeBtn.dataset.npTaskToggle) return fakeBtn;
+      if (sel === "[data-th-pick]" && fakeBtn.dataset.thPick !== undefined) return fakeBtn;
+      if (sel === "[data-np-task]" && fakeBtn.dataset.npTask) return fakeBtn;
+      return null;
+    };
+    getEl("#collie-threads-list").dispatch("click", { target: fakeBtn });
+  };
+  const clickTaskToggle = (taskId) => {
+    const html = getEl("#collie-threads-list").innerHTML;
+    const btns = html.match(/<button[^>]*data-np-task-toggle="[^"]*"[\s\S]*?<\/button>/g) || [];
+    const hit = btns.find((r) => r.includes('data-np-task-toggle="' + taskId + '"'));
+    assert.ok(hit, label + ": task toggle button for " + taskId + " not found");
+    const fakeBtn = makeEl("BUTTON");
+    fakeBtn.dataset = parseBtnAttrs(hit);
     fakeBtn.closest = (sel) => (sel === "[data-np-task-toggle]" || sel === "[data-np-task]" ? fakeBtn : null);
     getEl("#collie-threads-list").dispatch("click", { target: fakeBtn });
   };
@@ -430,7 +445,7 @@ function createHarness(label, appSrc) {
     setFetchHandler: (fn) => { fetchHandler = fn; },
     getTdNode: (id) => tdNodes.get(id) || null,
     getMsgNode: (id) => msgNodes.get(id) || null,
-    clickThreadRow, clickTaskRow, clickTaskContinue, clickTaskJump, clickTaskWorker,
+    clickThreadRow, clickTaskRow, clickTaskToggle, clickTaskContinue, clickTaskJump, clickTaskWorker,
     threadRows: () => getEl("#collie-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [],
     taskRows: () => (getEl("#collie-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []).filter((h) => h.includes('data-np-task="')),
   };
@@ -617,19 +632,28 @@ async function runSuite(label, appSrc) {
     label + ": standalone idle task stays colorless hollow ring with zero cue: " + tkRowOf("tk-idle"),
   );
 
-  // 5a) Clicking fused pending task row expands in-place (NOT hijacked by worker drawer), then 续聊 opens thread drawer at e31
+  // 5a) Clicking fused pending topic title/main row opens thread drawer directly at e31 (NOT hijacked by worker drawer),
+  //     while clicking its independent step toggle button expands steps in-place without opening either drawer.
   H.clickTaskRow("tk-opt-topic");
-  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking task row expands in-place and must NOT hijack into worker drawer");
-  assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking task row toggles in-place disclosure first");
+  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking fused pending topic title/row directly opens thread drawer e30");
+  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking fused pending topic must NOT hijack into worker drawer");
+  const tdTaskE31Direct = H.getTdNode("e31");
+  assert.ok(Boolean(tdTaskE31Direct && tdTaskE31Direct.classList.contains("is-focused") && tdTaskE31Direct.classList.contains("is-focus-attn")),
+    label + ": clicking fused pending topic title focuses & amber-pulses e31 inside topic");
+  T.closeThreadDrawer({ immediate: true });
+
+  H.clickTaskToggle("tk-opt-topic");
+  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking independent step toggle must NOT open worker drawer");
+  assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking independent step toggle expands steps in-place without opening thread drawer");
   H.clickTaskContinue("e30");
-  assert.equal(T.getActiveThreadRoot(), "e30", label + ": fused pending task 续聊 opens thread drawer e30");
+  assert.equal(T.getActiveThreadRoot(), "e30", label + ": fused pending task 续聊 still opens thread drawer e30");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": fused pending task 续聊 must NOT hijack into worker drawer");
   const tdTaskE31 = H.getTdNode("e31");
   assert.ok(Boolean(tdTaskE31 && tdTaskE31.classList.contains("is-focused") && tdTaskE31.classList.contains("is-focus-attn")),
     label + ": fused pending task 续聊 focuses & amber-pulses e31 inside topic");
   T.closeThreadDrawer({ immediate: true });
 
-  // 5b) Standalone stuck task WITHOUT topic on mobile: clicking its jump link closes sheet & flashes blocked event e70
+  // 5b) Standalone stuck task WITHOUT topic on mobile: clicking its row expands in-place, then jump link closes sheet & flashes blocked event e70
   ctx.innerWidth = 390;
   T.openNotesOverlay("threads");
   H.clickTaskRow("tk-stuck-solo");
@@ -641,11 +665,16 @@ async function runSuite(label, appSrc) {
   assert.ok(Boolean(msgE70 && msgE70.classList.contains("flash") && msgE70.classList.contains("is-flash-stuck")),
     label + ": main chat flashes & red-pulses blocked event e70");
 
-  // 5c) Normal non-urgent active fused task expands in-place and its 运行详情 link opens worker drawer
+  // 5c) Normal non-urgent active fused topic opens thread drawer on title click, while step toggle expands in-place and 运行详情 opens worker drawer
   ctx.innerWidth = 1440;
   T.syncNotebookVisibility({ immediate: true });
   H.clickTaskRow("tk-run");
-  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking normal task row expands in-place first");
+  assert.equal(T.getActiveThreadRoot(), "e50", label + ": clicking normal active fused topic title directly opens thread drawer e50");
+  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking normal active fused topic must NOT hijack into worker drawer");
+  T.closeThreadDrawer({ immediate: true });
+  H.clickTaskToggle("tk-run");
+  assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking step toggle on active fused topic expands steps in-place");
+  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking step toggle must NOT open worker drawer");
   H.clickTaskWorker("wk-run");
   assert.equal(T.getActiveWorkerKey(), "wk-run", label + ": clicking 运行详情 inside expanded task opens worker drawer");
   T.closeWorkerDrawer({ immediate: true });

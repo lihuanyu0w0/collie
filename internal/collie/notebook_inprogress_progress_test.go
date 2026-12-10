@@ -965,7 +965,8 @@ async function runSuite(label, appSrc) {
   assert.equal(enHtml.includes(">3 live<"), true, label + ": English running count tail renders 3 live");
   assert.equal(enHtml.includes(">Task<"), true, label + ": English task file link renders Task");
   assert.equal(enHtml.includes(">Details<"), true, label + ": English worker link renders Details");
-  assert.equal(enHtml.includes(">Running<"), true, label + ": English standalone worker cue renders Running");
+  assert.equal(enHtml.includes(">Running<"), false, label + ": quiet non-urgent standalone running worker omits noisy Running cue");
+  assert.equal(enHtml.includes(">Stuck<"), true, label + ": stuck standalone worker keeps restrained Stuck cue");
   ctx.window.CollieI18n.setLang("zh");
 
   // ── 2c) tasks_sig change inside /api/super snapshot triggers notebook refresh via nbSig ──
