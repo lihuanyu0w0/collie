@@ -185,6 +185,9 @@ func TestFeishuPickRollbackCanRetry(t *testing.T) {
 	_, sp, fa, _, sink := setupFeishuTestHarness(t)
 	sp.mu.Lock()
 	card := sp.addEntryReplyLocked("collie", mainThread, "Apply this option?", "", "", nil, []string{"Apply", "Skip"}, false)
+	sp.saveDreamSkillStoreLocked(dreamSkillStore{Items: []DreamSkillSuggestion{{
+		Key: "create:receipt-test", Status: dreamSkillStatusSurfaced, SurfacedEntry: card.ID,
+	}}})
 	sp.mu.Unlock()
 	if err := sp.flushErr(); err != nil {
 		t.Fatal(err)
@@ -204,6 +207,19 @@ func TestFeishuPickRollbackCanRetry(t *testing.T) {
 			Action:   &larkcallback.CallBackAction{Value: map[string]any{"action": "pick_opt", "entry_id": card.ID, "opt_idx": 0}},
 		},
 	}
+	assertSkillStatus := func(want string) {
+		t.Helper()
+		st, _, _, err := loadStateWithKV(sp.db, sp.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reopened := &Super{st: st}
+		for _, instance := range []*Super{sp, reopened} {
+			if items := instance.dreamSkillSuggestions(); len(items) != 1 || items[0].Status != want {
+				t.Fatalf("dream skill status: got %+v, want %s", items, want)
+			}
+		}
+	}
 	resp, err := fa.handleCardAction(t.Context(), callback, sink)
 	if err != nil || resp.Toast == nil || resp.Toast.Type != "error" {
 		t.Fatalf("failed card choice response = %+v, err = %v", resp, err)
@@ -213,6 +229,7 @@ func TestFeishuPickRollbackCanRetry(t *testing.T) {
 		card.Pick != nil || len(sp.st.Triggers) != 0 || sp.LastReadEntryID() != "" {
 		t.Fatalf("failed card choice committed state: record=%+v pick=%+v queued=%d err=%v", rec, card.Pick, len(sp.st.Triggers), err)
 	}
+	assertSkillStatus(dreamSkillStatusSurfaced)
 	if _, err := sp.db.Exec("DROP TRIGGER fail_pick"); err != nil {
 		t.Fatal(err)
 	}
@@ -225,4 +242,5 @@ func TestFeishuPickRollbackCanRetry(t *testing.T) {
 		len(sp.st.Triggers) != 1 || sp.LastReadEntryID() != card.ID {
 		t.Fatalf("retry card choice did not commit: record=%+v pick=%+v queued=%d err=%v", rec, card.Pick, len(sp.st.Triggers), err)
 	}
+	assertSkillStatus(dreamSkillStatusResolved)
 }

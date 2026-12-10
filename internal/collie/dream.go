@@ -968,6 +968,13 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 		sp.setLastDreamOutcome("ok")
 		journal := filepath.Join(sp.routerDir(), "dreams", journalName(d.at)+".md")
 		summary = dreamSummary(journal)
+		if b, err := os.ReadFile(journal); err == nil {
+			ingestAt := d.at
+			if ingestAt.IsZero() {
+				ingestAt = sp.now()
+			}
+			sp.ingestDreamSkillJournal(filepath.ToSlash(filepath.Join("dreams", filepath.Base(journal))), string(b), ingestAt)
+		}
 		appendDreamVolumeStats(journal, statsLine)
 	} else {
 		if d != nil && d.reason == "nightly" {
@@ -1078,6 +1085,9 @@ func dreamLineAny(path string, prefixes ...string) string {
 }
 
 func isDreamStructuredLine(l string) bool {
+	if isDreamSkillLine(l) {
+		return true
+	}
 	for _, p := range []string{dreamSkillsPrefix, dreamSkillsPrefixEN, dreamFixPrefix, dreamFixPrefixEN} {
 		if _, ok := trimDreamPrefix(l, p); ok {
 			return true
@@ -1383,9 +1393,10 @@ Tidy memory/. Every session reads the up-front files (instructions.md, notes/ind
    - Recurring mechanical or tool-call mistakes by Collie (e.g. wrong CLI flags/arguments, misrouted targets, malformed commands, repeated parameter/quoting slips, or protocol/tool misuse — including ` + "`[downvoted]`" + ` incidents caused by mechanical bugs): do NOT stack another "(inferred)" text patch into ` + "`instructions.md`" + `. Instead, record each recurring failure under a ` + "`## Code Guardrail TODOs`" + ` section in ` + "`dreams/{{DATE}}.md`" + ` (pattern seen + suggested code/CLI/validation guardrail) so it gets fixed deterministically in code or tooling.
 4. Finished work that taught something reusable (where data lives, the command or query that worked, a pitfall, where results are) belongs in notes/, filed by topic so the next similar job finds it; read the task files and the logs for it. Add what Collie missed; skip one-off details. Pointers (paths, thread ids, URLs), not copies; merge duplicates. List only top-level active topic notes in notes/index.md (one line each). What the logs show about agents (availability, failures/workarounds on each computer, and explicit human preferences — not subjective quality recommendations to override the default model) goes into notes/agents.md. Dated facts that are old enough to have changed: check them (` + "`{{BIN}} list`" + `, the files) and fix or drop them.
 5. Skills. Find existing skills (check notes/skills.md if present, plus standard agent skill directories or project repos). A note whose how-to is now a skill shrinks to a pointer to it.
-   - A how-to in notes/ that three or more jobs have used, whose steps stopped changing and that no skill covers yet, could become one. The human decides about skills: list these on a line starting "可做成 skill：" (or "Skill candidates: "), separated by 、 or commas (each a short recognizable name).
-   - An existing skill the logs show agents working around, failing with, or correcting by hand needs fixing: list it on a line starting "可改进 skill：" (or "Skills to fix: ") as "name（what to fix, a few words）" (or "name (what to fix)"), separated by 、 or commas.
-   Both lines go right under the journal's first line so they stay silently recorded in ` + "`dreams/{{DATE}}.md`" + ` for later daytime review (never message the human or trigger notifications about them). Leave a line out when it has nothing; a skill that already exists belongs on the second line or nowhere.
+   - New skill candidates: cover stabilized how-tos in notes/ used across 3+ jobs, recurring manual workarounds or pitfalls seen in recent logs, and repeat workflow pain points in ` + "`## Code Guardrail TODOs`" + ` suitable for a reusable procedure not yet covered by a skill. List each on a line starting "可做成 skill：" (or "Skill candidates: ") as "name（具体沉淀哪步/关键检查）" (or "name (which exact steps/checks to codify)"), separated by 、 or commas, concrete enough to dispatch directly once approved.
+   - Existing skills to improve: cover installed skills that recent logs show agents working around, stumbling over, correcting by hand, or repeatedly hitting in ` + "`## Code Guardrail TODOs`" + `. List each on a line starting "可改进 skill：" (or "Skills to fix: ") as "name（具体改哪步/补哪项检查）" (or "name (which exact step/guard to update)"), separated by 、 or commas, concrete enough to execute immediately once approved.
+   - Landed confirmations: if a previously suggested skill or fix has clearly landed, list its name on a line starting "已落地 skill：" (or "Skills resolved: ") so pending follow-ups close automatically.
+   Place these skill lines right under the journal's first line so they stay silently recorded in ` + "`dreams/{{DATE}}.md`" + ` for later daytime review (never message the human or trigger notifications about them). Omit any line that has nothing; an existing skill belongs on the improvement or resolved line rather than the new-candidate line.
 6. Keep every explicit instruction from the human unless a later one overrides it, or unless rule 2 exempts it (a recurring routine already backed by an active timer and a notes/ file, or a rule already fully covered or internalized by ROUTER.md or an installed skill; shortening wording is fine). "(inferred)" entries carry no permanent protection and may be pruned or merged under rule 2. memory/messages.md and memory/tasks/index.md are the hub's to write; read them as input.
 7. If ` + "`memory/okr.md`" + ` exists: reconcile it against ` + "`tasks/done/`" + ` and the logs — move milestones marked ` + "`[x]`" + ` for >3 days and completed objectives into ` + "`memory/okr-done.md`" + `, note items stalled >7 days or with trigger conditions now met in tonight's dream journal, and never silently delete or rewrite unconfirmed objectives.
 8. Keep topic notes lean (L2/L3 split with hysteresis + 30-day read-rate audit): inspect top-level ` + "`memory/notes/*.md`" + ` topic notes alongside the 30-day cold-note list in ` + "`dream/input.md`" + `. Prioritize archiving, merging, or retiring genuinely stale cold notes (0 reads over 30 days, checking the updated date to keep brand-new notes or standing reference pointers like ` + "`notes/agents.md`" + `/` + "`notes/skills.md`" + ` intact) into ` + "`memory/notes/archive/`" + ` and removing retired entries from ` + "`notes/index.md`" + `, rather than trimming active notes by file size alone. When a main note exceeds ~10 KB, split it by active state vs. history to bring the main file to ≤ ~8 KB: replace history reproducible from git, CHANGELOG, ` + "`tasks/done/`" + `, or saved reports with a one-line pointer, and move remaining unique historical processes, past runs, and superseded details verbatim as-is into ` + "`memory/notes/archive/<topic>-history.md`" + ` (creating ` + "`memory/notes/archive/`" + ` when needed). Retain current active state, working pointers/commands, and hard-won pitfalls in ` + "`memory/notes/<topic>.md`" + ` with a one-line archive link at the end, keep ` + "`notes/index.md`" + ` limited to top-level active topic notes, and prune orphan files in ` + "`memory/notes/archive/`" + ` whose main topic note has been removed (when permissions allow silent removal).

@@ -1394,6 +1394,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: text, At: now}
 		next.untrackPendingLocked(pickTarget.ID)
 		next.persistEntryMutationLocked(pickTarget)
+		next.resolveDreamSkillsForEntryLocked(pickTarget.ID, classifyDreamSkillDecisionReason("picked", text), now)
 		entryID = pickTarget.ID
 		next.changedLocked()
 		resolvedPickTarget = true

@@ -62,6 +62,9 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 			routerMissed: maps.Clone(sp.routerMissed), routerMissedLoaded: sp.routerMissedLoaded,
 			routerBlockedTriggers: sp.routerBlockedTriggers, routerBlockedLoaded: sp.routerBlockedLoaded,
 		},
+		dreamHandover: dreamHandover{
+			dreamSkills: sp.dreamSkills, dreamSkillsLoaded: sp.dreamSkillsLoaded,
+		},
 		deliveryQueue: deliveryQueue{
 			entryCache:     make(map[string]*Entry, len(sp.entryCache)),
 			approvalLoaded: sp.approvalLoaded, approvalTokens: make(map[string]*approvalToken, len(sp.approvalTokens)),
@@ -218,7 +221,7 @@ func (sp *Super) writeHumanReceipt(tx sqlExecer, next *Super, key humanKey) (boo
 				return false, err
 			}
 		}
-		for _, key := range []string{kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey} {
+		for _, key := range []string{kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, dreamSkillSuggestionsKVKey} {
 			if raw, ok := next.st.routerKV[key]; ok && raw != sp.st.routerKV[key] {
 				var err error
 				if raw == "" {
@@ -287,6 +290,7 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 	sp.st.PendingIDs, sp.st.Dismissed = next.st.PendingIDs, next.st.Dismissed
 	sp.st.Seq, sp.st.LastReadEntryID = next.st.Seq, next.st.LastReadEntryID
 	sp.st.routerKV, sp.st.offWindowAcks = next.st.routerKV, next.st.offWindowAcks
+	sp.dreamSkills, sp.dreamSkillsLoaded = next.dreamSkills, next.dreamSkillsLoaded
 	sp.routerMissed, sp.routerMissedLoaded = next.routerMissed, next.routerMissedLoaded
 	sp.routerBlockedTriggers, sp.routerBlockedLoaded = next.routerBlockedTriggers, next.routerBlockedLoaded
 	sp.entryCache, sp.notifyBuf = next.entryCache, next.notifyBuf
@@ -301,7 +305,7 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 			delete(sp.saved.threads, id)
 			delete(sp.saved.search, "thread:"+id)
 		}
-		for _, key := range []string{"seq", "pending_ids", "dismissed", "last_read_entry_id", kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey} {
+		for _, key := range []string{"seq", "pending_ids", "dismissed", "last_read_entry_id", kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, dreamSkillSuggestionsKVKey} {
 			delete(sp.saved.kv, key)
 		}
 	}

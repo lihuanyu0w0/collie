@@ -912,6 +912,7 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 		sp.persistEntryMutationLocked(e)
 		changed = true
 	}
+	changed = sp.resolveDreamSkillsForEntryLocked(id, "dismissed", now) > 0 || changed
 	sp.revokeApprovalForEntryLocked(id)
 	if changed {
 		sp.dropNotifyBufLocked(map[string]bool{id: true})
