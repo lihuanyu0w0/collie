@@ -399,11 +399,11 @@ func (sp *Super) loadRoutineStateLocked(kind string) routineState {
 	if kind == routineProactiveCheckin && sp.proactiveState != nil {
 		return cloneRoutineState(*sp.proactiveState)
 	}
-	if sp.db == nil {
+	if sp.st == nil {
 		return routineState{}
 	}
-	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, routineKVPrefix+kind).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+	raw := strings.TrimSpace(sp.st.routerKV[routineKVPrefix+kind])
+	if raw == "" {
 		return routineState{}
 	}
 	var rs routineState
@@ -450,13 +450,14 @@ func (sp *Super) saveRoutineStateLocked(kind string, rs routineState) {
 	if err != nil {
 		return
 	}
-	_, _ = sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, routineKVPrefix+kind, string(b))
+	sp.setRouterKVLocked(routineKVPrefix+kind, string(b))
 }
 
 func (sp *Super) saveRoutineState(kind string, rs routineState) {
 	sp.mu.Lock()
 	sp.saveRoutineStateLocked(kind, rs)
 	sp.mu.Unlock()
+	sp.flush()
 }
 
 func (sp *Super) recordRoutineSkipped(kind, today string, now time.Time) {
@@ -475,6 +476,7 @@ func (sp *Super) recordRoutineSkipped(kind, today string, now time.Time) {
 	}
 	sp.saveRoutineStateLocked(kind, next)
 	sp.mu.Unlock()
+	sp.flush()
 }
 
 func (sp *Super) routineDoneOnDate(kind, today string) (done bool, prev routineState) {
@@ -551,6 +553,7 @@ func (sp *Super) saveProactiveState(rs routineState) {
 	sp.mu.Lock()
 	sp.saveRoutineStateLocked(routineProactiveCheckin, rs)
 	sp.mu.Unlock()
+	sp.flush()
 }
 
 func proactiveInWindow(cfg *RoutineConfig, now time.Time) bool {
@@ -653,6 +656,9 @@ func (sp *Super) checkRoutinesAt(_ context.Context, now time.Time, _ map[string]
 					}
 				}
 				sp.mu.Unlock()
+				if !already {
+					sp.flush()
+				}
 			case mSig.Fired:
 				sp.recordRoutineSkipped(routineWeeklyReview, today, now)
 				sp.fireSingleRoutine(routineMorningBrief, today, now, mSig.Summary)
@@ -776,6 +782,7 @@ func (sp *Super) fireProactiveRoutine(today string, now time.Time, cfg *RoutineC
 	}
 	sp.saveRoutineStateLocked(routineProactiveCheckin, nextState)
 	sp.mu.Unlock()
+	sp.flush()
 }
 
 func (sp *Super) fireSingleRoutine(kind, today string, now time.Time, signals []string) {
@@ -802,6 +809,7 @@ func (sp *Super) fireSingleRoutine(kind, today string, now time.Time, signals []
 	}
 	sp.saveRoutineStateLocked(kind, nextState)
 	sp.mu.Unlock()
+	sp.flush()
 }
 
 // ---------------------------------------------------------------- pure-Go zero-token gates

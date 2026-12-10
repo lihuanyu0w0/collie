@@ -917,7 +917,9 @@ func (s Settings) delegateDecisionLabel() string {
 }
 
 type State struct {
-	hubRestart *hubRestartCheckpoint // set only on the final SQLite snapshot before self-exec
+	hubRestart    *hubRestartCheckpoint // set only on the final SQLite snapshot before self-exec
+	routerKV      map[string]string     // Router lifecycle records written with their Trigger and Entry rows
+	offWindowAcks map[string]bool       // pending SilentAck changes on entries outside the working set
 
 	ChatRevision    int                `json:"chat_revision,omitempty"`
 	Seq             int                `json:"seq"`
@@ -1101,7 +1103,16 @@ func normalizePinnedTopics(raw []string) []string {
 func (st *State) trim() {
 	const keepTriggers, keepEntries = 600, 600
 	if n := len(st.Triggers); n > keepTriggers {
-		st.Triggers = append([]*Trigger(nil), st.Triggers[n-keepTriggers:]...)
+		// A concurrent flush can run between selecting a Router batch and
+		// committing its delivery. Keep undelivered work in the live queue.
+		cut := n - keepTriggers
+		var kept []*Trigger
+		for _, t := range st.Triggers[:cut] {
+			if t.Status == "queued" {
+				kept = append(kept, t)
+			}
+		}
+		st.Triggers = append(kept, st.Triggers[cut:]...)
 	}
 	if n := len(st.Entries); n > keepEntries {
 		st.Entries = append([]*Entry(nil), st.Entries[n-keepEntries:]...)

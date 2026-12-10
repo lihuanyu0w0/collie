@@ -322,13 +322,15 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		}, nil
 	}
 
-	// Idempotent resolution check to guard against double-clicks.
+	// Ordinary picks persist their receipt with the queued human action.
+	// Standalone acknowledgements and engine switches use their own handlers.
+	atomicPick := action == "pick_opt" && len(entryCopy.SwitchOptions) == 0 && sink != nil
 	alreadyResolved := alreadyDismissed
 	if f.mgr != nil && f.mgr.db != nil {
 		if rec, _ := getIntegrationMessage(f.mgr.db, entryID, feishuKind); rec != nil && rec.Resolved {
 			alreadyResolved = true
 		}
-		if !alreadyResolved {
+		if !alreadyResolved && !atomicPick {
 			changed, _ := markIntegrationMessageResolved(f.mgr.db, entryID, feishuKind)
 			if !changed {
 				// If a record exists and is already resolved, another click won; if it
@@ -347,15 +349,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		}
 	}
 	if alreadyResolved {
-		resolvedSummary := "已处理"
-		if entryCopy.Pick != nil && entryCopy.Pick.State == "picked" && entryCopy.Pick.Text != "" {
-			resolvedSummary = "已选择：" + entryCopy.Pick.Text
-		}
-		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), resolvedSummary)
-		return &larkcallback.CardActionTriggerResponse{
-			Toast: &larkcallback.Toast{Type: "info", Content: "这条消息已经处理过了"},
-			Card:  &larkcallback.Card{Type: "raw", Data: card},
-		}, nil
+		return f.resolvedCardActionResponse(&entryCopy), nil
 	}
 
 	var route feishuRoute
@@ -429,25 +423,44 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		if event.EventV2Base != nil && event.EventV2Base.Header != nil && event.EventV2Base.Header.EventID != "" {
 			dedupID = "card:" + entryID
 		}
-		if route.chatID != "" {
-			f.bindEntryOrigin(entryID, route)
-		}
 		if sink != nil {
-			_ = sink.EmitHuman(ctx, HumanEvent{
-				Source:    feishuKind,
-				DedupKey:  dedupID,
-				Thread:    mainThread,
-				From:      "feishu",
-				Text:      choice,
-				ReEntryID: entryID,
-				Pick:      true,
-				ChatID:    openChatID,
-				MessageID: openMsgID,
-				ChatType:  route.chatType,
-			})
-		}
-		if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
-			_, _, _ = f.sp.MarkChatRead(entryID)
+			committed := false
+			origin := route.originRecord(cfg.AppID)
+			if err := sink.EmitHuman(ctx, HumanEvent{
+				Source:     feishuKind,
+				DedupKey:   dedupID,
+				Thread:     mainThread,
+				From:       "feishu",
+				Text:       choice,
+				ReEntryID:  entryID,
+				Pick:       true,
+				ChatID:     openChatID,
+				MessageID:  openMsgID,
+				ChatType:   route.chatType,
+				origin:     &origin,
+				cardAction: true,
+				onPick: func(id string) {
+					committed = true
+					f.rememberEntryOrigin(id, route, false)
+				},
+			}); err != nil {
+				return &larkcallback.CardActionTriggerResponse{
+					Toast: &larkcallback.Toast{Type: "error", Content: "保存选择失败，请重试"},
+				}, nil
+			}
+			if !committed {
+				// A concurrent callback may have committed after the initial read.
+				f.sp.mu.Lock()
+				current := cloneEntry(f.sp.findEntryLocked(entryID))
+				dismissed := f.sp.st.Dismissed[entryID]
+				f.sp.mu.Unlock()
+				if current != nil && (dismissed || (current.Pick != nil && current.Pick.State != PickStateReceded)) {
+					entryCopy.Pick = current.Pick
+					return f.resolvedCardActionResponse(&entryCopy), nil
+				}
+			}
+		} else if route.chatID != "" {
+			f.bindEntryOrigin(entryID, route)
 		}
 		summary := "已选择：" + choice
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -471,6 +484,17 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "info", Content: "未识别的卡片操作"},
 		}, nil
+	}
+}
+
+func (f *FeishuAdapter) resolvedCardActionResponse(entry *Entry) *larkcallback.CardActionTriggerResponse {
+	summary := "已处理"
+	if entry.Pick != nil && entry.Pick.State == "picked" && entry.Pick.Text != "" {
+		summary = "已选择：" + entry.Pick.Text
+	}
+	return &larkcallback.CardActionTriggerResponse{
+		Toast: &larkcallback.Toast{Type: "info", Content: "这条消息已经处理过了"},
+		Card:  &larkcallback.Card{Type: "raw", Data: buildFeishuEntryCard(entry, f.jumpLink(), summary)},
 	}
 }
 

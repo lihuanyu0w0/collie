@@ -450,7 +450,7 @@ func memoryTasksDirSig(memDir string) string {
 
 func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	entries, pending, workers, timers, pinnedTopics, memDir := s.sup.notebookSnapshot(now)
+	entries, pending, workers, timers, pinnedTopics, memDir := s.sup.notebookSnapshot(r.Context(), now)
 	tasksDir := filepath.Join(memDir, "tasks")
 
 	sort.Slice(workers, func(i, j int) bool {

@@ -382,8 +382,11 @@ func TestRouterQuotaAutoFallbackResumeAndAntiLoop(t *testing.T) {
 		t.Fatalf("reopen db: %v", err)
 	}
 	defer db2.Close()
-	sp2 := &Super{db: db2, st: defaultState(sp.dir), subs: map[chan struct{}]bool{}}
-	sp2.st.Settings = sp.st.Settings
+	st2, err := loadState(db2, sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp2 := &Super{db: db2, st: st2, subs: map[chan struct{}]bool{}}
 	sp2.mu.Lock()
 	effAfterRestart := sp2.effectiveRouterSettingsLocked()
 	fbAfterRestart := sp2.routerFallbackLocked().clone()

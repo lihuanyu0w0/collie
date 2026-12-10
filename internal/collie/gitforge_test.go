@@ -96,7 +96,6 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 
 	var mu sync.Mutex
 	pollNum := 0
-	secondPollDone := make(chan struct{})
 
 	prov := &stubForgeProvider{
 		name: "mockforge",
@@ -113,13 +112,6 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 				}, cursor, 15 * time.Millisecond, nil
 			}
 			if n == 2 {
-				defer func() {
-					select {
-					case <-secondPollDone:
-					default:
-						close(secondPollDone)
-					}
-				}()
 				return []ForgeItem{
 					// Older than watermark -> skipped.
 					{DedupKey: "stale:1", Kind: "pr", Repo: "acme/app", Number: 11, Title: "Old item", Author: "bob", At: base.Add(-5 * time.Minute)},
@@ -156,13 +148,10 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 	mgr.Start(ctx)
 	defer mgr.Stop(time.Second)
 
-	select {
-	case <-secondPollDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for second poll")
-	}
-	// Give emit loop a moment to finish persisting.
-	time.Sleep(40 * time.Millisecond)
+	wantWatermark := base.Add(70 * time.Second)
+	waitUntil(t, 5*time.Second, "second poll cursor", func() bool {
+		return parseForgeCursor(mgr.Cursor("mockforge")).Watermark.Equal(wantWatermark)
+	})
 
 	sp.mu.Lock()
 	trigs := append([]*Trigger(nil), sp.st.Triggers...)
@@ -186,7 +175,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 	}
 	// Cursor must have persisted ETag and advanced watermark.
 	cur := parseForgeCursor(mgr.Cursor("mockforge"))
-	if !cur.Initialized || cur.ETag != `"etag-prime"` || !cur.Watermark.Equal(base.Add(70*time.Second)) {
+	if !cur.Initialized || cur.ETag != `"etag-prime"` || !cur.Watermark.Equal(wantWatermark) {
 		t.Fatalf("unexpected persisted cursor: %+v", cur)
 	}
 }

@@ -3,7 +3,6 @@ package collie
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,10 +13,7 @@ import (
 	"time"
 )
 
-const (
-	peerInboxSaveTimeout = 4 * time.Second
-	peerInboxCommitWait  = 250 * time.Millisecond // reserve part of the budget for COMMIT
-)
+const peerInboxSaveTimeout = 4 * time.Second
 
 var errPeerInboxConflict = errors.New("peer message ID conflicts with existing correspondence")
 
@@ -138,74 +134,18 @@ func priorInbound(row *sql.Row, thread string, now time.Time) (recorded, duplica
 	return true, false, nil
 }
 
-// peerReceiptConn runs every statement on the reserved writer connection
-// using the receipt's deadline.
-type peerReceiptConn struct {
-	ctx  context.Context
-	conn *sql.Conn
-}
-
-func peerInboxBusyTimeout(timeout int) string {
-	return fmt.Sprintf("PRAGMA busy_timeout=%d", timeout)
-}
-
-func (c peerReceiptConn) Exec(query string, args ...any) (sql.Result, error) {
-	return c.conn.ExecContext(c.ctx, query, args...)
-}
-
-func (c peerReceiptConn) QueryRow(query string, args ...any) *sql.Row {
-	return c.conn.QueryRowContext(c.ctx, query, args...)
-}
-
 // The caller holds flushMu and sp.mu, in that order.
 func (pm *PeerManager) saveInboundLocked(ctx context.Context, p *Peer, source string, rec PeerMessage, rawSubject, avatar string) (peerReceipt, error) {
-	ctx, cancel := context.WithTimeout(ctx, peerInboxSaveTimeout)
-	defer cancel()
-	conn, err := pm.db.Conn(ctx)
-	if err != nil {
-		return peerReceipt{}, err
-	}
-	defer conn.Close()
-	tx := peerReceiptConn{ctx: ctx, conn: conn}
-	// SQLite's busy handler may continue sleeping after context cancellation.
-	// Fit its wait inside the budget and restore the pool's setting on return.
-	var originalBusyTimeout int
-	if err := tx.QueryRow(`PRAGMA busy_timeout`).Scan(&originalBusyTimeout); err != nil {
-		return peerReceipt{}, err
-	}
-	deadline, _ := ctx.Deadline() // WithTimeout guarantees a deadline.
-	beginBudget := time.Until(deadline) - peerInboxCommitWait
-	if beginBudget <= 0 {
-		return peerReceipt{}, context.DeadlineExceeded
-	}
-	controlCtx := context.Background()
-	discardConn := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
-	rollback := false
-	defer func() {
-		// Finish cleanup even when the receipt's context has expired.
-		if rollback {
-			if _, err := conn.ExecContext(controlCtx, "ROLLBACK"); err != nil {
-				discardConn()
-				return
-			}
-		}
-		if _, err := conn.ExecContext(controlCtx, peerInboxBusyTimeout(originalBusyTimeout)); err != nil {
-			discardConn()
-		}
-	}()
-	busyTimeout := min(originalBusyTimeout, int(beginBudget.Milliseconds()))
-	if _, err := tx.Exec(peerInboxBusyTimeout(busyTimeout)); err != nil {
-		return peerReceipt{}, err
-	}
-	if _, err := tx.Exec("BEGIN IMMEDIATE"); err != nil {
-		if ctx.Err() != nil {
-			// Cancellation may race with SQLite opening the transaction.
-			discardConn()
-		}
-		return peerReceipt{}, fmt.Errorf("begin peer receipt: %w", err)
-	}
-	rollback = true
+	var received peerReceipt
+	_, err := withSQLiteWrite(ctx, pm.db, peerInboxSaveTimeout, func(tx sqlExecer) (bool, error) {
+		var err error
+		received, err = pm.writeInboundLocked(tx, p, source, rec, rawSubject, avatar)
+		return err == nil && received.trigger != nil, err
+	})
+	return received, err
+}
 
+func (pm *PeerManager) writeInboundLocked(tx sqlExecer, p *Peer, source string, rec PeerMessage, rawSubject, avatar string) (peerReceipt, error) {
 	// Outbound writers do not hold flushMu. Recheck under SQLite's writer
 	// lock before modifying any rows.
 	recorded, duplicate, err := priorInbound(
@@ -221,7 +161,7 @@ func (pm *PeerManager) saveInboundLocked(ctx context.Context, p *Peer, source st
 	if err != nil {
 		return peerReceipt{}, err
 	}
-	if err := execPeerReceiptRow(tx, `INSERT INTO integration_dedup(source,dedup_key,seen_at) VALUES(?,?,?)
+	if err := execOneChangedRow(tx, `INSERT INTO integration_dedup(source,dedup_key,seen_at) VALUES(?,?,?)
 		ON CONFLICT(source,dedup_key) DO UPDATE SET seen_at=excluded.seen_at`, source, rec.MsgID, rec.CreatedAt.Unix()); err != nil {
 		return peerReceipt{}, fmt.Errorf("dedup: %w", err)
 	}
@@ -241,40 +181,20 @@ func (pm *PeerManager) saveInboundLocked(ctx context.Context, p *Peer, source st
 	}
 	rec.TriggerID, rec.EntryID = received.trigger.ID, received.trigger.Entry
 	if recorded {
-		err = execPeerReceiptRow(tx, `UPDATE peer_messages SET trigger_id=?, entry_id=? WHERE msg_id=?`,
+		err = execOneChangedRow(tx, `UPDATE peer_messages SET trigger_id=?, entry_id=? WHERE msg_id=?`,
 			rec.TriggerID, rec.EntryID, rec.MsgID)
 	} else {
-		err = expectPeerReceiptRow(pm.writePeerMessage(tx, rec))
+		err = expectOneChangedRow(pm.writePeerMessage(tx, rec))
 	}
 	if err != nil {
 		return peerReceipt{}, fmt.Errorf("correspondence: %w", err)
 	}
 	now := rec.CreatedAt.Unix()
-	if err := execPeerReceiptRow(tx, `UPDATE peers SET last_ok_at=?, last_active_at=?, updated_at=?, avatar=? WHERE id=?`,
+	if err := execOneChangedRow(tx, `UPDATE peers SET last_ok_at=?, last_active_at=?, updated_at=?, avatar=? WHERE id=?`,
 		now, now, now, avatar, rec.PeerID); err != nil {
 		return peerReceipt{}, fmt.Errorf("peer activity: %w", err)
 	}
-	// Cap the final lock wait and check the deadline before committing. Using
-	// the cancellable context for COMMIT would let the driver report a
-	// cancellation racing with a successful commit, hiding the receipt from
-	// the live state until restart.
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return peerReceipt{}, context.DeadlineExceeded
-	}
-	commitWait := min(busyTimeout, int(min(remaining, peerInboxCommitWait).Milliseconds()))
-	if _, err := tx.Exec(peerInboxBusyTimeout(commitWait)); err != nil {
-		return peerReceipt{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return peerReceipt{}, err
-	}
-	if _, err := conn.ExecContext(controlCtx, "COMMIT"); err != nil {
-		// SQLite may leave the transaction open. The deferred rollback
-		// finishes it before the connection returns to the pool.
-		return peerReceipt{}, fmt.Errorf("commit: %w", err)
-	}
-	rollback = false
+
 	return received, nil
 }
 
@@ -410,7 +330,7 @@ func (sp *Super) publishPeerReceiptLocked(r peerReceipt) {
 }
 
 func (r peerReceipt) saveState(tx sqlExecer) error {
-	if err := execPeerReceiptRow(tx, upsertKVSQL, "seq", strconv.Itoa(r.seq)); err != nil {
+	if err := execOneChangedRow(tx, upsertKVSQL, "seq", strconv.Itoa(r.seq)); err != nil {
 		return fmt.Errorf("sequence: %w", err)
 	}
 	t, e, th := r.trigger, r.entry, r.thread
@@ -422,21 +342,21 @@ func (r peerReceipt) saveState(tx sqlExecer) error {
 	if r.existingTrigger {
 		putTrigger = upsertTriggerSQL
 	}
-	if err := execPeerReceiptRow(tx, putTrigger, t.ID, idNum(t.ID), t.At.Unix(), t.Status, t.Source, t.Thread, string(tRaw)); err != nil {
+	if err := execOneChangedRow(tx, putTrigger, t.ID, idNum(t.ID), t.At.Unix(), t.Status, t.Source, t.Thread, string(tRaw)); err != nil {
 		return fmt.Errorf("trigger: %w", err)
 	}
 	eRaw, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("encode entry: %w", err)
 	}
-	if err := execPeerReceiptRow(tx, insertEntrySQL, e.ID, idNum(e.ID), e.At.Unix(), e.Thread, string(eRaw), 0, 0, "", "", 0); err != nil {
+	if err := execOneChangedRow(tx, insertEntrySQL, e.ID, idNum(e.ID), e.At.Unix(), e.Thread, string(eRaw), 0, 0, "", "", 0); err != nil {
 		return fmt.Errorf("entry: %w", err)
 	}
 	thRaw, err := json.Marshal(th)
 	if err != nil {
 		return fmt.Errorf("encode thread: %w", err)
 	}
-	if err := execPeerReceiptRow(tx, upsertThreadSQL, th.ID, th.LastAt.Unix(), string(thRaw)); err != nil {
+	if err := execOneChangedRow(tx, upsertThreadSQL, th.ID, th.LastAt.Unix(), string(thRaw)); err != nil {
 		return fmt.Errorf("thread: %w", err)
 	}
 	if err := upsertSearchDoc(tx, searchDocForThread(th)); err != nil {
@@ -451,24 +371,6 @@ func (r peerReceipt) saveState(tx sqlExecer) error {
 				return fmt.Errorf("file search document: %w", err)
 			}
 		}
-	}
-	return nil
-}
-
-func execPeerReceiptRow(tx sqlExecer, query string, args ...any) error {
-	return expectPeerReceiptRow(tx.Exec(query, args...))
-}
-
-func expectPeerReceiptRow(result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("expected one changed row, got %d", n)
 	}
 	return nil
 }

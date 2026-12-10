@@ -312,7 +312,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 			curGen != rs.lastSuperGen || curDigest != rs.lastSuperLive || curTasksSig != rs.lastTasksSig ||
 			now.Sub(rs.lastSuperBuildAt) >= superResyncInterval || now.Before(rs.lastSuperBuildAt)
 		if rebuildSuper {
-			sv := s.superStateWithLive(rs.lastLive)
+			sv := s.superStateWithLiveOpts(qctx, rs.lastLive, superStateOpts{})
 			superJSON, _ = json.Marshal(sv)
 			hasSuper = true
 			rs.lastSuperBuilt = true

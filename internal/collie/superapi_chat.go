@@ -191,9 +191,21 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
 	originIn := extractFeishuOriginInput(body)
 	feishuOrigin, hasFeishuOrigin := normalizeFeishuOriginInput(originIn, sp.feishu, now)
-	sp.mu.Lock()
+	var origin *FeishuOriginRecord
+	if hasFeishuOrigin {
+		var appID string
+		if sp.feishu != nil {
+			appID = sp.feishu.savedAppID(sp.db)
+		}
+		rec := feishuOrigin.originRecord(appID)
+		origin = &rec
+	}
+	unlock := sp.lockHumanWrite()
+	defer unlock()
+	writeCtx, cancel := context.WithTimeout(r.Context(), humanWriteTimeout)
+	defer cancel()
 	if prev, ok := sp.lookupSayDedupLocked(cid, now); ok {
-		sp.mu.Unlock()
+		unlock()
 		dupResp := map[string]any{"entry": prev.entry, "trigger": prev.trigger, "duplicate": true}
 		if prev.picked {
 			dupResp["picked"] = true
@@ -204,15 +216,16 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, dupResp)
 		return
 	}
-	beforePending := sp.pendingLocked(now)
-	re := sp.sayQuoteLocked(reRef)
+	next := sp.stageHumanWriteLocked()
+	beforePending := next.pendingLocked(now)
+	re := next.sayQuoteLocked(reRef)
 	if re != nil && quoteExcerpt != "" {
 		re.Text = quoteExcerpt
 		re.Excerpt = true
 	}
 	var reTarget, pickTarget *Entry
 	if re != nil && re.Entry != "" {
-		reTarget = sp.findEntryLocked(re.Entry)
+		reTarget = next.findEntryLocked(re.Entry)
 		if reTarget != nil && reTarget.Role == "collie" && len(reTarget.Options) > 0 {
 			pickTarget = reTarget
 		}
@@ -237,7 +250,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		}
 		if optIdx >= 0 {
 			targetEntryID := pickTarget.ID
-			sp.mu.Unlock()
+			unlock()
 			opt, requeued, err := sp.ApplyQuotaSwitchRecovery(r.Context(), targetEntryID, optIdx)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -257,7 +270,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	isInPlace := !isSilentPick && body.InPlace && re != nil && re.Entry != ""
 	sayTopic := cleanTopic(body.Topic)
 	if sayTopic == "" && reTarget != nil {
-		sayTopic = sp.effectiveEntryTopicDisplayLocked(reTarget)
+		sayTopic = next.effectiveEntryTopicDisplayLocked(reTarget)
 	}
 	var entryID, recededID, pickedLabel string
 	resolvedPickTarget := false
@@ -266,15 +279,16 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		pickedLabel = strings.TrimSpace(body.Text)
 		wasResolvable := pickTarget.Pick == nil || pickTarget.Pick.State == PickStateReceded
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: pickedLabel, At: now}
-		sp.untrackPendingLocked(pickTarget.ID)
-		sp.persistEntryMutationLocked(pickTarget)
+		next.untrackPendingLocked(pickTarget.ID)
+		next.persistEntryMutationLocked(pickTarget)
 		entryID = pickTarget.ID
-		sp.changedLocked()
+		next.changedLocked()
 		resolvedPickTarget = wasResolvable
 		text = "[The human picked option \"" + clip(oneLine(pickedLabel), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + pickedLabel
 	} else {
-		beforeIdx := len(sp.st.Entries)
-		e := sp.addEntryReLocked("user", mainThread, body.Text, "", "", re)
+		beforeIdx := len(next.st.Entries)
+		e := &Entry{Role: "user", Thread: mainThread, Text: body.Text, Re: re}
+		next.appendHumanLocked(e)
 		if cid != "" {
 			e.ClientMsgID = cid
 		}
@@ -301,14 +315,14 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		entryID = e.ID
 		if reTarget != nil {
 			// #t17337 Rule 1: quoted text reply settles the referenced --opt or --check card.
-			resolvedPickTarget = sp.resolveQuotedPendingLocked(reTarget, mainThread, body.Text, now, isInPlace) && reTarget == pickTarget
+			resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, mainThread, body.Text, now, isInPlace) && reTarget == pickTarget
 		} else if re == nil && reRef == "" {
 			// #t17337 Rule 2: unquoted reply gently recedes ONLY an immediately
 			// preceding same-topic --opt card sent within 5 minutes (keeping buttons clickable).
-			recededID = sp.recedeAdjacentOptionLocked(mainThread, beforeIdx, e, now)
+			recededID = next.recedeAdjacentOptionLocked(mainThread, beforeIdx, e, now)
 		}
 		if re != nil && re.Entry != "" {
-			sp.resolvePendingChainForUserReplyLocked(e, mainThread)
+			next.resolvePendingChainForUserReplyLocked(e, mainThread)
 		}
 		if re != nil { // which message they mean: Collie need not guess
 			text = formatReplyQuoteContext(re) + "\n" + text
@@ -321,9 +335,9 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	// their external cards as resolved.
 	var sweptPeerIDs []string
 	if resolvedPickTarget && pickTarget != nil && len(pickTarget.Options) > 0 {
-		sweptPeerIDs = sp.supersedeExactPeersOnPickLocked(pickTarget, now)
+		sweptPeerIDs = next.supersedeExactPeersOnPickLocked(pickTarget, now)
 	}
-	if hint := s.buildComposerSpawnHints(body, sp.st.Settings); len(hint) > 0 {
+	if hint := s.buildComposerSpawnHints(body, next.st.Settings); len(hint) > 0 {
 		text += "\n\n[The human picked where this runs: spawn with " + strings.Join(hint, " ") + "]"
 	}
 	sayFrom := "you"
@@ -336,82 +350,57 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if isSilentPick && trigChannel != "" {
 		sayFrom = trigChannel
 	}
-	t := sp.ingestLocked("chat", mainThread, sayFrom, text, "", "", entryID)
-	if t != nil && sayTopic != "" && cleanTopic(t.Topic) == "" {
+	t := next.queueHumanLocked(mainThread, sayFrom, text, "", entryID)
+	if sayTopic != "" && cleanTopic(t.Topic) == "" {
 		t.Topic = sayTopic
 	}
+	wakeImmediate := isSilentPick
+	if isSilentPick {
+		t.Immediate = true
+		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, pickedLabel, t.ID, now); ok {
+			t.ApprovalToken = tok
+		}
+	}
+	t.Channel, t.SourceLabel, t.SourceContext = trigChannel, srcMeta.Label, srcContext
+	if origin != nil {
+		origin.EntryID = entryID
+		next.humanWrite.origin = origin
+	}
+	afterPending := next.pendingLocked(now)
+	_, err := sp.commitHumanWriteLocked(writeCtx, next, humanKey{})
+	if err != nil {
+		unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not save human message"})
+		return
+	}
 	if sp.routerErr != nil && sp.routerErr.Code == "auth" && !sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second {
-		// If the user finished signing in to the underlying CLI in their
-		// terminal and sent a new message directly, let the next tick try
-		// waking the router instead of staying paused forever.
 		sp.routerErr = nil
 		sp.routerLaunchAt = time.Time{}
 	}
-	wakeImmediate := false
-	if t != nil {
-		if isSilentPick {
-			t.Immediate = true
-			wakeImmediate = true
-			if tok, ok := sp.activateApprovalOnPickLocked(pickTarget.ID, pickedLabel, t.ID, now); ok {
-				t.ApprovalToken = tok
-			}
+	if trigChannel == "" {
+		sp.webTypingUntil = time.Time{}
+	}
+	if !wakeImmediate {
+		wait := routerDebounceWebHuman
+		if routerTriggerTrack(t) == routerTrackExternalHuman {
+			wait = routerDebounceExternalHuman
 		}
-		if trigChannel != "" {
-			t.Channel = trigChannel
-		}
-		if srcMeta.Label != "" {
-			t.SourceLabel = srcMeta.Label
-		}
-		if srcContext != "" {
-			t.SourceContext = srcContext
-		}
-		if trigChannel == "" {
-			// Clear any pre-send typing state so a single completed Web
-			// message dispatches cleanly after the ~1s quiet window unless
-			// the user starts typing a follow-up afterwards.
-			sp.webTypingUntil = time.Time{}
-		}
-		if !wakeImmediate {
-			wait := routerDebounceWebHuman
-			if routerTriggerTrack(t) == routerTrackExternalHuman {
-				wait = routerDebounceExternalHuman
-			}
-			sp.scheduleRouterDebounceWakeLocked(wait, t.At)
-		}
+		sp.scheduleRouterDebounceWakeLocked(wait, t.At)
 	}
 	sp.recordSayDedupLocked(cid, entryID, t.ID, now)
-	if cid != "" {
-		if rec, ok := sp.sayDedup[cid]; ok {
-			rec.picked = isSilentPick
-			rec.inPlace = isInPlace
-			sp.sayDedup[cid] = rec
-		}
+	if rec, ok := sp.sayDedup[cid]; ok {
+		rec.picked = isSilentPick
+		rec.inPlace = isInPlace
+		sp.sayDedup[cid] = rec
 	}
-	afterPending := sp.pendingLocked(now)
 	mgr := sp.integrations
 	feishu := sp.feishu
-	db := sp.db
-	sp.mu.Unlock()
+	unlock()
 	if wakeImmediate {
 		sp.wakeRouterLoop()
 	}
-	if hasFeishuOrigin && entryID != "" {
-		if feishu != nil {
-			feishu.bindEntryOrigin(entryID, feishuOrigin)
-		} else if db != nil {
-			if err := saveFeishuOrigin(db, FeishuOriginRecord{
-				EntryID:   entryID,
-				ChatID:    feishuOrigin.chatID,
-				ChatType:  feishuOrigin.chatType,
-				MessageID: feishuOrigin.messageID,
-				RootID:    feishuOrigin.rootID,
-				ThreadID:  feishuOrigin.threadID,
-				OpenID:    feishuOrigin.openID,
-				CreatedAt: feishuOrigin.at.Unix(),
-			}); err != nil {
-				log.Printf("super say: save feishu origin (%s): %v", entryID, err)
-			}
-		}
+	if hasFeishuOrigin && feishu != nil && entryID != "" {
+		feishu.rememberEntryOrigin(entryID, feishuOrigin, false)
 	}
 	syncResolvedPendingCards(mgr, beforePending, afterPending, recededID, re, isSilentPick, body.Text, sweptPeerIDs)
 	resp := map[string]any{"entry": entryID, "trigger": t.ID}

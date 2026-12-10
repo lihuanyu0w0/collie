@@ -574,8 +574,14 @@ func TestMsgLifecycleAndPendingPropertyEventStream(t *testing.T) {
 							// Simulated Hub restart: persist checkpoint, reload checkpoint,
 							// reconcile against changed pane -> unanswered become missed.
 							sp.saveActiveTurnCheckpointLocked()
+							sp.mu.Unlock()
+							if err := sp.flushErr(); err != nil {
+								t.Fatal(err)
+							}
+							sp.mu.Lock()
 							sp.routerRestoredTurn = nil
 							sp.routerAskedAt = time.Time{}
+							sp.routerAskedChat = false
 							sp.routerTurnTriggers = nil
 							sp.routerTurnDeliverAfter = nil
 							sp.loadActiveTurnCheckpointLocked()

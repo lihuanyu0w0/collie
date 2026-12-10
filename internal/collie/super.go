@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,10 +39,11 @@ type Super struct {
 	dir string // ~/.config/collie
 
 	mu            sync.Mutex
-	flushMu       sync.Mutex // serializes SQLite state flushes outside Super.mu
+	flushMu       sync.Mutex // orders SQLite state commits
 	st            *State
 	saved         *flushCache
-	topicsCache   superTopicsCache // cached superTopicsLocked snapshot; guarded by mu
+	topicsMu      sync.Mutex
+	topicsCache   superTopicsCache // guarded by topicsMu
 	dirty         bool
 	dirtyGen      uint64
 	sseGen        atomic.Uint64
@@ -84,7 +86,7 @@ type routerRuntime struct {
 	routerSilentAck        *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
 	routerMissed           map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
 	routerMissedLoaded     bool
-	routerRestoredTurn     *routerActiveTurnCheckpoint // active human turn restored from SQLite across a Hub restart, awaiting first-tick reconciliation
+	routerRestoredTurn     *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
 	routerTurnPane         string                      // pane ID of the active router turn (for restart-drop detection)
 	routerTurnSession      string                      // session ID of the active router turn (for restart-drop detection)
 	routerTurnPreUserCnt   int                         // router transcript user message count before active turn delivery
@@ -286,6 +288,7 @@ type dreamHandover struct {
 // /say deduplication, approval tokens, entry cache, away notification outbox,
 // and browser presence. Guarded by Super.mu.
 type deliveryQueue struct {
+	routerInterruptedDelivery    *routerDeliveryAttempt  // durable attempt awaiting a prompt result or recovery
 	routerDelivering             map[string]bool         // trigger IDs currently mid-flight in deliverWithLive for router
 	routerPendingAck             []pendingRouterDelivery // post-delivery consumption verification queue for the router
 	routerAckSeq                 uint64                  // monotonic id generator for pendingRouterDelivery entries
@@ -305,6 +308,7 @@ type deliveryQueue struct {
 	lastChatDeleteUntil          time.Time
 	chatDeleteHold               map[string]time.Time  // entry ID → hold deadline during client 5s undo window
 	chatDeleteHoldTimer          *time.Timer           // wakes router loop when earliest delete hold expires
+	humanWrite                   *humanWrite           // candidate-only transaction changes
 	entryCache                   map[string]*Entry     // older later/pending entries resolved from SQLite
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens               map[string]*approvalToken
@@ -714,14 +718,16 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	// #t17087: collapse duplicate open option groups already in the loaded
 	// state (stacks accumulated before this feature or cards written through
 	// direct entry paths) so the first snapshot after upgrade is clean.
-	sp.mu.Lock()
+	dirtyGen := sp.dirtyGen
 	if !sp.loadHubRestartCheckpointLocked() {
 		sp.loadActiveTurnCheckpointLocked()
 	}
 	reconciledIDs := sp.reconcileDuplicateOptionsLocked(time.Now())
-	sp.mu.Unlock()
-	if len(reconciledIDs) > 0 {
+	startupDirty := sp.dirtyGen != dirtyGen
+	if startupDirty || len(reconciledIDs) > 0 {
 		sp.flush()
+	}
+	if len(reconciledIDs) > 0 {
 		if sp.integrations != nil {
 			summary := "相同选项组已被更新的重复提问自动顶替"
 			for _, id := range reconciledIDs {
@@ -739,9 +745,15 @@ func newSuper(s *Server, dir string) (*Super, error) {
 // ---------------------------------------------------------------- state plumbing
 
 func (sp *Super) changedLocked() {
+	sp.markDirtyLocked()
+	if sp.humanWrite == nil {
+		sp.broadcastSSELocked()
+	}
+}
+
+func (sp *Super) markDirtyLocked() {
 	sp.dirty = true
 	sp.dirtyGen++
-	sp.broadcastSSELocked()
 }
 
 // broadcastSSELocked wakes live /api/super/events SSE subscribers for ephemeral
@@ -823,11 +835,23 @@ func clonePolicies(ps []Policy) []Policy {
 	return out
 }
 
+func cloneTimer(tm *Timer) *Timer {
+	cp := *tm
+	if tm.LastRun != nil {
+		at := *tm.LastRun
+		cp.LastRun = &at
+	}
+	cp.Runs = cloneTimerRuns(tm.Runs)
+	return &cp
+}
+
 func cloneStateForFlush(st *State) *State {
 	if st == nil {
 		return nil
 	}
 	cp := &State{
+		routerKV:        cloneStringMap(st.routerKV),
+		offWindowAcks:   maps.Clone(st.offWindowAcks),
 		Seq:             st.Seq,
 		ChatRevision:    st.ChatRevision,
 		Pinned:          slices.Clone(st.Pinned),
@@ -889,13 +913,7 @@ func cloneStateForFlush(st *State) *State {
 			if tm == nil {
 				continue
 			}
-			tmc := *tm
-			if tm.LastRun != nil {
-				ts := *tm.LastRun
-				tmc.LastRun = &ts
-			}
-			tmc.Runs = cloneTimerRuns(tm.Runs)
-			cp.Timers = append(cp.Timers, &tmc)
+			cp.Timers = append(cp.Timers, cloneTimer(tm))
 		}
 	}
 	if st.Policies != nil {
@@ -1043,6 +1061,11 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	}
 	for k, v := range searchDelta {
 		sp.saved.search[k] = v
+	}
+	for id, ack := range snap.offWindowAcks {
+		if current, ok := sp.st.offWindowAcks[id]; ok && current == ack {
+			delete(sp.st.offWindowAcks, id)
+		}
 	}
 	if delCount > 0 {
 		if len(sp.deletedTimers) <= delCount {
@@ -1567,10 +1590,7 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	sp.routerSilentAck = nil
 	if re != nil && strings.TrimSpace(re.Entry) != "" {
 		reIDClean := strings.TrimSpace(re.Entry)
-		if ref := sp.findEntryLocked(reIDClean); ref != nil && ref.SilentAck {
-			ref.SilentAck = false
-			sp.persistEntryMutationLocked(ref)
-		}
+		sp.clearSilentAckLocked(sp.findEntryLocked(reIDClean))
 		sp.clearMissedEntryLocked(reIDClean)
 	}
 	var explicitReTrig *Trigger
@@ -2029,7 +2049,15 @@ func (sp *Super) findEntryLocked(eid string) *Entry {
 		return nil
 	}
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-		if e := sp.st.Entries[i]; e.ID == eid {
+		if e := sp.st.Entries[i]; e != nil && e.ID == eid {
+			return e
+		}
+	}
+	if sp.humanWrite != nil {
+		if e := sp.humanWrite.entries[eid]; e != nil {
+			return e
+		}
+		if e := sp.entryCache[eid]; e != nil {
 			return e
 		}
 	}
@@ -2038,6 +2066,7 @@ func (sp *Super) findEntryLocked(eid string) *Entry {
 		var e Entry
 		if sp.db.QueryRow(`SELECT data FROM entries WHERE id = ?`, eid).Scan(&raw) == nil &&
 			json.Unmarshal([]byte(raw), &e) == nil {
+			sp.applyPendingSilentAckLocked(&e)
 			return &e
 		}
 	}
@@ -2438,25 +2467,32 @@ func (sp *Super) workerStateSnapshot(pollNow time.Time) workerStateSnap {
 	return snap
 }
 
-func (sp *Super) notebookSnapshot(now time.Time) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string) {
+func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string) {
 	if sp == nil {
 		return nil, nil, nil, nil, []string{}, ""
 	}
 	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	if sp.st != nil {
-		entries = append([]*Entry(nil), sp.st.Entries...)
-		pending = sp.pendingLocked(now)
-		workers = make([]*Worker, 0, len(sp.st.Workers))
-		for _, wk := range sp.st.Workers {
-			cp := *wk
-			workers = append(workers, &cp)
-		}
-		timers = sortedTimers(sp.st.Timers)
-		pinnedTopics = sp.pinnedTopicsLocked()
-	} else {
-		pinnedTopics = []string{}
+	if sp.st == nil {
+		sp.mu.Unlock()
+		return nil, nil, nil, nil, []string{}, sp.memDir()
 	}
-	memDir = sp.memDir()
-	return entries, pending, workers, timers, pinnedTopics, memDir
+	st, cached := sp.snapshotMessagesLocked()
+	workers = make([]*Worker, 0, len(sp.st.Workers))
+	for _, wk := range sp.st.Workers {
+		if wk != nil {
+			workers = append(workers, cloneWorker(wk))
+		}
+	}
+	for _, timer := range sp.st.Timers {
+		if timer != nil {
+			timers = append(timers, cloneTimer(timer))
+		}
+	}
+	pinnedTopics = sp.pinnedTopicsLocked()
+	sp.mu.Unlock()
+
+	h := indexHistory(st, cached)
+	_ = h.loadEntryLinks(ctx, sp.db, st, pendingHistoryRoots(st))
+	pending, _ = pendingForThread(st, mainThread, now, pendingMaxAge, h.reader(st.Workers).entry)
+	return st.Entries, pending, workers, sortedTimers(timers), pinnedTopics, sp.memDir()
 }

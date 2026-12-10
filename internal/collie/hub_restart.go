@@ -70,6 +70,7 @@ func (sp *Super) hubRestartCheckpointLocked(target string) *hubRestartCheckpoint
 			PreUserCnt:   sp.routerTurnPreUserCnt,
 			Triggers:     append([]string(nil), sp.routerTurnTriggers...),
 			DeliverAfter: cloneDeliverAfter(sp.routerTurnDeliverAfter),
+			Delivery:     sp.routerInterruptedDelivery,
 		},
 		AskedChat:    sp.routerAskedChat,
 		PendingAck:   append([]pendingRouterDelivery(nil), sp.routerPendingAck...),
@@ -120,6 +121,7 @@ func (sp *Super) loadHubRestartCheckpointLocked() bool {
 	sp.routerTurnPane = cp.Turn.PaneID
 	sp.routerTurnSession = cp.Turn.Session
 	sp.routerTurnPreUserCnt = cp.Turn.PreUserCnt
+	sp.restoreRouterDeliveryCheckpointLocked(&cp.Turn)
 	sp.routerPendingAck = cp.PendingAck
 	for _, ack := range cp.PendingAck {
 		sp.routerAckSeq = max(sp.routerAckSeq, ack.Seq)

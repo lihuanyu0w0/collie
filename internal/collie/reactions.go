@@ -213,6 +213,10 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	}
 	note := cleanReactionNote(opts.Note)
 
+	// This writes the whole entry, including SilentAck. Order it with Router
+	// settlement snapshots so an older flush cannot undo the reaction.
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 
@@ -237,6 +241,9 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	}
 	if target == nil && sp.db != nil {
 		target = loadEntryByID(sp.db, id)
+		if target != nil {
+			sp.applyPendingSilentAckLocked(target)
+		}
 	}
 	if target == nil {
 		return ReactEntryResult{}, errEntryNotFound
@@ -325,6 +332,10 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	if sp.db != nil {
 		if err := upsertEntryClapsPinned(sp.db, &cp, sp.pinnedSetLocked()); err != nil {
 			return ReactEntryResult{}, err
+		}
+		if _, pending := sp.st.offWindowAcks[id]; pending {
+			sp.st.offWindowAcks[id] = nextSilentAck
+			sp.markDirtyLocked()
 		}
 	} else {
 		sp.dirty = true

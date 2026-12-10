@@ -229,6 +229,7 @@ func (sp *Super) handleRouterAuthWall(ctx context.Context, pane, kind string, wa
 	}
 	sp.recordRouterCLIAuthLocked(kind, wall.Reason)
 	sp.mu.Unlock()
+	sp.flush()
 	log.Printf("router stopped on underlying %s CLI sign-in wall (waiting=%v, rule=%s)", kind, wall.Waiting, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)))
 }
 
@@ -281,12 +282,10 @@ func (sp *Super) routerCanonicalLocked() *routerCanonicalState {
 	if sp == nil {
 		return nil
 	}
-	if !sp.routerCanonicalLoaded && sp.db != nil {
+	if !sp.routerCanonicalLoaded && sp.st != nil {
 		sp.routerCanonicalLoaded = true
-		var raw string
 		var st routerCanonicalState
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, routerCanonicalKVKey).Scan(&raw) == nil &&
-			json.Unmarshal([]byte(raw), &st) == nil &&
+		if json.Unmarshal([]byte(sp.st.routerKV[routerCanonicalKVKey]), &st) == nil &&
 			(st.PaneID != "" || st.Session != "") {
 			st.Kind = canonicalSessionKind(normalizeRouterLiveKind(st.Kind))
 			sp.routerCanonical = &st
@@ -302,9 +301,7 @@ func (sp *Super) setRouterCanonicalLocked(st *routerCanonicalState) {
 	sp.routerCanonicalLoaded = true
 	if st == nil || (strings.TrimSpace(st.PaneID) == "" && strings.TrimSpace(st.Session) == "") {
 		sp.routerCanonical = nil
-		if sp.db != nil {
-			sp.db.Exec(`DELETE FROM kv WHERE k=?`, routerCanonicalKVKey)
-		}
+		sp.setRouterKVLocked(routerCanonicalKVKey, "")
 		return
 	}
 	cp := *st
@@ -312,10 +309,8 @@ func (sp *Super) setRouterCanonicalLocked(st *routerCanonicalState) {
 	cp.Kind = canonicalSessionKind(normalizeRouterLiveKind(cp.Kind))
 	cp.Session = strings.TrimSpace(cp.Session)
 	sp.routerCanonical = &cp
-	if sp.db != nil {
-		if b, err := json.Marshal(&cp); err == nil {
-			sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, routerCanonicalKVKey, string(b))
-		}
+	if b, err := json.Marshal(&cp); err == nil {
+		sp.setRouterKVLocked(routerCanonicalKVKey, string(b))
 	}
 }
 
@@ -766,6 +761,7 @@ func (sp *Super) restartRouter(ctx context.Context, silent bool) error {
 	sp.mu.Lock()
 	sp.resetRouterForRestartLocked()
 	sp.mu.Unlock()
+	sp.flush()
 	sp.ensureRouterOpts(ctx, silent)
 	return nil
 }
@@ -1291,12 +1287,13 @@ func routerScreenError(screen string) string {
 func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.mu.Lock()
 	asked := sp.routerAskedAt
-	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.hubUpdating {
+	if asked.IsZero() || time.Since(asked) < 4*time.Second || len(sp.routerPendingAck) > 0 || sp.routerInterruptedDelivery != nil || sp.hubUpdating {
 		sp.mu.Unlock()
 		return
 	}
 	sp.hubDeliveries++
 	defer sp.finishHubDelivery()
+	defer sp.flush()
 	wasChat := sp.routerAskedChat
 	turnTriggers := append([]string(nil), sp.routerTurnTriggers...)
 	deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)
@@ -1349,7 +1346,8 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		}
 		sp.markRouterTriggersHandledLocked(handledPartial, sp.now())
 		sp.routerTurnTriggers = append([]string(nil), unansweredIDs...)
-		sp.saveActiveTurnCheckpointLocked()
+		// Leave the checkpoint intact until the remaining messages have an
+		// outcome. Screen reads and retry backoff can cross a Hub restart.
 	}
 	sp.mu.Unlock()
 	if backfillJob != nil {
@@ -1804,6 +1802,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 			sp.notifyPendingUpdateWakeLocked()
 		}
 		sp.mu.Unlock()
+		sp.flush()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1828,6 +1827,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 			sp.notifyPendingUpdateWakeLocked()
 		}
 		sp.mu.Unlock()
+		sp.flush()
 		return
 	}
 	sp.mu.Lock()
@@ -2039,15 +2039,14 @@ func (sp *Super) setRouterRun(run [2]string) {
 	sp.routerRun = &run
 	if sp.db != nil {
 		b, _ := json.Marshal(run)
-		sp.db.Exec(`INSERT INTO kv(k,v) VALUES('router_run',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+		sp.setRouterKVLocked("router_run", string(b))
 	}
 }
 
 func (sp *Super) routerRunLocked() *[2]string {
-	if sp.routerRun == nil && sp.db != nil {
-		var raw string
+	if sp.routerRun == nil && sp.st != nil {
 		var run [2]string
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='router_run'`).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &run) == nil {
+		if json.Unmarshal([]byte(sp.st.routerKV["router_run"]), &run) == nil {
 			sp.routerRun = &run
 		}
 	}
@@ -2104,15 +2103,14 @@ func (sp *Super) setRouterLaunch(cfg routerLaunchConfig) {
 	sp.routerLaunch = &cp
 	if sp.db != nil {
 		b, _ := json.Marshal(cp)
-		sp.db.Exec(`INSERT INTO kv(k,v) VALUES('router_launch',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+		sp.setRouterKVLocked("router_launch", string(b))
 	}
 }
 
 func (sp *Super) routerLaunchLocked() *routerLaunchConfig {
-	if sp.routerLaunch == nil && sp.db != nil {
-		var raw string
+	if sp.routerLaunch == nil && sp.st != nil {
 		var cfg routerLaunchConfig
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='router_launch'`).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &cfg) == nil && cfg.Kind != "" {
+		if json.Unmarshal([]byte(sp.st.routerKV["router_launch"]), &cfg) == nil && cfg.Kind != "" {
 			sp.routerLaunch = &cfg
 		}
 	}
@@ -2738,8 +2736,8 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.routerTurnPane = ""
 		sp.routerTurnSession = ""
 		sp.routerTurnPreUserCnt = 0
-		sp.clearActiveTurnCheckpointLocked()
 	}
+	sp.saveActiveTurnCheckpointLocked()
 	log.Printf("router delivery requeued: triggers=%v requeued=%d pane=%s mid_turn=%v attempts=%d elapsed=%s",
 		due.TriggerIDs, requeued, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 	text := fmt.Sprintf("Collie 投递消息后连续 %d 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查 Collie 会话，或在 自动化 → 设置 里重启/切换引擎", due.Attempts)
@@ -2754,6 +2752,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	}
 	sp.mu.Unlock()
+	sp.flush()
 	return true
 }
 
