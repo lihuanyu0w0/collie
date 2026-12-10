@@ -192,22 +192,22 @@ type piRPCBridge struct {
 	pendMu  sync.Mutex
 	pending map[string]chan piRPCResponse
 
-	stateMu      sync.Mutex
-	sessionID    string
-	sessionTitle string
-	logPath      string
+	stateMu       sync.Mutex
+	sessionID     string
+	sessionTitle  string
+	logPath       string
 	logFile       *os.File
 	modelLabel    string
 	effortLabel   string
 	contextWindow int
 	working       bool
-	streamedText bool
-	msgSeq       int64
-	curMsgID     string
-	activeDialog *piExtDialog
-	toolNames    map[string]string
-	lastCtrlC    time.Time
-	lastStderr   string
+	streamedText  bool
+	msgSeq        int64
+	curMsgID      string
+	activeDialog  *piExtDialog
+	toolNames     map[string]string
+	lastCtrlC     time.Time
+	lastStderr    string
 
 	turnSeq  int64
 	turnDone chan struct{}

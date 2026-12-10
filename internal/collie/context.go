@@ -61,16 +61,16 @@ func firstPositive(nums ...int) int {
 }
 
 type acpUsageFields struct {
-	Used       int `json:"used"`
-	Window     int `json:"window"`
-	Size       int `json:"size"`
-	CtxWin     int `json:"context_window"`
-	CtxWinC    int `json:"contextWindow"`
-	ModelWin   int `json:"model_context_window"`
-	Total      int `json:"total_tokens"`
-	TotalC     int `json:"totalTokens"`
-	In         int `json:"input_tokens"`
-	InC        int `json:"inputTokens"`
+	Used         int `json:"used"`
+	Window       int `json:"window"`
+	Size         int `json:"size"`
+	CtxWin       int `json:"context_window"`
+	CtxWinC      int `json:"contextWindow"`
+	ModelWin     int `json:"model_context_window"`
+	Total        int `json:"total_tokens"`
+	TotalC       int `json:"totalTokens"`
+	In           int `json:"input_tokens"`
+	InC          int `json:"inputTokens"`
 	CacheRead    int `json:"cache_read_input_tokens"`
 	CacheReadC   int `json:"cachedReadTokens"`
 	CacheRdC2    int `json:"cacheReadInputTokens"`
@@ -79,8 +79,8 @@ type acpUsageFields struct {
 	CacheWrC     int `json:"cachedWriteTokens"`
 	CacheWrC2    int `json:"cacheCreationInputTokens"`
 	CacheWrShort int `json:"cacheWrite"`
-	Out        int `json:"output_tokens"`
-	OutC       int `json:"outputTokens"`
+	Out          int `json:"output_tokens"`
+	OutC         int `json:"outputTokens"`
 }
 
 func (f acpUsageFields) extract() (used, window, inTok, outTok int) {
