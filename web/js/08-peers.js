@@ -175,11 +175,12 @@
     });
   }
 
-  async function refreshPeerModalData() {
+  async function refreshPeerModalData(opts = {}) {
     if (!intModal?.open || intModalKind !== "peers" || !intModalDraft) return;
     const d = intModalDraft;
     try {
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers(opts);
+      if (!pr || pr._notModified) return;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       const prevSig = d._dataSig || "";
       const nextSig = peerDataSig(pr);
@@ -1310,9 +1311,17 @@
     resetIntModalChrome();
     stopPeerModalResources();
     const directHistoryPeerId = String(opts.historyPeerId || "").trim();
-    let data = peersPayload;
+    let data = peersPayload || superPeersCache;
     if (!directHistoryPeerId && (!data || opts.refresh)) {
-      try { data = await api("/api/super/peers"); peersPayload = data; } catch (err) { toast(err.message, "attn"); return; }
+      try {
+        const fetched = await fetchSuperPeers({ force: !!opts.refresh, maxAgeMs: opts.refresh ? 0 : 5000 });
+        if (fetched && !fetched._notModified) {
+          data = fetched;
+          peersPayload = fetched;
+        }
+      } catch (err) { toast(err.message, "attn"); return; }
+    } else if (!peersPayload && data) {
+      peersPayload = data;
     }
     if (!data) {
       data = { hub_id: "", hub_name: tx("peer.myCollie", "我的 Collie"), enabled: true, addrs: [], peers: [], blocklist: [] };
@@ -1426,8 +1435,8 @@
     } else if (tab === "card") {
       ensurePeerInvite(false);
     }
-    // Refresh live peers data in the background in case another device changed it.
-    refreshPeerModalData();
+    // Refresh live peers data in the background in case another device changed it (reuses fresh <5s cache).
+    refreshPeerModalData({ maxAgeMs: 5000 });
     if (d.focusNameOnce && !directHistoryPeerId) {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (intModal?.open && intModalKind === "peers" && intModalDraft === d) {
@@ -1799,7 +1808,7 @@
             const savedMode = peerModeInfo(res?.default_mode || next).id;
             d.genMode = savedMode;
             if (d.data) d.data.default_mode = savedMode;
-            const pr = await api("/api/super/peers").catch(() => null);
+            const pr = await fetchSuperPeers({ force: true }).catch(() => null);
             if (pr && intModal?.open && intModalKind === "peers" && intModalDraft === d) {
               peersPayload = pr;
               d.data = pr;
@@ -1837,7 +1846,7 @@
           patchPeerHeaderAndList();
           try {
             await api(`/api/super/peers/${encodeURIComponent(p.id)}`, { method: "PATCH", body: { mode: next } });
-            const pr = await api("/api/super/peers");
+            const pr = await fetchSuperPeers({ force: true });
             peersPayload = pr;
             if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
             d.data = pr;
@@ -1867,7 +1876,7 @@
     patchPeerHeaderAndList();
     try {
       await api(`/api/super/peers/${encodeURIComponent(pid)}`, { method: "PATCH", body: { status: nextStatus } });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (intModalDraft !== d) return;
       d.data = pr;
@@ -1969,7 +1978,7 @@
               ? { busy: false, ok: true, msg: okMsg }
               : { busy: false, ok: false, msg: res.error || tx("peer.pingFailed", "连接失败") };
             if (res.ok || res.link_mode === "pull_server" || res.degraded || res.status === "revoked_by_peer") {
-              const pr = await api("/api/super/peers").catch(() => null);
+              const pr = await fetchSuperPeers({ force: true }).catch(() => null);
               if (pr && intModalDraft === d) { peersPayload = pr; d.data = pr; d._dataSig = peerDataSig(pr); }
               if (view === "auto" && autoTab === "integrations") loadAuto();
             }
@@ -2666,7 +2675,7 @@
         method: "PATCH",
         body: { name: next },
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -2747,7 +2756,7 @@
         method: "PATCH",
         body: { note: next },
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -2910,7 +2919,7 @@
         method: "POST",
         body,
       });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (intModalDraft !== d) return;
       d.data = pr;
@@ -2982,7 +2991,7 @@
     syncPeerBioDisplay(next);
     try {
       await api("/api/super/peers/settings", { body: { bio: next } });
-      const pr = await api("/api/super/peers");
+      const pr = await fetchSuperPeers({ force: true });
       peersPayload = pr;
       if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
       d.data = pr;
@@ -3413,7 +3422,7 @@
       setText($("#peer-hub-name-text"), next);
       try {
         await api("/api/super/peers/settings", { body: { hub_name: next } });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
         d.data = pr;
@@ -3683,7 +3692,7 @@
         const res = await api("/api/super/peers/pair", {
           body: { invite_code: parsed.inviteCode || d.pasteRaw.trim(), name: d.pairName.trim(), mode: d.pairMode },
         });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (!intModal?.open || intModalKind !== "peers" || intModalDraft !== d) return;
         d.data = pr;
@@ -3876,7 +3885,7 @@
           method: "POST",
           body: { block: !!block },
         });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (intModalDraft !== d) return;
         d.data = pr;
@@ -3901,7 +3910,7 @@
         patchPeerHeaderAndList();
         try {
           await api(`/api/super/peers/${encodeURIComponent(pid)}`, { method: "DELETE" });
-          const pr = await api("/api/super/peers");
+          const pr = await fetchSuperPeers({ force: true });
           peersPayload = pr;
           if (intModalDraft !== d) return;
           d.data = pr;
@@ -3935,7 +3944,7 @@
       patchPeerHeaderAndList();
       try {
         await api(`/api/super/peers/${encodeURIComponent(pid)}${block ? "?block=1" : ""}`, { method: "DELETE" });
-        const pr = await api("/api/super/peers");
+        const pr = await fetchSuperPeers({ force: true });
         peersPayload = pr;
         if (intModalDraft !== d) return;
         d.data = pr;
@@ -3958,7 +3967,7 @@
         const hid = btn.dataset.peerUnblock;
         try {
           await api(`/api/super/peers/blocklist/${encodeURIComponent(hid)}`, { method: "DELETE" });
-          const pr = await api("/api/super/peers");
+          const pr = await fetchSuperPeers({ force: true });
           peersPayload = pr;
           if (intModalDraft !== d) return;
           d.data = pr;

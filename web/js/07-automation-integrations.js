@@ -214,11 +214,13 @@
 
   function fetchAutoPlugins() {
     if (pluginsFetchPromise) return pluginsFetchPromise;
+    if (!pluginsPayload) apiEtags.delete("plugins");
     const gen = ++pluginsFetchGen;
     const p = api("/api/super/plugins", { etagKey: "plugins" }).then((plg) => {
       if (gen !== pluginsFetchGen) return pluginsPayload;
       if (plg && !plg._notModified) {
         pluginsPayload = plg;
+        writeSidePluginsCache(plg);
         if (autoCache.integrations) autoCache.integrations.pluginsData = plg;
       }
       return pluginsPayload;
@@ -234,6 +236,9 @@
   function syncPluginsOnSummaryChange() {
     if ((sup.plugins_summary?.total || 0) > 0 || (pluginsPayload?.plugins?.length || 0) > 0) {
       fetchAutoPlugins();
+    } else if (sup.plugins_summary && !sup.plugins_summary.total) {
+      clearSidePluginsCache();
+      renderSidePluginPages();
     }
   }
 
@@ -1151,7 +1156,7 @@
           ? await intWarmPromise.then((c) => [c?.intData || API_NOT_MODIFIED, c?.peersData || superPeersCache || API_NOT_MODIFIED])
           : await Promise.all([
               api("/api/super/integrations", { etagKey: "integrations" }),
-              fetchSuperPeers().catch(() => null),
+              fetchSuperPeers({ maxAgeMs: 5000 }).catch(() => null),
             ]);
         if (seq !== autoLoadSeq || view !== "auto" || autoTab !== "integrations") return;
         const nextInt = r?._notModified ? (autoCache.integrations?.intData || intPayload) : r;
@@ -1334,8 +1339,66 @@
   let _sidePluginsPendingClose = null;
   let _sidePluginsWired = false;
   let _sidePluginsPopWired = false;
+  var _sidePluginsCache = null;
+  var _sidePluginsCacheLoaded = false;
+  function readSidePluginsCache() {
+    if (!_sidePluginsCacheLoaded) {
+      _sidePluginsCacheLoaded = true;
+      try {
+        const raw = store.get("sidePlugins", null);
+        _sidePluginsCache = Array.isArray(raw) ? raw : null;
+      } catch {
+        _sidePluginsCache = null;
+      }
+    }
+    return _sidePluginsCache;
+  }
+  function writeSidePluginsCache(plg) {
+    const items = sidebarWebPlugins(plg).map((it) => {
+      const p = it.p || {};
+      const out = {
+        id: it.id,
+        name: it.name,
+        kind: it.kind || "service",
+        icon: it.icon || "",
+        state: p.state || "connected",
+        enabled: p.enabled !== false,
+      };
+      if (p.readonly) out.readonly = true;
+      if (p.capabilities && typeof p.capabilities === "object") {
+        const caps = {};
+        if (p.capabilities.start) caps.start = true;
+        if (p.capabilities.toggle) caps.toggle = true;
+        if (Object.keys(caps).length) out.capabilities = caps;
+      }
+      if (p.web_proxy_url) out.web_proxy_url = p.web_proxy_url;
+      else if (p.web_url) out.web_url = p.web_url;
+      return out;
+    });
+    _sidePluginsCache = items;
+    _sidePluginsCacheLoaded = true;
+    try {
+      if (items.length) store.set("sidePlugins", items);
+      else store.set("sidePlugins", null);
+    } catch {}
+  }
+  function clearSidePluginsCache() {
+    _sidePluginsCache = null;
+    _sidePluginsCacheLoaded = true;
+    try { store.set("sidePlugins", null); } catch {}
+  }
+  function hasCachedSidePlugins() {
+    if ((sup?.plugins_summary?.total || 0) <= 0) return false;
+    const cached = readSidePluginsCache();
+    return Array.isArray(cached) && cached.length > 0;
+  }
   function sidebarWebPlugins(plg = pluginsPayload) {
-    const list = Array.isArray(plg?.plugins) ? plg.plugins : [];
+    let list = Array.isArray(plg?.plugins) ? plg.plugins : null;
+    if (!list && plg == null && (sup?.plugins_summary?.total || 0) > 0) {
+      const cached = readSidePluginsCache();
+      if (Array.isArray(cached) && cached.length) list = cached;
+    }
+    if (!list) return [];
     const out = [];
     for (const p of list) {
       const href = pluginOpenWebHref(p);
@@ -1420,16 +1483,28 @@
       const sideRect = triggerEl?.closest?.(".side")?.getBoundingClientRect?.();
       const anchorRight = sideRect && sideRect.width > 0 && sideRect.right >= r.right ? sideRect.right : r.right;
       if (anchorRight + 8 + popW <= vw - 12) {
-        const top = Math.max(10, Math.min(vh - 128, Math.round(r.top - 4)));
         pop.style.left = `${Math.round(anchorRight + 8)}px`;
-        pop.style.top = `${top}px`;
-        pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        if (r.bottom > vh * 0.5) {
+          const bottom = Math.max(12, Math.round(vh - r.bottom));
+          pop.style.bottom = `${bottom}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, Math.round(r.bottom - 12)))}px`;
+        } else {
+          const top = Math.max(10, Math.min(vh - 128, Math.round(r.top - 4)));
+          pop.style.top = `${top}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        }
       } else {
         const left = Math.max(10, Math.min(vw - popW - 10, Math.round(r.left)));
-        const top = Math.max(10, Math.min(vh - 128, Math.round(r.bottom + 6)));
         pop.style.left = `${left}px`;
-        pop.style.top = `${top}px`;
-        pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        if (r.bottom > vh * 0.5) {
+          const bottom = Math.max(12, Math.round(vh - r.top + 6));
+          pop.style.bottom = `${bottom}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, Math.round(r.top - 16)))}px`;
+        } else {
+          const top = Math.max(10, Math.min(vh - 128, Math.round(r.bottom + 6)));
+          pop.style.top = `${top}px`;
+          pop.style.maxHeight = `${Math.max(140, Math.min(360, vh - top - 12))}px`;
+        }
       }
     } else {
       pop.style.left = "12px";

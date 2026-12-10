@@ -205,12 +205,21 @@
     const normKind = normModelKind(kind);
     const key = normKind + "@" + (machine || "");
     const force = !!opts?.refresh;
-    const stale = modelInfoAt[key] && (Date.now() - modelInfoAt[key] > MODEL_INFO_TTL_MS);
+    const passive = !!opts?.passive;
+    const now = Date.now();
+    const stale = modelInfoAt[key] && (now - modelInfoAt[key] > MODEL_INFO_TTL_MS);
     if (force || stale) {
       delete modelInfo[key];
       delete modelInfoAt[key];
     }
+    if (force || !passive) {
+      delete modelWarmRetryAt[key];
+      if (force) delete modelWarmBackoffMs[key];
+    }
     if (!modelInfo[key]) {
+      if (passive && !force && modelWarmRetryAt[key] && now < modelWarmRetryAt[key]) {
+        return modelInfoResolved[key] || emptyModelInfo(normKind);
+      }
       const q = new URLSearchParams({ kind: normKind });
       if (machine) q.set("machine", machine);
       if (force) q.set("refresh", "1");
@@ -223,8 +232,13 @@
         if (!failed && hasModelCatalog(normalized)) {
           modelInfoResolved[key] = normalized;
           modelInfoAt[key] = Date.now();
+          delete modelWarmRetryAt[key];
+          delete modelWarmBackoffMs[key];
         } else {
           if (modelInfo[key] === req) delete modelInfo[key];
+          const nextBackoff = Math.min(60000, (modelWarmBackoffMs[key] || 7500) * 2);
+          modelWarmBackoffMs[key] = nextBackoff;
+          modelWarmRetryAt[key] = Date.now() + nextBackoff;
           if (!hasModelCatalog(modelInfoResolved[key])) {
             delete modelInfoResolved[key];
           } else if (failed) {
@@ -311,9 +325,13 @@
     };
     const warmDefaultModel = (kind, machine = "") => {
       if (!kind || cachePreAuth) return;
-      const key = kind + "@" + (machine || "");
+      const normKind = typeof normModelKind === "function" ? normModelKind(kind) : kind;
+      const key = normKind + "@" + (machine || "");
       if (modelInfoResolved[key] || modelInfo[key]) return;
-      modelsFor(kind, machine || "").then(() => syncQuotaContext()).catch(() => {});
+      if (modelWarmRetryAt[key] && Date.now() < modelWarmRetryAt[key]) return;
+      modelsFor(normKind, machine || "", { passive: true }).then((info) => {
+        if (info && (info.default || hasModelCatalog(info))) syncQuotaContext();
+      }).catch(() => {});
     };
 
     const routerQuotaContext = (fallbackKind = "", fallbackModel = "", machine = "") => {

@@ -796,8 +796,33 @@ func (sp *Super) startDBMaintenanceAsync(reason string, now time.Time, opts dbMa
 	return true
 }
 
+// startWALCheckpointAsync runs maybeCheckpointWAL in a non-blocking background
+// goroutine protected by an atomic re-entrancy guard and WaitGroup so Super.Run
+// never blocks router ticks, wakes, flushes, or shutdown on WAL TRUNCATE I/O.
+func (sp *Super) startWALCheckpointAsync(now time.Time) bool {
+	if sp == nil || sp.db == nil || sp.dbMaintRunning.Load() {
+		return false
+	}
+	if !sp.walCheckpointRun.CompareAndSwap(false, true) {
+		return false
+	}
+	fn := sp.walCheckpointFn
+	sp.walCheckpointWG.Add(1)
+	go func() {
+		defer sp.walCheckpointWG.Done()
+		defer sp.walCheckpointRun.Store(false)
+		if fn != nil {
+			fn(now)
+			return
+		}
+		sp.maybeCheckpointWAL(now)
+	}()
+	return true
+}
+
 func (sp *Super) waitDBMaintenance() {
 	if sp != nil {
+		sp.walCheckpointWG.Wait()
 		sp.dbMaintWG.Wait()
 	}
 }

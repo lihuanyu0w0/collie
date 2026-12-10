@@ -179,7 +179,12 @@ func TestStripJSCommentLinesEdgeCases(t *testing.T) {
 		"    const d4 = n++ / 2; // postfix ++ division",
 		"    const d5 = [8][0] / 2; // bracket division",
 		"    const sum = a+/*no-merge*/+b;",
-		"    return { r1: r1.test(s), r2: r2.test('/'), r3: r3.test(']/'), hit, d1, d2, d3, d4, d5, sum };",
+		"    const sub = a - -b;",
+		"    const tern = a > 0 ? .5 : 1;",
+		"    const cmpHtml = a < !b;",
+		"    let dec = 3; const decCmp = dec-- > 0;",
+		"    const retRe = (() => { return /ab\\/c/.test('ab/c'); })();",
+		"    return { r1: r1.test(s), r2: r2.test('/'), r3: r3.test(']/'), hit, d1, d2, d3, d4, d5, sum, sub, tern, cmpHtml, decCmp, retRe };",
 		"  }",
 		"  function asiMultilineBlock() {",
 		"    return /*",
@@ -546,7 +551,7 @@ func TestServedExtraAssetsStrippedAndEquivalent(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
 
-	jsAssets := []string{"i18n.js", "quota.js", "cache.js"}
+	jsAssets := []string{"i18n.js", "quota.js", "cache.js", "share-card.js"}
 	var totalRaw, totalServed, totalRawGz, totalServedGz int
 	for _, name := range jsAssets {
 		raw, err := rawFS.ReadFile(name)
@@ -616,30 +621,36 @@ process.stdout.write("OK:" + a.length);
 		t.Fatalf("i18n.js runtime equivalence failed: %v\n%s", err, string(out))
 	}
 
-	// Verify stripped quota.css is smaller, comment-free, and preserves key rules.
-	rawQCSS, err := rawFS.ReadFile("quota.css")
-	if err != nil {
-		t.Fatalf("rawFS.ReadFile(quota.css): %v", err)
+	// Verify stripped quota.css and share-card.css are smaller, comment-free, and preserve key rules.
+	for _, cssName := range []string{"quota.css", "share-card.css"} {
+		rawCSS, err := rawFS.ReadFile(cssName)
+		if err != nil {
+			t.Fatalf("rawFS.ReadFile(%s): %v", cssName, err)
+		}
+		srvCSS, err := FS.ReadFile(cssName)
+		if err != nil {
+			t.Fatalf("FS.ReadFile(%s): %v", cssName, err)
+		}
+		if len(srvCSS) >= len(rawCSS) {
+			t.Fatalf("served %s (%d B) must be smaller than raw (%d B)", cssName, len(srvCSS), len(rawCSS))
+		}
+		fi, err := fs.Stat(FS, cssName)
+		if err != nil || fi.Size() != int64(len(srvCSS)) {
+			t.Fatalf("Stat(%s) size=%d err=%v, want %d", cssName, fi.Size(), err, len(srvCSS))
+		}
+		if bytes.Contains(srvCSS, []byte("/*")) {
+			t.Fatalf("served %s must strip CSS block comments", cssName)
+		}
+		rawGz, srvGz := gzipLen(rawCSS), gzipLen(srvCSS)
+		totalRaw += len(rawCSS)
+		totalServed += len(srvCSS)
+		totalRawGz += rawGz
+		totalServedGz += srvGz
+		t.Logf("asset %-14s raw=%dB -> %dB (-%.1f%%) | gz=%dB -> %dB (-%.1f%%)",
+			cssName, len(rawCSS), len(srvCSS), float64(len(rawCSS)-len(srvCSS))*100/float64(len(rawCSS)),
+			rawGz, srvGz, float64(rawGz-srvGz)*100/float64(rawGz))
 	}
-	srvQCSS, err := FS.ReadFile("quota.css")
-	if err != nil {
-		t.Fatalf("FS.ReadFile(quota.css): %v", err)
-	}
-	if len(srvQCSS) >= len(rawQCSS) {
-		t.Fatalf("served quota.css (%d B) must be smaller than raw (%d B)", len(srvQCSS), len(rawQCSS))
-	}
-	if bytes.Contains(srvQCSS, []byte("/*")) {
-		t.Fatalf("served quota.css must strip CSS block comments")
-	}
-	rawQGz, srvQGz := gzipLen(rawQCSS), gzipLen(srvQCSS)
-	totalRaw += len(rawQCSS)
-	totalServed += len(srvQCSS)
-	totalRawGz += rawQGz
-	totalServedGz += srvQGz
-	t.Logf("asset %-10s raw=%dB -> %dB (-%.1f%%) | gz=%dB -> %dB (-%.1f%%)",
-		"quota.css", len(rawQCSS), len(srvQCSS), float64(len(rawQCSS)-len(srvQCSS))*100/float64(len(rawQCSS)),
-		rawQGz, srvQGz, float64(rawQGz-srvQGz)*100/float64(rawQGz))
-	t.Logf("TOTAL 4 assets   raw=%dB -> %dB (-%.1f%%) | gz=%dB -> %dB (-%.1f%%)",
+	t.Logf("TOTAL 6 assets   raw=%dB -> %dB (-%.1f%%) | gz=%dB -> %dB (-%.1f%%)",
 		totalRaw, totalServed, float64(totalRaw-totalServed)*100/float64(totalRaw),
 		totalRawGz, totalServedGz, float64(totalRawGz-totalServedGz)*100/float64(totalRawGz))
 }

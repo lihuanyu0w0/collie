@@ -328,6 +328,9 @@ type searchSync struct {
 	memTaskMoveMu      sync.Mutex
 	searchSyncMu       sync.Mutex
 	walCheckpointMu    sync.Mutex
+	walCheckpointRun   atomic.Bool
+	walCheckpointWG    sync.WaitGroup
+	walCheckpointFn    func(time.Time) (string, walCheckpointResult, bool)
 	lastWALPassive     time.Time
 	lastWALTruncate    time.Time
 	dbMaintMu          sync.Mutex

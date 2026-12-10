@@ -1628,7 +1628,7 @@
     } else {
       clearWdModelDisplay(true);
     }
-    const info = await modelsFor(kind, machine || "").catch(() => ({}));
+    const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
     if (!activeWorkerKey || wdModelKey !== key) return;
     if (catalogMissing(info)) {
       clearWdModelDisplay(true);

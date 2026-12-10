@@ -1806,17 +1806,23 @@ img.av-bitmap { object-fit: cover; }
 }
 .side-nav .nav-right { min-height: 20px; }
 
-/* Adaptive sidebar page-plugin entry (0: hidden; 1-2: faint inline external links; >=3: 1-row light popover) */
+/* Adaptive bottom-left low-frequency page-plugin entry (0: hidden 0px; 1-2: faint inline external links; >=3: 1-row light popover) */
 .side-plugins {
   display: grid;
   gap: 2px;
+  flex: none;
   min-width: 0;
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--line);
   opacity: 1;
   transition: opacity .16s ease;
 }
 .side-plugins[hidden] { display: none; }
 @starting-style {
   .side-plugins:not([hidden]) { opacity: 0; }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  .side-plugins { padding: 6px 8px 4px; }
 }
 .side.is-plan-a .nav-plugin-link,
 .side.is-plan-a .nav-plugin-trigger {
@@ -1932,9 +1938,20 @@ img.av-bitmap { object-fit: cover; }
     flex-direction: column;
     align-items: center;
     gap: 4px;
+    flex: none;
     width: 100%;
+    padding-top: 2px;
     opacity: 1;
     transition: opacity .16s ease;
+  }
+  .sr-plugins::before {
+    content: "";
+    display: block;
+    width: 22px;
+    height: 1px;
+    background: var(--line);
+    margin: 2px 0 4px;
+    flex: none;
   }
   .sr-plugins[hidden] { display: none; }
   @starting-style {
@@ -1949,6 +1966,7 @@ img.av-bitmap { object-fit: cover; }
 /* Light popover for >=3 enabled page plugins (desktop 1px hairline zero shadow, pure GPU opacity fade) */
 #side-plugins-pop {
   position: fixed;
+  inset: auto;
   margin: 0;
   padding: 4px;
   border: 1px solid var(--line-2);

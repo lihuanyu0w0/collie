@@ -1123,3 +1123,71 @@ func TestFTS5QueryEscapingAndZeroSyntaxErrors(t *testing.T) {
 		t.Fatalf("expected 1 hit for multi-token prefix 'scan_word*', got %+v", r)
 	}
 }
+
+func TestP3AsyncWALCheckpointNonBlockingReentrancyAndShutdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	defer db.Close()
+
+	sp := &Super{dir: dir, db: db}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int
+	sp.walCheckpointFn = func(time.Time) (string, walCheckpointResult, bool) {
+		calls++
+		close(started)
+		<-release
+		return "TRUNCATE", walCheckpointResult{}, true
+	}
+
+	now := time.Now()
+	t0 := time.Now()
+	if ok := sp.startWALCheckpointAsync(now); !ok {
+		t.Fatal("first startWALCheckpointAsync must launch background goroutine")
+	}
+	if elapsed := time.Since(t0); elapsed > 50*time.Millisecond {
+		t.Fatalf("startWALCheckpointAsync blocked caller for %v", elapsed)
+	}
+
+	<-started
+	// Re-entrancy guard rejects overlapping ticks while one checkpoint is running.
+	if ok := sp.startWALCheckpointAsync(now.Add(walPassiveInterval)); ok {
+		t.Fatal("overlapping startWALCheckpointAsync must be rejected while already running")
+	}
+
+	// waitDBMaintenance blocks cleanly until the in-flight WAL checkpoint exits.
+	waitDone := make(chan struct{})
+	go func() {
+		sp.waitDBMaintenance()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+		t.Fatal("waitDBMaintenance returned before in-flight async WAL checkpoint completed")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("waitDBMaintenance did not return after async WAL checkpoint finished")
+	}
+	if sp.walCheckpointRun.Load() {
+		t.Fatal("walCheckpointRun must be false after waitDBMaintenance completes")
+	}
+	if calls != 1 {
+		t.Fatalf("expected exactly 1 WAL checkpoint invocation, got %d", calls)
+	}
+
+	// Mutual exclusion: must skip when nightly/low-peak DB maintenance is running.
+	sp.dbMaintRunning.Store(true)
+	if ok := sp.startWALCheckpointAsync(now.Add(2 * walPassiveInterval)); ok {
+		t.Fatal("startWALCheckpointAsync must skip while dbMaintRunning is true")
+	}
+	sp.dbMaintRunning.Store(false)
+}

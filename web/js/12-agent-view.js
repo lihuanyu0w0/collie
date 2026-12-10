@@ -125,7 +125,7 @@
     } else {
       clearDetailModel();
     }
-    const info = await modelsFor(kind, machine || "").catch(() => ({}));
+    const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
     if (el._key !== key) return;
     applyDetailModelDisplay(el, formatRunModelDisplay(run, kind, info), kind, info);
     syncQuotaContext();

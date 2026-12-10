@@ -212,8 +212,11 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 	// verification, thinking phrase packs, pinned topic prefix cleanup, peers
 	// modal pet coat theme tokens #31, seamless Hub upgrade UI, and startup
 	// alert false-positive suppression, ~960.2 KB gzipped across the five
-	// assets); it still rejects any accidental vendor/eager asset regression.
-	const maxBudgetBytes = 980 * 1024
+	// assets), and reclaimed back down to 960 KB after safe JS operator/newline
+	// stripping in BundleFS brought the five assets to ~941.4 KB gzipped
+	// (while also stripping lazy share-card.js/.css on demand); it still rejects
+	// any accidental vendor/eager asset regression.
+	const maxBudgetBytes = 960 * 1024
 	if totalGzBytes > maxBudgetBytes {
 		t.Fatalf("first-screen gzipped transfer = %d bytes (%.1f KB), exceeds %d KB budget", totalGzBytes, float64(totalGzBytes)/1024, maxBudgetBytes/1024)
 	}
