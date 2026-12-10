@@ -1495,6 +1495,7 @@
       downvoteLocalFingerprint(),
       pendingChatDeleteSig(),
       delegateDecisionPrefSig(),
+      thinkingPhrasePrefSig(),
       readCursorId || "",
       sessionUnreadMarkerId || "",
       olderShowRow ? 1 : 0,

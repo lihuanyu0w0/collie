@@ -121,6 +121,15 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 		} else {
 			ns.DelegateDecisionLabel = newString(prev.delegateDecisionLabel())
 		}
+		ns.Coat = prev.Coat
+		ns.PhrasePack = prev.PhrasePack
+		ns.PhraseCustom = prev.PhraseCustom
+		ns.UIPrefsUpdatedAt = prev.UIPrefsUpdatedAt
+		if body.DelegateDecisionEnabled != nil || body.DelegateDecisionLabel != nil ||
+			ns.delegateDecisionEnabled() != prev.delegateDecisionEnabled() ||
+			ns.delegateDecisionLabel() != prev.delegateDecisionLabel() {
+			ns.bumpUIPrefsUpdatedAt(sp.now())
+		}
 		ov, ovErr := normalizeAndValidateEngineOverrides(ns.EngineOverrides)
 		if ovErr != nil {
 			sp.mu.Unlock()
@@ -247,6 +256,9 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if normalizedDelegateLabel != nil {
 			sp.st.Settings.DelegateDecisionLabel = newString(*normalizedDelegateLabel)
+		}
+		if body.DelegateDecisionEnabled != nil || normalizedDelegateLabel != nil {
+			sp.st.Settings.bumpUIPrefsUpdatedAt(sp.now())
 		}
 	}
 	nextAutoUpdate := sp.st.Settings.autoUpdateEnabled()

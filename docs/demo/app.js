@@ -2830,6 +2830,7 @@
     superPeersCache = null;
     superPeersFetchedAt = 0;
     apiEtags.delete("peers");
+    if (typeof resetUIPrefsSyncState === "function") resetUIPrefsSyncState();
     if (typeof clearSideHydrating === "function") clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     liveSuperSynced = false;
@@ -5812,7 +5813,9 @@
       }
       opts = { ...opts, skipSpill: true };
     }
-    if (s.delegate_decision && typeof s.delegate_decision === "object" && typeof applyDelegateDecisionPref === "function") {
+    if (!opts?.hydrating && s.ui_prefs && typeof s.ui_prefs === "object" && typeof applyUIPrefsFromHub === "function") {
+      applyUIPrefsFromHub(s.ui_prefs, { fromSSE: true, deferSuperRender: true });
+    } else if (s.delegate_decision && typeof s.delegate_decision === "object" && typeof applyDelegateDecisionPref === "function") {
       const delChanged = applyDelegateDecisionPref(s.delegate_decision, { persist: !opts?.hydrating, rerender: false });
       if (delChanged && !opts?.hydrating && typeof view !== "undefined" && view === "prefs" && typeof renderPrefs === "function" && document.activeElement?.id !== "prefs-delegate-label") {
         renderPrefs();
@@ -7932,6 +7935,7 @@
       downvoteLocalFingerprint(),
       pendingChatDeleteSig(),
       delegateDecisionPrefSig(),
+      thinkingPhrasePrefSig(),
       readCursorId || "",
       sessionUnreadMarkerId || "",
       olderShowRow ? 1 : 0,
@@ -19332,7 +19336,10 @@
     if (!src) return { items, truncatedLines, droppedLines };
     const lines = src.split(/\r\n|\r|\n/);
     for (let i = 0; i < lines.length; i++) {
-      const cleaned = lines[i].replace(/[\u0000-\u001F\u007F]/g, " ").trim();
+      const cleaned = lines[i]
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
+        .replace(/[\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
+        .trim();
       if (!cleaned) continue;
       if (items.length >= THINKING_PHRASE_MAX_LINES) {
         droppedLines++;
@@ -19357,6 +19364,9 @@
   }
   function getThinkingPhraseCustomPref() {
     return normalizeThinkingPhraseRaw(store.get("phraseCustom", ""));
+  }
+  function thinkingPhrasePrefSig() {
+    return `${getThinkingPhrasePackPref()}:${getThinkingPhraseCustomPref()}`;
   }
   function resolveThinkingPhrasePool(packId = getThinkingPhrasePackPref(), customRaw = getThinkingPhraseCustomPref()) {
     const id = normalizeThinkingPhrasePack(packId);
@@ -40522,6 +40532,260 @@
       }, { persist: false, rerender: true });
     }
   });
+  var uiPrefsSynced = false;
+  var uiPrefsUpdatedAt = 0;
+  var uiPrefsMigrated = false;
+  var uiPrefsMigrating = false;
+  var uiPrefsFieldSeq = Object.create(null);
+  var uiPrefsDirtyFields = new Set();
+  var uiPrefsLoadPromise = null;
+  var phraseCustomSyncTimer = 0;
+  var phraseCustomPendingVal = null;
+  const PHRASE_CUSTOM_SYNC_DEBOUNCE_MS = 480;
+  function normalizeCoatPref(raw) {
+    return typeof raw === "string" && COAT_BY_ID.has(raw) ? raw : "border-collie";
+  }
+  function resetUIPrefsSyncState() {
+    uiPrefsSynced = false;
+    uiPrefsUpdatedAt = 0;
+    uiPrefsMigrated = false;
+    uiPrefsMigrating = false;
+    uiPrefsFieldSeq = Object.create(null);
+    uiPrefsDirtyFields.clear();
+    uiPrefsLoadPromise = null;
+    if (phraseCustomSyncTimer) { clearTimeout(phraseCustomSyncTimer); phraseCustomSyncTimer = 0; }
+    phraseCustomPendingVal = null;
+  }
+  function syncSettingsCacheDelegatePref(enabled, label) {
+    if (autoCache?.settings?.data?.settings) {
+      autoCache.settings.data.settings.delegate_decision_enabled = enabled;
+      autoCache.settings.data.settings.delegate_decision_label = label;
+    }
+    if (typeof noteSettingsSaved === "function") {
+      noteSettingsSaved({ delegate_decision_enabled: enabled, delegate_decision_label: label });
+    }
+  }
+  function syncCoatPickerUI() {
+    const body = $("#prefs-body");
+    if (!body) return false;
+    const pickEl = body.querySelector?.('.coat-pick[data-pref="coat"]');
+    const radios = pickEl && typeof pickEl.querySelectorAll === "function"
+      ? [...pickEl.querySelectorAll('button[role="radio"]')]
+      : [];
+    if (!radios.length) return false;
+    const cur = prefs.coat();
+    for (const btn of radios) {
+      const on = btn.dataset?.v === cur;
+      btn.classList?.toggle("on", on);
+      btn.setAttribute?.("aria-checked", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+    }
+    if (body._prefsSig) body._prefsSig = computePrefsSig();
+    return true;
+  }
+  function buildLegacyUIPrefsMigrationPatch(srv) {
+    const patch = {};
+    const localCoat = prefs.coat();
+    const srvCoat = normalizeCoatPref(srv.coat);
+    if (localCoat !== "border-collie" && srvCoat === "border-collie") {
+      patch.coat = localCoat;
+    }
+    const localPack = prefs.phrasePack();
+    const srvPack = normalizeThinkingPhrasePack(srv.phrase_pack);
+    if (localPack !== "collie" && srvPack === "collie") {
+      patch.phrase_pack = localPack;
+    }
+    const localCustom = normalizeThinkingPhraseRaw(prefs.phraseCustom());
+    const srvCustom = normalizeThinkingPhraseRaw(srv.phrase_custom || "");
+    if (parseCustomThinkingPhrases(localCustom).length > 0 && !srvCustom) {
+      patch.phrase_custom = localCustom;
+    }
+    const localDelEnabled = store.get("delegateDecisionEnabled", true) !== false;
+    const srvDelEnabled = srv.delegate_decision_enabled !== false;
+    if (localDelEnabled === false && srvDelEnabled === true) {
+      patch.delegate_decision_enabled = false;
+    }
+    const localDelLabel = sanitizeDelegateDecisionLabel(store.get("delegateDecisionLabel", ""));
+    const srvDelLabel = sanitizeDelegateDecisionLabel(srv.delegate_decision_label || "");
+    if (localDelLabel && !srvDelLabel) {
+      patch.delegate_decision_label = localDelLabel;
+    }
+    return patch;
+  }
+  function applyUIPrefsFromHub(raw, opts = {}) {
+    if (!raw || typeof raw !== "object" || opts.hydrating) return false;
+    const hasOwn = (k) => Object.prototype.hasOwnProperty.call(raw, k);
+    const hasAnyKnown = hasOwn("coat") || hasOwn("phrase_pack") || hasOwn("phrase_custom")
+      || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label") || hasOwn("updated_at");
+    if (!hasAnyKnown) return false;
+
+    const srvUpdatedAt = typeof raw.updated_at === "number" && Number.isFinite(raw.updated_at) ? raw.updated_at : 0;
+    if (!opts.fromSave && srvUpdatedAt > 0 && srvUpdatedAt < uiPrefsUpdatedAt) return false;
+    uiPrefsSynced = true;
+
+    let skipMigrationKeys = null;
+    if (!opts.fromSave && srvUpdatedAt === 0 && !uiPrefsMigrated && !uiPrefsMigrating) {
+      if (window.__collieDemo) {
+        uiPrefsMigrated = true;
+        return false;
+      }
+      const migPatch = buildLegacyUIPrefsMigrationPatch(raw);
+      const migKeys = Object.keys(migPatch);
+      uiPrefsMigrated = true;
+      if (migKeys.length > 0) {
+        uiPrefsMigrating = true;
+        skipMigrationKeys = new Set(migKeys);
+        void syncUIPrefsPatch(migPatch, { silent: true, isMigration: true });
+      }
+    }
+    if (srvUpdatedAt > uiPrefsUpdatedAt) uiPrefsUpdatedAt = srvUpdatedAt;
+
+    const hasOwnSeq = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const canApplyField = (field) => {
+      if (skipMigrationKeys && skipMigrationKeys.has(field)) return false;
+      if (opts.fromSave) {
+        if (opts.seqByField && hasOwnSeq(opts.seqByField, field)) {
+          return opts.seqByField[field] === uiPrefsFieldSeq[field];
+        }
+        return !uiPrefsDirtyFields.has(field);
+      }
+      return !uiPrefsDirtyFields.has(field);
+    };
+
+    let coatChanged = false;
+    if (hasOwn("coat") && typeof raw.coat === "string" && canApplyField("coat")) {
+      const nextCoat = normalizeCoatPref(raw.coat);
+      const prevCoat = prefs.coat();
+      store.set("coat", nextCoat);
+      if (nextCoat !== prevCoat) {
+        coatChanged = true;
+        applyLook();
+      }
+    }
+
+    let phraseChanged = false;
+    const focusedCustom = document.activeElement?.id === "prefs-phrase-custom";
+    if (hasOwn("phrase_pack") && typeof raw.phrase_pack === "string" && canApplyField("phrase_pack")) {
+      const nextPack = normalizeThinkingPhrasePack(raw.phrase_pack);
+      const prevPack = prefs.phrasePack();
+      store.set("phrasePack", nextPack);
+      if (nextPack !== prevPack) phraseChanged = true;
+    }
+    if (hasOwn("phrase_custom") && typeof raw.phrase_custom === "string" && canApplyField("phrase_custom")) {
+      const nextCustom = normalizeThinkingPhraseRaw(raw.phrase_custom);
+      const prevCustom = prefs.phraseCustom();
+      if (!(opts.fromSave && focusedCustom)) {
+        store.set("phraseCustom", nextCustom);
+        if (nextCustom !== prevCustom) phraseChanged = true;
+      }
+    }
+    if (phraseChanged) {
+      resetSuperWorkingPhraseDeck();
+      if (!opts.deferSuperRender && superWorkingTurnActive && view === "collie") {
+        renderSuper({ immediate: true });
+      }
+    }
+
+    let delChanged = false;
+    const hasDelEn = hasOwn("delegate_decision_enabled") && typeof raw.delegate_decision_enabled === "boolean" && canApplyField("delegate_decision_enabled");
+    const hasDelLbl = hasOwn("delegate_decision_label") && typeof raw.delegate_decision_label === "string" && canApplyField("delegate_decision_label");
+    if (hasDelEn || hasDelLbl) {
+      const delPatch = {};
+      if (hasDelEn) delPatch.enabled = raw.delegate_decision_enabled !== false;
+      if (hasDelLbl) delPatch.label = raw.delegate_decision_label;
+      delChanged = applyDelegateDecisionPref(delPatch, { persist: true, rerender: !opts.deferSuperRender });
+      syncSettingsCacheDelegatePref(delegateDecisionEnabled(), delegateDecisionCustomLabel());
+      if (delChanged && opts.deferSuperRender && typeof renderThreadDrawer === "function" && typeof activeThreadRoot !== "undefined" && activeThreadRoot) {
+        renderThreadDrawer();
+      }
+    }
+
+    if (view === "prefs" && (coatChanged || phraseChanged || delChanged)) {
+      const focusedDel = document.activeElement?.id === "prefs-delegate-label";
+      const needDelRender = delChanged && opts.deferSuperRender && !focusedDel;
+      if (needDelRender && !focusedCustom) {
+        const body = $("#prefs-body");
+        if (body) body._prefsSig = "";
+        renderPrefs();
+      } else {
+        let needFullRender = false;
+        if (coatChanged && !syncCoatPickerUI()) needFullRender = true;
+        if (phraseChanged && !syncPhrasePickerUI({ preserveTextarea: focusedCustom, immediate: true })) needFullRender = true;
+        if (needFullRender && !focusedCustom && !focusedDel) renderPrefs();
+      }
+    }
+    return coatChanged || phraseChanged || delChanged;
+  }
+  async function loadUIPrefs(force = false) {
+    if (uiPrefsLoadPromise && !force) return uiPrefsLoadPromise;
+    uiPrefsLoadPromise = (async () => {
+      try {
+        const v = await api("/api/ui-prefs");
+        applyUIPrefsFromHub(v, { fromSSE: false });
+        return v;
+      } catch {
+        // Offline, static fallback, or older Hub: keep localStorage seamless.
+        return null;
+      } finally {
+        uiPrefsLoadPromise = null;
+      }
+    })();
+    return uiPrefsLoadPromise;
+  }
+  async function syncUIPrefsPatch(patch, opts = {}) {
+    if (!patch || typeof patch !== "object") return null;
+    const keys = Object.keys(patch);
+    if (!keys.length) return null;
+    const seqByField = Object.create(null);
+    for (const k of keys) {
+      const nextSeq = (uiPrefsFieldSeq[k] || 0) + 1;
+      uiPrefsFieldSeq[k] = nextSeq;
+      seqByField[k] = nextSeq;
+      uiPrefsDirtyFields.add(k);
+    }
+    try {
+      const res = await api("/api/ui-prefs", { method: "PATCH", body: patch });
+      applyUIPrefsFromHub(res, { fromSave: true, seqByField });
+      return res;
+    } catch (err) {
+      if (opts.throwOnError) throw err;
+      return null;
+    } finally {
+      for (const k of keys) {
+        if (uiPrefsFieldSeq[k] === seqByField[k]) uiPrefsDirtyFields.delete(k);
+      }
+      if (opts.isMigration) uiPrefsMigrating = false;
+    }
+  }
+  function schedulePhraseCustomHubSync(val) {
+    phraseCustomPendingVal = val;
+    uiPrefsFieldSeq.phrase_custom = (uiPrefsFieldSeq.phrase_custom || 0) + 1;
+    uiPrefsDirtyFields.add("phrase_custom");
+    if (phraseCustomSyncTimer) clearTimeout(phraseCustomSyncTimer);
+    phraseCustomSyncTimer = setTimeout(() => {
+      phraseCustomSyncTimer = 0;
+      flushPhraseCustomHubSync();
+    }, PHRASE_CUSTOM_SYNC_DEBOUNCE_MS);
+  }
+  function flushPhraseCustomHubSync() {
+    if (phraseCustomSyncTimer) { clearTimeout(phraseCustomSyncTimer); phraseCustomSyncTimer = 0; }
+    if (phraseCustomPendingVal === null) return;
+    const val = phraseCustomPendingVal;
+    phraseCustomPendingVal = null;
+    void syncUIPrefsPatch({ phrase_custom: val }, { silent: true });
+  }
+  function selectCoatPref(nextCoat, opts = {}) {
+    const v = normalizeCoatPref(nextCoat);
+    store.set("coat", v);
+    applyLook();
+    if (!syncCoatPickerUI()) {
+      renderPrefs();
+    }
+    if (opts.focusRadio) {
+      $(`.coat-pick[data-pref="coat"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
+    }
+    void syncUIPrefsPatch({ coat: v }, { silent: true });
+  }
   applyLook();
 
   function parsePrefsHashTab(h) {
@@ -40735,6 +40999,7 @@
     if (opts.focusRadio) {
       $(`.phrase-pick[data-pref="phrasePack"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
     }
+    void syncUIPrefsPatch({ phrase_pack: v }, { silent: true });
   }
   function syncPrefsTabsUI(activeTab = prefsTab) {
     const btns = $$("#prefs-tabs button");
@@ -40809,9 +41074,10 @@
         if (view === "prefs" && autoCache.settings?.data) patchSettingsPluginsInPlace($("#prefs-body"), autoCache.settings.data);
       }).catch(() => {});
     }
+    if (!uiPrefsSynced) loadUIPrefs();
     fetchSettingsCached().then((r) => {
       if (seq !== prefsSettingsSeq || view !== "prefs" || !r?.settings) return;
-      if (Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_enabled") || Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_label")) {
+      if (!uiPrefsSynced && (Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_enabled") || Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_label"))) {
         applyDelegateDecisionPref({
           ...(Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_enabled") ? { enabled: r.settings.delegate_decision_enabled !== false } : {}),
           ...(Object.prototype.hasOwnProperty.call(r.settings, "delegate_decision_label") ? { label: r.settings.delegate_decision_label || "" } : {}),
@@ -40840,7 +41106,7 @@
     const machines = (state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: state.ok }]);
     const machSig = machines.map((m) => `${m.id}:${m.alias || m.name}:${m.online ? 1 : 0}`).join(",");
     return [
-      curLang(), prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
+      curLang(), prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
       `del:${delegateDecisionPrefSig()}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
       `id:${identityProfile.rev}:${identityProfile.loaded ? 1 : 0}`,
@@ -41086,6 +41352,9 @@
         }
         syncPhraseCustomMetaUI(example);
         syncPhrasePreviewNow({ reset: true });
+        if (phraseCustomSyncTimer) { clearTimeout(phraseCustomSyncTimer); phraseCustomSyncTimer = 0; }
+        phraseCustomPendingVal = null;
+        void syncUIPrefsPatch({ phrase_custom: example }, { silent: true });
       }
       return;
     }
@@ -41122,6 +41391,10 @@
       if (key === "devMode") syncDevModeUI();
     } else {
       const key = b.closest("[data-pref]").dataset.pref, v = b.dataset.v;
+      if (key === "coat") {
+        selectCoatPref(v);
+        return;
+      }
       if (key === "lang") {
         if (window.CollieI18n) window.CollieI18n.setLang(v);
         else store.set("lang", v);
@@ -41130,7 +41403,7 @@
       } else {
         store.set(key, v);
       }
-      if (key === "theme" || key === "coat" || key === "font" || key === "text") applyLook();
+      if (key === "theme" || key === "font" || key === "text") applyLook();
       if (key === "sendKey") syncThreadComposerHint();
     }
     renderPrefs();
@@ -41143,14 +41416,9 @@
     applyDelegateDecisionPref({ enabled: on }, { persist: true, rerender: true });
     renderPrefs();
     try {
-      const res = await api("/api/super/settings", { body: { delegate_decision_enabled: on } });
-      if (res?.settings) {
-        cacheSettingsData(res, true);
-        noteSettingsSaved(res.settings);
-        applyDelegateDecisionPref({
-          enabled: res.settings.delegate_decision_enabled !== false,
-          ...(Object.prototype.hasOwnProperty.call(res.settings, "delegate_decision_label") ? { label: res.settings.delegate_decision_label || "" } : {}),
-        }, { persist: true, rerender: true });
+      const res = await syncUIPrefsPatch({ delegate_decision_enabled: on }, { throwOnError: true });
+      if (res && Object.prototype.hasOwnProperty.call(res, "delegate_decision_enabled")) {
+        syncSettingsCacheDelegatePref(res.delegate_decision_enabled !== false, res.delegate_decision_label || "");
       }
       toast(tx("common.saved", "已保存"));
     } catch (err) {
@@ -41179,14 +41447,9 @@
     }
     applyDelegateDecisionPref({ enabled: delegateDecisionEnabled(), label: v.value }, { persist: true, rerender: true });
     try {
-      const res = await api("/api/super/settings", { body: { delegate_decision_label: v.value } });
-      if (res?.settings) {
-        cacheSettingsData(res, true);
-        noteSettingsSaved(res.settings);
-        applyDelegateDecisionPref({
-          enabled: res.settings.delegate_decision_enabled !== false,
-          label: res.settings.delegate_decision_label || "",
-        }, { persist: true, rerender: true });
+      const res = await syncUIPrefsPatch({ delegate_decision_label: v.value }, { throwOnError: true });
+      if (res && Object.prototype.hasOwnProperty.call(res, "delegate_decision_label")) {
+        syncSettingsCacheDelegatePref(res.delegate_decision_enabled !== false, res.delegate_decision_label || "");
       }
       toast(v.value ? tx("common.saved", "已保存") : tx("prefs.delegateLabelResetToast", "已恢复默认委托文案"));
       return true;
@@ -41226,6 +41489,7 @@
       if (superWorkingTurnActive && view === "collie") renderSuper({ immediate: true });
       syncPhraseCustomMetaUI(val);
       syncPhrasePreviewNow({ reset: true });
+      schedulePhraseCustomHubSync(val);
       return;
     }
     if (input.id !== "prefs-delegate-label") return;
@@ -41246,10 +41510,19 @@
     }
   });
   $("#prefs-body").addEventListener("change", (e) => {
+    if (e.target?.id === "prefs-phrase-custom") {
+      flushPhraseCustomHubSync();
+      return;
+    }
     if (e.target?.id !== "prefs-delegate-label") return;
     const v = validateDelegateDecisionLabel(e.target.value);
     if (v.ok && v.value !== delegateDecisionCustomLabel()) {
       void saveDelegateDecisionLabel(e.target.value, { explicit: false });
+    }
+  });
+  $("#prefs-body").addEventListener("focusout", (e) => {
+    if (e.target?.id === "prefs-phrase-custom") {
+      flushPhraseCustomHubSync();
     }
   });
 
@@ -41359,10 +41632,7 @@
       renderPrefs();
       $(`.seg[data-pref="lang"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
     } else if (prefKey === "coat") {
-      store.set("coat", v);
-      applyLook();
-      renderPrefs();
-      $(`.coat-pick[data-pref="coat"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
+      selectCoatPref(v, { focusRadio: true });
     } else if (prefKey === "font") {
       store.set("font", v);
       applyLook();
@@ -76881,8 +77151,9 @@
         else finishSideHydration();
       });
     }
-    // Load custom identity & peer avatars asynchronously.
+    // Load custom identity, UI preferences (if not already delivered via /api/super), & peer avatars asynchronously.
     loadIdentity();
+    if (typeof loadUIPrefs === "function" && !uiPrefsSynced) loadUIPrefs();
     loadPeerAvatarMap();
     // The hub answers the list from its own copy, so this is cheap.
     let tick = 0;

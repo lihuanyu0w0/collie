@@ -274,6 +274,9 @@ type superView struct {
 	// DelegateDecision carries cross-device preference for the single
 	// decision-bar delegate button (enabled flag + optional custom copy).
 	DelegateDecision *DelegateDecisionPrefView `json:"delegate_decision,omitempty"`
+	// UIPrefs carries Hub-synced whitelisted appearance & copy preferences
+	// (coat palette, thinking phrase style/custom list, delegate button copy).
+	UIPrefs *UIPrefsView `json:"ui_prefs,omitempty"`
 }
 
 type DelegateDecisionPrefView struct {
@@ -669,6 +672,8 @@ func (s *Server) superStateWithLiveOpts(live map[string]liveAgent, opts superSta
 		Enabled: sp.st.Settings.delegateDecisionEnabled(),
 		Label:   sp.st.Settings.delegateDecisionLabel(),
 	}
+	uiPrefs := sp.st.Settings.uiPrefsView()
+	v.UIPrefs = &uiPrefs
 	if start > 0 {
 		v.Topics = sp.superTopicsWithIndexLocked(now, start, v.Pending, processingEntries, entryIdx)
 	}

@@ -153,6 +153,7 @@
     router: { alive: true, status: routerStatus, pane_id: "w1:p1", kind: routerRun.kind, context: 23, rotate_at: 70, model: routerRun.model, effort: routerRun.effort, pending: routerPending(), handover: routerHandover },
     entries, pending: computePending(), pinned: computePinned(), pinned_topics: [...pinnedTopics], ...(lastReadEntryId ? { last_read_entry_id: lastReadEntryId } : {}), workers, queued: 0, queued_router: 0, paused: !!settings.settings.paused, earlier: true,
     delegate_decision: { enabled: settings.settings.delegate_decision_enabled !== false, ...(settings.settings.delegate_decision_label ? { label: settings.settings.delegate_decision_label } : {}) },
+    ui_prefs: demoUIPrefsView(),
     follow: { next: new Date(new Date().setHours(33, 0, 0, 0)).toISOString(), next_text: "复查首页暗色模式的回归测试" }, // a check-again tomorrow 09:00
     timers_count: timers.filter((t) => t.enabled).length,
     integrations_summary: {
@@ -204,6 +205,51 @@
   });
   const demoAvatarDataRe = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
   const demoAvatarFixtureRe = /^avatars\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp)$/i;
+  const demoValidCoats = new Set(["border-collie", "shiba", "husky", "russian-blue", "ragdoll", "black-cat"]);
+  const demoValidPhrasePacks = new Set(["collie", "minimal", "neko", "anime", "worker", "custom"]);
+  const demoUIPrefsAllowedKeys = new Set(["coat", "phrase_pack", "phrase_custom", "delegate_decision_enabled", "delegate_decision_label", "reset"]);
+  const demoCleanDelegateLabel = (raw) => String(raw ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const demoCleanPhraseCustom = (raw) => {
+    const out = [];
+    for (const line of String(raw ?? "").split(/\r\n|\r|\n/)) {
+      const cleaned = line
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
+        .replace(/[\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
+        .trim();
+      if (!cleaned) continue;
+      const chars = Array.from(cleaned);
+      const cut = chars.length > 48 ? chars.slice(0, 48).join("").trim() : cleaned;
+      if (cut) out.push(cut);
+      if (out.length >= 60) break;
+    }
+    return out.join("\n");
+  };
+  const demoReadLocalPref = (k, def) => {
+    try {
+      const v = localStorage.getItem("collie." + k);
+      return v == null ? def : JSON.parse(v);
+    } catch { return def; }
+  };
+  const demoUIPrefs = {
+    coat: demoValidCoats.has(demoReadLocalPref("coat", "border-collie")) ? demoReadLocalPref("coat", "border-collie") : "border-collie",
+    phrase_pack: demoValidPhrasePacks.has(demoReadLocalPref("phrasePack", "collie")) ? demoReadLocalPref("phrasePack", "collie") : "collie",
+    phrase_custom: demoCleanPhraseCustom(demoReadLocalPref("phraseCustom", "")),
+    delegate_decision_enabled: demoReadLocalPref("delegateDecisionEnabled", true) !== false,
+    delegate_decision_label: demoCleanDelegateLabel(demoReadLocalPref("delegateDecisionLabel", "")).slice(0, 24),
+    updated_at: 0,
+  };
+  const demoUIPrefsView = () => ({
+    coat: demoUIPrefs.coat,
+    phrase_pack: demoUIPrefs.phrase_pack,
+    phrase_custom: demoUIPrefs.phrase_custom,
+    delegate_decision_enabled: demoUIPrefs.delegate_decision_enabled,
+    delegate_decision_label: demoUIPrefs.delegate_decision_label,
+    updated_at: demoUIPrefs.updated_at,
+  });
   const demoPeers = [
     {
       id: "sam",
@@ -1419,8 +1465,17 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
       if (method === "POST") {
         if (body.settings) settings.settings = { ...settings.settings, ...body.settings };
         if (typeof body.auto_update === "boolean") settings.settings.auto_update = body.auto_update;
-        if (typeof body.delegate_decision_enabled === "boolean") settings.settings.delegate_decision_enabled = body.delegate_decision_enabled;
-        if (typeof body.delegate_decision_label === "string") settings.settings.delegate_decision_label = body.delegate_decision_label.trim().slice(0, 24);
+        if (typeof body.delegate_decision_enabled === "boolean") {
+          settings.settings.delegate_decision_enabled = body.delegate_decision_enabled;
+          demoUIPrefs.delegate_decision_enabled = body.delegate_decision_enabled;
+          demoUIPrefs.updated_at = Math.max(Date.now(), demoUIPrefs.updated_at + 1);
+        }
+        if (typeof body.delegate_decision_label === "string") {
+          const cleanLbl = demoCleanDelegateLabel(body.delegate_decision_label).slice(0, 24);
+          settings.settings.delegate_decision_label = cleanLbl;
+          demoUIPrefs.delegate_decision_label = cleanLbl;
+          demoUIPrefs.updated_at = Math.max(Date.now(), demoUIPrefs.updated_at + 1);
+        }
         if (body.policies) settings.policies = body.policies;
         pushAll();
       }
@@ -2034,6 +2089,76 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
     }
     if (p === "/api/super/notify/test" && method === "POST") {
       return json({ ok: true, message: "测试提醒已发送（演示模式 HTTP 200）" });
+    }
+    if (p === "/api/ui-prefs" && method === "GET") {
+      return json(demoUIPrefsView());
+    }
+    if (p === "/api/ui-prefs" && method === "PATCH") {
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "invalid JSON body", code: "invalid_json" }, 400);
+      }
+      for (const k of Object.keys(body)) {
+        if (!demoUIPrefsAllowedKeys.has(k)) {
+          return json({ error: `unknown ui-prefs field "${k}"`, code: "unknown_field", field: k }, 400);
+        }
+      }
+      const next = { ...demoUIPrefs };
+      let touched = false;
+      if (body.reset === true) {
+        next.coat = "border-collie";
+        next.phrase_pack = "collie";
+        next.phrase_custom = "";
+        next.delegate_decision_enabled = true;
+        next.delegate_decision_label = "";
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "coat")) {
+        if (typeof body.coat !== "string" || !demoValidCoats.has(body.coat.trim())) {
+          return json({ error: "invalid coat", code: "coat_invalid" }, 400);
+        }
+        next.coat = body.coat.trim();
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "phrase_pack")) {
+        if (typeof body.phrase_pack !== "string" || !demoValidPhrasePacks.has(body.phrase_pack.trim())) {
+          return json({ error: "invalid phrase_pack", code: "phrase_pack_invalid" }, 400);
+        }
+        next.phrase_pack = body.phrase_pack.trim();
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "phrase_custom")) {
+        if (typeof body.phrase_custom !== "string") {
+          return json({ error: "invalid phrase_custom", code: "phrase_custom_invalid" }, 400);
+        }
+        next.phrase_custom = demoCleanPhraseCustom(body.phrase_custom);
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "delegate_decision_enabled")) {
+        if (typeof body.delegate_decision_enabled !== "boolean") {
+          return json({ error: "invalid delegate_decision_enabled", code: "delegate_decision_enabled_invalid" }, 400);
+        }
+        next.delegate_decision_enabled = body.delegate_decision_enabled;
+        touched = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "delegate_decision_label")) {
+        if (typeof body.delegate_decision_label !== "string") {
+          return json({ error: "invalid delegate_decision_label", code: "delegate_decision_label_invalid" }, 400);
+        }
+        const cleanLbl = demoCleanDelegateLabel(body.delegate_decision_label);
+        if (Array.from(cleanLbl).length > 24) {
+          return json({ error: "delegate_decision_label_invalid", code: "delegate_decision_label_invalid", max: 24 }, 400);
+        }
+        next.delegate_decision_label = cleanLbl;
+        touched = true;
+      }
+      if (touched) {
+        Object.assign(demoUIPrefs, next);
+        demoUIPrefs.updated_at = Math.max(Date.now(), demoUIPrefs.updated_at + 1);
+        settings.settings.delegate_decision_enabled = demoUIPrefs.delegate_decision_enabled;
+        settings.settings.delegate_decision_label = demoUIPrefs.delegate_decision_label;
+        pushAll();
+      }
+      return json(demoUIPrefsView());
     }
     if (p === "/api/identity" && method === "GET") {
       return json(demoIdentityView());

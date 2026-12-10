@@ -2613,7 +2613,10 @@
     if (!src) return { items, truncatedLines, droppedLines };
     const lines = src.split(/\r\n|\r|\n/);
     for (let i = 0; i < lines.length; i++) {
-      const cleaned = lines[i].replace(/[\u0000-\u001F\u007F]/g, " ").trim();
+      const cleaned = lines[i]
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
+        .replace(/[\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
+        .trim();
       if (!cleaned) continue;
       if (items.length >= THINKING_PHRASE_MAX_LINES) {
         droppedLines++;
@@ -2638,6 +2641,9 @@
   }
   function getThinkingPhraseCustomPref() {
     return normalizeThinkingPhraseRaw(store.get("phraseCustom", ""));
+  }
+  function thinkingPhrasePrefSig() {
+    return `${getThinkingPhrasePackPref()}:${getThinkingPhraseCustomPref()}`;
   }
   function resolveThinkingPhrasePool(packId = getThinkingPhrasePackPref(), customRaw = getThinkingPhraseCustomPref()) {
     const id = normalizeThinkingPhrasePack(packId);

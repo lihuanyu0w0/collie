@@ -911,6 +911,15 @@ func cloneSettingsForFlush(s Settings) Settings {
 	s.WeeklyReview = cloneRoutineConfig(s.WeeklyReview)
 	s.StaleFollow = cloneRoutineConfig(s.StaleFollow)
 	s.ProactiveCheckin = cloneRoutineConfig(s.ProactiveCheckin)
+	if s.AutoUpdate != nil {
+		s.AutoUpdate = newBool(*s.AutoUpdate)
+	}
+	if s.DelegateDecisionEnabled != nil {
+		s.DelegateDecisionEnabled = newBool(*s.DelegateDecisionEnabled)
+	}
+	if s.DelegateDecisionLabel != nil {
+		s.DelegateDecisionLabel = newString(*s.DelegateDecisionLabel)
+	}
 	return s
 }
 

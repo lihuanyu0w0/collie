@@ -175,6 +175,7 @@
     superPeersCache = null;
     superPeersFetchedAt = 0;
     apiEtags.delete("peers");
+    if (typeof resetUIPrefsSyncState === "function") resetUIPrefsSyncState();
     if (typeof clearSideHydrating === "function") clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     liveSuperSynced = false;
@@ -3157,7 +3158,9 @@
       }
       opts = { ...opts, skipSpill: true };
     }
-    if (s.delegate_decision && typeof s.delegate_decision === "object" && typeof applyDelegateDecisionPref === "function") {
+    if (!opts?.hydrating && s.ui_prefs && typeof s.ui_prefs === "object" && typeof applyUIPrefsFromHub === "function") {
+      applyUIPrefsFromHub(s.ui_prefs, { fromSSE: true, deferSuperRender: true });
+    } else if (s.delegate_decision && typeof s.delegate_decision === "object" && typeof applyDelegateDecisionPref === "function") {
       const delChanged = applyDelegateDecisionPref(s.delegate_decision, { persist: !opts?.hydrating, rerender: false });
       if (delChanged && !opts?.hydrating && typeof view !== "undefined" && view === "prefs" && typeof renderPrefs === "function" && document.activeElement?.id !== "prefs-delegate-label") {
         renderPrefs();

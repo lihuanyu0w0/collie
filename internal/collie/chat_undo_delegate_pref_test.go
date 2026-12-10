@@ -783,6 +783,21 @@ const sandbox = {
   fetch: async (url, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : null;
     fetchCalls.push({ url: String(url), method: init.method || "GET", body });
+    if (String(url).includes("/api/ui-prefs")) {
+      if (typeof body?.delegate_decision_enabled === "boolean") srvEnabled = body.delegate_decision_enabled;
+      if (typeof body?.delegate_decision_label === "string") srvLabel = body.delegate_decision_label;
+      return {
+        ok: true, status: 200, headers: { get: () => "application/json" },
+        text: async () => JSON.stringify({
+          coat: "border-collie",
+          phrase_pack: "collie",
+          phrase_custom: "",
+          delegate_decision_enabled: srvEnabled,
+          delegate_decision_label: srvLabel,
+          updated_at: 1000,
+        }),
+      };
+    }
     if (String(url).includes("/api/super/settings")) {
       if (typeof body?.delegate_decision_enabled === "boolean") srvEnabled = body.delegate_decision_enabled;
       if (typeof body?.delegate_decision_label === "string") srvLabel = body.delegate_decision_label;
@@ -844,7 +859,7 @@ sandbox.CollieI18n.setLang("zh");
   fetchCalls = [];
   const okSave = await T.saveDelegateDecisionLabel("  从第一性原理出发  ", { explicit: true });
   assert.equal(okSave, true);
-  assert.ok(fetchCalls.some((c) => c.url.includes("/api/super/settings") && c.body?.delegate_decision_label === "从第一性原理出发"));
+  assert.ok(fetchCalls.some((c) => c.url.includes("/api/ui-prefs") && c.method === "PATCH" && c.body?.delegate_decision_label === "从第一性原理出发"));
   assert.equal(T.delegateDecisionLabel(), "从第一性原理出发");
   assert.equal(storage.get("collie.delegateDecisionLabel"), JSON.stringify("从第一性原理出发"));
   const sigAfter = T.replyOptsSig(card, 0, [card], new Set(["e1"]));
@@ -872,11 +887,15 @@ sandbox.CollieI18n.setLang("zh");
   const sayCall = fetchCalls.find((c) => c.url.includes("/api/super/say"));
   assert.ok(sayCall && sayCall.body.pick === true && sayCall.body.text === "从第一性原理出发", "click sends custom delegate label with pick=true");
 
-  // 5) Over-length (>24 runes) rejected locally without POST
+  // 5) Over-length (>24 runes) rejected locally without PATCH/POST
   fetchCalls = [];
   const okLong = await T.saveDelegateDecisionLabel("甲".repeat(25), { explicit: true });
   assert.equal(okLong, false);
-  assert.equal(fetchCalls.length, 0, "over-length label must not POST");
+  assert.equal(
+    fetchCalls.filter((c) => c.url.includes("/api/ui-prefs") || c.url.includes("/api/super/settings")).length,
+    0,
+    "over-length label must not PATCH/POST",
+  );
   assert.ok(getEl("#prefs-delegate-err").textContent.includes("24"), "inline error displayed");
 
   // 6) Blank label falls back to locale default

@@ -837,6 +837,19 @@ type Settings struct {
 	// (1–24 runes, sanitized single-line text). Nil or empty falls back to the
 	// locale default copy.
 	DelegateDecisionLabel *string `json:"delegate_decision_label,omitempty"`
+	// Coat stores the cross-device coat palette ID (border-collie | shiba |
+	// husky | russian-blue | ragdoll | black-cat). Empty defaults to border-collie.
+	Coat string `json:"coat,omitempty"`
+	// PhrasePack stores the cross-device thinking phrase style ID (collie |
+	// minimal | neko | anime | worker | custom). Empty defaults to collie.
+	PhrasePack string `json:"phrase_pack,omitempty"`
+	// PhraseCustom stores sanitized newline-delimited custom thinking phrases
+	// (up to 60 lines, 48 runes/line). Empty falls back to collie on display.
+	PhraseCustom string `json:"phrase_custom,omitempty"`
+	// UIPrefsUpdatedAt records the last Unix-ms write timestamp for whitelisted
+	// UI preferences. 0 indicates no explicit write yet (enabling one-time
+	// migration of non-default legacy localStorage values on first open).
+	UIPrefsUpdatedAt int64 `json:"ui_prefs_updated_at,omitempty"`
 }
 
 const MaxDelegateDecisionLabelRunes = 24

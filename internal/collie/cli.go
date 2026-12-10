@@ -30,6 +30,7 @@ var cliCommands = map[string]func([]string) error{
 	"search": cliSearch,
 	"timer":  cliTimer, "say": cliSay, "hook": cliHook, "pair": cliPair, "memory": cliMemory,
 	"feishu": cliFeishu, "forge": cliForge, "peer": cliPeer, "plugin": cliPlugin,
+	"prefs":    cliPrefs,
 	"approval": cliApproval,
 	"update":   cliUpdate, "upgrade": cliUpgrade,
 	"service": cliService,
@@ -2317,7 +2318,7 @@ Progressive L2/L3 loading: keep ` + "`notes/<topic>.md`" + ` a quick-reference c
 - ` + "`{{BIN}} timer add [--to WORKER] [--thread T] [--topic \"t\"] \"<spec>\" \"text\"`" + ` (` + "`timer ls|rm ID`" + `).
 - Live screen (local & remote): ` + "`show --screen WORKER --source visible --lines 80`" + ` / ` + "`recent-unwrapped`" + ` (idle).
 - ` + "`search [--scope all|chat|worker|topic|memory|file] \"q\"`" + `: recall past chat, archived workers, old notes & dreams; verify live code/releases via a read-only repo worker.
-- Other (` + "`<cmd> --help`" + `): ` + "`react`" + `, ` + "`feishu reply`" + `, ` + "`forge comment`" + `, ` + "`peer`" + ` (Collie's Pals), ` + "`pair`" + `, ` + "`update --check`" + `, ` + "`memory`" + `, ` + "`hook`" + `.
+- Other (` + "`<cmd> --help`" + `): ` + "`react`" + `, ` + "`prefs`" + `, ` + "`feishu reply`" + `, ` + "`forge comment`" + `, ` + "`peer`" + ` (Collie's Pals), ` + "`pair`" + `, ` + "`update --check`" + `, ` + "`memory`" + `, ` + "`hook`" + `.
 
 ## Events
 - ` + "`candidate`" + ` webhooks: act only if in ` + "`instructions.md`" + ` or asked; else silent.

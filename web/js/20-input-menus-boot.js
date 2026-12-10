@@ -3737,8 +3737,9 @@
         else finishSideHydration();
       });
     }
-    // Load custom identity & peer avatars asynchronously.
+    // Load custom identity, UI preferences (if not already delivered via /api/super), & peer avatars asynchronously.
     loadIdentity();
+    if (typeof loadUIPrefs === "function" && !uiPrefsSynced) loadUIPrefs();
     loadPeerAvatarMap();
     // The hub answers the list from its own copy, so this is cheap.
     let tick = 0;

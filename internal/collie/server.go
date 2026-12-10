@@ -383,6 +383,9 @@ func (s *Server) Routes() http.Handler {
 	// Custom assistant nickname + avatar (#t17083, restrained edition).
 	api("GET /api/identity", s.getIdentity)
 	api("POST /api/identity", s.saveIdentity)
+	// Whitelisted cross-device UI appearance & copy preferences.
+	api("GET /api/ui-prefs", s.getUIPrefs)
+	api("PATCH /api/ui-prefs", s.patchUIPrefs)
 	api("GET /api/events", s.streamState)
 	s.machineRoutes(mux, func(h http.HandlerFunc) http.Handler { return s.auth(s.routed(h)) })
 	s.superRoutes(mux)
@@ -476,6 +479,7 @@ func pairedDeviceAllowed(r *http.Request, d *Device) bool {
 	}
 	switch r.Pattern {
 	case "GET /api/version", "GET /api/agent-plugins", "POST /api/update",
+		"GET /api/ui-prefs", "PATCH /api/ui-prefs",
 		"GET /api/memory/export", "POST /api/memory/import",
 		"POST /api/super/report", "POST /api/super/reply", "POST /api/super/react",
 		"POST /api/super/subscribe", "POST /api/super/stop", "POST /api/super/answer",

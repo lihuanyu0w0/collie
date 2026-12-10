@@ -60,8 +60,9 @@ const serveUsageHeader = "usage: collie [serve] [flags]                 run the 
 	"       collie plugin ls|info|add|start|stop|restart|enable|disable|logs|update|remove|doctor|validate …  local plugins\n" +
 	"       collie approval consume --token <tok> --action <act> [--target <t>] [--payload-sha256 <64-hex>]  verify and consume an approval token\n" +
 	"       collie memory export|import …          export or import router memory (.zip)\n" +
+	"       collie prefs get|set …                read or update synced UI appearance & copy preferences\n" +
 	"       collie search [--scope all|chat|worker|topic|memory|file] [--limit 10] [--thread ID] [--json] <query>  search history\n" +
-	"       collie reply|say|spawn|send|report|subscribe|stop|show|list|search|timer|hook|feishu|forge|peer|plugin|approval …\n\n"
+	"       collie reply|say|spawn|send|report|subscribe|stop|show|list|search|timer|hook|feishu|forge|peer|plugin|prefs|approval …\n\n"
 
 func serve() {
 	home, _ := os.UserHomeDir()
