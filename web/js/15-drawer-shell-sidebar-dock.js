@@ -2951,6 +2951,7 @@
       setA("aria-label", ov && want ? tx("side.primaryNav", "主导航") : null);
     }
     appEl.classList.toggle("side-overlay-open", want);
+    if (!want && typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (ov) syncSideToggleAria(!want);
   }
   function isDockedSidebarStaleLocked(appEl) {
@@ -3122,6 +3123,7 @@
       syncSideToggleAria(want);
     }
     if (prevCollapsed === want && !opts.force) return;
+    if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
 
     finishSideGlide(true);
     finishDrawerGlide(true);
