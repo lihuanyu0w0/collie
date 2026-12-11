@@ -13,30 +13,31 @@ import (
 )
 
 const (
-	localPluginMaxManifestBytes    = 64 * 1024
-	localPluginMaxLogBytes         = 64 * 1024
-	localPluginDefaultLogLines     = 120
-	localPluginMaxLogLines         = 500
-	localPluginStatusTimeout       = 5 * time.Second
-	localPluginMaxStatusTimeoutSec = 15
-	localPluginStatusMaxTimeout    = localPluginMaxStatusTimeoutSec * time.Second
-	localPluginSWRTimeoutThreshold = 2
-	localPluginForceRetryBackoff   = 150 * time.Millisecond
-	localPluginActionTimeout       = 20 * time.Second
-	localPluginLogsTimeout         = 10 * time.Second
-	localPluginInstallTimeout      = 120 * time.Second
-	localPluginBatchUpdateTimeout  = 5 * time.Minute
-	localPluginProbeCacheTTL       = 45 * time.Second
-	localPluginPreviewTTL          = 5 * time.Minute
-	localPluginProbeConcurrency    = 8
-	localPluginSWRProbeConcurrency = 2
-	localPluginSelfHealMaxAttempts = 6
-	localPluginMaxCmdArgs          = 64
-	localPluginMaxCmdArgLen        = 1024
-	localPluginMaxWebURLLen        = 2048
-	localPluginMaxPackCount        = 32
-	localPluginMaxSchemaVersion    = 2
-	localPluginBinProbeTimeout     = 3 * time.Second
+	localPluginMaxManifestBytes     = 64 * 1024
+	localPluginMaxLogBytes          = 64 * 1024
+	localPluginDefaultLogLines      = 120
+	localPluginMaxLogLines          = 500
+	localPluginStatusTimeout        = 5 * time.Second
+	localPluginMaxStatusTimeoutSec  = 15
+	localPluginStatusMaxTimeout     = localPluginMaxStatusTimeoutSec * time.Second
+	localPluginSWRTimeoutThreshold  = 2
+	localPluginForceRetryBackoff    = 150 * time.Millisecond
+	localPluginActionTimeout        = 20 * time.Second
+	localPluginLogsTimeout          = 10 * time.Second
+	localPluginInstallTimeout       = 120 * time.Second
+	localPluginBatchUpdateTimeout   = 5 * time.Minute
+	localPluginProbeCacheTTL        = 45 * time.Second
+	localPluginPreviewTTL           = 5 * time.Minute
+	localPluginProbeConcurrency     = 8
+	localPluginSWRProbeConcurrency  = 2
+	localPluginSelfHealMaxAttempts  = 6
+	localPluginMaxCmdArgs           = 64
+	localPluginMaxCmdArgLen         = 1024
+	localPluginMaxWebURLLen         = 2048
+	localPluginMaxSidebarTitleRunes = 32
+	localPluginMaxPackCount         = 32
+	localPluginMaxSchemaVersion     = 2
+	localPluginBinProbeTimeout      = 3 * time.Second
 )
 
 var (
@@ -158,6 +159,29 @@ type LocalPluginPermissions struct {
 	WriteConfirmation string   `json:"write_confirmation,omitempty"` // "owner_only" | "required" | "always" | "none"
 }
 
+// LocalPluginSidebar declares optional sidebar web-page entry metadata in plugin.json.
+// When omitted, plugins with a valid web_url still expose a sidebar entry automatically
+// using their manifest name and proxy/web URL. Background plugins with neither
+// sidebar.path/url nor web_url are never shown in the sidebar.
+type LocalPluginSidebar struct {
+	Enabled *bool  `json:"enabled,omitempty"` // nil = default true when a safe target URL exists; explicit false hides plugin from sidebar
+	Title   string `json:"title,omitempty"`   // optional short sidebar label (single-line, <= 32 runes); defaults to manifest name
+	Path    string `json:"path,omitempty"`    // optional safe root-relative path ("/...") or http(s):// URL
+	URL     string `json:"url,omitempty"`     // optional alias for path (safe root-relative path or http(s):// URL)
+	Icon    string `json:"icon,omitempty"`    // optional monochrome icon token (plug | chat | git | cpu | terminal)
+}
+
+// LocalPluginSidebarView is the sanitized sidebar page entry returned by
+// GET /api/super/plugins. Omitted for background plugins with no page entry;
+// when a plugin with a web_url explicitly opts out via sidebar.enabled=false,
+// Enabled is false and Title/URL/Icon are omitted.
+type LocalPluginSidebarView struct {
+	Enabled bool   `json:"enabled"`
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Icon    string `json:"icon,omitempty"`
+}
+
 // LocalPluginManifest is the declarative schema loaded from ~/.collie/plugins/<id>/plugin.json.
 type LocalPluginManifest struct {
 	SchemaVersion     int                                     `json:"schema_version,omitempty"` // 0/1 = v1 (default), 2 = v2
@@ -173,6 +197,7 @@ type LocalPluginManifest struct {
 	License           string                                  `json:"license,omitempty"`
 	Repository        string                                  `json:"repository,omitempty"`
 	WebURL            string                                  `json:"web_url,omitempty"`
+	Sidebar           *LocalPluginSidebar                     `json:"sidebar,omitempty"`
 	Keywords          []string                                `json:"keywords,omitempty"`
 	Requires          *LocalPluginRequires                    `json:"requires,omitempty"`
 	Permissions       *LocalPluginPermissions                 `json:"permissions,omitempty"`
@@ -249,6 +274,7 @@ type LocalPluginView struct {
 	Repository       string                  `json:"repository,omitempty"`
 	WebURL           string                  `json:"web_url,omitempty"`
 	WebProxyURL      string                  `json:"web_proxy_url,omitempty"`
+	Sidebar          *LocalPluginSidebarView `json:"sidebar,omitempty"`
 	Keywords         []string                `json:"keywords,omitempty"`
 	Requires         *LocalPluginRequires    `json:"requires,omitempty"`
 	Permissions      *LocalPluginPermissions `json:"permissions,omitempty"`
@@ -341,7 +367,7 @@ type LocalPluginCompatCheck struct {
 
 // LocalPluginUpdateDiffChange describes one security-relevant change between old and new plugin.json.
 type LocalPluginUpdateDiffChange struct {
-	Category string   `json:"category"` // "command_added" | "command_changed" | "command_removed" | "permission_escalated" | "permission_changed" | "web_url_added" | "web_url_changed" | "web_url_removed"
+	Category string   `json:"category"` // "command_added" | "command_changed" | "command_removed" | "permission_escalated" | "permission_changed" | "web_url_added" | "web_url_changed" | "web_url_removed" | "sidebar_url_added" | "sidebar_url_changed" | "sidebar_url_removed"
 	Field    string   `json:"field"`
 	Severity string   `json:"severity"` // "high" | "medium" | "info"
 	Summary  string   `json:"summary"`
@@ -402,6 +428,7 @@ type LocalPluginPreviewManifest struct {
 	License          string                  `json:"license,omitempty"`
 	Repository       string                  `json:"repository,omitempty"`
 	WebURL           string                  `json:"web_url,omitempty"`
+	Sidebar          *LocalPluginSidebar     `json:"sidebar,omitempty"`
 	Requires         *LocalPluginRequires    `json:"requires,omitempty"`
 	Permissions      *LocalPluginPermissions `json:"permissions,omitempty"`
 	Compat           *LocalPluginCompatCheck `json:"compat,omitempty"`
@@ -531,6 +558,7 @@ type cachedPluginProbe struct {
 	uptimeSec           int64
 	version             string
 	webURL              string
+	sidebar             *LocalPluginSidebar
 	timedOut            bool
 	hasExplicitErrJSON  bool
 	consecutiveTimeouts int
