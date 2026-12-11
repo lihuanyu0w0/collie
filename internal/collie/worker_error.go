@@ -1394,6 +1394,9 @@ func (sp *Super) cancelAllWorkerRetries() {
 }
 
 func (sp *Super) scheduleWorkerRetryLocked(name string, wait time.Duration, errMsg string) {
+	if sp.st != nil && sp.isQuarantinedWorkerLocked(sp.st.Workers[name]) {
+		return
+	}
 	sp.initWorkerRetryMapsLocked()
 	sp.workerRetryGen[name]++
 	gen := sp.workerRetryGen[name]

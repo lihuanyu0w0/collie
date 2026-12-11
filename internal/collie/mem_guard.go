@@ -1163,7 +1163,7 @@ func (sp *Super) collectMachineWorkerRSS(ctx context.Context, machineID string, 
 	var targets []liveWk
 	for _, name := range slices.Sorted(maps.Keys(sp.st.Workers)) {
 		w := sp.st.Workers[name]
-		if w == nil || w.Ended || w.Stopped || isHubSystemName(w.Name) || workerMachineID(w) != machineID {
+		if w == nil || w.Ended || w.Stopped || isHubSystemName(w.Name) || workerMachineID(w) != machineID || sp.isQuarantinedWorkerLocked(w) {
 			continue
 		}
 		// Strictly require explicit pane & workspace bound to machineID; never overwrite

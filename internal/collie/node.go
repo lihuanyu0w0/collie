@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,12 +62,25 @@ func runNode(args []string) {
 	pairOnly := fs.Bool("pair-only", false, "join the hub and exit (a service runs `collie node` afterwards)")
 	ui := fs.String("ui", envOr("COLLIE_UI", defaultLocalUI), "serve the hub's web UI on this computer at this address (off: don't)")
 	sock := fs.String("socket", envOr("HERDR_SOCKET_PATH", filepath.Join(home, ".config/herdr/herdr.sock")), "herdr API socket")
+	isolated := fs.Bool("isolated", envTruthy(os.Getenv(collieIsolatedEnv)), "run in isolated/ephemeral mode (bind auto-started herdr lifecycle to this node and default socket inside COLLIE_HOME)")
+	exitWithParent := fs.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits")
+	parentPID := fs.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: collie node --hub <address> --code <pairing code>   (first time)\n       collie node                                          (afterwards)\n\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
-	os.MkdirAll(collieDir(), 0o700)
+	dir := collieDir()
+	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "socket" {
+			sockExplicit = true
+		}
+	})
+	if *isolated && !sockExplicit {
+		*sock = filepath.Join(dir, "herdr.sock")
+	}
+	os.MkdirAll(dir, 0o700)
 
 	cfg, ok := loadNodeConfig()
 	if *code != "" {
@@ -106,17 +118,30 @@ func runNode(args []string) {
 	if r, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = r
 	}
-	bin = stableBin(bin, collieDir())
-	srv := &Server{herdr: newHerdr(*sock, host, home), home: home, node: true}
+	bin = stableBin(bin, dir)
+	herdr := newHerdrWithOptions(*sock, host, home, herdrOptions{CollieHome: dir, Isolated: *isolated})
+	defer herdr.Close()
+	srv := &Server{herdr: herdr, home: home, node: true, isolated: *isolated}
 	api := srv.NodeRoutes()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
+	watchPID := *parentPID
+	if watchPID <= 0 && *exitWithParent {
+		if ppid := os.Getppid(); ppid > 1 {
+			watchPID = ppid
+		}
+	}
+	if watchPID > 1 {
+		go watchParentPID(ctx, watchPID, cancel)
+	}
 	nodeUI = startLocalUI(ctx, *ui, cfg)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := nodeSession(ctx, cfg, *name, home, bin, *sock, api)
+		err := nodeSession(ctx, cfg, *name, home, bin, srv.herdr, api)
 		if errors.Is(err, errRevoked) {
 			fmt.Fprintln(os.Stderr, "hub 拒绝了这台电脑（可能已在设备列表里移除）。重新配对：collie node --hub", cfg.Hub, "--code <新配对码>")
 			os.Exit(1)
@@ -196,7 +221,7 @@ func hubDialAddr(rawHub string) (*url.URL, string, error) {
 	return u, addr, nil
 }
 
-func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin, sock string, api http.Handler) error {
+func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, herdr *Herdr, api http.Handler) error {
 	u, addr, err := hubDialAddr(cfg.Hub)
 	if err != nil {
 		return err
@@ -271,7 +296,6 @@ func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin, sock stri
 	defer hs.Close()
 	go func() { <-ctx.Done(); sess.Close() }()
 
-	var nodeHerdrConnected atomic.Bool
 	for {
 		st, err := sess.Accept()
 		if err != nil {
@@ -287,7 +311,7 @@ func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin, sock stri
 			switch kind {
 			case "herdr":
 				dctx, dcancel := context.WithTimeout(ctx, 12*time.Second)
-				h, err := dialHerdrWithState(dctx, sock, &nodeHerdrConnected)
+				h, err := herdr.DialLocal(dctx)
 				dcancel()
 				if err != nil {
 					log.Printf("herdr: %v", err)

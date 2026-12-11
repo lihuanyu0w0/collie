@@ -40,6 +40,10 @@ func Main(v string) {
 			runBridge(os.Args[2:])
 			return
 		}
+		if os.Args[1] == "_herdr-guard" {
+			runHerdrGuard(os.Args[2:])
+			return
+		}
 		if _, ok := cliCommands[os.Args[1]]; ok {
 			runCLI(os.Args[1], os.Args[2:])
 			return
@@ -77,11 +81,25 @@ func serve() {
 	token := flag.String("token", os.Getenv("COLLIE_TOKEN"), "access token (default: generated and stored in ~/.collie/token)")
 	publicURL := flag.String("url", os.Getenv("COLLIE_URL"), "address phones and computers should use, e.g. http://10.0.0.5:7788 (default: detected LAN addresses)")
 	name := flag.String("name", os.Getenv("COLLIE_NAME"), "how this hub computer is shown (default: hostname)")
+	isolated := flag.Bool("isolated", envTruthy(os.Getenv(collieIsolatedEnv)), "run in isolated/ephemeral mode (bind auto-started herdr lifecycle to this hub and default socket inside COLLIE_HOME)")
+	adopt := flag.Bool("adopt", envTruthy(os.Getenv(collieAdoptDBEnv)), "adopt an existing herd.db from a different COLLIE_HOME or HERDR_SOCKET_PATH")
+	exitWithParent := flag.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits")
+	parentPID := flag.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits")
 	flag.Usage = func() {
 		fmt.Fprint(os.Stderr, serveUsageHeader)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+
+	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "socket" {
+			sockExplicit = true
+		}
+	})
+	if *isolated && !sockExplicit {
+		*sock = filepath.Join(dir, "herdr.sock")
+	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Fatal(err)
@@ -94,7 +112,16 @@ func serve() {
 
 	host, _ := os.Hostname()
 	localName := resolveHubLocalName(*name, host)
-	srv := &Server{herdr: newHerdr(*sock, localName, home), token: *token, home: home, web: web.FS}
+	herdr := newHerdrWithOptions(*sock, localName, home, herdrOptions{CollieHome: dir, Isolated: *isolated})
+	defer herdr.Close()
+	srv := &Server{
+		herdr:    herdr,
+		token:    *token,
+		home:     home,
+		web:      web.FS,
+		isolated: *isolated,
+		adoptDB:  *adopt,
+	}
 	if *publicURL != "" {
 		srv.publicURLs = strings.Split(*publicURL, ",")
 	}
@@ -105,8 +132,10 @@ func serve() {
 	srv.sup = sup
 	srv.auths = newAuth(sup.db, *token)
 	srv.herdr.onChange = sup.markChanged
-	loadAgentNames(sup.db, srv.herdr)
-	loadAgentRuns(sup.db, srv.herdr)
+	if !sup.WorkerRecoveryBlocked() {
+		loadAgentNames(sup.db, srv.herdr)
+		loadAgentRuns(sup.db, srv.herdr)
+	}
 	loadMachineAliases(sup.db, srv.herdr)
 
 	ln, err := net.Listen("tcp", *addr)
@@ -121,8 +150,19 @@ func serve() {
 	_ = writeFileAtomic(filepath.Join(dir, "addr"), []byte(srv.localAddr+"\n"), 0o600)
 	printBanner(srv, tcp, *token)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
+	watchPID := *parentPID
+	if watchPID <= 0 && *exitWithParent {
+		if ppid := os.Getppid(); ppid > 1 {
+			watchPID = ppid
+		}
+	}
+	if watchPID > 1 {
+		go watchParentPID(ctx, watchPID, cancel)
+	}
 	go sup.Run(ctx)
 	go srv.watchEndings(ctx)
 
