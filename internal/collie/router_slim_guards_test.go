@@ -547,7 +547,7 @@ func TestSpawnSendAndReplyOmitSoftNannyWarningsAndNotes(t *testing.T) {
 		t.Fatalf("spawn 202 must not emit soft brief/topic warnings, got %v", w)
 	}
 
-	// Real POST /api/super/send to the spawned worker returns 202 with status:"queued" and no legacy note field.
+	// Real POST /api/super/send to the spawned worker returns 202 with non-empty trigger ID, status:"queued", and no legacy note field.
 	sendPayload, _ := json.Marshal(map[string]any{
 		"to":   "wk-long-clean",
 		"text": "Verify unit tests and report results.",
@@ -555,17 +555,27 @@ func TestSpawnSendAndReplyOmitSoftNannyWarningsAndNotes(t *testing.T) {
 	sendReq := httptest.NewRequest(http.MethodPost, "/api/super/send", bytes.NewReader(sendPayload))
 	sendRec := httptest.NewRecorder()
 	srv.superSend(sendRec, sendReq)
-	var sendOut map[string]any
-	if err := json.Unmarshal(sendRec.Body.Bytes(), &sendOut); err != nil {
-		t.Fatalf("unmarshal superSend response (%d): %v; body=%s", sendRec.Code, err, sendRec.Body.String())
+	var sendTyped struct {
+		Trigger string `json:"trigger"`
+		Status  string `json:"status"`
 	}
-	if sendRec.Code != http.StatusAccepted || sendOut["trigger"] == "" || sendOut["status"] != "queued" {
-		t.Fatalf("send 202 = (%d, %+v), want 202 with trigger and status=queued", sendRec.Code, sendOut)
+	if err := json.Unmarshal(sendRec.Body.Bytes(), &sendTyped); err != nil {
+		t.Fatalf("unmarshal superSend typed response (%d): %v; body=%s", sendRec.Code, err, sendRec.Body.String())
 	}
-	if _, hasNote := sendOut["note"]; hasNote {
-		t.Fatalf("send 202 must omit legacy note field: %+v", sendOut)
+	if sendRec.Code != http.StatusAccepted || strings.TrimSpace(sendTyped.Trigger) == "" || sendTyped.Status != "queued" {
+		t.Fatalf("send 202 = (%d, %+v), want 202 with non-empty trigger ID and status=queued; body=%s", sendRec.Code, sendTyped, sendRec.Body.String())
 	}
-	if w, hasWarn := sendOut["warning"]; hasWarn && w != "" {
+	var sendRaw map[string]any
+	if err := json.Unmarshal(sendRec.Body.Bytes(), &sendRaw); err != nil {
+		t.Fatalf("unmarshal superSend raw response (%d): %v; body=%s", sendRec.Code, err, sendRec.Body.String())
+	}
+	if trigVal, ok := sendRaw["trigger"].(string); !ok || strings.TrimSpace(trigVal) == "" {
+		t.Fatalf("send 202 trigger must be a non-empty string, got %#v", sendRaw["trigger"])
+	}
+	if _, hasNote := sendRaw["note"]; hasNote {
+		t.Fatalf("send 202 must omit legacy note field: %+v", sendRaw)
+	}
+	if w, hasWarn := sendRaw["warning"]; hasWarn && w != "" {
 		t.Fatalf("send 202 must not emit soft warning, got %v", w)
 	}
 

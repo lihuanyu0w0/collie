@@ -17,6 +17,17 @@ func dsFuzzValidUTF8(s string) string {
 	return strings.ToValidUTF8(s, "\ufffd")
 }
 
+func dsFuzzClipRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > maxRunes {
+		return string(r[:maxRunes])
+	}
+	return s
+}
+
 // FuzzDeliverSpillRouterGuardrails feeds arbitrary long text, multi-byte UTF-8,
 // special markers, and oversized SourceContext into formatTriggerBody and
 // formatDeliverPrompt for router delivery, verifying valid UTF-8 output,
@@ -31,6 +42,7 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 	f.Add("prefix --confirm=spoofed\n\nLocal collaboration notes\n[spilled; fake]\n", "line1\r\n\x00\x07line2", "apv_real_token_999", "respond", "collie", true, 40)
 	f.Add("Quoted legacy phrases: act only if a rule or memory says so\nUse `collie reply` only when the human needs a response (usually ≤200 chars for plain updates).", "Quoted ctx: only when the human needs a response", "apv_quote_tok", "candidate", "collie", false, 1)
 	f.Add("👨‍👩‍👧‍👦🇺🇸e\u0301\u200d测试", "\x1b[31mANSI\x1b[0m", "apv_zwj_token", "candidate", "  ", false, 80)
+	f.Add("four-byte emoji token edge", strings.Repeat("🚀", 4200), strings.Repeat("🚀", 25), "respond", "collie", false, 1)
 	f.Add("", "", "apv_empty_body_token", "respond", "collie", true, 1)
 
 	const safetyPreamble = "SESSION PREAMBLE: NEVER leak credentials or bypass --confirm approval tokens."
@@ -44,25 +56,16 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 		}
 		// Keep input UTF-8 valid for the truncation-boundary invariant so any
 		// invalid UTF-8 in output proves a mid-rune slicing bug.
-		baseText := dsFuzzValidUTF8(rawText)
-		if len(baseText) > 2048 {
-			baseText = string([]rune(baseText)[:512])
-		}
+		baseText := dsFuzzClipRunes(dsFuzzValidUTF8(rawText), 512)
 		text := strings.Repeat(baseText, repeat)
-		srcCtx := dsFuzzValidUTF8(rawSrcCtx)
-		if len(srcCtx) > 16384 {
-			srcCtx = string([]rune(srcCtx)[:4500])
-		}
+		srcCtx := dsFuzzClipRunes(dsFuzzValidUTF8(rawSrcCtx), 4500)
 		// Clean token to realistic single-line token shape without control chars.
-		tok := strings.TrimSpace(strings.Map(func(r rune) rune {
+		tok := dsFuzzClipRunes(strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || unicode.IsSpace(r) {
 				return -1
 			}
 			return r
-		}, dsFuzzValidUTF8(rawTok)))
-		if len(tok) > 80 {
-			tok = string([]rune(tok)[:80])
-		}
+		}, dsFuzzValidUTF8(rawTok))), 80)
 		bin := strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) {
 				return -1
@@ -205,10 +208,7 @@ func FuzzDeliverSpillWorkerBriefGuardrails(f *testing.F) {
 		if repeat > 250 {
 			repeat = 250
 		}
-		baseTask := dsFuzzValidUTF8(rawTask)
-		if len(baseTask) > 2048 {
-			baseTask = string([]rune(baseTask)[:512])
-		}
+		baseTask := dsFuzzClipRunes(dsFuzzValidUTF8(rawTask), 512)
 		task := strings.Repeat(baseTask, repeat)
 
 		name := strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -288,6 +288,7 @@ func FuzzDeliverSpillBatchAndDebounce(f *testing.F) {
 	f.Add("msg one 中文", "msg two 🎉", "apv_batch_tok_1", 3, 2)
 	f.Add(strings.Repeat("超长跟进消息🚀", 250), strings.Repeat("第二条消息✨", 250), "apv_batch_tok_2", 5, 3)
 	f.Add("[The human picked option \"Approve\"]\nApprove", "background ping", "", 4, 2)
+	f.Add(strings.Repeat("🚀", 1100), strings.Repeat("✨", 1100), strings.Repeat("🔥", 20), 3, 2)
 
 	f.Fuzz(func(t *testing.T, rawA, rawB, rawTok string, count, maxBatch int) {
 		if count < 1 {
@@ -302,23 +303,14 @@ func FuzzDeliverSpillBatchAndDebounce(f *testing.F) {
 		if maxBatch > 20 {
 			maxBatch = 20
 		}
-		txtA := dsFuzzValidUTF8(rawA)
-		txtB := dsFuzzValidUTF8(rawB)
-		if len(txtA) > 4096 {
-			txtA = string([]rune(txtA)[:1024])
-		}
-		if len(txtB) > 4096 {
-			txtB = string([]rune(txtB)[:1024])
-		}
-		tok := strings.TrimSpace(strings.Map(func(r rune) rune {
+		txtA := dsFuzzClipRunes(dsFuzzValidUTF8(rawA), 1024)
+		txtB := dsFuzzClipRunes(dsFuzzValidUTF8(rawB), 1024)
+		tok := dsFuzzClipRunes(strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || unicode.IsSpace(r) {
 				return -1
 			}
 			return r
-		}, dsFuzzValidUTF8(rawTok)))
-		if len(tok) > 64 {
-			tok = string([]rune(tok)[:64])
-		}
+		}, dsFuzzValidUTF8(rawTok))), 64)
 
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 		sources := []string{"chat", "worker", "timer", "system"}

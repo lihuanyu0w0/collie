@@ -207,18 +207,22 @@ var (
 	cliAuthMenuChoiceRe = regexp.MustCompile(`^[❯›>]\s*\d+[.)]\s`)
 	// Matches detector/test source code lines, regex literals with metacharacters,
 	// grep/ripgrep file:line: output, and multi-alternation search patterns.
-	cliAuthRegexSourceRe     = regexp.MustCompile(`(?:regexp\.MustCompile\(|\\s[+*?]|\\S[+*?]|\\b|\\d[+*?]|\\w[+*?]|\(\?[imsU-]*:|\(\?i\)|[^\s|]+\|[^\s|]+\|[^\s|]+)`)
-	cliAuthGrepLineRe        = regexp.MustCompile(`^(?:[A-Za-z0-9_./-]+\.[A-Za-z0-9_+-]+:\d+(?::\d+)?[:-]|[A-Za-z0-9_./-]+/[A-Za-z0-9_./-]+:\d+[:-])`)
-	cliAuthTriggerHdrRe      = regexp.MustCompile(`^#t\d+\s*·`)
-	cliAuthWorkerRelayRe     = regexp.MustCompile(`(?i)^worker\s+\S+\s+(?:stopped\s+(?:because|on\s+an\s+)|is\s+blocked\s+on\s+a\s+dialog|failed(?:\s+to\s+start)?\s*:|finished\s+a\s+turn)`)
-	cliAuthRelayMetaRe       = regexp.MustCompile(`(?i)(?:^\s*(?:[❯›>]\s*)?\[collie\]\s+\d+\s+new\s+event|^\s*report\s+from\s+\S+\s*:|^\s*local\s+collaboration\s+notes\b|^\s*\[approval_token:|^\s*quoted\s+context:|^\s*follow-ups?\s*\(|^\s*ref\s+#t\d+\s*:|\(screen:\s|\(summary:\s*rule=|\(this\s+is\s+the\s+cli\s+(?:login|account),\s*not\s+collie\s+itself\)|do\s+not\s+retry\s+\S+\s+or\s+answer\s+|this\s+is\s+the\s+underlying\s+.+\s+cli\s+\([^)]+\)\s+(?:login|account)\s+on\s+that\s+machine|你已登录\s*Collie，但底层|底层\s+.+\s+CLI（[^）]+）尚未登录)`)
-	cliAuthRouterFootRe      = regexp.MustCompile("(?i)^use\\s+`[^`]*\\breply`\\s+only\\s+when\\s+the\\s+human\\s+needs\\s+a\\s+response\\b")
-	cliAuthLegacyReplyFootRe = regexp.MustCompile("(?i)^reply\\s+with\\s+`?(?:[^\\s`]+\\s+)?reply`?(?:\\b|[.\\s]|$)")
-	cliAuthLegacyFootTailRe  = regexp.MustCompile(`(?i)^\(usually\s*[≤<=]\s*\d+\s*chars?\s+for\s+plain\s+updates\)\.?$`)
-	topLevelCollieBatchHdrRe = regexp.MustCompile(`^\[collie\]\s+\d+\s+new\s+events?\b`)
-	cliAuthUnindentedLeadRe  = regexp.MustCompile(`(?i)^(?:signing\s+in\.{0,3}|opening\s+(?:your\s+)?browser\s+to\s+(?:sign|log)\s*in|waiting\s+for\s+(?:browser\s+)?(?:authentication|sign[- ]?in|login)|choose\s+(?:a\s+)?(?:login|auth)\s+method|choose\s+how\s+to\s+sign\s+in|how\s+would\s+you\s+like\s+to\s+sign\s+in|sign\s+in\s+to\s+(?:antigravity|claude|codex|cursor|gemini|pi|oh\s+my\s+pi|omp)|sign\s+in\s+with\s+chatgpt)\b`)
-	cliAuthStatusFooterRe    = regexp.MustCompile(`(?i)^\s*(?:\?\s*for shortcuts\b|.*%\s+left\b|.*shift\+tab\s+to\s+cycle\b|.*ask\s+codex\s+to\s+do\s+anything\b)`)
-	cliAuthEscFooterRe       = regexp.MustCompile(`(?i)(?:\([^)]*\besc\s+to\s+(?:interrupt|cancel)\b|[·•]\s*esc\s+to\s+(?:interrupt|cancel)\b|^esc\s+to\s+(?:interrupt|cancel)(?:\s{2,}|\s*[·•]|$))`)
+	cliAuthRegexSourceRe          = regexp.MustCompile(`(?:regexp\.MustCompile\(|\\s[+*?]|\\S[+*?]|\\b|\\d[+*?]|\\w[+*?]|\(\?[imsU-]*:|\(\?i\)|[^\s|]+\|[^\s|]+\|[^\s|]+)`)
+	cliAuthGrepLineRe             = regexp.MustCompile(`^(?:[A-Za-z0-9_./-]+\.[A-Za-z0-9_+-]+:\d+(?::\d+)?[:-]|[A-Za-z0-9_./-]+/[A-Za-z0-9_./-]+:\d+[:-])`)
+	cliAuthTriggerHdrRe           = regexp.MustCompile(`^#t\d+\s*·`)
+	cliAuthWorkerRelayRe          = regexp.MustCompile(`(?i)^worker\s+\S+\s+(?:stopped\s+(?:because|on\s+an\s+)|is\s+blocked\s+on\s+a\s+dialog|failed(?:\s+to\s+start)?\s*:|finished\s+a\s+turn)`)
+	cliAuthRelayMetaRe            = regexp.MustCompile(`(?i)(?:^\s*(?:[❯›>]\s*)?\[collie\]\s+\d+\s+new\s+event|^\s*report\s+from\s+\S+\s*:|^\s*local\s+collaboration\s+notes\b|^\s*\[approval_token:|^\s*quoted\s+context:|^\s*follow-ups?\s*\(|^\s*ref\s+#t\d+\s*:|\(screen:\s|\(summary:\s*rule=|\(this\s+is\s+the\s+cli\s+(?:login|account),\s*not\s+collie\s+itself\)|do\s+not\s+retry\s+\S+\s+or\s+answer\s+|this\s+is\s+the\s+underlying\s+.+\s+cli\s+\([^)]+\)\s+(?:login|account)\s+on\s+that\s+machine|你已登录\s*Collie，但底层|底层\s+.+\s+CLI（[^）]+）尚未登录)`)
+	cliAuthRouterFootRe           = regexp.MustCompile("(?i)^use\\s+`[^`]*\\breply`\\s+only\\s+when\\s+the\\s+human\\s+needs\\s+a\\s+response\\b")
+	cliAuthRouterFootStartRe      = regexp.MustCompile("(?i)^use\\s+`")
+	cliAuthLegacyReplyFootRe      = regexp.MustCompile("(?i)^reply\\s+with\\s+`?(?:[^\\s`]+\\s+)?reply`?(?:\\b|[.\\s]|$)")
+	cliAuthLegacyReplyFootStartRe = regexp.MustCompile(`(?i)^reply\s+with\b`)
+	cliAuthLegacyFootTailRe       = regexp.MustCompile(`(?i)^\(usually\s*[≤<=]\s*\d+\s*chars?\s+for\s+plain\s+updates\)\.?$`)
+	topLevelCollieBatchHdrRe      = regexp.MustCompile(`^\[collie\]\s+\d+\s+new\s+events?\b`)
+	cliAuthUnindentedLeadRe       = regexp.MustCompile(`(?i)^(?:signing\s+in\.{0,3}|opening\s+(?:your\s+)?browser\s+to\s+(?:sign|log)\s*in|waiting\s+for\s+(?:browser\s+)?(?:authentication|sign[- ]?in|login)|choose\s+(?:a\s+)?(?:login|auth)\s+method|choose\s+how\s+to\s+sign\s+in|how\s+would\s+you\s+like\s+to\s+sign\s+in|sign\s+in\s+to\s+(?:antigravity|claude|codex|cursor|gemini|pi|oh\s+my\s+pi|omp)|sign\s+in\s+with\s+chatgpt)\b`)
+	cliAuthUnindentedErrCodeRe    = regexp.MustCompile(`(?i)^(?:400|401|403|429|500|502|503|504|529)\s+(?:resource_exhausted|rate[\s_-]*limit(?:ed|_error|exceeded)?|too\s+many\s+requests|overloaded(?:_error)?|unauthori[sz]ed|unauthenticated|forbidden|permission_denied|failed_precondition|bad[\s_-]+gateway|service[\s_-]+unavailable|gateway[\s_-]+timeout|internal[\s_-]+server[\s_-]+error|unavailable)\b`)
+	cliAuthNotLoggedLeadRe        = regexp.MustCompile(`(?i)^(?:not\s+logged\s+in|not\s+signed\s+in|please\s+sign\s+in|authentication\s+required)\b`)
+	cliAuthStatusFooterRe         = regexp.MustCompile(`(?i)^\s*(?:\?\s*for shortcuts\b|.*%\s+left\b|.*shift\+tab\s+to\s+cycle\b|.*ask\s+codex\s+to\s+do\s+anything\b)`)
+	cliAuthEscFooterRe            = regexp.MustCompile(`(?i)(?:\([^)]*\besc\s+to\s+(?:interrupt|cancel)\b|[·•]\s*esc\s+to\s+(?:interrupt|cancel)\b|^esc\s+to\s+(?:interrupt|cancel)(?:\s{2,}|\s*[·•]|$))`)
 )
 
 func isCodeOrDiffLine(s string) bool {
@@ -317,18 +321,62 @@ func isRouterPromptAnchorLine(s string) bool {
 	return isLegacyRouterFooterLine(s) || isTopLevelCollieHeaderLine(s)
 }
 
+func stripLeadingSpinnerRune(trimmed string) (rest string, isBraille, hadSpinner bool) {
+	if trimmed == "" {
+		return "", false, false
+	}
+	r, size := utf8.DecodeRuneInString(trimmed)
+	braille := r >= 0x2800 && r <= 0x28FF
+	spinner := braille || r == '◐' || r == '◓' || r == '◑' || r == '◒' || r == '⏳' || r == '🔄' ||
+		r == '✻' || r == '✶' || r == '✳' || r == '✢' || r == '·'
+	if !spinner {
+		return trimmed, false, false
+	}
+	tail := trimmed[size:]
+	if tail != "" && tail[0] != ' ' && tail[0] != '\t' {
+		return trimmed, false, false
+	}
+	return strings.TrimSpace(tail), braille, true
+}
+
+func isUnindentedHardErrorOrAuthStart(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	if hasExplicitErrorPrefix(trimmed) {
+		return true
+	}
+	if agentErrPrefixRe.MatchString(trimmed) ||
+		workerSummaryLeadRe.MatchString(trimmed) ||
+		routerAssistantFatalLeadRe.MatchString(trimmed) ||
+		cliAuthStrongBannerLeadRe.MatchString(trimmed) ||
+		cliAuthUnindentedLeadRe.MatchString(trimmed) ||
+		cliAuthUnindentedErrCodeRe.MatchString(trimmed) ||
+		cliAuthNotLoggedLeadRe.MatchString(trimmed) {
+		return true
+	}
+	if rest, isBraille, hadSpinner := stripLeadingSpinnerRune(trimmed); hadSpinner {
+		if isBraille {
+			return true
+		}
+		if rest != "" && (cliAuthWaitingHeaderRe.MatchString(rest) ||
+			cliAuthStrongBannerLeadRe.MatchString(rest) ||
+			cliAuthUnindentedLeadRe.MatchString(rest) ||
+			cliAuthNotLoggedLeadRe.MatchString(rest)) {
+			return true
+		}
+	}
+	return false
+}
+
 func isUnindentedCLIErrorOrAuthStart(trimmed string) bool {
 	if trimmed == "" {
 		return false
 	}
-	if hasExplicitErrorPrefix(trimmed) || strings.HasPrefix(trimmed, "⎿") {
+	if strings.HasPrefix(trimmed, "⎿") {
 		return true
 	}
-	return agentErrPrefixRe.MatchString(trimmed) ||
-		workerSummaryLeadRe.MatchString(trimmed) ||
-		routerAssistantFatalLeadRe.MatchString(trimmed) ||
-		cliAuthStrongBannerLeadRe.MatchString(trimmed) ||
-		cliAuthUnindentedLeadRe.MatchString(trimmed)
+	return isUnindentedHardErrorOrAuthStart(trimmed)
 }
 
 func isUnindentedEnvelopeBoundaryLine(trimmed string) bool {
@@ -390,17 +438,25 @@ func normalizeSpanText(s string) string {
 }
 
 type cliAuthSpanMatcher struct {
-	fullSpans []string
-	exactLine map[string]bool
-	prevNorm  string
-	prevHit   bool
+	fullSpans               []string
+	exactLine               map[string]bool
+	skipStandaloneAuthLines bool
+	prevNorm                string
+	prevHit                 bool
 }
 
 func newCLIAuthSpanMatcher(spans []string) *cliAuthSpanMatcher {
+	return newCLIAuthSpanMatcherEx(spans, false)
+}
+
+func newCLIAuthSpanMatcherEx(spans []string, skipStandaloneAuthLines bool) *cliAuthSpanMatcher {
 	if len(spans) == 0 {
 		return nil
 	}
-	m := &cliAuthSpanMatcher{exactLine: map[string]bool{}}
+	m := &cliAuthSpanMatcher{
+		exactLine:               map[string]bool{},
+		skipStandaloneAuthLines: skipStandaloneAuthLines,
+	}
 	for _, sp := range spans {
 		if strings.TrimSpace(sp) == "" {
 			continue
@@ -427,6 +483,11 @@ func (m *cliAuthSpanMatcher) matchLine(line string) bool {
 	stripped := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "❯›>│┃ "))
 	norm := normalizeSpanText(stripped)
 	if norm == "" {
+		m.prevNorm = ""
+		m.prevHit = false
+		return false
+	}
+	if m.skipStandaloneAuthLines && !m.prevHit && looksLikeStandaloneCLIAuthOrErrLine(stripped) {
 		m.prevNorm = ""
 		m.prevHit = false
 		return false
@@ -532,7 +593,263 @@ func compactRunesAfterTUIPrefix(raw string, expectedNext rune) (runes []rune, bl
 	return compactRunes(s), false
 }
 
-func matchPromptAt(lineCompacts [][]rune, rawLines []string, startIdx int, target []rune, targetOffset int) (endIdx int, nonEmptyMatched int, ok bool) {
+func leadingIndentCols(raw string) int {
+	cols := 0
+	for _, r := range raw {
+		switch r {
+		case ' ':
+			cols++
+		case '\t':
+			cols += 4
+		default:
+			return cols
+		}
+	}
+	return cols
+}
+
+func displayRuneWidth(r rune) int {
+	if r == '\t' {
+		return 4
+	}
+	if unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana) ||
+		(r >= 0x3000 && r <= 0x303F) || (r >= 0xFF01 && r <= 0xFF60) || (r >= 0xFFE0 && r <= 0xFFE6) ||
+		(r >= 0x1F300 && r <= 0x1FAFF) {
+		return 2
+	}
+	return 1
+}
+
+func displayCols(s string) int {
+	cols := 0
+	for _, r := range s {
+		cols += displayRuneWidth(r)
+	}
+	return cols
+}
+
+func firstWordCols(trimmed string) int {
+	if trimmed == "" {
+		return 0
+	}
+	cols := 0
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			break
+		}
+		cols += displayRuneWidth(r)
+	}
+	return cols
+}
+
+func endsWithWrapPunct(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[len(trimmed)-1] {
+	case '\\', '|', ',', ':', '=', '/', '-', '(', '{', '[':
+		return true
+	}
+	return false
+}
+
+// inferredScreenWrapWidth estimates the terminal wrap width from actual
+// wrapped line pairs (for narrow terminals 24..51 cols) or wide lines (>=52
+// cols), avoiding false wrap inference from two unrelated short lines of
+// similar length.
+func inferredScreenWrapWidth(rawLines []string) int {
+	maxPairW := 0
+	maxWideW := 0
+	for i, raw := range rawLines {
+		r := strings.TrimRight(raw, " \t")
+		t := strings.TrimSpace(r)
+		if t == "" || strings.Trim(t, "─━═-_=*·•") == "" {
+			continue
+		}
+		w := displayCols(r)
+		if w >= 52 && w > maxWideW {
+			maxWideW = w
+		}
+		if i+1 < len(rawLines) {
+			nextRaw := rawLines[i+1]
+			nextTrim := strings.TrimSpace(nextRaw)
+			if nextTrim != "" &&
+				nextRaw == strings.TrimLeft(nextRaw, " \t") &&
+				!isTopLevelCollieHeaderLine(nextRaw) &&
+				!cliAuthTriggerHdrRe.MatchString(nextTrim) &&
+				!isUnindentedEnvelopeBoundaryLine(nextTrim) &&
+				w >= 24 && w > maxPairW {
+				maxPairW = w
+			}
+		}
+	}
+	if maxPairW >= 24 {
+		return maxPairW
+	}
+	return maxWideW
+}
+
+func prevLineWrappedAtMargin(prevRaw, prevTrim, nextTrim string, wrapW int) bool {
+	if prevTrim == "" {
+		return false
+	}
+	if hasUnclosedDelimiters(prevTrim) || endsWithWrapPunct(prevTrim) {
+		return true
+	}
+	prevCols := displayCols(strings.TrimRight(prevRaw, " \t"))
+	if wrapW >= 24 {
+		if prevCols >= wrapW-1 {
+			return true
+		}
+		if prevCols >= wrapW-12 && nextTrim != "" {
+			if fw := firstWordCols(nextTrim); fw > 0 && prevCols+1+fw > wrapW {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func prevLineWrappedIntoNext(prevRaw, prevTrim, nextTrim string, wrapW int) bool {
+	if prevLineWrappedAtMargin(prevRaw, prevTrim, nextTrim, wrapW) {
+		return true
+	}
+	return lineLooksHardWrapped(prevRaw, prevTrim)
+}
+
+func nextNonBlankContinuesEnvelope(rawLines []string, idx int) bool {
+	for j := idx + 1; j < len(rawLines); j++ {
+		raw := rawLines[j]
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			return false
+		}
+		if raw != strings.TrimLeft(raw, " \t") {
+			return true
+		}
+		return cliAuthTriggerHdrRe.MatchString(t)
+	}
+	return false
+}
+
+// matchLegacyRouterFooterAt matches a pre-upgrade top-level router delivery
+// footer (`Use \`... reply\` only when the human needs a response (usually ≤N
+// chars for plain updates).` or legacy `Reply with ...`) even when hard-wrapped
+// across multiple short-width terminal lines.
+func matchLegacyRouterFooterAt(rawLines []string, start int) (end int, ok bool) {
+	if start < 0 || start >= len(rawLines) {
+		return -1, false
+	}
+	rest0, _, ok0 := stripTopLevelPromptGlyph(rawLines[start])
+	if !ok0 || rest0 == "" {
+		return -1, false
+	}
+	isUse := cliAuthRouterFootStartRe.MatchString(rest0)
+	isReplyWith := cliAuthLegacyReplyFootStartRe.MatchString(rest0)
+	if !isUse && !isReplyWith {
+		return -1, false
+	}
+	joinedSp := rest0
+	joinedTight := rest0
+	matchedCore := cliAuthRouterFootRe.MatchString(rest0) || cliAuthLegacyReplyFootRe.MatchString(rest0)
+	bestEnd := -1
+	if matchedCore {
+		bestEnd = start
+	}
+	for k := start + 1; k < len(rawLines) && k < start+6; k++ {
+		raw := rawLines[k]
+		t := strings.TrimSpace(raw)
+		if t == "" || raw != strings.TrimLeft(raw, " \t") {
+			break
+		}
+		if _, hadGlyph, _ := stripTopLevelPromptGlyph(raw); hadGlyph {
+			break
+		}
+		if isTopLevelCollieHeaderLine(raw) || cliAuthTriggerHdrRe.MatchString(t) || isUnindentedEnvelopeBoundaryLine(t) {
+			break
+		}
+		candSp := joinedSp + " " + t
+		candTight := joinedTight + t
+		if !matchedCore {
+			if cliAuthRouterFootRe.MatchString(candSp) || cliAuthRouterFootRe.MatchString(candTight) ||
+				cliAuthLegacyReplyFootRe.MatchString(candSp) || cliAuthLegacyReplyFootRe.MatchString(candTight) {
+				matchedCore = true
+				bestEnd = k
+				joinedSp = candSp
+				joinedTight = candTight
+				continue
+			}
+			// Only keep accumulating before core match while still within the
+			// known footer prefix structure (avoid swallowing arbitrary prose).
+			lowCand := strings.ToLower(candSp)
+			if isUse && (strings.Contains(lowCand, "reply") || strings.Contains(lowCand, "only") || strings.Count(candSp, "`") < 2) {
+				joinedSp = candSp
+				joinedTight = candTight
+				continue
+			}
+			if isReplyWith && strings.Count(candSp, "`") < 2 {
+				joinedSp = candSp
+				joinedTight = candTight
+				continue
+			}
+			break
+		}
+		// Core footer already matched: consume wrapped parenthetical tail
+		// `(usually ≤N chars for plain updates).` cleanly, stopping once closed.
+		if isUse {
+			tailStart := strings.Index(strings.ToLower(joinedSp), "needs a response")
+			if tailStart >= 0 {
+				afterResp := strings.TrimSpace(joinedSp[tailStart+len("needs a response"):])
+				if afterResp != "" && strings.Contains(afterResp, ")") {
+					break
+				}
+				candTail := strings.TrimSpace(afterResp + " " + t)
+				if afterResp == "" {
+					candTail = t
+				}
+				if cliAuthLegacyFootTailRe.MatchString(candTail) {
+					bestEnd = k
+					joinedSp = candSp
+					break
+				}
+				if strings.HasPrefix(strings.ToLower(candTail), "(usually") && !strings.Contains(candTail, ")") {
+					bestEnd = k
+					joinedSp = candSp
+					continue
+				}
+			}
+		}
+		break
+	}
+	if !matchedCore || bestEnd < start {
+		return -1, false
+	}
+	return bestEnd, true
+}
+
+func hasAnglePrefix(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if r, size := utf8.DecodeRuneInString(s); r == '│' || r == '┃' {
+		s = strings.TrimSpace(s[size:])
+	}
+	return strings.HasPrefix(s, "> ")
+}
+
+func matchPromptAt(lineCompacts [][]rune, rawLines []string, startIdx int, target []rune, targetOffset int, requireAnglePrefix bool, maxStartIndent int) (endIdx int, nonEmptyMatched int, ok bool) {
+	if startIdx < 0 || startIdx >= len(lineCompacts) {
+		return -1, 0, false
+	}
+	if targetOffset == 0 {
+		if requireAnglePrefix && !hasAnglePrefix(rawLines[startIdx]) {
+			return -1, 0, false
+		}
+		if maxStartIndent >= 0 && leadingIndentCols(rawLines[startIdx]) > maxStartIndent {
+			return -1, 0, false
+		}
+	}
 	pos := targetOffset
 	lastMatched := -1
 	for i := startIdx; i < len(lineCompacts) && pos < len(target); i++ {
@@ -569,33 +886,147 @@ const (
 	minScrolledSuffixMatchRunes  = 16
 )
 
-func deliveredPromptTargets(prompt string) [][]rune {
+type deliveredTarget struct {
+	runes              []rune
+	requireAnglePrefix bool
+	isColliePrompt     bool
+}
+
+func deliveredPromptTargets(prompt string) []deliveredTarget {
 	norm := strings.ReplaceAll(prompt, "\r\n", "\n")
 	full := compactRunes(norm)
 	if len(full) < minDeliveredPromptMatchRunes {
 		return nil
 	}
-	targets := [][]rune{full}
+	trimmedNorm := strings.TrimSpace(norm)
+	isCollie := strings.HasPrefix(trimmedNorm, "[collie] ") ||
+		strings.HasPrefix(trimmedNorm, routerRetryMark) ||
+		strings.Contains(norm, "\n[collie] ")
+	targets := []deliveredTarget{{runes: full, isColliePrompt: isCollie}}
 	// Fresh router prompts prepend sessionPreamble before "\n[collie] ". Include
 	// the [collie] batch tail as a secondary target in case the preamble scrolled
 	// off or was rendered separately.
 	if idx := strings.Index(norm, "\n[collie] "); idx >= 0 {
 		if tail := compactRunes(norm[idx+1:]); len(tail) >= minDeliveredPromptMatchRunes && len(tail) < len(full) {
-			targets = append(targets, tail)
+			targets = append(targets, deliveredTarget{runes: tail, isColliePrompt: true})
+		}
+	}
+	// ACP / Pi RPC bridges echo prompts as a single flattened line clipped to
+	// 120 bytes with a trailing " …": `> <clip(oneLine(prompt), 120)>`.
+	one := oneLine(norm)
+	if clipped := clip(one, 120); clipped != "" && clipped != one {
+		if cr := compactRunes(clipped); len(cr) >= minDeliveredPromptMatchRunes {
+			targets = append(targets, deliveredTarget{
+				runes:              cr,
+				requireAnglePrefix: true,
+				isColliePrompt:     isCollie,
+			})
 		}
 	}
 	return targets
 }
 
-// matchDeliveredPromptSpans locates exact (whitespace- and wrap-tolerant) echoes
-// of recorded delivered prompts inside rawLines, including top-scrolled tails.
-func matchDeliveredPromptSpans(rawLines []string, prompts []string) (matched []bool, promptAnchorStart int, consumed []bool) {
-	matched = make([]bool, len(rawLines))
-	consumed = make([]bool, len(prompts))
-	if len(rawLines) == 0 || len(prompts) == 0 {
-		return matched, 0, consumed
+func looksLikeStandaloneCLIAuthOrErrLine(trimmed string) bool {
+	if trimmed == "" {
+		return false
 	}
-	lineCompacts := make([][]rune, len(rawLines))
+	return isUnindentedCLIErrorOrAuthStart(trimmed) ||
+		cliAuthBannerRe.MatchString(trimmed) ||
+		cliAuthNotLoggedRe.MatchString(trimmed) ||
+		cliAuthWaitingHeaderRe.MatchString(trimmed) ||
+		cliAuthSelectHeaderRe.MatchString(trimmed) ||
+		cliAuthWelcomeSignInRe.MatchString(trimmed) ||
+		isAgentErrLine(trimmed)
+}
+
+// scrolledSuffixHasVerifiableEchoBoundary requires concrete Collie/TUI echo
+// structure on a top-scrolled prompt tail so a bare post-scroll CLI login wall
+// (e.g. standalone "Not logged in · Please run /login") that happens to match
+// an older prompt's last line is never swallowed.
+func scrolledSuffixHasVerifiableEchoBoundary(rawLines []string, start, end int) bool {
+	if start < 0 || end < start || end >= len(rawLines) {
+		return false
+	}
+	nonEmpty := 0
+	hasCollieMarker := false
+	hasEchoIndent := false
+	hasEchoChrome := false
+	hasNonErrLine := false
+	for k := start; k <= end; k++ {
+		raw := rawLines[k]
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		nonEmpty++
+		if isTopLevelCollieHeaderLine(raw) || isLegacyRouterFooterLine(raw) || cliAuthTriggerHdrRe.MatchString(t) {
+			hasCollieMarker = true
+		}
+		if raw != strings.TrimLeft(raw, " \t") {
+			hasEchoIndent = true
+		}
+		if r, _ := utf8.DecodeRuneInString(t); r == '❯' || r == '›' || r == '>' || r == '│' || r == '┃' {
+			hasEchoChrome = true
+		}
+		if !looksLikeStandaloneCLIAuthOrErrLine(t) {
+			hasNonErrLine = true
+		}
+	}
+	if nonEmpty == 0 {
+		return false
+	}
+	if hasCollieMarker {
+		return true
+	}
+	firstRaw := rawLines[start]
+	firstTrim := strings.TrimSpace(firstRaw)
+	firstIndented := firstRaw != strings.TrimLeft(firstRaw, " \t")
+	firstHasChrome := false
+	if r, _ := utf8.DecodeRuneInString(firstTrim); r == '❯' || r == '›' || r == '>' || r == '│' || r == '┃' {
+		firstHasChrome = true
+	}
+	if !firstIndented && !firstHasChrome && looksLikeStandaloneCLIAuthOrErrLine(firstTrim) {
+		return false
+	}
+	return (hasEchoIndent || hasEchoChrome) && hasNonErrLine
+}
+
+type collieInputBoundary struct {
+	scanStart       int
+	relayLines      []bool
+	toolLines       []bool
+	hasInputEnd     bool
+	consumedPrompts []bool
+}
+
+// analyzeCollieInputBoundary performs a single sequential top-to-bottom pass
+// over rawLines shared by routerScreenErrorWithBoundary, detectCLIAuthWallEx,
+// and markCollieRelayLines.
+//
+// Tool blocks, delivered prompt spans (including ACP truncated single-line
+// echoes and verifiable top-scrolled tails), wrapped legacy router footers,
+// and structural [collie]/#t envelopes are classified in one unified order so:
+//  1. Prompts printed inside tool stdout stay classified as toolLines and
+//     never move scanStart.
+//  2. Quoted tool headers (e.g. `  ⏺ Bash(...)`) inside a delivered event body
+//     stay classified as relayLines (never toolLines) and never leak tool state.
+//  3. Bare post-event errors (`429 RESOURCE_EXHAUSTED`, `API Error: ...`,
+//     spinner OAuth waits, `Not logged in · Please run /login`) exit fallback
+//     envelopes immediately and are never swallowed by stale prompt history.
+func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, anchorRouter bool) collieInputBoundary {
+	n := len(rawLines)
+	relayLines := make([]bool, n)
+	toolLines := make([]bool, n)
+	consumed := make([]bool, len(deliveredPrompts))
+	if n == 0 {
+		return collieInputBoundary{
+			relayLines:      relayLines,
+			toolLines:       toolLines,
+			consumedPrompts: consumed,
+		}
+	}
+
+	lineCompacts := make([][]rune, n)
 	firstNonEmpty := -1
 	for i, raw := range rawLines {
 		lr := compactRunes(raw)
@@ -605,194 +1036,206 @@ func matchDeliveredPromptSpans(rawLines []string, prompts []string) (matched []b
 		}
 	}
 	if firstNonEmpty < 0 {
-		return matched, 0, consumed
-	}
-
-	markSpan := func(pi, s, e int) {
-		for k := s; k <= e; k++ {
-			matched[k] = true
-		}
-		if e+1 > promptAnchorStart {
-			promptAnchorStart = e + 1
-		}
-		consumed[pi] = true
-	}
-
-	for pi, prompt := range prompts {
-		targets := deliveredPromptTargets(prompt)
-		if len(targets) == 0 {
-			continue
-		}
-		foundFull := false
-		for _, target := range targets {
-			for s := firstNonEmpty; s < len(rawLines); s++ {
-				if len(lineCompacts[s]) == 0 {
-					continue
-				}
-				if endIdx, _, ok := matchPromptAt(lineCompacts, rawLines, s, target, 0); ok {
-					markSpan(pi, s, endIdx)
-					foundFull = true
-				}
-			}
-			if foundFull {
-				break
-			}
-		}
-		if foundFull {
-			continue
-		}
-		// Top-scrolled tail match: if the top of the prompt scrolled past the
-		// screen buffer, match a suffix of the prompt starting at firstNonEmpty.
-		target := targets[0]
-		firstLineCandidates := [][]rune{lineCompacts[firstNonEmpty]}
-		if alt, _ := compactRunesAfterTUIPrefix(rawLines[firstNonEmpty], 0); len(alt) > 0 {
-			firstLineCandidates = append(firstLineCandidates, alt)
-		}
-		bestEnd := -1
-		bestSuffixLen := 0
-		for _, fl := range firstLineCandidates {
-			if len(fl) == 0 {
-				continue
-			}
-			for off := 1; off < len(target); {
-				idx := indexRunesFrom(target, fl, off)
-				if idx < 0 {
-					break
-				}
-				suffixLen := len(target) - idx
-				if suffixLen >= 10 {
-					if endIdx, nonEmpty, ok := matchPromptAt(lineCompacts, rawLines, firstNonEmpty, target, idx); ok {
-						if (suffixLen >= minScrolledSuffixMatchRunes || nonEmpty >= 2) && suffixLen > bestSuffixLen {
-							bestEnd = endIdx
-							bestSuffixLen = suffixLen
-						}
-					}
-				}
-				off = idx + 1
-			}
-		}
-		if bestEnd >= firstNonEmpty {
-			markSpan(pi, firstNonEmpty, bestEnd)
-		}
-	}
-	return matched, promptAnchorStart, consumed
-}
-
-type collieInputBoundary struct {
-	scanStart       int
-	relayLines      []bool
-	consumedPrompts []bool
-}
-
-// analyzeCollieInputBoundary computes the unified input-end boundary shared by
-// routerScreenErrorEx and detectCLIAuthWallEx / markCollieRelayLines.
-//
-//  1. Exact recorded delivered-prompt spans establish unambiguous start/end
-//     bounds across multi-event batches, blank-line paragraphs, terminal hard
-//     wraps, and embedded error/footer/header quotes, without ever swallowing an
-//     immediately following unindented bare API error or login prompt.
-//  2. Outside matched prompt spans, structural rules anchor on top-level
-//     unindented legacy footers and [collie] headers, preserve indented event
-//     body lines (including indented ⎿ / ❯ / › / > / [collie] / legacy footer
-//     quotes), treat #t... headers solely as event separators, and exit cleanly
-//     on unindented chrome, explicit error/auth starts, or non-wrapped lines.
-func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, anchorRouter bool) collieInputBoundary {
-	matched, promptAnchorStart, consumed := matchDeliveredPromptSpans(rawLines, deliveredPrompts)
-	relayLines := make([]bool, len(rawLines))
-	copy(relayLines, matched)
-
-	scanStart := 0
-	step2Start := 0
-	if anchorRouter {
-		scanStart = promptAnchorStart
-		step2Start = promptAnchorStart
-	}
-	if step2Start >= len(rawLines) {
 		return collieInputBoundary{
-			scanStart:       scanStart,
 			relayLines:      relayLines,
+			toolLines:       toolLines,
 			consumedPrompts: consumed,
 		}
 	}
 
-	// Pre-scan tool blocks on lines outside matched delivered prompts so tool
-	// stdout echoing "[collie] 1 new event" never opens a fake relay envelope.
-	toolLines := make([]bool, len(rawLines))
-	preScanned := scanWorkerScreenLinesSkipping(rawLines[step2Start:], matched[step2Start:])
-	scIdx := 0
-	for i := step2Start; i < len(rawLines) && scIdx < len(preScanned); i++ {
-		if strings.TrimSpace(rawLines[i]) == "" {
-			continue
+	allTargets := make([][]deliveredTarget, len(deliveredPrompts))
+	for pi, prompt := range deliveredPrompts {
+		allTargets[pi] = deliveredPromptTargets(prompt)
+	}
+	wrapW := inferredScreenWrapWidth(rawLines)
+
+	tryFullDeliveredMatch := func(startIdx int) (endIdx int, matchedPrompt int, ok bool) {
+		bestEnd := -1
+		bestPI := -1
+		bestLen := 0
+		for pi := len(allTargets) - 1; pi >= 0; pi-- {
+			for _, tgt := range allTargets[pi] {
+				maxIndent := -1
+				if tgt.isColliePrompt || anchorRouter {
+					maxIndent = 2
+				}
+				if e, _, hit := matchPromptAt(lineCompacts, rawLines, startIdx, tgt.runes, 0, tgt.requireAnglePrefix, maxIndent); hit {
+					if len(tgt.runes) > bestLen {
+						bestEnd = e
+						bestPI = pi
+						bestLen = len(tgt.runes)
+					}
+				}
+			}
 		}
-		toolLines[i] = preScanned[scIdx].isTool
-		scIdx++
+		if bestEnd >= startIdx {
+			return bestEnd, bestPI, true
+		}
+		return -1, -1, false
 	}
 
+	tryScrolledSuffixMatch := func(startIdx int) (endIdx int, matchedPrompt int, ok bool) {
+		if len(allTargets) == 0 {
+			return -1, -1, false
+		}
+		firstLineCandidates := [][]rune{lineCompacts[startIdx]}
+		if alt, _ := compactRunesAfterTUIPrefix(rawLines[startIdx], 0); len(alt) > 0 {
+			firstLineCandidates = append(firstLineCandidates, alt)
+		}
+		bestEnd := -1
+		bestPI := -1
+		bestSuffixLen := 0
+		for pi := len(allTargets) - 1; pi >= 0; pi-- {
+			if len(allTargets[pi]) == 0 {
+				continue
+			}
+			target := allTargets[pi][0].runes
+			for _, fl := range firstLineCandidates {
+				if len(fl) == 0 {
+					continue
+				}
+				for off := 1; off < len(target); {
+					idx := indexRunesFrom(target, fl, off)
+					if idx < 0 {
+						break
+					}
+					suffixLen := len(target) - idx
+					if suffixLen >= 10 {
+						if e, nonEmpty, hit := matchPromptAt(lineCompacts, rawLines, startIdx, target, idx, false, -1); hit {
+							if (suffixLen >= minScrolledSuffixMatchRunes || nonEmpty >= 2) &&
+								suffixLen > bestSuffixLen &&
+								scrolledSuffixHasVerifiableEchoBoundary(rawLines, startIdx, e) {
+								bestEnd = e
+								bestPI = pi
+								bestSuffixLen = suffixLen
+							}
+						}
+					}
+					off = idx + 1
+				}
+			}
+		}
+		if bestEnd >= startIdx {
+			return bestEnd, bestPI, true
+		}
+		return -1, -1, false
+	}
+
+	var ts workerToolBlockScanner
+	scanStart := 0
+	hasInputEnd := false
 	inEnvelope := false
+	inACPEcho := false
 	inPara := false
 	hadBlank := false
 	prevWasHeader := false
 	prevRaw := ""
 	prevTrimmed := ""
-	for i := step2Start; i < len(rawLines); i++ {
-		if matched[i] {
-			relayLines[i] = true
-			inEnvelope = false
-			inPara = false
-			hadBlank = false
-			prevWasHeader = false
-			continue
-		}
+
+	for i := 0; i < n; i++ {
 		raw := rawLines[i]
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			hadBlank = true
+			ts.reset()
 			continue
 		}
-		isIndented := raw != strings.TrimLeft(raw, " \t")
 
-		// Legacy pre-upgrade router footers (unindented top-level only).
-		if !isIndented && isLegacyRouterFooterLine(raw) {
-			if !inEnvelope && toolLines[i] {
+		// 1. Active tool block takes precedence over prompt matching so a tool
+		//    printing a full delivered prompt never moves scanStart.
+		if ts.tryContinue(raw, trimmed) {
+			toolLines[i] = true
+			hadBlank = false
+			continue
+		}
+
+		// 2. Exact delivered-prompt match (full prompt, [collie] batch tail,
+		//    ACP single-line truncated echo, or verifiable top-scrolled tail)
+		//    outside active envelopes and tool blocks.
+		if !inEnvelope && !inACPEcho && !inPara && len(allTargets) > 0 {
+			if endIdx, pi, hit := tryFullDeliveredMatch(i); hit {
+				for k := i; k <= endIdx; k++ {
+					relayLines[k] = true
+					toolLines[k] = false
+				}
+				consumed[pi] = true
+				hasInputEnd = true
+				if anchorRouter && endIdx+1 > scanStart {
+					scanStart = endIdx + 1
+				}
+				ts.reset()
+				hadBlank = false
+				prevWasHeader = false
+				i = endIdx
 				continue
 			}
-			relayLines[i] = true
-			end := i
-			if lineLooksHardWrapped(raw, trimmed) && i+1 < len(rawLines) {
-				nextRaw := rawLines[i+1]
-				nextTrim := strings.TrimSpace(nextRaw)
-				if nextRaw == strings.TrimLeft(nextRaw, " \t") && cliAuthLegacyFootTailRe.MatchString(nextTrim) {
-					end = i + 1
-					relayLines[end] = true
+			if i == firstNonEmpty {
+				if endIdx, pi, hit := tryScrolledSuffixMatch(i); hit {
+					for k := i; k <= endIdx; k++ {
+						relayLines[k] = true
+						toolLines[k] = false
+					}
+					consumed[pi] = true
+					hasInputEnd = true
+					if anchorRouter && endIdx+1 > scanStart {
+						scanStart = endIdx + 1
+					}
+					ts.reset()
+					hadBlank = false
+					prevWasHeader = false
+					i = endIdx
+					continue
 				}
 			}
-			if anchorRouter {
-				scanStart = end + 1
-			}
-			inEnvelope = false
-			inPara = false
-			hadBlank = false
-			prevWasHeader = false
-			i = end
-			continue
 		}
 
-		// Top-level unindented [collie] delivery / retry / handover / bridge header.
-		if !isIndented && isTopLevelCollieHeaderLine(raw) {
-			if !inEnvelope && toolLines[i] {
+		isIndented := raw != strings.TrimLeft(raw, " \t")
+
+		// 3. Legacy pre-upgrade router footers (unindented top-level, wrap-aware).
+		if !isIndented {
+			if endIdx, ok := matchLegacyRouterFooterAt(rawLines, i); ok {
+				for k := i; k <= endIdx; k++ {
+					relayLines[k] = true
+					toolLines[k] = false
+				}
+				hasInputEnd = true
+				if anchorRouter && endIdx+1 > scanStart {
+					scanStart = endIdx + 1
+				}
+				inEnvelope = false
+				inACPEcho = false
+				inPara = false
+				hadBlank = false
+				prevWasHeader = false
+				i = endIdx
 				continue
 			}
+		}
+
+		// 4. Top-level unindented [collie] delivery / retry / handover / ACP echo.
+		if !isIndented && isTopLevelCollieHeaderLine(raw) {
 			relayLines[i] = true
-			if anchorRouter {
+			hasInputEnd = true
+			if anchorRouter && i+1 > scanStart {
 				scanStart = i + 1
 			}
-			rest, _, _ := stripTopLevelPromptGlyph(raw)
-			if strings.HasPrefix(rest, routerRetryMark) || strings.HasPrefix(rest, "[collie] Handover.") {
+			rest, hadGlyph, _ := stripTopLevelPromptGlyph(raw)
+			isACPClipped := hadGlyph && strings.HasPrefix(raw, "> ") && strings.HasPrefix(rest, "[collie] ") &&
+				!strings.HasPrefix(rest, routerRetryMark) && !strings.HasPrefix(rest, "[collie] Handover.") &&
+				(strings.HasSuffix(trimmed, "…") || strings.Contains(rest, "#t"))
+			if isACPClipped {
 				inEnvelope = false
+				inPara = false
+				inACPEcho = !strings.HasSuffix(trimmed, "…")
+				prevWasHeader = false
+			} else if strings.HasPrefix(rest, routerRetryMark) || strings.HasPrefix(rest, "[collie] Handover.") {
+				inEnvelope = false
+				inACPEcho = false
 				inPara = true
 				prevWasHeader = false
 			} else {
 				inEnvelope = true
+				inACPEcho = false
 				inPara = false
 				prevWasHeader = true
 			}
@@ -802,14 +1245,36 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 			continue
 		}
 
-		// Trigger metadata header (#t123 · ...) separates events within a batch
-		// (or anchors a top-scrolled batch whose [collie] header scrolled off).
-		if !isIndented && cliAuthTriggerHdrRe.MatchString(trimmed) {
-			if !inEnvelope && toolLines[i] {
+		// 5. Continuation lines of a wrapped ACP single-line truncated echo
+		//    (`> [collie] ... …`) stop cleanly at the trailing `…` or boundary.
+		if inACPEcho {
+			if !hadBlank && !isIndented &&
+				!isUnindentedHardErrorOrAuthStart(trimmed) &&
+				!isRouterPromptChromeLine(trimmed) &&
+				!isUserPromptInputLine(trimmed) &&
+				!isToolCallHeaderLine(trimmed) &&
+				!isCLIAuthFooterLine(trimmed) &&
+				prevLineWrappedIntoNext(prevRaw, prevTrimmed, trimmed, wrapW) {
+				relayLines[i] = true
+				if anchorRouter && i+1 > scanStart {
+					scanStart = i + 1
+				}
+				prevRaw = raw
+				prevTrimmed = trimmed
+				if strings.HasSuffix(trimmed, "…") {
+					inACPEcho = false
+				}
 				continue
 			}
+			inACPEcho = false
+		}
+
+		// 6. Trigger metadata header (#t123 · ...) separates events within a
+		//    batch (or anchors a top-scrolled batch whose [collie] header scrolled off).
+		if !isIndented && cliAuthTriggerHdrRe.MatchString(trimmed) {
 			relayLines[i] = true
 			inEnvelope = true
+			inACPEcho = false
 			inPara = false
 			hadBlank = false
 			prevWasHeader = true
@@ -818,6 +1283,7 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 			continue
 		}
 
+		// 7. Inside a structural [collie]/#t fallback envelope.
 		if inEnvelope {
 			if isIndented {
 				relayLines[i] = true
@@ -827,19 +1293,25 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 				prevTrimmed = trimmed
 				continue
 			}
-			// Unindented line inside an envelope: exit on blank-line break,
-			// chrome/prompt/tool/explicit error/auth banner lead, non-wrapped
-			// header, or non-wrapped previous body line.
-			wrappedCont := !hadBlank && !isUnindentedEnvelopeBoundaryLine(trimmed) &&
-				((prevWasHeader && cliAuthTriggerHdrRe.MatchString(prevTrimmed) && lineLooksHardWrapped(prevRaw, prevTrimmed)) ||
-					(!prevWasHeader && lineLooksHardWrapped(prevRaw, prevTrimmed)))
+			wrappedCont := false
+			if !hadBlank {
+				if strings.HasPrefix(trimmed, "⎿") {
+					// A col-0 `⎿ ...` line right after an indented body line is
+					// treated as a wrapped body continuation only when the
+					// previous body line wrapped at the terminal margin / wrap
+					// punctuation or subsequent lines clearly continue the batch.
+					wrappedCont = !prevWasHeader &&
+						(nextNonBlankContinuesEnvelope(rawLines, i) || prevLineWrappedAtMargin(prevRaw, prevTrimmed, trimmed, wrapW))
+				} else if !isUnindentedEnvelopeBoundaryLine(trimmed) {
+					wrappedCont = (prevWasHeader && cliAuthTriggerHdrRe.MatchString(prevTrimmed) && prevLineWrappedIntoNext(prevRaw, prevTrimmed, trimmed, wrapW)) ||
+						(!prevWasHeader && prevLineWrappedIntoNext(prevRaw, prevTrimmed, trimmed, wrapW))
+				}
+			}
 			if !wrappedCont {
 				inEnvelope = false
 				inPara = false
 				hadBlank = false
 				prevWasHeader = false
-				// Fall through so this unindented line is evaluated as normal output
-				// (or as a standalone worker relay line when !anchorRouter).
 			} else {
 				relayLines[i] = true
 				hadBlank = false
@@ -850,9 +1322,10 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 			}
 		}
 
+		// 8. Inside a non-indented retry/handover/worker-relay paragraph.
 		if inPara {
 			if hadBlank || (!isIndented && isUnindentedEnvelopeBoundaryLine(trimmed)) ||
-				(!isIndented && !lineLooksHardWrapped(prevRaw, prevTrimmed) && !strings.HasPrefix(trimmed, "- ")) {
+				(!isIndented && !prevLineWrappedIntoNext(prevRaw, prevTrimmed, trimmed, wrapW) && !strings.HasPrefix(trimmed, "- ")) {
 				inPara = false
 				hadBlank = false
 			} else {
@@ -864,10 +1337,16 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 			}
 		}
 
-		if toolLines[i] {
+		// 9. New tool call header or tree-connected tool output (only outside
+		//    Collie prompt/relay envelopes so quoted `  ⏺ Bash(...)` inside an
+		//    event body stays relayLines=true, toolLines=false).
+		if ts.tryStart(raw, trimmed) {
+			toolLines[i] = true
 			hadBlank = false
 			continue
 		}
+
+		// 10. Standalone unindented worker relay / meta line outside tool blocks.
 		if !isIndented && (isCollieWorkerRelayStart(trimmed) || isCollieRelayOrMetaLine(trimmed)) {
 			relayLines[i] = true
 			inPara = true
@@ -882,13 +1361,15 @@ func analyzeCollieInputBoundary(rawLines []string, deliveredPrompts []string, an
 	return collieInputBoundary{
 		scanStart:       scanStart,
 		relayLines:      relayLines,
+		toolLines:       toolLines,
+		hasInputEnd:     hasInputEnd,
 		consumedPrompts: consumed,
 	}
 }
 
 // markCollieRelayLines flags lines that belong to a Collie-delivered trigger
 // batch or worker relay message (including terminal hard-wrapped continuation
-// lines) using the unified input-end boundary analyzer.
+// lines) using the unified single-pass screen classifier.
 func markCollieRelayLines(scanned []screenLineInfo, deliveredPrompts ...string) []bool {
 	if len(scanned) == 0 {
 		return nil
@@ -905,9 +1386,7 @@ func markCollieRelayLines(scanned []screenLineInfo, deliveredPrompts ...string) 
 	boundary := analyzeCollieInputBoundary(rawLines, deliveredPrompts, false)
 	flags := make([]bool, len(scanned))
 	for i, rawIdx := range scanToRaw {
-		if !scanned[i].isTool && boundary.relayLines[rawIdx] {
-			flags[i] = true
-		}
+		flags[i] = boundary.relayLines[rawIdx]
 	}
 	return flags
 }
@@ -984,28 +1463,45 @@ func detectCLIAuthWallEx(screen string, opts cliAuthDetectOptions) (cliAuthWall,
 	}
 	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
 	boundary := analyzeCollieInputBoundary(rawLines, opts.IgnoreSpans, opts.AnchorAfterRouterPrompt)
+	return detectCLIAuthWallWithBoundary(rawLines, boundary, opts)
+}
+
+func detectCLIAuthWallWithBoundary(rawLines []string, boundary collieInputBoundary, opts cliAuthDetectOptions) (cliAuthWall, bool) {
+	if len(rawLines) == 0 {
+		return cliAuthWall{}, false
+	}
 	relayRaw := boundary.relayLines
+	toolRaw := boundary.toolLines
 	if opts.AnchorAfterRouterPrompt && boundary.scanStart > 0 {
 		if boundary.scanStart >= len(rawLines) {
 			return cliAuthWall{}, false
 		}
 		rawLines = rawLines[boundary.scanStart:]
 		relayRaw = relayRaw[boundary.scanStart:]
+		toolRaw = toolRaw[boundary.scanStart:]
 	}
-	scanned := scanWorkerScreenLinesSkipping(rawLines, relayRaw)
-	if len(scanned) == 0 {
-		return cliAuthWall{}, false
-	}
-	relayFlags := make([]bool, len(scanned))
-	scIdx := 0
-	for i, r := range rawLines {
-		if strings.TrimSpace(r) == "" {
+	scanned := make([]screenLineInfo, 0, len(rawLines))
+	relayFlags := make([]bool, 0, len(rawLines))
+	blankSeen := false
+	for i, raw := range rawLines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			blankSeen = true
 			continue
 		}
-		if scIdx < len(relayFlags) {
-			relayFlags[scIdx] = relayRaw[i]
-		}
-		scIdx++
+		isTool := i < len(toolRaw) && toolRaw[i]
+		isRelay := i < len(relayRaw) && relayRaw[i]
+		scanned = append(scanned, screenLineInfo{
+			raw:            raw,
+			trimmed:        t,
+			isTool:         isTool,
+			hadBlankBefore: blankSeen,
+		})
+		relayFlags = append(relayFlags, isRelay)
+		blankSeen = false
+	}
+	if len(scanned) == 0 {
+		return cliAuthWall{}, false
 	}
 	// Scan the full line stream to preserve assistant-reply and fenced-code
 	// state across long replies, while collecting visible candidates only from
@@ -1015,17 +1511,22 @@ func detectCLIAuthWallEx(screen string, opts cliAuthDetectOptions) (cliAuthWall,
 		tailStart = len(scanned) - 32
 	}
 
-	// Only feed IgnoreSpans that were not already fully consumed above scanStart
-	// into the line-level span matcher so a real post-prompt auth wall echoing
-	// the same phrase as a user's message is never suppressed.
-	var fallbackSpans []string
-	for i, sp := range opts.IgnoreSpans {
-		if opts.AnchorAfterRouterPrompt && i < len(boundary.consumedPrompts) && boundary.consumedPrompts[i] {
-			continue
+	// Once a confirmed router input-end boundary has been established, everything
+	// at >= scanStart is fresh post-prompt CLI output; never let older prompts
+	// suppress real login banners via line-level span filtering. Even when no
+	// router boundary is visible on screen, prevent stale router prompts from
+	// swallowing isolated standalone CLI auth banners.
+	var spanMatcher *cliAuthSpanMatcher
+	if !(opts.AnchorAfterRouterPrompt && boundary.hasInputEnd) {
+		var fallbackSpans []string
+		for i, sp := range opts.IgnoreSpans {
+			if i < len(boundary.consumedPrompts) && boundary.consumedPrompts[i] {
+				continue
+			}
+			fallbackSpans = append(fallbackSpans, sp)
 		}
-		fallbackSpans = append(fallbackSpans, sp)
+		spanMatcher = newCLIAuthSpanMatcherEx(fallbackSpans, opts.AnchorAfterRouterPrompt)
 	}
-	spanMatcher := newCLIAuthSpanMatcher(fallbackSpans)
 	var visible []string
 	inAssistantReply := false
 	var fenceMarker byte
@@ -1121,7 +1622,13 @@ func detectCLIAuthWallEx(screen string, opts cliAuthDetectOptions) (cliAuthWall,
 				continue
 			}
 		}
-		if hasExplicitErrorPrefix(t) {
+		isSpinnerOAuth := false
+		if info.raw == strings.TrimLeft(info.raw, " \t") {
+			if rest, isBraille, hadSpinner := stripLeadingSpinnerRune(t); hadSpinner && isBraille && rest != "" && cliAuthWaitingHeaderRe.MatchString(rest) {
+				isSpinnerOAuth = true
+			}
+		}
+		if hasExplicitErrorPrefix(t) || isSpinnerOAuth {
 			inAssistantReply = false
 		} else if inAssistantReply {
 			continue

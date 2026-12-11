@@ -326,10 +326,16 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 	return out, superEntryIndex{byID: byID, idxByID: idxByID}
 }
 
-// staleFollowPending reads the full seven-day history, including newer replies
-// that can resolve an older card. The flush lock keeps entries from rolling out
-// of memory between the SQLite read and the in-memory overlay.
-func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
+// pendingWithin7Days reads the full seven-day history (SQLite + in-memory
+// overlay), including newer replies that can resolve an older card. The flush
+// lock keeps entries from rolling out of memory between the SQLite read and the
+// in-memory overlay. Reused by stale follow-up, weekly review, morning brief,
+// combined morning+weekly, and proactive check-in so routines can check old
+// open cards beyond the 24h UI pendingMaxAge window.
+func (sp *Super) pendingWithin7Days(now time.Time) []PendingItem {
+	if sp == nil {
+		return nil
+	}
 	const maxAge = 7 * 24 * time.Hour
 	since := now.Add(-maxAge)
 	sp.flushMu.Lock()
@@ -339,11 +345,14 @@ func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
 	if sp.db != nil {
 		if err := loadEntryRows(sp.db, `SELECT data, claps, downvoted, source_label, source_url, source_handoff
 			FROM entries WHERE at >= ? AND at <= ?`, func(e *Entry) { byID[e.ID] = e }, since.Unix(), now.Unix()); err != nil {
-			log.Printf("stale follow: read history: %v", err)
+			log.Printf("pending 7d: read history: %v", err)
 		}
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if sp.st == nil {
+		return nil
+	}
 	for _, e := range sp.st.Entries {
 		if e != nil && e.ID != "" {
 			byID[e.ID] = e
@@ -364,6 +373,13 @@ func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
 	})
 	snapshot := State{Entries: entries, Dismissed: sp.st.Dismissed, Workers: sp.st.Workers}
 	items, _ := pendingForThread(&snapshot, mainThread, now, maxAge, sp.entryByIDCachedLocked)
+	return items
+}
+
+// staleFollowPending returns unresolved pending items from the seven-day
+// window that have been waiting at least 24 hours.
+func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
+	items := sp.pendingWithin7Days(now)
 	cutoff := now.Add(-24 * time.Hour)
 	stale := items[:0]
 	for _, item := range items {

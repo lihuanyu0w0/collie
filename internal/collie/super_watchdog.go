@@ -884,7 +884,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		sp.mu.Unlock()
 		return
 	}
-	if m.flag || sp.routerNudgeInFlight != nil || now.Sub(m.since) < stall {
+	if m.flag || sp.routerNudgeInFlight != nil || sp.hubUpdating || now.Sub(m.since) < stall {
 		sp.mu.Unlock()
 		return
 	}
@@ -897,11 +897,13 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		return
 	}
 	sp.routerNudgeInFlight = &a
+	sp.hubDeliveries++
 	sp.mu.Unlock()
 	go sp.nudgeStalledRouter(&a, mins)
 }
 
 func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
+	defer sp.finishHubDelivery()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	nudgePrompt := ""

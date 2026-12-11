@@ -2,10 +2,14 @@ package collie
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -902,6 +906,372 @@ func TestDeliveredPromptUnifiedScreenErrorAndAuthBoundary(t *testing.T) {
 		spAuth.mu.Unlock()
 		if authErr == nil || authErr.Code != "auth" {
 			t.Fatalf("routerSettled silently dropped bare login wall immediately after delivered batch: err=%+v", authErr)
+		}
+	})
+}
+
+// TestScreenBoundarySecondReviewHardening verifies all P0 edge cases from the
+// second cross-model blind review:
+//   - P0.1: stale prompt history never swallows bare post-scroll or post-batch
+//     "Not logged in · Please run /login" banners.
+//   - P0.2: fallback without LastPrompts (narrow widths, col-0 wrapped
+//     `⎿ API Error`, immediate bare `429 RESOURCE_EXHAUSTED`, Braille-spinner
+//     OAuth prompts, hard-wrapped legacy `Use ... only when ...` footers, and
+//     ACP truncated `> [collie] ... …` echoes).
+//   - P0.3: unified single-pass tool-block vs echo ordering (tool output
+//     printing a full prompt never shifts scanStart; quoted `  ⏺ Bash(...)`
+//     inside an event body stays relay=true in markCollieRelayLines).
+//   - P0.4: hot-restart prompt dedup/order preservation, watchdog nudge
+//     included in hubDeliveries drain, and shared inspectRouterScreen pass.
+func TestScreenBoundarySecondReviewHardening(t *testing.T) {
+	now := time.Date(2026, 12, 11, 14, 30, 0, 0, time.UTC)
+
+	// P0.1a: Scrolled-off screen containing ONLY bare `Not logged in · Please run /login`
+	// must NOT be swallowed by top-scrolled suffix matching even when a prior
+	// delivered prompt ended with that exact line.
+	t.Run("P0_1_bare_login_after_scroll_not_swallowed_by_old_prompt_suffix", func(t *testing.T) {
+		t.Parallel()
+		oldPrompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t301",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "Earlier question\nNot logged in · Please run /login",
+			At:     now.Add(-5 * time.Minute),
+		}})
+		screen := "Not logged in · Please run /login\n"
+		wall, hasWall, _ := inspectRouterScreen(screen, []string{oldPrompt})
+		if !hasWall || wall.Rule != cliAuthRuleLoginBanner {
+			t.Fatalf("bare login after scroll was swallowed by old prompt suffix: hasWall=%v wall=%+v", hasWall, wall)
+		}
+		if wall2, ok2 := detectCLIAuthWallEx(screen, cliAuthDetectOptions{
+			IgnoreSpans:             []string{oldPrompt},
+			AnchorAfterRouterPrompt: true,
+		}); !ok2 || wall2.Rule != cliAuthRuleLoginBanner {
+			t.Fatalf("detectCLIAuthWallEx swallowed bare login after scroll: ok=%v wall=%+v", ok2, wall2)
+		}
+	})
+
+	// P0.1b: When the current prompt matched completely on screen, an older
+	// unmatched prompt in history containing the same login phrase must NOT
+	// suppress a real post-prompt login banner via line-level spanMatcher.
+	t.Run("P0_1_unmatched_old_prompt_cannot_suppress_login_after_current_batch", func(t *testing.T) {
+		t.Parallel()
+		oldPrompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t302",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "User reported:\nNot logged in · Please run /login",
+			At:     now.Add(-4 * time.Minute),
+		}})
+		currentPrompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t303",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "Check deployment status",
+			At:     now,
+		}})
+		screen := "❯ " + strings.TrimRight(currentPrompt, "\n") + "\nNot logged in · Please run /login\n"
+		wall, hasWall, _ := inspectRouterScreen(screen, []string{oldPrompt, currentPrompt})
+		if !hasWall || wall.Rule != cliAuthRuleLoginBanner {
+			t.Fatalf("old unmatched prompt suppressed real post-current login wall: hasWall=%v wall=%+v", hasWall, wall)
+		}
+	})
+
+	// P0.2a: Fallback without LastPrompts at narrow width (38-40 cols):
+	// wrapped col-0 `⎿ API Error` stays silent; immediate bare `429 RESOURCE_EXHAUSTED`
+	// and Braille-spinner OAuth prompts both trigger reliably.
+	t.Run("P0_2_fallback_narrow_wrap_and_bare_429_and_spinner_oauth", func(t *testing.T) {
+		t.Parallel()
+		// Fake `⎿ API Error` hard-wrapped onto col-0 inside a narrow 40-col body (no LastPrompts).
+		fakeWrapped := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"#t310 · chat:main · chat · 14:30",
+			"  User pasted raw terminal error text:",
+			"⎿ API Error: 529 overloaded_error",
+			"  please inspect why it occurred.",
+			"❯ ",
+		}, "\n")
+		if wall, hasWall, errMsg := inspectRouterScreen(fakeWrapped, nil); hasWall || errMsg != "" {
+			t.Fatalf("fallback narrow wrap false-positived on col-0 wrapped ⎿ API Error: wall=%v/%+v err=%q", hasWall, wall, errMsg)
+		}
+
+		// Narrow 38-col multi-line wrapped body ending with col-0 wrapped `⎿ API Error`
+		// (no trailing colon and no following indented line, no LastPrompts).
+		fakeWrappedNoColon := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"#t310 · chat:main · chat · 14:30",
+			"  Please inspect why the user terminal",
+			"printed this exact diagnostic snippet",
+			"⎿ API Error: 529 overloaded_error",
+			"❯ ",
+		}, "\n")
+		if wall, hasWall, errMsg := inspectRouterScreen(fakeWrappedNoColon, nil); hasWall || errMsg != "" {
+			t.Fatalf("fallback narrow wrapped pair false-positived on col-0 ⎿ API Error: wall=%v/%+v err=%q", hasWall, wall, errMsg)
+		}
+
+		// Long body (>52 cols) followed immediately (no blank line) by bare `429 RESOURCE_EXHAUSTED` (no LastPrompts).
+		bare429 := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"#t311 · chat:main · chat · from you · 14:30",
+			"  Please review this very long prompt line that definitely exceeds fifty-two characters easily",
+			"429 RESOURCE_EXHAUSTED",
+		}, "\n")
+		if _, hasWall, errMsg := inspectRouterScreen(bare429, nil); hasWall || !strings.Contains(errMsg, "429 RESOURCE_EXHAUSTED") {
+			t.Fatalf("fallback missed bare 429 RESOURCE_EXHAUSTED after long body: hasWall=%v err=%q", hasWall, errMsg)
+		}
+
+		// Long body (>52 cols) followed immediately (no blank line) by Braille-spinner OAuth wait (no LastPrompts).
+		spinnerOAuth := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"#t312 · chat:main · chat · from you · 14:30",
+			"  Please review this very long prompt line that definitely exceeds fifty-two characters easily",
+			"⠋ Signing in...",
+			"Your browser should open automatically.",
+		}, "\n")
+		if wall, hasWall, _ := inspectRouterScreen(spinnerOAuth, nil); !hasWall || wall.Rule != cliAuthRuleOAuthWait {
+			t.Fatalf("fallback missed Braille-spinner OAuth wait after long body: hasWall=%v wall=%+v", hasWall, wall)
+		}
+	})
+
+	// P0.2b: Legacy `Use ... only when ...` footer hard-wrapped mid-core-sentence at 36 cols.
+	t.Run("P0_2_legacy_footer_hard_wrapped_mid_sentence", func(t *testing.T) {
+		t.Parallel()
+		legacyBase := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"#t315 · chat:main · chat · 14:30",
+			"  Quoted body:",
+			"  ⎿ API Error: 529 overloaded_error",
+			"Use `/usr/local/bin/collie reply`",
+			"only when the human needs a",
+			"response (usually ≤200 chars for",
+			"plain updates).",
+		}, "\n")
+		if wall, hasWall, errMsg := inspectRouterScreen(legacyBase+"\n❯ \n", nil); hasWall || errMsg != "" {
+			t.Fatalf("hard-wrapped legacy footer clean screen false-positived: wall=%v/%+v err=%q", hasWall, wall, errMsg)
+		}
+		if _, _, errMsg := inspectRouterScreen(legacyBase+"\n429 RESOURCE_EXHAUSTED\n", nil); !strings.Contains(errMsg, "429 RESOURCE_EXHAUSTED") {
+			t.Fatalf("hard-wrapped legacy footer missed post-footer 429: got %q", errMsg)
+		}
+	})
+
+	// P0.2c: ACP / Pi RPC truncated single-line echo (`> clip(oneLine(prompt), 120)`),
+	// both single-line and narrow-wrapped, with and without LastPrompts.
+	t.Run("P0_2_acp_truncated_single_line_echo", func(t *testing.T) {
+		t.Parallel()
+		acpPrompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t320",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "Audit why ⎿ API Error: 529 overloaded and Not logged in · Please run /login appeared in a very long report message beyond 120 bytes",
+			At:     now,
+		}})
+		acpLine := "> " + clip(oneLine(acpPrompt), 120)
+		// Wrap the ACP clipped echo across 48-col lines.
+		var wrapped []string
+		r := []rune(acpLine)
+		for len(r) > 48 {
+			wrapped = append(wrapped, string(r[:48]))
+			r = r[48:]
+		}
+		if len(r) > 0 {
+			wrapped = append(wrapped, string(r))
+		}
+		acpWrapped := strings.Join(wrapped, "\n")
+
+		for _, tc := range []struct {
+			name    string
+			echo    string
+			prompts []string
+		}{
+			{"single_line_with_prompt", acpLine, []string{acpPrompt}},
+			{"single_line_no_prompt", acpLine, nil},
+			{"wrapped_48col_with_prompt", acpWrapped, []string{acpPrompt}},
+			{"wrapped_48col_no_prompt", acpWrapped, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if wall, hasWall, errMsg := inspectRouterScreen(tc.echo+"\n❯ \n", tc.prompts); hasWall || errMsg != "" {
+					t.Fatalf("ACP clean echo false-positived: wall=%v/%+v err=%q", hasWall, wall, errMsg)
+				}
+				if _, _, errMsg := inspectRouterScreen(tc.echo+"\nAPI Error: 429 RESOURCE_EXHAUSTED\n", tc.prompts); !strings.Contains(errMsg, "429 RESOURCE_EXHAUSTED") {
+					t.Fatalf("ACP echo missed post-echo 429: err=%q", errMsg)
+				}
+				if wall, hasWall, _ := inspectRouterScreen(tc.echo+"\nNot logged in · Please run /login\n", tc.prompts); !hasWall || wall.Rule != cliAuthRuleLoginBanner {
+					t.Fatalf("ACP echo missed post-echo login wall: hasWall=%v wall=%+v", hasWall, wall)
+				}
+			})
+		}
+	})
+
+	// P0.3: Bidirectional unified tool-block vs echo ordering.
+	t.Run("P0_3_tool_output_and_quoted_tool_header_bidirectional", func(t *testing.T) {
+		t.Parallel()
+		prompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t330",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "Print saved prompt",
+			At:     now,
+		}})
+		// Direction 1: tool output prints the ENTIRE delivered prompt AFTER a real
+		// API error. The tool-printed copy must stay toolLines=true and must NOT
+		// move scanStart past the real API error.
+		indentedDump := "  ⎿  " + strings.ReplaceAll(strings.TrimRight(prompt, "\n"), "\n", "\n     ")
+		toolEchoScreen := strings.Join([]string{
+			"❯ " + strings.TrimRight(prompt, "\n"),
+			"API Error: 500 Internal Server Error",
+			"⏺ Bash(cat /tmp/saved_prompt.txt)",
+			indentedDump,
+			"❯ ",
+		}, "\n")
+		if _, _, errMsg := inspectRouterScreen(toolEchoScreen, []string{prompt}); !strings.Contains(errMsg, "500 Internal Server Error") {
+			t.Fatalf("tool stdout printing full prompt shifted scanStart and hid real API Error 500: got %q", errMsg)
+		}
+
+		// Direction 2: event body quotes a `⏺ Bash(...)` line. markCollieRelayLines
+		// must still classify that quoted line as relay=true (not drop it due to
+		// pre-scanned isTool), and a real login banner after the batch must trigger.
+		quotedToolPrompt := formatDeliverPrompt(routerName, false, "", 200, "collie", []*Trigger{{
+			ID:     "t331",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			Text:   "User pasted:\n⏺ Bash(echo hi)\n⎿  API Error: 529 overloaded_error",
+			At:     now,
+		}})
+		screen2 := "❯ " + strings.TrimRight(quotedToolPrompt, "\n") + "\nNot logged in · Please run /login\n"
+		rawLines := strings.Split(strings.TrimRight(screen2, "\n"), "\n")
+		scanned := scanWorkerScreenLines(rawLines)
+		flags := markCollieRelayLines(scanned, quotedToolPrompt)
+		foundQuotedTool := false
+		for i, info := range scanned {
+			if strings.Contains(info.trimmed, "⏺ Bash(echo hi)") {
+				foundQuotedTool = true
+				if !flags[i] {
+					t.Fatalf("markCollieRelayLines excluded quoted tool header inside delivered body (line %d: %q)", i, info.raw)
+				}
+			}
+		}
+		if !foundQuotedTool {
+			t.Fatal("test setup missing quoted tool header line")
+		}
+		if flags[len(flags)-1] {
+			t.Fatalf("markCollieRelayLines wrongly masked post-batch bare login line")
+		}
+		if wall, hasWall, _ := inspectRouterScreen(screen2, []string{quotedToolPrompt}); !hasWall || wall.Rule != cliAuthRuleLoginBanner {
+			t.Fatalf("quoted tool header inside body broke post-batch login detection: hasWall=%v wall=%+v", hasWall, wall)
+		}
+	})
+
+	// P0.4a: Hot-restart checkpoint restores [A,B,C,D] without duplicating pending
+	// [C,D] into [C,D,C,D] and without evicting confirmed history A,B.
+	t.Run("P0_4_hot_restart_preserves_last_prompts_order_without_duplication", func(t *testing.T) {
+		_, sp, _, _ := newRouterAckTestEnv(t, "claude", "idle", "❯ \n", false)
+		sp.mu.Lock()
+		for _, p := range []string{"prompt-A", "prompt-B", "prompt-C", "prompt-D"} {
+			sp.recordRouterPromptLocked(p)
+		}
+		sp.routerPendingAck = []pendingRouterDelivery{
+			{Seq: 1, Prompt: "prompt-C", TriggerIDs: []string{"t1"}},
+			{Seq: 2, Prompt: "prompt-D", TriggerIDs: []string{"t2"}},
+		}
+		cp := sp.hubRestartCheckpointLocked(version)
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			sp.mu.Unlock()
+			t.Fatalf("marshal checkpoint: %v", err)
+		}
+		sp.mu.Unlock()
+		if err := sp.saveKV(kvHubRestartCheckpoint, string(raw)); err != nil {
+			t.Fatalf("save checkpoint kv: %v", err)
+		}
+
+		// Restore into a fresh Super backed by the same DB.
+		sp2 := &Super{
+			db: sp.db,
+			st: defaultState(sp.dir),
+			workerRuntime: workerRuntime{
+				workerPendingAck: map[string]pendingWorkerDelivery{},
+				workerPromptAt:   map[string]time.Time{},
+				workerTurnAt:     map[string]time.Time{},
+				workerBaseline:   map[string]workerTurnBaseline{},
+			},
+		}
+		sp2.mu.Lock()
+		ok := sp2.loadHubRestartCheckpointLocked()
+		gotLast := append([]string(nil), sp2.routerLastPrompts...)
+		sp2.mu.Unlock()
+		if !ok {
+			t.Fatal("loadHubRestartCheckpointLocked returned false")
+		}
+		want := []string{"prompt-A", "prompt-B", "prompt-C", "prompt-D"}
+		if !slices.Equal(gotLast, want) {
+			t.Fatalf("restored routerLastPrompts = %v, want %v", gotLast, want)
+		}
+		if gotDelivered := sp2.routerDeliveredPrompts(); !slices.Equal(gotDelivered, want) {
+			t.Fatalf("routerDeliveredPrompts() = %v, want deduplicated %v", gotDelivered, want)
+		}
+	})
+
+	// P0.4b: Watchdog nudge participates in hubDeliveries drain and respects hubUpdating.
+	t.Run("P0_4_watchdog_nudge_waits_for_hub_restart_drain", func(t *testing.T) {
+		_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "working", "✻ Thinking…", false)
+		sp.mu.Lock()
+		sp.st.Settings.StallMinutes = 1
+		sp.hubUpdating = true
+		sp.lastScreen[routerName] = screenMark{hash: progressHash("✻ Thinking…"), since: time.Now().Add(-5 * time.Minute)}
+		sp.mu.Unlock()
+
+		// While hubUpdating is true, watchRouter must NOT launch a nudge.
+		sp.watchRouter(context.Background(), map[string]liveAgent{
+			routerName: {Name: routerName, Pane: "r1:p1", Kind: "claude", Status: "working"},
+		}, time.Minute, false, time.Now())
+		sp.mu.Lock()
+		if sp.routerNudgeInFlight != nil || sp.hubDeliveries != 0 {
+			sp.mu.Unlock()
+			t.Fatalf("watchRouter launched nudge while hubUpdating=true: inFlight=%v deliveries=%d", sp.routerNudgeInFlight, sp.hubDeliveries)
+		}
+		sp.hubUpdating = false
+		sp.mu.Unlock()
+
+		// Block inside send_keys so we can assert hubDeliveries > 0 and waitForHubDeliveries blocks until nudge completes.
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var enteredOnce sync.Once
+		mock.onSendKeys = func(_ string, _ []string) {
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+		}
+		sp.watchRouter(context.Background(), map[string]liveAgent{
+			routerName: {Name: routerName, Pane: "r1:p1", Kind: "claude", Status: "working"},
+		}, time.Minute, false, time.Now())
+
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("nudgeStalledRouter did not reach send_keys")
+		}
+		shortCtx, shortCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer shortCancel()
+		if err := sp.waitForHubDeliveries(shortCtx); !errors.Is(err, errHubRestartDeliveriesBusy) {
+			t.Fatalf("waitForHubDeliveries while nudge in flight = %v, want errHubRestartDeliveriesBusy", err)
+		}
+		close(release)
+
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer drainCancel()
+		if err := sp.waitForHubDeliveries(drainCtx); err != nil {
+			t.Fatalf("waitForHubDeliveries after nudge release failed: %v", err)
+		}
+		sp.mu.Lock()
+		recorded := append([]string(nil), sp.routerLastPrompts...)
+		sp.mu.Unlock()
+		if len(recorded) == 0 || !strings.Contains(recorded[len(recorded)-1], routerRetryMark) {
+			t.Fatalf("nudge prompt not recorded before hubDeliveries drained: %v", recorded)
 		}
 	})
 }

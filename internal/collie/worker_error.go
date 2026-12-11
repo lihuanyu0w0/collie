@@ -663,6 +663,70 @@ func lineLooksHardWrapped(raw, trimmed string) bool {
 	return false
 }
 
+type workerToolBlockScanner struct {
+	inToolBlock     bool
+	inCheckmarkTool bool
+	sawClaudeResult bool
+	prevToolRaw     string
+	prevToolTrimmed string
+}
+
+func (s *workerToolBlockScanner) reset() {
+	s.inToolBlock = false
+	s.inCheckmarkTool = false
+	s.sawClaudeResult = false
+	s.prevToolRaw = ""
+	s.prevToolTrimmed = ""
+}
+
+// tryContinue reports whether raw/trimmed continues an already-open tool block.
+// When the line terminates the block, scanner state is reset and false is returned.
+func (s *workerToolBlockScanner) tryContinue(raw, t string) bool {
+	if !s.inToolBlock {
+		return false
+	}
+	isPrompt := strings.HasPrefix(t, "❯") || strings.HasPrefix(t, ">") || strings.HasPrefix(t, "›")
+	isAssistantBullet := strings.HasPrefix(t, "⏺") || strings.HasPrefix(t, "●") || strings.HasPrefix(t, "• ")
+	low := strings.ToLower(t)
+	isFooter := codexFooterStopRe.MatchString(t) || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "esc to cancel")
+	isIndented := raw != strings.TrimLeft(raw, " \t")
+	isTreeOrSub := isToolOutputLine(t) || strings.HasPrefix(t, "⎿")
+	isSecondClaudeSub := s.sawClaudeResult && strings.HasPrefix(t, "⎿")
+	isWrappedCont := !isIndented && !isTreeOrSub && (s.inCheckmarkTool || lineLooksHardWrapped(s.prevToolRaw, s.prevToolTrimmed))
+	if hasExplicitErrorPrefix(t) || isPrompt || isAssistantBullet || isFooter || isSecondClaudeSub || (!isIndented && !isTreeOrSub && !isWrappedCont) {
+		s.reset()
+		return false
+	}
+	if strings.HasPrefix(t, "⎿") {
+		s.sawClaudeResult = true
+	}
+	s.prevToolRaw = raw
+	s.prevToolTrimmed = t
+	return true
+}
+
+// tryStart reports whether raw/trimmed opens a new tool block (call header or
+// tree-connected stdout/stderr line).
+func (s *workerToolBlockScanner) tryStart(raw, t string) bool {
+	if isToolCallHeaderLine(t) {
+		s.inToolBlock = true
+		s.inCheckmarkTool = workerCheckmarkToolHeaderRe.MatchString(t)
+		s.sawClaudeResult = false
+		s.prevToolRaw = raw
+		s.prevToolTrimmed = t
+		return true
+	}
+	if isToolOutputLine(t) {
+		s.inToolBlock = true
+		s.inCheckmarkTool = false
+		s.sawClaudeResult = false
+		s.prevToolRaw = raw
+		s.prevToolTrimmed = t
+		return true
+	}
+	return false
+}
+
 // scanWorkerScreenLines classifies non-empty terminal/transcript lines and
 // marks tool-call headers, their indented/tree-connected stdout/stderr, and
 // hard-wrapped continuation lines inside tool blocks so autonomous tool output
@@ -673,77 +737,33 @@ func scanWorkerScreenLines(rawLines []string) []screenLineInfo {
 
 func scanWorkerScreenLinesSkipping(rawLines []string, skip []bool) []screenLineInfo {
 	var out []screenLineInfo
-	inToolBlock := false
-	inCheckmarkTool := false
-	sawClaudeResult := false
+	var ts workerToolBlockScanner
 	blankSeen := false
-	prevToolRaw := ""
-	prevToolTrimmed := ""
 	for i, raw := range rawLines {
 		t := strings.TrimSpace(raw)
 		if t == "" {
 			blankSeen = true
-			inToolBlock = false
-			inCheckmarkTool = false
-			sawClaudeResult = false
-			prevToolRaw = ""
-			prevToolTrimmed = ""
+			ts.reset()
 			continue
 		}
 		if i < len(skip) && skip[i] {
-			inToolBlock = false
-			inCheckmarkTool = false
-			sawClaudeResult = false
-			prevToolRaw = ""
-			prevToolTrimmed = ""
+			ts.reset()
 			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: false, hadBlankBefore: blankSeen})
 			blankSeen = false
 			continue
 		}
 		if isToolCallHeaderLine(t) {
-			inToolBlock = true
-			inCheckmarkTool = workerCheckmarkToolHeaderRe.MatchString(t)
-			sawClaudeResult = false
-			prevToolRaw = raw
-			prevToolTrimmed = t
+			ts.tryStart(raw, t)
 			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
 			blankSeen = false
 			continue
 		}
-		if inToolBlock {
-			isPrompt := strings.HasPrefix(t, "❯") || strings.HasPrefix(t, ">") || strings.HasPrefix(t, "›")
-			isAssistantBullet := strings.HasPrefix(t, "⏺") || strings.HasPrefix(t, "●") || strings.HasPrefix(t, "• ")
-			low := strings.ToLower(t)
-			isFooter := codexFooterStopRe.MatchString(t) || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "esc to cancel")
-			isIndented := raw != strings.TrimLeft(raw, " \t")
-			isTreeOrSub := isToolOutputLine(t) || strings.HasPrefix(t, "⎿")
-			isSecondClaudeSub := sawClaudeResult && strings.HasPrefix(t, "⎿")
-			isWrappedCont := !isIndented && !isTreeOrSub && (inCheckmarkTool || lineLooksHardWrapped(prevToolRaw, prevToolTrimmed))
-			if hasExplicitErrorPrefix(t) || isPrompt || isAssistantBullet || isFooter || isSecondClaudeSub || (!isIndented && !isTreeOrSub && !isWrappedCont) {
-				inToolBlock = false
-				inCheckmarkTool = false
-				sawClaudeResult = false
-				prevToolRaw = ""
-				prevToolTrimmed = ""
-			} else {
-				if strings.HasPrefix(t, "⎿") {
-					sawClaudeResult = true
-				}
-				prevToolRaw = raw
-				prevToolTrimmed = t
-				out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
-				blankSeen = false
-				continue
-			}
+		if ts.tryContinue(raw, t) {
+			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
+			blankSeen = false
+			continue
 		}
-		isTree := isToolOutputLine(t)
-		if isTree {
-			inToolBlock = true
-			inCheckmarkTool = false
-			sawClaudeResult = false
-			prevToolRaw = raw
-			prevToolTrimmed = t
-		}
+		isTree := ts.tryStart(raw, t)
 		out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: isTree, hadBlankBefore: blankSeen})
 		blankSeen = false
 	}

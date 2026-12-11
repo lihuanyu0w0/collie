@@ -428,6 +428,18 @@ func (sp *Super) recordRouterPromptLocked(prompt string) {
 	}
 }
 
+func (sp *Super) recordRouterPromptIfMissingLocked(prompt string) {
+	if sp == nil || strings.TrimSpace(prompt) == "" {
+		return
+	}
+	for _, existing := range sp.routerLastPrompts {
+		if existing == prompt {
+			return
+		}
+	}
+	sp.recordRouterPromptLocked(prompt)
+}
+
 func (sp *Super) recordWorkerPromptLocked(name, prompt string) {
 	if sp == nil || name == "" || strings.TrimSpace(prompt) == "" {
 		return
@@ -443,22 +455,34 @@ func (sp *Super) recordWorkerPromptLocked(name, prompt string) {
 }
 
 func (sp *Super) routerDeliveredPrompts(extraSpans ...string) []string {
-	var spans []string
+	var raw []string
 	if sp != nil {
 		sp.mu.Lock()
-		spans = make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
-		spans = append(spans, sp.routerLastPrompts...)
+		raw = make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
+		raw = append(raw, sp.routerLastPrompts...)
 		for _, p := range sp.routerPendingAck {
 			if strings.TrimSpace(p.Prompt) != "" {
-				spans = append(spans, p.Prompt)
+				raw = append(raw, p.Prompt)
 			}
 		}
 		sp.mu.Unlock()
 	}
 	for _, s := range extraSpans {
 		if strings.TrimSpace(s) != "" {
-			spans = append(spans, s)
+			raw = append(raw, s)
 		}
+	}
+	if len(raw) <= 1 {
+		return raw
+	}
+	seen := make(map[string]struct{}, len(raw))
+	spans := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		spans = append(spans, s)
 	}
 	return spans
 }

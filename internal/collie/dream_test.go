@@ -452,6 +452,8 @@ func TestDreamPromptEnvironmentHygieneContractAndNoInternalTerms(t *testing.T) {
 		"git worktree prune",
 		"/tmp/collie-*",
 		">7d",
+		"confirmed temp/scratch only",
+		"not active cwd/process-referenced",
 		"dead orphan sockets",
 		"verify no live process holds them",
 		"preserve unique history verbatim",

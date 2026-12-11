@@ -482,14 +482,83 @@ func (sp *Super) hiddenWorkerEventNameLocked(id string) string {
 	return ""
 }
 
+type workerEventGenStatus int
+
+const (
+	workerEventGenMatched workerEventGenStatus = iota
+	workerEventGenMismatch
+	workerEventGenUnknown
+)
+
+// workerGenerationForEventLocked verifies that sp.st.Workers[name] still
+// represents the worker generation that emitted an event at eventAt. Because
+// worker names can be reused after an earlier generation ends, a newer worker's
+// CreatedAt, OriginEntry timestamp, or spawn row after eventAt proves a
+// generation mismatch and prevents cross-linking an old failure to a new task.
+func (sp *Super) workerGenerationForEventLocked(name string, eventAt time.Time) workerEventGenStatus {
+	name = strings.TrimSpace(name)
+	if sp == nil || sp.st == nil || name == "" {
+		return workerEventGenUnknown
+	}
+	w := sp.st.Workers[name]
+	if w == nil {
+		return workerEventGenUnknown
+	}
+	if !eventAt.IsZero() {
+		if !w.CreatedAt.IsZero() && eventAt.Before(w.CreatedAt) {
+			return workerEventGenMismatch
+		}
+		if oid := strings.TrimSpace(w.OriginEntry); oid != "" {
+			if oe := sp.findEntryLocked(oid); oe != nil && !oe.At.IsZero() && eventAt.Before(oe.At) {
+				return workerEventGenMismatch
+			}
+		}
+		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+			e := sp.st.Entries[i]
+			if e == nil || e.Role != "event" || e.Tone != "spawn" || e.Ref != name {
+				continue
+			}
+			if !e.At.IsZero() && e.At.After(eventAt) {
+				return workerEventGenMismatch
+			}
+		}
+		return workerEventGenMatched
+	}
+	// When eventAt is zero, check if multiple visible spawn rows exist for the
+	// same worker name; if so, generation cannot be confirmed safely.
+	spawns := 0
+	for _, e := range sp.st.Entries {
+		if e != nil && e.Role == "event" && e.Tone == "spawn" && e.Ref == name {
+			spawns++
+			if spawns > 1 {
+				return workerEventGenUnknown
+			}
+		}
+	}
+	return workerEventGenMatched
+}
+
 // humanOriginQuoteLocked walks a worker's OriginEntry back to the human
 // message that spawned it (through intermediate Collie quotes or a parent
 // worker's report). Workers without a human origin (timers, routines,
 // webhook/system turns) yield nil.
 func (sp *Super) humanOriginQuoteLocked(name string) *Quote {
-	w := sp.st.Workers[strings.TrimSpace(name)]
+	q, _ := sp.humanOriginQuoteForEventLocked(name, time.Time{})
+	return q
+}
+
+func (sp *Super) humanOriginQuoteForEventLocked(name string, eventAt time.Time) (*Quote, workerEventGenStatus) {
+	name = strings.TrimSpace(name)
+	gen := sp.workerGenerationForEventLocked(name, eventAt)
+	if gen != workerEventGenMatched {
+		return nil, gen
+	}
+	return sp.humanOriginQuoteForWorkerLocked(sp.st.Workers[name])
+}
+
+func (sp *Super) humanOriginQuoteForWorkerLocked(w *Worker) (*Quote, workerEventGenStatus) {
 	if w == nil {
-		return nil
+		return nil, workerEventGenUnknown
 	}
 	seen := map[string]bool{}
 	id := strings.TrimSpace(w.OriginEntry)
@@ -497,51 +566,72 @@ func (sp *Super) humanOriginQuoteLocked(name string) *Quote {
 		seen[id] = true
 		e := sp.findEntryLocked(id)
 		if e == nil {
-			return nil
+			return nil, workerEventGenMatched
 		}
 		switch e.Role {
 		case "user":
-			return sp.quoteLocked(e.ID)
+			return sp.quoteLocked(e.ID), workerEventGenMatched
 		case "collie":
 			// A pick decision card carries the human's actual choice, so prefer
 			// "你选择了" even when the card also quotes an earlier message; only
 			// fall back to walking e.Re when there is no pick.
 			if e.Pick != nil && (e.Pick.State == "picked" || e.Pick.State == "custom") && e.Pick.Text != "" {
-				return &Quote{Entry: e.ID, Who: "你选择了", Text: "「" + e.Pick.Text + "」"}
+				return &Quote{Entry: e.ID, Who: "你选择了", Text: "「" + e.Pick.Text + "」"}, workerEventGenMatched
 			}
 			if e.Re != nil && strings.TrimSpace(e.Re.Entry) != "" {
 				id = strings.TrimSpace(e.Re.Entry)
 				continue
 			}
-			return nil
+			return nil, workerEventGenMatched
 		case "event":
 			ref := strings.TrimSpace(e.Ref)
 			if isWorkerEntryRef(ref) {
+				pgen := sp.workerGenerationForEventLocked(ref, e.At)
+				if pgen != workerEventGenMatched {
+					return nil, pgen
+				}
 				if pw := sp.st.Workers[ref]; pw != nil && strings.TrimSpace(pw.OriginEntry) != "" {
 					id = strings.TrimSpace(pw.OriginEntry)
 					continue
 				}
 			}
-			return nil
+			return nil, workerEventGenMatched
 		}
-		return nil
+		return nil, workerEventGenMatched
 	}
-	return nil
+	return nil, workerEventGenMatched
 }
 
 // derefReplyQuoteLocked resolves a reply's --re. When it points at a hidden
 // worker event row, the quote is rewritten to the human message that originated
-// that worker so the UI can anchor the reply under a visible bubble; a worker
-// with no human origin (timer/routine/webhook) yields no quote at all instead of
-// a reference to an invisible event.
+// that worker generation so the UI can anchor the reply under a visible bubble.
+// When the worker name was reused by a newer generation or generation cannot be
+// confirmed, it preserves a non-jumpable failure/event summary instead of
+// cross-linking to the newer worker's origin. A same-generation worker with no
+// human origin (timer/routine/webhook) yields no quote.
 func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	q := sp.quoteLocked(id)
 	name := sp.hiddenWorkerEventNameLocked(id)
 	if name == "" {
 		return q, ""
 	}
-	if hq := sp.humanOriginQuoteLocked(name); hq != nil {
+	var eventAt time.Time
+	if e := sp.findEntryLocked(id); e != nil {
+		eventAt = e.At
+	} else if t := sp.findTriggerLocked(id); t != nil {
+		eventAt = t.At
+	}
+	hq, gen := sp.humanOriginQuoteForEventLocked(name, eventAt)
+	if hq != nil {
 		return hq, ""
+	}
+	if gen != workerEventGenMatched && q != nil && strings.TrimSpace(q.Text) != "" {
+		return &Quote{
+			Entry:  "",
+			Worker: name,
+			Who:    orStr(strings.TrimSpace(q.Who), name),
+			Text:   q.Text,
+		}, ""
 	}
 	return nil, "--re " + raw + " points at a hidden worker event with no human original message; the reply went out without a quote"
 }
@@ -664,7 +754,11 @@ func (sp *Super) quoteLocked(id string) *Quote {
 	w := sp.st.Workers[name]
 	if w != nil || (t.Source == "worker" && name != "") {
 		entryID, linked := sp.workerTriggerEntryLocked(t, name)
-		text := workerQuoteText(t, linked, w, name)
+		wForQuote := w
+		if w != nil && sp.workerGenerationForEventLocked(name, t.At) != workerEventGenMatched {
+			wForQuote = nil
+		}
+		text := workerQuoteText(t, linked, wForQuote, name)
 		if text == "" {
 			return nil
 		}
@@ -775,7 +869,7 @@ func (sp *Super) workerProvenanceQuoteLocked(workerName, replyTopic string, expl
 	if !explicit && tp != "" && topicsConflict(sp.workerTopicLocked(name), tp) {
 		return nil, ""
 	}
-	hq := sp.humanOriginQuoteLocked(name)
+	hq, _ := sp.humanOriginQuoteForWorkerLocked(w)
 	if hq == nil {
 		if origID := strings.TrimSpace(w.OriginEntry); origID != "" {
 			if orig := sp.findEntryLocked(origID); orig != nil && orig.Role == "collie" {

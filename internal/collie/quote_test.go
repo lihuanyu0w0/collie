@@ -516,3 +516,106 @@ func TestWorkerFailureEventsDereferenceToHumanOriginWithVisibleSpawn(t *testing.
 		})
 	}
 }
+
+// TestWorkerFailureQuoteDoesNotCrossLinkToReusedSameNameWorker verifies P1.1:
+// when a worker ends and a newer worker reuses the same name for a different
+// human task, replying with --re to the older worker's failure trigger must
+// never cross-link to the newer worker's OriginEntry (or leak its Task/error),
+// and instead preserves a non-jumpable failure summary (Entry == "").
+func TestWorkerFailureQuoteDoesNotCrossLinkToReusedSameNameWorker(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	sp.mu.Lock()
+	// Generation 1: human message e1 -> worker "build" spawned at t-20m -> failed at t-15m.
+	e1 := sp.addEntryLocked("user", mainThread, "修一下登录超时 bug", "", "")
+	e1.At = now.Add(-20 * time.Minute)
+	eSpawn1 := sp.addEntryLocked("event", mainThread, "派出 build（claude）：修登录超时", "build", "spawn")
+	eSpawn1.At = now.Add(-19 * time.Minute)
+	wkGen1 := &Worker{
+		Name: "build", Kind: "claude", Thread: mainThread, OriginEntry: e1.ID,
+		Task: "修登录超时", Status: "working", CreatedAt: now.Add(-19 * time.Minute),
+	}
+	sp.st.Workers["build"] = wkGen1
+	sp.failWorkerAPIErrorLocked(wkGen1, "API Error: 502 Bad Gateway", "running login test", 2)
+	tFailGen1 := sp.st.Triggers[len(sp.st.Triggers)-1]
+	tFailGen1.At = now.Add(-15 * time.Minute)
+	tFailGen1.Status = "delivered"
+
+	// Generation 2: worker "build" reused at t-5m for an unrelated human task e2.
+	e2 := sp.addEntryLocked("user", mainThread, "部署文档站点到测试环境", "", "")
+	e2.At = now.Add(-6 * time.Minute)
+	eSpawn2 := sp.addEntryLocked("event", mainThread, "派出 build（codex）：部署文档站点", "build", "spawn")
+	eSpawn2.At = now.Add(-5 * time.Minute)
+	sp.st.Workers["build"] = &Worker{
+		Name: "build", Kind: "codex", Thread: mainThread, OriginEntry: e2.ID,
+		Task: "部署文档站点", Status: "working", CreatedAt: now.Add(-5 * time.Minute),
+	}
+	sp.mu.Unlock()
+
+	t.Run("reused_same_name_worker_keeps_non_jumpable_failure_summary", func(t *testing.T) {
+		reply, warn := sp.Reply(mainThread, "上一轮登录构建因 502 中断，已记录。", tFailGen1.ID, nil)
+		if warn != "" {
+			t.Fatalf("unexpected warn: %q", warn)
+		}
+		if reply.Re == nil {
+			t.Fatal("expected non-jumpable failure summary quote, got nil")
+		}
+		if reply.Re.Entry != "" {
+			t.Fatalf("old failure quote must NOT jump to new worker origin/spawn (got Entry=%q, e2=%q, eSpawn2=%q): %+v",
+				reply.Re.Entry, e2.ID, eSpawn2.ID, reply.Re)
+		}
+		if reply.Re.Worker != "build" || !strings.Contains(reply.Re.Text, "502 Bad Gateway") {
+			t.Fatalf("quote = %+v, want worker=build and gen1 502 summary", reply.Re)
+		}
+		if strings.Contains(reply.Re.Text, "部署文档站点") {
+			t.Fatalf("quote leaked newer worker's task text: %+v", reply.Re)
+		}
+	})
+
+	t.Run("pruned_worker_also_keeps_non_jumpable_failure_summary", func(t *testing.T) {
+		sp.mu.Lock()
+		delete(sp.st.Workers, "build")
+		sp.mu.Unlock()
+		reply, warn := sp.Reply(mainThread, "旧 worker 已清理，保留故障摘要。", tFailGen1.ID, nil)
+		if warn != "" {
+			t.Fatalf("unexpected warn: %q", warn)
+		}
+		if reply.Re == nil || reply.Re.Entry != "" || !strings.Contains(reply.Re.Text, "502 Bad Gateway") {
+			t.Fatalf("pruned worker quote = %+v, want Entry=\"\" with 502 failure summary", reply.Re)
+		}
+	})
+
+	t.Run("parent_worker_name_reuse_does_not_cross_link_child_origin", func(t *testing.T) {
+		sp.mu.Lock()
+		// Parent gen 1 report at t-12m spawned child "child-wk" at t-11m;
+		// parent name "parent-wk" is later reused at t-2m for unrelated eNewParent.
+		eParentReport := sp.addEntryLocked("event", mainThread, "parent-wk 回报：排查完成", "parent-wk", "done")
+		eParentReport.At = now.Add(-12 * time.Minute)
+		eNewParent := sp.addEntryLocked("user", mainThread, "无关的新任务：升级依赖", "", "")
+		eNewParent.At = now.Add(-3 * time.Minute)
+		sp.st.Workers["parent-wk"] = &Worker{
+			Name: "parent-wk", Kind: "claude", Thread: mainThread, OriginEntry: eNewParent.ID,
+			Task: "升级依赖", Status: "working", CreatedAt: now.Add(-2 * time.Minute),
+		}
+		childWk := &Worker{
+			Name: "child-wk", Kind: "claude", Thread: mainThread, OriginEntry: eParentReport.ID,
+			Task: "子任务验证", Status: "working", CreatedAt: now.Add(-11 * time.Minute),
+		}
+		sp.st.Workers["child-wk"] = childWk
+		sp.failWorkerAPIErrorLocked(childWk, "API Error: 503 Service Unavailable", "verifying", 1)
+		tChildFail := sp.st.Triggers[len(sp.st.Triggers)-1]
+		tChildFail.At = now.Add(-10 * time.Minute)
+		tChildFail.Status = "delivered"
+		sp.mu.Unlock()
+
+		reply, warn := sp.Reply(mainThread, "子任务遇到 503。", tChildFail.ID, nil)
+		if warn != "" {
+			t.Fatalf("unexpected warn: %q", warn)
+		}
+		if reply.Re == nil || reply.Re.Entry != "" || !strings.Contains(reply.Re.Text, "503 Service Unavailable") {
+			t.Fatalf("parent-reused child quote = %+v, want non-jumpable 503 summary (must not link to %s)", reply.Re, eNewParent.ID)
+		}
+	})
+}

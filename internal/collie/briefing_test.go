@@ -511,8 +511,8 @@ func TestStaleFollowZeroTokenGateAndWeekdays(t *testing.T) {
 	} else {
 		for _, want := range []string{
 			freshOpt.ID,
-			"cite existing open pending cards without duplicating `--opt`",
-			"add `--opt` only when no card is open",
+			"per item, cite open pending cards without duplicating `--opt`",
+			"add `--opt` only if none",
 			"reply",
 			"stay silent if resolved",
 		} {
@@ -960,6 +960,7 @@ func TestBuildProactiveCheckinPromptBalancedCadence(t *testing.T) {
 	for _, want := range []string{
 		"Custom instructions:\nFocus on release blockers and test flakes.",
 		"`/usr/local/bin/collie reply`",
+		"per item: cite open pending cards; `--opt` only if none",
 		"substantive new progress",
 		"else silent",
 	} {
@@ -970,6 +971,65 @@ func TestBuildProactiveCheckinPromptBalancedCadence(t *testing.T) {
 	for _, forbidden := range []string{"Strict silence rule", "stay strictly silent", "ONLY when"} {
 		if strings.Contains(customPrompt, forbidden) {
 			t.Fatalf("custom proactive prompt must not contain overly strict %q:\n%s", forbidden, customPrompt)
+		}
+	}
+}
+
+// TestRoutinesSurface7DayOpenPendingCards verifies P1.3: open pending cards
+// older than 24h (e.g. 72h, within the 7-day window) are surfaced in weekly
+// review, morning brief (and combined morning+weekly), and proactive check-in
+// signals so the router can cite them per item instead of duplicating --opt.
+func TestRoutinesSurface7DayOpenPendingCards(t *testing.T) {
+	t.Parallel()
+	loc := time.FixedZone("CST", 8*3600)
+	sp, _, _ := newPendingTestEnv(t)
+	mon := time.Date(2026, 12, 7, 9, 5, 0, 0, loc)
+
+	// Open task untouched for 4 days (>3d weekly threshold and >24h proactive threshold).
+	taskDir := filepath.Join(sp.memDir(), "tasks")
+	if err := os.MkdirAll(taskDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	taskPath := filepath.Join(taskDir, "migrate-db.md")
+	if err := os.WriteFile(taskPath, []byte("# Migrate DB\n- [~] waiting on schema decision\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fourDaysAgo := mon.Add(-96 * time.Hour)
+	if err := os.Chtimes(taskPath, fourDaysAgo, fourDaysAgo); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open pending card created 72h ago (> 24h pendingMaxAge, <= 7d).
+	oldCard, warn := sp.Reply(mainThread, "是否切换新数据库 schema？", "", []string{"切换", "暂缓"})
+	if warn != "" || oldCard == nil {
+		t.Fatalf("Reply oldCard = (%+v, %q)", oldCard, warn)
+	}
+	sp.mu.Lock()
+	oldCard.At = mon.Add(-72 * time.Hour)
+	sp.changedLocked()
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Weekly review gate must surface the 72h open pending card.
+	weeklySig := sp.evalWeeklyReviewGate(mon)
+	if !weeklySig.Fired || !strings.Contains(strings.Join(weeklySig.Summary, "\n"), oldCard.ID) {
+		t.Fatalf("weekly review gate missed 72h open pending card %s: %+v", oldCard.ID, weeklySig)
+	}
+	// Morning brief gate (and therefore combined morning+weekly) must surface the 72h open pending card.
+	morningSig := sp.evalMorningBriefGate(mon, time.Time{})
+	if !morningSig.Fired || !strings.Contains(strings.Join(morningSig.Summary, "\n"), oldCard.ID) {
+		t.Fatalf("morning brief gate missed 72h open pending card %s: %+v", oldCard.ID, morningSig)
+	}
+	// Proactive check-in gate must also surface the 72h open pending card.
+	proSig, _ := sp.evalProactiveCheckinGate(mon, defaultProactiveCheckinConfig(), routineState{})
+	if !proSig.Fired || !strings.Contains(strings.Join(proSig.Summary, "\n"), oldCard.ID) {
+		t.Fatalf("proactive check-in gate missed 72h open pending card %s: %+v", oldCard.ID, proSig)
+	}
+	// Combined weekly+morning prompt includes the 72h card ID and per-item dedup guidance.
+	combined := buildCombinedMorningWeeklyPrompt("collie", mon, morningSig.Summary, weeklySig.Summary)
+	for _, want := range []string{oldCard.ID, "per item cite open pending cards", "`--opt` continue/close if none"} {
+		if !strings.Contains(combined, want) {
+			t.Fatalf("combined morning+weekly prompt missing %q:\n%s", want, combined)
 		}
 	}
 }

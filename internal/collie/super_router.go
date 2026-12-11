@@ -1203,16 +1203,44 @@ func (sp *Super) routerScreenError(screen string, extraPrompts ...string) string
 
 func routerScreenErrorEx(screen string, deliveredPrompts []string) string {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	// Only look at what the agent printed after our prompt, never at the event text itself.
 	boundary := analyzeCollieInputBoundary(lines, deliveredPrompts, true)
+	return routerScreenErrorWithBoundary(lines, boundary)
+}
+
+// inspectRouterScreen runs one unified input-boundary and tool-block analysis
+// on screen and feeds that shared classification into both CLI auth-wall
+// detection and router screen-error detection, avoiding duplicate normalization
+// and guaranteeing identical boundaries across both detectors.
+func inspectRouterScreen(screen string, deliveredPrompts []string) (cliAuthWall, bool, string) {
+	if strings.TrimSpace(screen) == "" {
+		return cliAuthWall{}, false, ""
+	}
+	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	boundary := analyzeCollieInputBoundary(rawLines, deliveredPrompts, true)
+	if wall, ok := detectCLIAuthWallWithBoundary(rawLines, boundary, cliAuthDetectOptions{
+		IgnoreSpans:             deliveredPrompts,
+		AnchorAfterRouterPrompt: true,
+	}); ok {
+		return wall, true, ""
+	}
+	return cliAuthWall{}, false, routerScreenErrorWithBoundary(rawLines, boundary)
+}
+
+func (sp *Super) inspectRouterScreen(screen string, extraPrompts ...string) (cliAuthWall, bool, string) {
+	return inspectRouterScreen(screen, sp.routerDeliveredPrompts(extraPrompts...))
+}
+
+func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary) string {
+	// Only look at what the agent printed after our prompt, never at the event text itself.
 	start := boundary.scanStart
 	envelope := boundary.relayLines
+	toolLines := boundary.toolLines
 	// Prefer scanning only the tail after the last normal assistant reply block
 	// so stale errors from earlier on screen or wrapped prose inside a completed
 	// assistant reply cannot trigger false fatal/quota errors.
 	lastReply := -1
 	for i := start; i < len(lines); i++ {
-		if envelope[i] {
+		if envelope[i] || (i < len(toolLines) && toolLines[i]) {
 			continue
 		}
 		trimmed := strings.TrimSpace(lines[i])
@@ -1259,7 +1287,7 @@ func routerScreenErrorEx(screen string, deliveredPrompts []string) string {
 		return msg
 	}
 	for i := start; i < len(lines); i++ {
-		if envelope[i] {
+		if envelope[i] || (i < len(toolLines) && toolLines[i]) {
 			continue
 		}
 		l := strings.TrimSpace(lines[i])
@@ -1389,14 +1417,15 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		}
 		return
 	}
-	if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerAuthDetectOptions()); ok {
+	wall, hasWall, msg := sp.inspectRouterScreen(rr.Text)
+	if hasWall {
 		sp.mu.Lock()
 		curKind := sp.effectiveRouterSettingsLocked().RouterKind
 		sp.mu.Unlock()
 		sp.handleRouterAuthWall(ctx, pane, curKind, wall)
 		return
 	}
-	if msg := sp.routerScreenError(rr.Text); msg != "" {
+	if msg != "" {
 		// Deterministic quota / usage-limit / credit exhaustion never recovers
 		// from short backoff retries: skip all 3 retries immediately and either
 		// auto-switch to the configured fallback or present one-click switch
@@ -2636,14 +2665,15 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 	if err != nil {
 		return false
 	}
-	if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerAuthDetectOptions(due.Prompt)); ok {
+	wall, hasWall, screenErr := sp.inspectRouterScreen(rr.Text, due.Prompt)
+	if hasWall {
 		log.Printf("router delivery ack: auth wall on %s (rule=%s); hand off to router error path (triggers=%v)", checkPane, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)), due.TriggerIDs)
 		sp.mu.Lock()
 		sp.clearRouterPendingAcksLocked()
 		sp.mu.Unlock()
 		return true
 	}
-	if msg := sp.routerScreenError(rr.Text, due.Prompt); msg != "" {
+	if screenErr != "" {
 		log.Printf("router delivery ack: screen error on %s; hand off to router error path (triggers=%v)", checkPane, due.TriggerIDs)
 		sp.mu.Lock()
 		sp.clearRouterPendingAcksLocked()
