@@ -463,13 +463,20 @@ func TestRouterDocTopicAggregationGuidance(t *testing.T) {
 		"`[topic: X]`",
 		"`Active topics`",
 		"fixed, no date prefix",
+		"1 closable task = 1 natural title",
+		"no forced format",
+		"context if ambiguous",
+		"split independent sub-tasks",
+		"on follow-ups/fixes/wrap-up",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing topic aggregation rule %q:\n%s", want, doc)
 		}
 	}
-	if strings.Contains(doc, "per workstream") {
-		t.Fatalf("ROUTER.md must not frame --topic as broad 'per workstream' buckets:\n%s", doc)
+	for _, banned := range []string{"per workstream", "Area-Task"} {
+		if strings.Contains(doc, banned) {
+			t.Fatalf("ROUTER.md must not frame --topic with %q:\n%s", banned, doc)
+		}
 	}
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
 	mb, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))

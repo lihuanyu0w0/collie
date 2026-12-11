@@ -194,10 +194,16 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 		`prune stale "(inferred)"`,
 		"1 short rule/bullet",
 		"no dense comma-packed paragraphs",
+		"1 task = 1 readable topic",
+		"merge synonym fragments or split catch-alls only",
+		"never rename by format/prefix or merge independent sub-tasks",
 	} {
 		if !strings.Contains(dreamPrompt, want) {
-			t.Fatalf("dreamPrompt missing instructions dedup / inferred retirement clause %q:\n%s", want, dreamPrompt)
+			t.Fatalf("dreamPrompt missing instructions dedup / inferred retirement / topic granularity clause %q:\n%s", want, dreamPrompt)
 		}
+	}
+	if strings.Contains(dreamPrompt, "Area-Task") {
+		t.Fatalf("dreamPrompt must not mandate rigid Area-Task format:\n%s", dreamPrompt)
 	}
 
 	// Seed controllable up-front files (~5.5 KB) + large hub-written messages.md (~6 KB)
