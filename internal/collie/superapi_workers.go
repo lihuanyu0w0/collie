@@ -35,7 +35,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Label = cleanWorkerLabel(body.Label)
-	topic, topicWarn, err := normalizeTopicInput(body.Topic)
+	topic, err := normalizeTopicInput(body.Topic)
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
@@ -133,10 +133,8 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sup.mu.Lock()
 	wkCwd, cwdFallback := wk.Cwd, wk.cwdFallbackNote
-	wkMachine := wk.Machine
 	s.sup.mu.Unlock()
-	res := map[string]any{"worker": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd,
-		"note": "its agent is starting; you will get a [collie] event when it reports, finishes, gets blocked or fails. Tell the human it is on its way, not that it is done"}
+	res := map[string]any{"worker": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
 	if cwdFallback != "" {
 		res["cwd_fallback"] = cwdFallback
 	}
@@ -148,10 +146,6 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if wk.OriginEntry != "" {
 		res["origin_entry"] = wk.OriginEntry
-	}
-	briefWarn := spawnBriefLengthWarning(body.Task, strings.TrimSpace(wkMachine) != "")
-	if mergedWarn := joinWarnings(topicWarn, briefWarn); mergedWarn != "" {
-		res["warning"] = mergedWarn
 	}
 	writeJSON(w, 202, res)
 }
@@ -198,7 +192,7 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	}
 	sp.touchWorkerActivityLocked(body.To, time.Now(), true)
 	sp.mu.Unlock()
-	writeJSON(w, 202, map[string]any{"trigger": t.ID, "note": "queued; delivered when the worker is free"})
+	writeJSON(w, 202, map[string]any{"trigger": t.ID, "status": "queued"})
 }
 
 func (s *Server) superReport(w http.ResponseWriter, r *http.Request) {

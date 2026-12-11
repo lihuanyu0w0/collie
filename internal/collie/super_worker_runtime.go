@@ -720,7 +720,7 @@ func (sp *Super) workerDead(ctx context.Context, w *Worker) {
 		w.LastError = clip(fmt.Sprintf("%s agent exited or failed to start in pane", orStr(strings.TrimSpace(w.Kind), "worker")), 200)
 	}
 	sp.ingestLocked("worker", w.Thread, w.Name, fmt.Sprintf(
-		"worker %s failed: %s isn't running in its pane (it never started, or it quit), so its task was not delivered. Last lines on its screen:\n%s\nFix the cause or tell the human; spawn a new worker to retry.",
+		"worker %s failed: %s not running in pane (task undelivered).\nScreen:\n%s",
 		w.Name, w.Kind, tail), "", "", w.Name)
 	sp.changedLocked()
 }
@@ -853,12 +853,12 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		}
 		askNow := sp.st.Settings.AskPermissions
 		surfaceNow := sp.markWorkerBlockedLocked(w.Name, now, askNow)
-		note := "the human also sees it as a card in chat"
+		note := "human sees card"
 		if !askNow && !surfaceNow {
-			note = fmt.Sprintf("bypass mode: routed to you silently first — handle routine prompts via `%s answer %s <choice>` so the human is not interrupted; if unresolved after %ds it will surface as a card", sp.cliBin(), w.Name, int(sp.bypassBlockedGrace().Seconds()))
+			note = fmt.Sprintf("bypass: silent for %ds before surfacing", int(sp.bypassBlockedGrace().Seconds()))
 		}
 		t := sp.ingestLocked("worker", w.Thread, w.Name,
-			fmt.Sprintf("worker %s is BLOCKED on a dialog in its terminal (%s). Screen:\n%s%s\nIf the answer follows from what the human asked, or is routine, answer it yourself: `%s answer %s <choice>`. Leave it to the human only when it is theirs to decide (see ROUTER.md).", w.Name, note, summary, choices, sp.cliBin(), w.Name), "", "", w.Name)
+			fmt.Sprintf("worker %s is BLOCKED on a dialog (%s). Answer routine prompts via `%s answer %s <choice>`; else leave for human.\nScreen:\n%s%s", w.Name, note, sp.cliBin(), w.Name, summary, choices), "", "", w.Name)
 		if surfaceNow {
 			e := sp.addEntryLocked("event", w.Thread, w.Name+" 等你确认", w.Name, "blocked")
 			if t != nil && e != nil {
@@ -1005,7 +1005,7 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		log.Printf("worker %s: abnormal empty-output settle (%s); alerting router", w.Name, detail)
 		bin := sp.cliBin()
 		sp.ingestLocked("worker", w.Thread, w.Name, fmt.Sprintf(
-			"worker %s settled with no visible assistant text output and no `collie report` (%s). The model may have exhausted its thinking/output limit or returned an empty reply. Inspect via `%s show %s` or its terminal, then send a follow-up to continue or wrap up.",
+			"worker %s settled with empty output and no report (%s). Inspect via `%s show %s`.",
 			w.Name, detail, bin, w.Name,
 		), "", "", w.Name)
 	} else {
@@ -1818,7 +1818,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, w *Worker, ack pend
 		if cur := sp.st.Workers[w.Name]; cur == w && !w.Ended && !w.Stopped {
 			log.Printf("worker %s: prompt still unconsumed after retries on %s", w.Name, pane)
 			sp.ingestLocked("worker", w.Thread, w.Name,
-				fmt.Sprintf("worker %s did not appear to start after delivering its prompt (retried %d times); inspect its terminal or resend.", w.Name, ack.attempts), "", "", w.Name)
+				fmt.Sprintf("worker %s did not start after %d prompt retries; inspect or resend.", w.Name, ack.attempts), "", "", w.Name)
 		}
 	}
 	sp.mu.Unlock()

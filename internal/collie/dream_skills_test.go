@@ -115,7 +115,7 @@ func TestDreamSkillFullExtractionUntruncatedAndAttentionSeparation(t *testing.T)
 	if len(trigs) != 1 {
 		t.Fatalf("routine:dream_skills triggers = %d, want 1", len(trigs))
 	}
-	for _, full := range []string{longCreate, longFix, enFix, "一键落盘更新", "先跳过", "--opt"} {
+	for _, full := range []string{longCreate, longFix, enFix, "Skill 演进", "--opt", "--re"} {
 		if !strings.Contains(trigs[0].Text, full) {
 			t.Fatalf("routine:dream_skills prompt missing %q:\n%s", full, trigs[0].Text)
 		}
@@ -678,22 +678,27 @@ func TestDreamPromptRule5SkillDiscoveryAndNoInternalTerms(t *testing.T) {
 
 	for _, want := range []string{
 		"check notes/skills.md if present",
-		"used across 3+ jobs",
-		"recurring manual workarounds or pitfalls seen in recent logs",
+		"3+ job how-tos",
+		"recurring workarounds",
 		"## Code Guardrail TODOs",
 		"可做成 skill：",
 		"Skill candidates: ",
-		"具体沉淀哪步",
+		"沉淀哪步",
 		"可改进 skill：",
 		"Skills to fix: ",
-		"具体改哪步",
+		"改哪步",
 		"已落地 skill：",
 		"Skills resolved: ",
-		"silently recorded in `dreams/2026-11-28-0400.md`",
+		"dreams/2026-11-28-0400.md",
 	} {
 		if !strings.Contains(rendered, want) {
-			t.Errorf("dreamPrompt rule 5 missing %q", want)
+			t.Errorf("dreamPrompt rule 6 missing %q", want)
 		}
+	}
+	// Combined dreamPrompt + buildDreamSkillsPrompt static budget stays <= 4.5 KB.
+	staticSkillsPrompt := buildDreamSkillsPrompt("collie", time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC), nil)
+	if total := len(rendered) + len(staticSkillsPrompt); total > 4608 {
+		t.Errorf("dreamPrompt (%d B) + buildDreamSkillsPrompt (%d B) = %d B, want <= 4608 B (4.5 KB)", len(rendered), len(staticSkillsPrompt), total)
 	}
 
 	// Ensure buildDreamSkillsPrompt also remains completely open-source clean.

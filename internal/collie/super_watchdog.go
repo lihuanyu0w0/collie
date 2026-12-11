@@ -143,7 +143,7 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		}
 		if fireMins > 0 {
 			sp.ingestLocked("system", cand.thread, "watchdog",
-				fmt.Sprintf("watchdog: worker %s has shown no visible progress for %d min while 'working'. Inspect with `%s show %s`; send guidance, stop it, or tell the human.", cand.name, fireMins, sp.cliBin(), cand.name), "", "", cand.name)
+				fmt.Sprintf("watchdog: worker %s no progress for %dm ('working'). Check `%s show %s`.", cand.name, fireMins, sp.cliBin(), cand.name), "", "", cand.name)
 		}
 		sp.mu.Unlock()
 	}
@@ -530,9 +530,9 @@ func (sp *Super) failStartingWorker(ctx context.Context, w *Worker, reason, scre
 			sp.ignoreWorkerTriggerLocked(tr, timerRunStatusFailed, "目标任务启动失败："+name, now)
 		}
 	}
-	trigBody := fmt.Sprintf("worker %s failed to start (%s): %s. Spawn a new worker to retry.", name, kind, reason)
+	trigBody := fmt.Sprintf("worker %s failed to start (%s): %s", name, kind, reason)
 	if tail := strings.TrimSpace(screenTail); tail != "" {
-		trigBody = fmt.Sprintf("worker %s failed to start (%s): %s\nLast lines on its screen:\n%s\nFix the cause or tell the human; spawn a new worker to retry.", name, kind, reason, tail)
+		trigBody = fmt.Sprintf("worker %s failed to start (%s): %s\nScreen:\n%s", name, kind, reason, tail)
 	}
 	sp.ingestLocked("worker", thread, name, trigBody, "", "", name)
 	sp.changedLocked()
@@ -823,7 +823,7 @@ func (sp *Super) checkStartingWorker(ctx context.Context, w *Worker, live map[st
 		tail = tailLines(rr.Text, 12)
 	}
 	secs := int(now.Sub(createdAt).Seconds())
-	msg := fmt.Sprintf("watchdog: worker %s has been stuck in 'starting' for %ds without becoming ready. Inspect with `%s show %s`; send guidance, stop it, or tell the human.", name, secs, bin, name)
+	msg := fmt.Sprintf("watchdog: worker %s stuck in 'starting' for %ds. Check `%s show %s`.", name, secs, bin, name)
 	if tail != "" {
 		msg += "\nLast lines on its screen:\n" + tail
 	}
@@ -913,7 +913,7 @@ func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 		if !current {
 			return
 		}
-		err = sp.s.herdr.Prompt(ctx, attempt.Pane, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Collie interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins))
+		err = sp.s.herdr.Prompt(ctx, attempt.Pane, fmt.Sprintf("%s: screen unchanged for %dm; interrupted. Resume your pending events.", routerRetryMark, mins))
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()

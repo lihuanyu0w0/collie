@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 func TestValidateWorkerBriefExternalChannelTags(t *testing.T) {
@@ -232,16 +231,13 @@ func TestNormalizeTopicInputCLIAndAPI(t *testing.T) {
 		{"2026-W12 复盘", "复盘"},
 	}
 	for _, tc := range stripCases {
-		got, warn, err := normalizeTopicInput(tc.in)
+		got, err := normalizeTopicInput(tc.in)
 		if err != nil {
 			t.Errorf("normalizeTopicInput(%q) unexpected err: %v", tc.in, err)
 			continue
 		}
 		if got != tc.want {
 			t.Errorf("normalizeTopicInput(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-		if warn == "" {
-			t.Errorf("normalizeTopicInput(%q) expected date/time strip warning, got empty", tc.in)
 		}
 	}
 
@@ -258,12 +254,9 @@ func TestNormalizeTopicInputCLIAndAPI(t *testing.T) {
 		strings.Repeat("测", topicInputMaxRunes),
 	}
 	for _, raw := range untouched {
-		got, warn, err := normalizeTopicInput(raw)
+		got, err := normalizeTopicInput(raw)
 		if err != nil {
 			t.Errorf("normalizeTopicInput(%q) unexpected err: %v", raw, err)
-		}
-		if warn != "" {
-			t.Errorf("normalizeTopicInput(%q) unexpected warn: %q", raw, warn)
 		}
 		if strings.TrimSpace(raw) != "" && got != strings.TrimSpace(raw) {
 			t.Errorf("normalizeTopicInput(%q) = %q, want untouched", raw, got)
@@ -284,29 +277,30 @@ func TestNormalizeTopicInputCLIAndAPI(t *testing.T) {
 	}
 	for _, tc := range invalid {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
-			if _, _, err := normalizeTopicInput(tc.in); err == nil || !strings.Contains(err.Error(), tc.sub) {
+			if _, err := normalizeTopicInput(tc.in); err == nil || !strings.Contains(err.Error(), tc.sub) {
 				t.Fatalf("normalizeTopicInput(%q) err = %v, want substring %q", tc.in, err, tc.sub)
 			}
 		})
 	}
 
-	// CLI parseReply / parseSpawn normalize date prefix and reject overlong / date-only topics.
+	// CLI parseReply / parseSpawn silently normalize date prefix (zero lecture warning)
+	// and reject overlong / date-only topics.
 	rb, warn, err := parseReplyWithWarn([]string{"--topic", "2026-12-07 晨报", "今日无异常"}, nil, true)
-	if err != nil || rb["topic"] != "晨报" || warn == "" {
-		t.Fatalf("parseReplyWithWarn date-prefix topic = (%+v, %q, %v), want topic=晨报 + warn", rb, warn, err)
+	if err != nil || rb["topic"] != "晨报" || warn != "" {
+		t.Fatalf("parseReplyWithWarn date-prefix topic = (%+v, %q, %v), want topic=晨报 + empty warn", rb, warn, err)
 	}
 	if _, err := parseReply([]string{"--topic", strings.Repeat("字", topicInputMaxRunes+1), "hi"}, nil, true); err == nil {
 		t.Fatalf("parseReply should reject overlong --topic")
 	}
 	sb, swarn, err := parseSpawnWithWarn([]string{"--topic", "12/07 11:00 对账巡检", "跑只读对账"}, nil, true)
-	if err != nil || sb["topic"] != "对账巡检" || swarn == "" {
-		t.Fatalf("parseSpawnWithWarn date-prefix topic = (%+v, %q, %v), want topic=对账巡检 + warn", sb, swarn, err)
+	if err != nil || sb["topic"] != "对账巡检" || swarn != "" {
+		t.Fatalf("parseSpawnWithWarn date-prefix topic = (%+v, %q, %v), want topic=对账巡检 + empty warn", sb, swarn, err)
 	}
 	if _, err := parseSpawn([]string{"--topic", "2026-12-07", "跑巡检"}, nil, true); err == nil {
 		t.Fatalf("parseSpawn should reject date-only --topic")
 	}
 
-	// HTTP API /api/super/reply & /api/super/spawn normalize & validate topics.
+	// HTTP API /api/super/reply & /api/super/spawn silently normalize & validate topics.
 	_, _, call := newPendingTestEnv(t)
 	post := func(path string, payload map[string]any) (int, map[string]any) {
 		rr := call(http.MethodPost, path, payload)
@@ -319,8 +313,11 @@ func TestNormalizeTopicInputCLIAndAPI(t *testing.T) {
 		"text":  "今日巡检全部正常。",
 		"topic": "2026-12-07 每日巡检",
 	})
-	if code != http.StatusOK || out["topic"] != "每日巡检" || !strings.Contains(out["warning"].(string), "stripped date/time prefix") {
+	if code != http.StatusOK || out["topic"] != "每日巡检" {
 		t.Fatalf("POST /api/super/reply normalized topic = (%d, %+v)", code, out)
+	}
+	if w, exists := out["warning"]; exists && w != "" {
+		t.Fatalf("POST /api/super/reply date-prefix strip must not emit lecture warning, got %v", w)
 	}
 	if code, out = post("/api/super/reply", map[string]any{
 		"text":  "hi",
@@ -349,9 +346,9 @@ func TestRouterDocSlimBudgetAndNoRepeatedConfirmWarnings(t *testing.T) {
 	}
 	doc := string(b)
 
-	// Rendered ROUTER.md must stay inside the compact <=9 KB budget.
-	if len(b) < 6000 || len(b) > 9216 {
-		t.Fatalf("ROUTER.md size = %d bytes, want in [6000, 9216] (~8–9 KB)", len(b))
+	// Rendered ROUTER.md must stay inside the tightened <= 4.2 KB budget.
+	if len(b) < 2200 || len(b) > 4300 {
+		t.Fatalf("ROUTER.md size = %d bytes, want in [2200, 4300] (<=4.2 KB)", len(b))
 	}
 	// Outbound confirmation red line appears once cleanly (enforced in code by approval.go).
 	if n := strings.Count(doc, "--confirm=TOKEN"); n != 1 {
@@ -387,8 +384,8 @@ func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(b))
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
 	}
 	doc := string(b)
 
@@ -399,25 +396,11 @@ func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T
 	}
 	spawnBlock := doc[spawnStart:spawnEnd]
 
-	// 1. Pointer-first delta passing (with same-turn short human decisions/hard constraints
-	//    and remote --machine facts inlined);
-	// 2. Lead/executor split (3–5 sentences for single-point fixes/light checks, boundaries/decisions/gates
-	//    for complex multi-file work, probe-first + main-run for long multi-stage jobs);
-	// 3. Scope notes runtime default local-only footer & decouples downstream CI/deploy/release/external actions;
-	// 4. Default model guards against unprompted costlier upgrades while allowing light/mechanical/single-step checks lightly.
 	for _, want := range []string{
-		"Pointer-first: pass path + item/section refs for on-disk reports/logs/plans/notes",
-		"inline this turn's short human decisions/hard constraints (and needed facts for remote `--machine`)",
-		"Lead/executor split: 3–5 sentences for single-point fixes/light checks (goal + files + verify cmd)",
-		"complex multi-file = hard boundaries, settled decisions & acceptance gates (workers own line-level steps)",
-		"long multi-stage = probe first, then main run",
-		"spawn footer sets local-only default",
-		"decouple code changes + local verification from CI/deploy/release/external actions",
-		"run downstream steps separately when asked",
-		"omit `--kind`/`--model`/`--effort` normally",
-		"costlier switches/upgrades user-directed",
-		"light/mechanical/single-step checks lightly",
-		"lower `--effort` on default model",
+		"local file pointers, inline facts for remote `--machine`",
+		"omit `--kind`/`--model`/`--effort`",
+		"Spawn footer sets local-only default",
+		"run deploy/release/external steps separately when asked",
 	} {
 		if !strings.Contains(spawnBlock, want) {
 			t.Fatalf("ROUTER.md spawn block missing %q:\n%s", want, spawnBlock)
@@ -522,54 +505,10 @@ func TestWorkerBriefDefaultScopeFooterPositiveAndPreserved(t *testing.T) {
 	}
 }
 
-func TestSpawnBriefLengthWarningLocalRemoteAndNonBlocking(t *testing.T) {
+func TestSpawnSendAndReplyOmitSoftNannyWarningsAndNotes(t *testing.T) {
 	t.Parallel()
 
-	// 1. Pure threshold & rune-counting unit cases (local <=2000 vs remote --machine <=4000).
-	if w := spawnBriefLengthWarning(strings.Repeat("a", spawnBriefWarnRunesLocal), false); w != "" {
-		t.Fatalf("local brief at exact %d ASCII runes should not warn, got %q", spawnBriefWarnRunesLocal, w)
-	}
-	if w := spawnBriefLengthWarning("  \n"+strings.Repeat("汉", spawnBriefWarnRunesLocal)+"\n\t ", false); w != "" {
-		t.Fatalf("local brief at exact %d CJK runes (with outer whitespace) should not warn, got %q", spawnBriefWarnRunesLocal, w)
-	}
-	if w := spawnBriefLengthWarning(strings.Repeat("汉", spawnBriefWarnRunesLocal+1), false); w == "" {
-		t.Fatalf("local brief at %d CJK runes must return soft warning", spawnBriefWarnRunesLocal+1)
-	} else {
-		for _, want := range []string{"2001 characters", "≤2000", "file paths"} {
-			if !strings.Contains(w, want) {
-				t.Fatalf("local brief warning missing %q: %q", want, w)
-			}
-		}
-	}
-	mixedLocal := strings.Repeat("中a🚀", 667) // 667 * 3 = 2001 runes
-	if utf8.RuneCountInString(mixedLocal) != spawnBriefWarnRunesLocal+1 {
-		t.Fatalf("test fixture rune count = %d, want %d", utf8.RuneCountInString(mixedLocal), spawnBriefWarnRunesLocal+1)
-	}
-	if w := spawnBriefLengthWarning(mixedLocal, false); !strings.Contains(w, "2001 characters") {
-		t.Fatalf("mixed CJK+ASCII+emoji local brief warning = %q, want 2001 characters", w)
-	}
-
-	// Remote --machine relaxes the threshold to 4,000 runes (compute/storage split).
-	if w := spawnBriefLengthWarning(strings.Repeat("汉", 2500), true); w != "" {
-		t.Fatalf("remote --machine brief at 2500 CJK runes must not warn, got %q", w)
-	}
-	if w := spawnBriefLengthWarning(strings.Repeat("x", spawnBriefWarnRunesRemote), true); w != "" {
-		t.Fatalf("remote --machine brief at exact %d runes must not warn, got %q", spawnBriefWarnRunesRemote, w)
-	}
-	if w := spawnBriefLengthWarning(strings.Repeat("远", spawnBriefWarnRunesRemote+1), true); w == "" {
-		t.Fatalf("remote --machine brief at %d CJK runes must return soft warning", spawnBriefWarnRunesRemote+1)
-	} else {
-		for _, want := range []string{"4001 characters", "≤4000", "--machine", "remote workers"} {
-			if !strings.Contains(w, want) {
-				t.Fatalf("remote brief warning missing %q: %q", want, w)
-			}
-		}
-	}
-
-	// 2. End-to-end POST /api/super/spawn + CLI writeResult formatting:
-	//    non-blocking 202 for oversized local & remote briefs, with distinct thresholds.
 	localMock := &livenessMockHerdr{}
-	remoteMock := &livenessMockHerdr{}
 	srv, sp := newLivenessTestEnv(t, localMock)
 	spawnKind := "claude"
 	if have := localAgents(srv.home, false); have != nil && !slices.Contains(have, spawnKind) {
@@ -583,102 +522,56 @@ func TestSpawnBriefLengthWarningLocalRemoteAndNonBlocking(t *testing.T) {
 			sp.mu.Unlock()
 		}
 	}
-	srv.herdr.mu.Lock()
-	srv.herdr.remote["remote-box"] = &Machine{
-		ID:     "remote-box",
-		Name:   "remote-box",
-		Home:   srv.home,
-		Local:  false,
-		Online: true,
-		Agents: []string{"claude", "codex", spawnKind},
-		conn:   remoteMock.conn(),
-	}
-	srv.herdr.lastListOK["remote-box"] = true
-	srv.herdr.mu.Unlock()
 
-	spawnAndDecode := func(payload map[string]any) (int, []byte, map[string]any) {
-		t.Helper()
-		rec := callSuperSpawn(t, srv, payload)
-		raw := rec.Body.Bytes()
-		var out map[string]any
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatalf("unmarshal superSpawn response (%d): %v; body=%s", rec.Code, err, string(raw))
-		}
-		return rec.Code, raw, out
-	}
-
-	// 2a) Local brief at exact 2000 CJK runes -> 202 with NO warning.
-	code, _, out := spawnAndDecode(map[string]any{
-		"name": "wk-local-ok",
-		"kind": spawnKind,
-		"cwd":  srv.home,
-		"task": strings.Repeat("测", spawnBriefWarnRunesLocal),
-	})
-	if code != http.StatusAccepted || out["worker"] != "wk-local-ok" {
-		t.Fatalf("local 2000-rune spawn = (%d, %+v), want 202", code, out)
-	}
-	if w, exists := out["warning"]; exists && w != "" {
-		t.Fatalf("local 2000-rune spawn must not warn, got %v", w)
-	}
-
-	// 2b) Local brief at 2001 CJK runes -> still succeeds (202, non-blocking) with warning in JSON & CLI output.
-	code, raw, out := spawnAndDecode(map[string]any{
-		"name":  "wk-local-long",
+	rec := callSuperSpawn(t, srv, map[string]any{
+		"name":  "wk-long-clean",
 		"kind":  spawnKind,
 		"cwd":   srv.home,
-		"task":  strings.Repeat("测", spawnBriefWarnRunesLocal+1),
+		"task":  strings.Repeat("测", 4500),
 		"topic": "2026-12-11 瘦身巡检",
 	})
-	if code != http.StatusAccepted || out["worker"] != "wk-local-long" {
-		t.Fatalf("local 2001-rune spawn must not be blocked: (%d, %+v)", code, out)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal superSpawn response (%d): %v; body=%s", rec.Code, err, rec.Body.String())
 	}
-	warnStr, _ := out["warning"].(string)
-	for _, want := range []string{"stripped date/time prefix", "2001 characters", "≤2000", "file paths"} {
-		if !strings.Contains(warnStr, want) {
-			t.Fatalf("local long spawn warning missing %q: %q", want, warnStr)
-		}
+	if rec.Code != http.StatusAccepted || out["worker"] != "wk-long-clean" || out["topic"] != "瘦身巡检" {
+		t.Fatalf("long spawn = (%d, %+v), want 202 with normalized topic", rec.Code, out)
 	}
-	// Verify CLI writeResult prints the symmetric "warning: ..." header before the clean JSON payload.
+	if _, hasNote := out["note"]; hasNote {
+		t.Fatalf("spawn 202 must omit nanny note field: %+v", out)
+	}
+	if w, hasWarn := out["warning"]; hasWarn && w != "" {
+		t.Fatalf("spawn 202 must not emit soft brief/topic warnings, got %v", w)
+	}
+
+	// writeResult still prints real diagnostic warnings (such as unknown --re) before JSON.
 	var cliOut bytes.Buffer
-	writeResult(&cliOut, raw)
+	writeResult(&cliOut, []byte(`{"ok":true,"entry":"e9","warning":"--re t999 is not an event or message I know; the reply went out without it"}`))
 	cliLines := strings.Split(strings.TrimSpace(cliOut.String()), "\n")
-	if len(cliLines) != 2 || !strings.HasPrefix(cliLines[0], "warning: ") || !strings.Contains(cliLines[0], "2001 characters") {
+	if len(cliLines) != 2 || !strings.HasPrefix(cliLines[0], "warning: --re t999") || strings.Contains(cliLines[1], `"warning"`) {
 		t.Fatalf("CLI writeResult format mismatch:\n%s", cliOut.String())
 	}
-	if strings.Contains(cliLines[1], `"warning"`) || !strings.Contains(cliLines[1], `"wk-local-long"`) {
-		t.Fatalf("CLI JSON line should omit top-level warning after printing it:\n%s", cliOut.String())
-	}
 
-	// 2c) Remote --machine brief at 2500 CJK runes -> 202 with NO warning (threshold relaxed to 4000).
-	code, _, out = spawnAndDecode(map[string]any{
-		"name":    "wk-remote-ok",
-		"kind":    spawnKind,
-		"machine": "remote-box",
-		"cwd":     srv.home,
-		"task":    strings.Repeat("远", 2500),
+	// Long reply does not emit post-hoc length warning, while unknown --re still warns.
+	_, _, call := newPendingTestEnv(t)
+	longReply := call(http.MethodPost, "/api/super/reply", map[string]any{
+		"text": strings.Repeat("长内容总结说明", 120),
 	})
-	if code != http.StatusAccepted || out["worker"] != "wk-remote-ok" {
-		t.Fatalf("remote 2500-rune spawn = (%d, %+v), want 202", code, out)
+	var longOut map[string]any
+	_ = json.Unmarshal(longReply.Body.Bytes(), &longOut)
+	if longReply.Code != http.StatusOK || longOut["ok"] != true {
+		t.Fatalf("long reply failed: %d %+v", longReply.Code, longOut)
 	}
-	if w, exists := out["warning"]; exists && w != "" {
-		t.Fatalf("remote 2500-rune spawn must not warn under 4000-rune remote threshold, got %v", w)
+	if w, exists := longOut["warning"]; exists && w != "" {
+		t.Fatalf("long reply must not emit soft length warning, got %v", w)
 	}
-
-	// 2d) Remote --machine brief at 4001 CJK runes -> still succeeds (202, non-blocking) with remote-tailored warning.
-	code, _, out = spawnAndDecode(map[string]any{
-		"name":    "wk-remote-long",
-		"kind":    spawnKind,
-		"machine": "remote-box",
-		"cwd":     srv.home,
-		"task":    strings.Repeat("远", spawnBriefWarnRunesRemote+1),
+	badReReply := call(http.MethodPost, "/api/super/reply", map[string]any{
+		"text": "ok",
+		"re":   "t999999",
 	})
-	if code != http.StatusAccepted || out["worker"] != "wk-remote-long" {
-		t.Fatalf("remote 4001-rune spawn must not be blocked: (%d, %+v)", code, out)
-	}
-	remWarn, _ := out["warning"].(string)
-	for _, want := range []string{"4001 characters", "≤4000", "--machine", "remote workers"} {
-		if !strings.Contains(remWarn, want) {
-			t.Fatalf("remote 4001-rune spawn warning missing %q: %q", want, remWarn)
-		}
+	var badReOut map[string]any
+	_ = json.Unmarshal(badReReply.Body.Bytes(), &badReOut)
+	if badReReply.Code != http.StatusOK || !strings.Contains(badReOut["warning"].(string), "--re t999999") {
+		t.Fatalf("unknown --re must still emit real diagnostic warning: %d %+v", badReReply.Code, badReOut)
 	}
 }

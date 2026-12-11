@@ -315,11 +315,14 @@ func TestMorningBriefZeroTokenGateSignalsAndDedup(t *testing.T) {
 	for _, want := range []string{
 		"release-v1.md", "reply",
 		"memory/notes/*.md", "memory/tasks/done/", "memory/messages.md",
-		"Anti-duplicate `--opt` rule", "14:00 检查构建与回归进度",
+		"14:00 检查构建与回归进度",
 	} {
 		if !strings.Contains(ts[0].Text, want) {
 			t.Fatalf("morning brief trigger missing %q:\n%s", want, ts[0].Text)
 		}
+	}
+	if strings.Contains(ts[0].Text, "Anti-duplicate `--opt` rule") {
+		t.Fatalf("morning brief should not repeat anti-duplicate --opt chant (handled in dup_opts.go):\n%s", ts[0].Text)
 	}
 	if ts[0].Source != "system" || ts[0].Thread != mainThread || strings.Contains(ts[0].Text, "5 行以内") {
 		t.Fatalf("unexpected morning brief trigger: %+v", ts[0])
@@ -433,7 +436,7 @@ func TestWeeklyReviewZeroTokenGateAndWeekday(t *testing.T) {
 	if got := routineTriggers(sp, "routine:weekly_review"); len(got) != 1 {
 		t.Fatalf("wed2 recent done task triggers = %d, want 1", len(got))
 	} else {
-		for _, want := range []string{"ship-search.md", "Skill", "memory/notes/*.md", ">7 days idle", "never duplicate pending buttons"} {
+		for _, want := range []string{"ship-search.md", "memory/notes/*.md", ">7d stalled tasks", "stay silent"} {
 			if !strings.Contains(got[0].Text, want) {
 				t.Fatalf("weekly_review prompt missing %q:\n%s", want, got[0].Text)
 			}
@@ -504,7 +507,7 @@ func TestStaleFollowZeroTokenGateAndWeekdays(t *testing.T) {
 	if got := routineTriggers(sp, "routine:stale_follow"); len(got) != 1 {
 		t.Fatalf("tue stale pending triggers = %d, want 1", len(got))
 	} else {
-		for _, want := range []string{freshOpt.ID, "--opt", "reply", "Anti-duplicate `--opt` rule", "do NOT attach duplicate `--opt` buttons"} {
+		for _, want := range []string{freshOpt.ID, "--opt", "reply", "stay silent if resolved"} {
 			if !strings.Contains(got[0].Text, want) {
 				t.Fatalf("stale_follow trigger missing %q:\n%s", want, got[0].Text)
 			}
@@ -567,8 +570,7 @@ func TestMorningWeeklySameSlotMergeAndDedup(t *testing.T) {
 		for _, want := range []string{
 			"Weekly Review + Morning Brief",
 			"long-track.md", "ship-index.md",
-			"do NOT send two separate messages",
-			"Anti-duplicate `--opt` rule",
+			"not two messages",
 			"memory/notes/*.md", "memory/messages.md",
 		} {
 			if !strings.Contains(merged[0].Text, want) {
@@ -784,16 +786,9 @@ func TestProactiveCheckinWindowGateSilenceAndCustomPrompt(t *testing.T) {
 		"memory/okr.md",
 		"memory/tasks/*.md",
 		"memory/messages.md",
-		"1–2",
-		"Proactive nudge guideline",
-		"high-value progress",
-		"blocker or stalled item",
-		"timely next step",
-		"cross-task insight",
-		"stay silent when verification shows no substantive progress",
-		"routine/trivial churn",
-		"one fixed topic title with no date/time prefix",
-		"anti-duplicate `--opt` rule",
+		"reply",
+		"--opt",
+		"else silent",
 	} {
 		if !strings.Contains(ts[0].Text, want) {
 			t.Fatalf("proactive_checkin prompt missing %q:\n%s", want, ts[0].Text)
@@ -871,16 +866,27 @@ func TestProactiveCheckinWindowGateSilenceAndCustomPrompt(t *testing.T) {
 		t.Fatalf("expected 3rd trigger for recent worker completion at 21:00, got %d", len(ts))
 	}
 	for _, want := range []string{
-		"Custom check-in instructions from the human:",
+		"Custom instructions:",
 		"Prioritize open PR reviews and release readiness checks.",
 		"release-check",
-		"Proactive nudge guideline",
-		"no substantive progress",
-		"routine/trivial churn",
+		"substantive new progress",
+		"else silent",
 	} {
 		if !strings.Contains(ts[2].Text, want) {
 			t.Fatalf("custom prompt trigger missing %q:\n%s", want, ts[2].Text)
 		}
+	}
+	// Combined 6 routine templates + handoverPrompt must stay strictly <= 2.5 KB (2560 B).
+	budgetNow := time.Date(2026, 12, 11, 9, 0, 0, 0, loc)
+	routineAndHandoverBytes := len(buildProactiveCheckinPrompt("collie", budgetNow, "", nil)) +
+		len(buildProactiveCheckinPrompt("collie", budgetNow, "X", nil)) +
+		len(buildRoutinePrompt("collie", routineMorningBrief, budgetNow, nil)) +
+		len(buildRoutinePrompt("collie", routineWeeklyReview, budgetNow, nil)) +
+		len(buildRoutinePrompt("collie", routineStaleFollow, budgetNow, nil)) +
+		len(buildCombinedMorningWeeklyPrompt("collie", budgetNow, nil, nil)) +
+		len(sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000}))
+	if routineAndHandoverBytes > 2560 {
+		t.Fatalf("briefing (6 templates) + handoverPrompt = %d B, want <= 2560 B (2.5 KB)", routineAndHandoverBytes)
 	}
 	for _, forbidden := range []string{"Strict silence rule", "stay strictly silent"} {
 		if strings.Contains(ts[2].Text, forbidden) {
@@ -924,15 +930,13 @@ func TestBuildProactiveCheckinPromptBalancedCadence(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`collie reply`",
-		"Progress, loose ends & blockers",
-		"Concrete next moves & cross-task insights",
-		"Proactive nudge guideline: send 1 brief, scannable message",
-		"high-value progress",
-		"blocker or stalled item",
-		"timely next step",
-		"cross-task insight",
-		"no substantive progress, only routine/trivial churn",
-		"already covered recently in memory/messages.md",
+		"memory/okr.md",
+		"memory/tasks/*.md",
+		"memory/messages.md",
+		"substantive unraised progress",
+		"blockers/stalled items",
+		"concrete next steps",
+		"else silent",
 	} {
 		if !strings.Contains(defPrompt, want) {
 			t.Fatalf("default proactive prompt missing %q:\n%s", want, defPrompt)
@@ -946,10 +950,10 @@ func TestBuildProactiveCheckinPromptBalancedCadence(t *testing.T) {
 
 	customPrompt := buildProactiveCheckinPrompt("/usr/local/bin/collie", now, "Focus on release blockers and test flakes.", signals)
 	for _, want := range []string{
-		"Custom check-in instructions from the human:\nFocus on release blockers and test flakes.",
+		"Custom instructions:\nFocus on release blockers and test flakes.",
 		"`/usr/local/bin/collie reply`",
-		"Proactive nudge guideline: send 1 brief, scannable message",
-		"no substantive progress, only routine/trivial churn",
+		"substantive new progress",
+		"else silent",
 	} {
 		if !strings.Contains(customPrompt, want) {
 			t.Fatalf("custom proactive prompt missing %q:\n%s", want, customPrompt)

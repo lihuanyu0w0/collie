@@ -423,7 +423,7 @@ func TestWriteDreamInputInjects30DayColdNotesSection(t *testing.T) {
 	auditBlock := doc[auditIdx:sessionsIdx]
 	for _, want := range []string{
 		"Scanned 1 non-dream session(s) in the last 30 days across 3 active topic note(s): 1 read/referenced, 2 cold (0 reads).",
-		"### Cold notes (0 reads in last 30 days — prioritize archiving/merging/retiring stale ones over size-only cuts)",
+		"### Cold notes (0 reads in last 30 days)",
 		"- notes/cold-oldest.md (",
 		"- notes/cold-newer.md (",
 		"updated " + now.AddDate(0, 0, -26).Format("2006-01-02"),
@@ -468,20 +468,16 @@ func TestDreamPromptSeparatesHumanPreferencesAndCodeGuardrailTODOs(t *testing.T)
 			t.Fatalf("unreplaced placeholder in dreamPrompt (askPerms=%v):\n%s", askPerms, prompt)
 		}
 		for _, want := range []string{
-			"the 30-day note read audit (listing unread cold notes)",
-			"route them to two distinct places",
-			"Human preferences & style:",
-			`Write only durable human preferences, tone, or workflow conventions into ` + "`instructions.md`",
-			"Recurring mechanical or tool-call mistakes by Collie",
-			`do NOT stack another "(inferred)" text patch into ` + "`instructions.md`",
+			"30-day cold-note audit",
+			"Cross-session patterns (2 places)",
+			"Human preferences/style",
+			"Recurring Collie mechanical/tool-call bugs",
 			"`## Code Guardrail TODOs`",
 			"dreams/2026-12-07-0400.md",
-			"suggested code/CLI/validation guardrail",
-			"30-day read-rate audit",
-			"30-day cold-note list in `dream/input.md`",
-			"0 reads over 30 days",
-			"rather than trimming active notes by file size alone",
-			"omit the section when none were observed",
+			"code/CLI guardrail",
+			"30-day cold-note list (0 reads)",
+			"over size-only cuts",
+			"omit if none",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("renderDreamPrompt(askPerms=%v) missing %q", askPerms, want)

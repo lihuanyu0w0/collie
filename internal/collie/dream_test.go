@@ -149,27 +149,18 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 	if !strings.Contains(routerStr, "~10 KB") || strings.Contains(routerStr, "6 KB") {
 		t.Fatalf("ROUTER.md budget text unexpected:\n%s", routerStr)
 	}
-	if !strings.Contains(routerStr, "create a timer + a notes/ workflow directly,") ||
-		!strings.Contains(routerStr, "one standing rule per short bullet") ||
-		!strings.Contains(routerStr, "never pack distinct active rules into a dense comma-separated paragraph") ||
-		!strings.Contains(routerStr, "worthwhile one-tap next step") ||
-		!strings.Contains(routerStr, "You own the outcome") ||
+	if !strings.Contains(routerStr, "schedules -> timer + `notes/`") ||
+		!strings.Contains(routerStr, "1 rule/bullet") ||
+		!strings.Contains(routerStr, "FYIs: no `--opt`/`--check`") ||
 		strings.Contains(routerStr, "whenever you propose an actionable suggestion") {
 		t.Fatalf("ROUTER.md missing timer-in-notes, one-rule-per-bullet, or disciplined --opt guidance:\n%s", routerStr)
 	}
 	for _, want := range []string{
-		"Pointer-first: pass path + item/section refs for on-disk reports/logs/plans/notes",
-		"inline this turn's short human decisions/hard constraints (and needed facts for remote `--machine`)",
-		"Lead/executor split: 3–5 sentences for single-point fixes/light checks (goal + files + verify cmd)",
-		"complex multi-file = hard boundaries, settled decisions & acceptance gates (workers own line-level steps)",
-		"long multi-stage = probe first, then main run",
-		"spawn footer sets local-only default",
-		"omit `--kind`/`--model`/`--effort` normally",
-		"memory/instructions.md",
-		"unavailable/failed host",
-		"costlier switches/upgrades user-directed",
-		"`notes/agents.md` = quirks",
-		"light/mechanical/single-step checks lightly",
+		"local file pointers, inline facts for remote `--machine`",
+		"Spawn footer sets local-only default",
+		"omit `--kind`/`--model`/`--effort`",
+		"instructions.md",
+		"`notes/agents.md`",
 	} {
 		if !strings.Contains(routerStr, want) {
 			t.Fatalf("ROUTER.md missing dispatch slimming & default-model policy %q:\n%s", want, routerStr)
@@ -194,17 +185,15 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 	if !strings.Contains(renderedDream, "~10 KB") || strings.Contains(renderedDream, "6 KB") {
 		t.Fatalf("dreamPrompt budget text unexpected:\n%s", renderedDream)
 	}
-	if !strings.Contains(dreamPrompt, "exempt from rule 6") || !strings.Contains(dreamPrompt, "active timer") {
+	if !strings.Contains(dreamPrompt, "active timer+`notes/`") {
 		t.Fatalf("dreamPrompt missing active-timer deduplication rule")
 	}
 	for _, want := range []string{
-		"deduplicate instructions.md",
-		"already fully covered or internalized by ROUTER.md or an installed skill",
-		`Prune or merge "(inferred)" entries once internalized into ROUTER.md or a skill, moved into notes/, or no longer needed.`,
-		"keep one standing rule or redline per short bullet",
-		"prefer deleting outdated items",
-		"never pack distinct active rules into a dense comma-separated paragraph",
-		`"(inferred)" entries carry no permanent protection`,
+		"deduping instructions.md",
+		"covered by ROUTER.md/skill",
+		`prune stale "(inferred)"`,
+		"1 short rule/bullet",
+		"no dense comma-packed paragraphs",
 	} {
 		if !strings.Contains(dreamPrompt, want) {
 			t.Fatalf("dreamPrompt missing instructions dedup / inferred retirement clause %q:\n%s", want, dreamPrompt)
@@ -278,19 +267,26 @@ func TestMemoryUpFrontSplitAnd10KBBudget(t *testing.T) {
 		t.Fatalf("expected loaded (%d) > budget (%d) while up_front (%d) < budget", apiOut.Loaded, apiOut.Budget, apiOut.UpFront)
 	}
 
-	// sessionStart stays quiet when upFrontSize <= 10 KB and all tasks/notes are within limits.
+	// sessionStart stays clean (no cold-start memory-size nags; nightly dream handles slimming),
+	// while auditMemoryBudget() accurately tracks oversized tasks and up-front budget violations.
 	if s := sp.sessionStart(); strings.Contains(s, "over the ~10 KB budget") || strings.Contains(s, "Oversized memory files") {
 		t.Fatalf("unexpected sessionStart warning within budget:\n%s", s)
 	}
-	// Oversized open task (>1.5 KB) triggers per-file alert without inflating upFrontSize.
 	mustWrite("tasks/huge.md", strings.Repeat("超长活跃任务内容\n", 100)) // ~2.5 KB > 1.5 KB
-	if s := sp.sessionStart(); !strings.Contains(s, "tasks/huge.md") || strings.Contains(s, "over the ~10 KB budget") {
-		t.Fatalf("expected per-file oversized task warning (without upFront bloat), got:\n%s", s)
+	rep := sp.auditMemoryBudget()
+	if rep.UpFrontBytes > rep.UpFrontLimit || !strings.Contains(rep.formatOversized(), "tasks/huge.md") {
+		t.Fatalf("auditMemoryBudget() = %+v, want oversized tasks/huge.md without upFront bloat", rep)
 	}
-	// Pushing up-front files over 1x budget (10 KB) triggers the 10 KB warning naming up-front files.
+	if s := sp.sessionStart(); strings.Contains(s, "Oversized memory files") || strings.Contains(s, "over the ~10 KB budget") {
+		t.Fatalf("sessionStart must not inject cold-start oversized nag:\n%s", s)
+	}
 	mustWrite("instructions.md", "# 指令\n"+strings.Repeat("中文规则测试行\n", 450)) // >10 KB
-	if s := sp.sessionStart(); !strings.Contains(s, "bring them to ~10 KB") || !strings.Contains(s, "instructions.md") {
-		t.Fatalf("expected ~10 KB sessionStart warning naming instructions.md above 1x budget, got:\n%s", s)
+	repOver := sp.auditMemoryBudget()
+	if repOver.UpFrontBytes <= repOver.UpFrontLimit || !strings.Contains(repOver.formatUpFrontBreakdown(), "instructions.md") {
+		t.Fatalf("auditMemoryBudget() over budget = %+v, want UpFrontBytes > UpFrontLimit naming instructions.md", repOver)
+	}
+	if s := sp.sessionStart(); strings.Contains(s, "bring them to ~10 KB") || strings.Contains(s, "over the ~10 KB budget") {
+		t.Fatalf("sessionStart must not inject cold-start up-front budget nag:\n%s", s)
 	}
 }
 
@@ -446,35 +442,31 @@ func TestDreamPromptEnvironmentHygieneContractAndNoInternalTerms(t *testing.T) {
 	}
 
 	required := []string{
-		"Environment & resource hygiene.",
-		"Safe to clean silently",
-		"100% certain",
+		"Environment & resource hygiene",
+		"Safe silent cleanup",
+		"zero data-loss risk",
 		"collie list",
-		"Temporary git worktrees",
-		"git status --porcelain",
+		"merged temp git worktrees",
 		"git worktree prune",
 		"/tmp/collie-*",
-		"older than 7 days",
-		"dead orphan socket files",
-		"Inventory only — NEVER auto-delete",
-		"uncommitted changes or unmerged branches",
+		">7d",
+		"dead orphan sockets",
+		"Inventory only (never auto-delete)",
+		"dirty/unmerged worktrees",
 		">1 GB",
-		"noticeably high disk usage",
-		"long-running orphan processes",
-		"idle external compute resources",
+		"high disk",
+		"orphan processes",
+		"idle compute",
 		"dreams/2026-11-28-0400.md",
-		"zero interruption",
-		"anomalies that genuinely need a human decision",
-		"Hard redlines — NEVER delete",
-		"user project source code",
+		"anomalies needing human decision",
+		"Hard redlines: never delete",
+		"user source code",
 		"databases",
 		"configs",
 		"credentials",
-		"active worker's workspace",
-		"Do not message the human or spawn workers",
+		"active worker workspaces",
+		"do not message the human or spawn workers",
 		"strictly silent",
-		"never run `collie reply`",
-		"silently recorded in `dreams/2026-11-28-0400.md`",
 	}
 	for _, want := range required {
 		if !strings.Contains(rendered, want) {

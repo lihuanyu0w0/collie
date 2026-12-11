@@ -80,15 +80,15 @@ func TestBatch3TopicMixedOriginGuardAndImmediateMessagesRefresh(t *testing.T) {
 	rdoc := string(rb)
 	for _, want := range []string{
 		"`messages.md`",
-		"mint new on switch",
+		"`[topic: X]`",
 		"no date prefix",
 	} {
 		if !strings.Contains(rdoc, want) {
 			t.Fatalf("ROUTER.md missing %q", want)
 		}
 	}
-	if len(rb) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(rb))
+	if len(rb) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(rb))
 	}
 }
 

@@ -523,9 +523,8 @@ func TestWorkerLabelSpawnResumeStateListShowAndRouterDoc(t *testing.T) {
 	routerStr := string(routerBytes)
 	for _, want := range []string{
 		"[--label L]",
-		"`--label` in human's language",
-		"`--name` ASCII",
-		"spawn --resume WORKER [--label L]",
+		"Short `--label`",
+		"[--resume W]",
 	} {
 		if !strings.Contains(routerStr, want) {
 			t.Fatalf("ROUTER.md missing worker label guidance %q:\n%s", want, routerStr)

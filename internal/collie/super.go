@@ -1436,64 +1436,21 @@ func stripLeadingTopicDateTime(s string) (string, bool) {
 }
 
 // normalizeTopicInput cleans an explicit --topic value from CLI/API callers:
-// collapses control characters/whitespace, strips leading date/time prefixes
-// (rejecting pure date/time topics), and enforces topicInputMaxRunes.
-func normalizeTopicInput(raw string) (topic, warn string, err error) {
+// collapses control characters/whitespace, silently strips leading date/time
+// prefixes (rejecting pure date/time topics), and enforces topicInputMaxRunes.
+func normalizeTopicInput(raw string) (topic string, err error) {
 	orig := cleanTopicSpaces(raw)
 	if orig == "" {
-		return "", "", nil
+		return "", nil
 	}
 	cleaned, stripped := stripLeadingTopicDateTime(orig)
 	if stripped && cleaned == "" {
-		return "", "", fmt.Errorf("--topic %q contains only a date/time; pass a short fixed title without a date/time prefix", orig)
+		return "", fmt.Errorf("--topic %q contains only a date/time; pass a short fixed title without a date/time prefix", orig)
 	}
 	if n := utf8.RuneCountInString(cleaned); n > topicInputMaxRunes {
-		return "", "", fmt.Errorf("--topic is too long (%d chars, max %d); pass a concise title (4–12 CJK chars or a few English words)", n, topicInputMaxRunes)
+		return "", fmt.Errorf("--topic is too long (%d chars, max %d); pass a concise title (4–12 CJK chars or a few English words)", n, topicInputMaxRunes)
 	}
-	if stripped {
-		warn = fmt.Sprintf("stripped date/time prefix from --topic (%q -> %q); routines should use a fixed title without a date/time prefix", orig, cleaned)
-	}
-	return cleaned, warn, nil
-}
-
-const (
-	// spawnBriefWarnRunesLocal is the soft rune threshold above which local
-	// `collie spawn` briefs emit a non-blocking hint to prefer file-path pointers
-	// over pasting large on-disk bodies inline.
-	spawnBriefWarnRunesLocal = 2000
-	// spawnBriefWarnRunesRemote relaxes the soft rune threshold for remote
-	// `--machine` workers whose filesystem is separate from the Hub and may
-	// legitimately require extra inline context.
-	spawnBriefWarnRunesRemote = 4000
-)
-
-// spawnBriefLengthWarning returns a non-blocking soft warning when a spawn
-// brief exceeds the rune threshold (2,000 locally; 4,000 for remote --machine
-// workers), mirroring reply's soft length warning without ever blocking real
-// large tasks.
-func spawnBriefLengthWarning(task string, remote bool) string {
-	n := utf8.RuneCountInString(strings.TrimSpace(task))
-	limit := spawnBriefWarnRunesLocal
-	if remote {
-		limit = spawnBriefWarnRunesRemote
-	}
-	if n <= limit {
-		return ""
-	}
-	if remote {
-		return fmt.Sprintf("brief is %d characters; remote --machine spawn briefs are usually ≤%d. Fine when remote workers need extra inline context; otherwise keep only essential facts or split into a probe + main run", n, limit)
-	}
-	return fmt.Sprintf("brief is %d characters; local spawn briefs are usually ≤%d. Fine for genuinely complex work; otherwise pass on-disk file paths + section refs instead of pasting large bodies inline", n, limit)
-}
-
-func joinWarnings(parts ...string) string {
-	var out []string
-	for _, p := range parts {
-		if s := strings.TrimSpace(p); s != "" {
-			out = append(out, s)
-		}
-	}
-	return strings.Join(out, "; ")
+	return cleaned, nil
 }
 
 func (sp *Super) lookupSayDedupLocked(id string, now time.Time) (sayReceipt, bool) {
@@ -1597,7 +1554,6 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	tp := cleanTopic(topic)
 	sp.mu.Lock()
 	now := time.Now()
-	limit := sp.st.Settings.ReplyChars
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
 	var workerWarn, resolvedWorker string
 	if re == nil && strings.TrimSpace(reID) == "" {
@@ -1836,14 +1792,6 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 		warn = workerWarn
 	} else if strings.TrimSpace(reID) != "" && re == nil {
 		warn = "--re " + reID + " is not an event or message I know; the reply went out without it"
-	}
-	if n := replyLen(text); limit > 0 && n > limit {
-		lenWarn := fmt.Sprintf("reply is %d characters; chat replies are usually ≤%d. Fine if the human asked for detail or the result needs a list; otherwise keep the next one shorter", n, limit)
-		if warn != "" {
-			warn += "; " + lenWarn
-		} else {
-			warn = lenWarn
-		}
 	}
 	return e, warn, nil
 }

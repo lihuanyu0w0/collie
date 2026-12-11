@@ -18,29 +18,17 @@ func TestAttentionB1RouterPromptContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(b))
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
 	}
 	doc := string(b)
 	for _, want := range []string{
-		"Questions, `Ask first`, or worthwhile one-tap next step",
-		"gather facts directly or via a read-only worker for a clear pick",
-		"recommended pick first",
-		"Handle reversible, high-confidence calls yourself and brief the outcome.",
-		"recommended pick + key facts",
+		"Decisions: 2-3 `--opt` (recommended first)",
+		"Ask first (`--opt`, recommended first)",
+		"FYIs: no `--opt`/`--check`",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing A6 guidance %q:\n%s", want, doc)
-		}
-	}
-	driveStart := strings.Index(doc, "## Drive it forward\n")
-	if driveStart < 0 {
-		t.Fatalf("ROUTER.md missing ## Drive it forward section")
-	}
-	driveLower := strings.ToLower(doc[driveStart:])
-	for _, neg := range []string{"never", "don't", "do not", "avoid"} {
-		if strings.Contains(driveLower, neg) {
-			t.Fatalf("ROUTER.md ## Drive it forward must stay strictly positive (found %q)", neg)
 		}
 	}
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)

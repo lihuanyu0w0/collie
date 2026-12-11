@@ -144,8 +144,11 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 		if !strings.Contains(prompt, "#t9001 · "+mainThread+" · chat") {
 			t.Fatalf("router prompt missing trigger metadata header")
 		}
-		if action == "candidate" && !strings.Contains(prompt, "candidate (act only if a rule or memory says so; otherwise stay silent)") {
-			t.Fatalf("router prompt lost candidate guardrail")
+		if action == "candidate" && !strings.Contains(prompt, " · candidate · ") {
+			t.Fatalf("router prompt lost candidate tag")
+		}
+		if strings.Contains(prompt, "act only if a rule or memory says so") {
+			t.Fatalf("router prompt must not repeat inline candidate chant")
 		}
 		if tok != "" {
 			wantConfirm := "--confirm=" + tok
@@ -155,10 +158,10 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 				t.Fatalf("router prompt broke --confirm / approval_token guardrail; missing %q", wantLine)
 			}
 		}
-		wantReplyGuard := fmt.Sprintf("\nUse `%s reply` only when the human needs a response (usually ≤200 chars for plain updates).", effBin)
-		if !strings.HasSuffix(prompt, wantReplyGuard) {
-			t.Fatalf("router prompt lost trailing reply guardrail")
+		if strings.Contains(prompt, "only when the human needs a response") {
+			t.Fatalf("router prompt must not append per-turn reply reminder tail")
 		}
+		_ = effBin
 	})
 }
 

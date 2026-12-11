@@ -650,7 +650,7 @@ func formatDeliverPrompt(target string, fresh bool, sessionPreamble string, word
 			fmt.Fprintf(&b, " · entry %s", t.Entry)
 		}
 		if t.Action == "candidate" {
-			b.WriteString(" · candidate (act only if a rule or memory says so; otherwise stay silent)")
+			b.WriteString(" · candidate")
 		}
 		fmt.Fprintf(&b, " · %s\n", t.At.Format("15:04"))
 		if tok := strings.TrimSpace(t.ApprovalToken); tok != "" {
@@ -662,9 +662,6 @@ func formatDeliverPrompt(target string, fresh bool, sessionPreamble string, word
 		text := formatTriggerBody(target, t, bin)
 		b.WriteString(indent(text, "  "))
 		b.WriteString("\n")
-	}
-	if target == routerName {
-		fmt.Fprintf(&b, "\nUse `%s reply` only when the human needs a response (usually ≤%d chars for plain updates).", bin, words)
 	}
 	return b.String()
 }

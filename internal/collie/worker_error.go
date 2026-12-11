@@ -388,9 +388,8 @@ func formatWorkerHardQuotaTrigger(workerName, kind, msg string) string {
 		resetNote = " (resets " + reset.Text + ")"
 	}
 	return fmt.Sprintf(
-		"worker %s stopped on a hard quota-exhausted 429 from its agent (kind=%s; %s; retrying can never succeed%s):\n%s\n"+
-			"Hand the job to another available engine right away (spawn a fresh worker with this brief and what this one got done) and tell the human in one line that %s has run out of quota.",
-		workerName, spec.WebKind, spec.DisplayName, resetNote, clip(msg, 400), spec.DisplayName,
+		"worker %s stopped on an error: hard quota-exhausted 429 (kind=%s, %s%s; non-retryable):\n%s\nSwitch engine or inform human.",
+		workerName, spec.WebKind, spec.DisplayName, resetNote, clip(msg, 400),
 	)
 }
 
@@ -1526,12 +1525,8 @@ func (sp *Super) failWorkerAPIErrorLocked(w *Worker, errMsg, summary string, ret
 		spec := cliAuthSpecFor(w.Kind)
 		rule := classifyCLIAuthRule(errMsg)
 		body = fmt.Sprintf(
-			"worker %s stopped on an error from its agent, not because it was done (CLI auth gate: rule=%s, kind=%s)%s.\n"+
-				"This is the underlying %s CLI (%s) account on that machine (NOT Collie itself). "+
-				"Do NOT treat this turn as done or retry blindly: hand the job to another signed-in engine if available, "+
-				"and clearly tell the human in one line that %s needs terminal re-authentication (command: `%s`).",
-			w.Name, rule, spec.WebKind, retryNote,
-			spec.DisplayName, spec.Bin, spec.DisplayName, spec.LoginCmd,
+			"worker %s stopped on an underlying CLI auth gate (summary: rule=%s, kind=%s; %s/%s; this is the CLI account, NOT Collie itself)%s. Do not retry; terminal login: `%s`.",
+			w.Name, rule, spec.WebKind, spec.DisplayName, spec.Bin, retryNote, spec.LoginCmd,
 		)
 	} else {
 		safeSummary := strings.TrimSpace(summary)
@@ -1542,19 +1537,19 @@ func (sp *Super) failWorkerAPIErrorLocked(w *Worker, errMsg, summary string, ret
 		if isRegionRestrictedError(errMsg) {
 			spec := cliAuthSpecFor(w.Kind)
 			body = fmt.Sprintf(
-				"worker %s stopped on a region-restricted API error%s (kind=%s; current network egress appears to be in an unsupported region, often caused by proxy node drift):\n%s\nLast message before it:\n%s\nHand the job to another available engine or ask the human to check/switch their proxy node and retry.",
+				"worker %s stopped on an error: region-restricted API%s (kind=%s; likely proxy egress drift):\n%s\nLast:\n%s",
 				w.Name, retryNote, spec.WebKind, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		} else if isWorkerContentBlockedError(errMsg) {
 			spec := cliAuthSpecFor(w.Kind)
 			body = fmt.Sprintf(
-				"worker %s stopped on an error from its agent (deterministic upstream content/safety block%s; kind=%s — retrying the same session prefix will repeat the block):\n%s\nLast message before it:\n%s\nDo NOT retry or --resume this session with the tainted prefix; start a fresh worker session (with a concise handoff or rephrased/split input) or switch engines, then tell the human in one line what happened.",
+				"worker %s stopped on an error: upstream content/safety block%s (kind=%s). Do NOT retry or --resume this tainted session prefix; use a fresh worker session or another engine.\n%s\nLast:\n%s",
 				w.Name, retryNote, spec.WebKind, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		} else {
 			body = fmt.Sprintf(
-				"worker %s stopped on an error from its agent, not because it was done:\n%s%s\nLast message before it:\n%s\nIf this is a usage limit, a login, an invalid model or a persistent outage, hand the job to another kind of agent (spawn a fresh one with the brief and what this one got done; --resume only works with the same agent), then tell the human in one line what happened and who carries on.",
-				w.Name, errMsg, retryNote, orStr(safeSummary, "(no output captured)"),
+				"worker %s stopped on an error%s:\n%s\nLast:\n%s",
+				w.Name, retryNote, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		}
 	}

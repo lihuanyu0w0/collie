@@ -234,19 +234,18 @@ func TestNotebookAndMemoryAPIOKRIntegration(t *testing.T) {
 		"okr.md",
 		"okr-done.md",
 		"[x]`/`[~]`/`[ ]",
-		"read/edit",
-		"on demand (morning/weekly reports, proactive check-ins, milestones, goals).",
-		"Keep up-front files (`instructions.md`, `notes/index.md`, `tasks/index.md`)",
+		"on demand",
+		"Up-front (`instructions.md`, `notes/index.md`, `tasks/index.md`)",
 	} {
 		if !strings.Contains(rDoc, want) {
 			t.Fatalf("ROUTER.md missing %q", want)
 		}
 	}
-	if strings.Contains(rDoc, "Keep up-front files (`instructions.md`, `notes/index.md`, `okr.md`") {
+	if strings.Contains(rDoc, "Up-front (`instructions.md`, `notes/index.md`, `okr.md`") {
 		t.Fatalf("ROUTER.md must not include okr.md in up-front budget list")
 	}
 	dPrompt := renderDreamPrompt("2026-12-03-0400", "collie", 10, "", false)
-	for _, want := range []string{"memory/okr.md", "memory/okr-done.md", "never silently delete or rewrite unconfirmed objectives"} {
+	for _, want := range []string{"okr.md", "okr-done.md", "never delete unconfirmed objectives"} {
 		if !strings.Contains(dPrompt, want) {
 			t.Fatalf("dreamPrompt missing %q", want)
 		}

@@ -22,18 +22,13 @@ import (
 // open tasks, and what it recently said. Individual notes and task files are
 // read on demand.
 
-const memoryLayout = `router/memory/
-  instructions.md   standing rules & preferences. Read every session.
-  notes/index.md    one line per active notes/<topic>.md. Read every session.
-  notes/<topic>.md  on-demand card (projects, people, how-tos, machines/agents); date facts "(as of MM-DD)".
-  notes/archive/    <topic>-history.md cold archive.
-  tasks/index.md    one line per open task (hub-maintained). Read every session.
-  tasks/<slug>.md   on-demand ≤1 KB pointer (multi-step/waiting/timed); open when needed.
-  tasks/done/       closed tasks with closing outcome line.
-  okr.md            optional goals/triggers (` + "`[x]`/`[~]`/`[ ]`" + ` → okr-done.md); read/edit
-                    on demand (morning/weekly reports, proactive check-ins, milestones, goals).
-  messages.md       recent human & Collie turns (hub-maintained). Read every session.
-Store pointers (paths, thread ids, URLs), not copies.`
+const memoryLayout = `router/memory/ (read every session except on-demand)
+  instructions.md  standing rules
+  notes/index.md   active notes; notes/<topic>.md <=8KB, cold -> notes/archive/<topic>-history.md
+  tasks/index.md   open tasks (hub); tasks/<slug>.md <=1KB ` + "`[x]/[~]/[ ]`" + `; closed -> tasks/done/
+  okr.md           goals (` + "`[x]`/`[~]`/`[ ]`" + ` -> okr-done.md, on demand)
+  messages.md      recent turns (hub)
+Store pointers, not copies.`
 
 const (
 	tasksIndexFile      = "index.md"
@@ -1280,7 +1275,7 @@ func (r noteReadAuditReport) formatDreamSection() string {
 	}
 	fmt.Fprintf(&b, "Scanned %d non-dream session(s) in the last %d days%s across %d active topic note(s): %d read/referenced, %d cold (0 reads).\n\n",
 		r.ScannedSessions, window, truncNote, r.TotalNotes, r.ReadNotes, len(r.ColdNotes))
-	fmt.Fprintf(&b, "### Cold notes (0 reads in last %d days — prioritize archiving/merging/retiring stale ones over size-only cuts)\n\n", window)
+	fmt.Fprintf(&b, "### Cold notes (0 reads in last %d days)\n\n", window)
 	limit := len(r.ColdNotes)
 	if limit > noteAuditMaxColdListed {
 		limit = noteAuditMaxColdListed
@@ -1984,7 +1979,7 @@ func (sp *Super) legacyMemory() bool {
 	return isFile(filepath.Join(sp.routerDir(), "memory.md"))
 }
 
-const migrateNote = "memory.md (and memory-archive.md, if present) are the old single-file memory. Move their contents into memory/ as laid out in ROUTER.md (instructions, notes with an index, concise pointer files in tasks/ for multi-step/waiting work, finished work to tasks/done/), then delete those two files."
+const migrateNote = "Legacy memory.md/memory-archive.md found: migrate contents into memory/ (per ROUTER.md), then delete those two files."
 
 // routerUnflushedPrev records the previous router session replaced by a
 // lightweight long-idle rotation (which skips the handover flush) so the
@@ -2070,16 +2065,6 @@ func (sp *Super) sessionStart() string {
 		fmt.Fprintf(&b, "%d open task(s) indexed.\n", rep.OpenTasks)
 	} else {
 		b.WriteString("There are no open tasks.\n")
-	}
-	if !legacy {
-		if rep.UpFrontBytes > rep.UpFrontLimit {
-			fmt.Fprintf(&b, "The up-front files (instructions.md, notes/index.md, tasks/index.md) are %s (over the ~%d KB budget; files: %s): once these events are handled, bring them to ~%d KB (detail into notes/ or notes/archive/, finished work into tasks/done/).\n",
-				formatMemoryKB(rep.UpFrontBytes), rep.UpFrontLimit/1024, rep.formatUpFrontBreakdown(), rep.UpFrontLimit/1024)
-		}
-		if len(rep.Oversized) > 0 {
-			fmt.Fprintf(&b, "Oversized memory files: %s (limits: open task ≤1.5 KB, main note ≤10 KB). Once these events are handled, slim/split oversized tasks into ≤1 KB pointers and split oversized notes into notes/archive/.\n",
-				rep.formatOversized())
-		}
 	}
 	if note := prevUnflushed.startNote(memPrefix); note != "" {
 		b.WriteString(note)

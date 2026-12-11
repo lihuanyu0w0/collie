@@ -980,7 +980,6 @@ func (sp *Super) writeRouterFiles() error {
 		"{{BIN}}", bin,
 		"{{WORDS}}", fmt.Sprint(words),
 		"{{WKIND}}", wkind,
-		"{{WCWD}}", wcwd,
 		"{{WDEFAULTS}}", wdefaults,
 		"{{PERMS}}", permsMode,
 		"{{BUDGET}}", fmt.Sprint(upFrontBudget>>10),
@@ -1190,6 +1189,11 @@ func isWarnContinuation(s string) bool {
 	return false
 }
 
+func isCollieDeliverHeaderLine(s string) bool {
+	unpref := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(s), "❯›> "))
+	return strings.HasPrefix(unpref, "[collie] ")
+}
+
 // routerScreenError scans the router's recent screen output after our last
 // prompt (and after the last normal assistant reply block) and returns the
 // first fatal agent/API error block, skipping tool output, code/diff lines,
@@ -1198,16 +1202,58 @@ func routerScreenError(screen string) string {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
 	// Only look at what the agent printed after our prompt, never at the event text itself.
 	start := 0
+	startedInEnvelope := false
 	for i, l := range lines {
-		if strings.Contains(l, "collie reply") || strings.Contains(l, " reply`") || strings.Contains(l, "only when the human needs a response") || strings.Contains(l, "yourself.") || strings.Contains(l, routerRetryMark) || strings.HasPrefix(strings.TrimSpace(l), "> [collie]") {
+		if strings.Contains(l, "collie reply") || strings.Contains(l, " reply`") || strings.Contains(l, "only when the human needs a response") || strings.Contains(l, "yourself.") || strings.Contains(l, routerRetryMark) {
 			start = i + 1
+			startedInEnvelope = false
+		} else if isCollieDeliverHeaderLine(l) {
+			start = i + 1
+			startedInEnvelope = true
 		}
+	}
+	// Mark lines belonging to a footer-less delivered [collie] event envelope
+	// (trigger headers, indented trigger bodies, and their wrapped lines) so
+	// relayed error text inside an event body cannot masquerade as a router error.
+	envelope := make([]bool, len(lines))
+	inEnvelope := startedInEnvelope
+	hadBlank := false
+	for i := start; i < len(lines); i++ {
+		raw := lines[i]
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			hadBlank = true
+			continue
+		}
+		unpref := strings.TrimSpace(strings.TrimLeft(trimmed, "❯›> "))
+		if isCollieDeliverHeaderLine(trimmed) || cliAuthTriggerHdrRe.MatchString(unpref) {
+			inEnvelope = true
+			hadBlank = false
+			envelope[i] = true
+			continue
+		}
+		if !inEnvelope {
+			hadBlank = false
+			continue
+		}
+		if isRouterPromptChromeLine(trimmed) || isToolCallHeaderLine(trimmed) ||
+			strings.HasPrefix(trimmed, "⎿") || strings.HasPrefix(trimmed, "■") || strings.HasPrefix(trimmed, "⚠") ||
+			(hadBlank && raw == strings.TrimLeft(raw, " \t")) {
+			inEnvelope = false
+			hadBlank = false
+			continue
+		}
+		envelope[i] = true
+		hadBlank = false
 	}
 	// Prefer scanning only the tail after the last normal assistant reply block
 	// so stale errors from earlier on screen or wrapped prose inside a completed
 	// assistant reply cannot trigger false fatal/quota errors.
 	lastReply := -1
 	for i := start; i < len(lines); i++ {
+		if envelope[i] {
+			continue
+		}
 		trimmed := strings.TrimSpace(lines[i])
 		if isRouterNormalAssistantLine(trimmed) {
 			lastReply = i
@@ -1252,6 +1298,9 @@ func routerScreenError(screen string) string {
 		return msg
 	}
 	for i := start; i < len(lines); i++ {
+		if envelope[i] {
+			continue
+		}
 		l := strings.TrimSpace(lines[i])
 		if l == "" {
 			continue

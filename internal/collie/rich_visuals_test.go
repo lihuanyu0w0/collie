@@ -1240,32 +1240,19 @@ func TestRouterDocIncludesRichReplyGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	routerStr := string(routerBytes)
-	start := strings.Index(routerStr, "## Talking to the human")
-	end := strings.Index(routerStr, "## Memory")
+	start := strings.Index(routerStr, "## Turn & Reply")
+	end := strings.Index(routerStr, "## Memory ")
 	if start < 0 || end <= start {
 		t.Fatalf("ROUTER.md missing expected section boundaries:\n%s", routerStr)
 	}
 	talkingSection := routerStr[start:end]
 	normalizedTalking := strings.Join(strings.Fields(talkingSection), " ")
 	for _, want := range []string{
-		"**Save attention**",
-		"quick updates & takeaways",
-		"1–3 sentences",
-		"background",
-		"pair with blocks below for status/risk/review/comparisons",
-		"design/review write-ups",
-		"multi-item progress → fenced `steps`",
-		"parallel numbers → `metrics`",
-		"risks/alerts → `> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`",
-		"multi-option comparisons → tables",
-		"long lists/drafts → `<details><summary>…</summary>…</details>`",
-		"`metrics`",
 		"`steps`",
-		"`<details><summary>…</summary>…</details>`",
-		"`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`",
+		"`metrics`",
+		"`> [!NOTE|WARNING|...]`",
 		"tables",
-		"KaTeX",
-		"code blocks",
+		"`<details>`",
 		"`svg`",
 		"`viewBox`",
 		"`--collie-*`",
@@ -1282,16 +1269,11 @@ func TestRouterDocIncludesRichReplyGuidance(t *testing.T) {
 	if strings.Contains(talkingSection, "Use them only when") {
 		t.Fatalf("ROUTER.md should use intuitive scenario guidance instead of discouraging 'Use them only when':\n%s", talkingSection)
 	}
-	if talkingLen := len(strings.TrimSpace(talkingSection)); talkingLen > 1250 {
-		t.Fatalf("ROUTER.md Talking to the human section too verbose (%d bytes > 1250):\n%s", talkingLen, talkingSection)
+	if talkingLen := len(strings.TrimSpace(talkingSection)); talkingLen > 750 {
+		t.Fatalf("ROUTER.md Turn & Reply section too verbose (%d bytes > 750):\n%s", talkingLen, talkingSection)
 	}
-	richStart := strings.Index(talkingSection, "- Match format to shape")
-	richEnd := strings.Index(talkingSection, "\n- Pass `--re")
-	if richStart < 0 || richEnd <= richStart {
-		t.Fatalf("ROUTER.md Talking to the human section missing format-mapping block:\n%s", talkingSection)
-	}
-	if richLen := len(strings.TrimSpace(talkingSection[richStart:richEnd])); richLen > 750 {
-		t.Fatalf("ROUTER.md format-mapping guidance too verbose (%d bytes > 750):\n%s", richLen, talkingSection[richStart:richEnd])
+	if !strings.Contains(talkingSection, "- Rich:") {
+		t.Fatalf("ROUTER.md Turn & Reply section missing compact Rich block line:\n%s", talkingSection)
 	}
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
 	b, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))

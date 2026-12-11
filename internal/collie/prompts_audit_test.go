@@ -233,9 +233,8 @@ func TestWriteRouterFilesInjectsPermissionsDefaultsAndOpenSourceClean(t *testing
 	for _, want := range []string{
 		"Defaults: kind codex, cwd ~, machine macbook, model o4-mini, effort high, permissions bypass.",
 		"currently `bypass`",
-		"Live screen (local & remote)",
+		"show --screen W --source visible|recent-unwrapped --lines 80",
 		"auto-hibernates",
-		"machines/workers/threads/timers",
 		"`--file PATH`",
 		"`peer`",
 	} {
@@ -249,9 +248,9 @@ func TestWriteRouterFilesInjectsPermissionsDefaultsAndOpenSourceClean(t *testing
 			t.Fatalf("ROUTER.md must not contain leftover %q", bad)
 		}
 	}
-	// Size guard: rendered ROUTER.md stays within the compact ~9 KB budget.
-	if len(b) > 9600 {
-		t.Fatalf("ROUTER.md size = %d bytes, expected <= 9600 bytes", len(b))
+	// Size guard: rendered ROUTER.md stays within the compact <= 4.2 KB budget.
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md size = %d bytes, expected <= 4300 bytes", len(b))
 	}
 
 	// 2. AskPermissions=true updates ROUTER.md permissions mode to ask-before-tool.
@@ -425,15 +424,15 @@ func TestRouterDocThinRoutingPositiveGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(b))
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
 	}
 	doc := string(b)
 	for _, want := range []string{
-		"on human messages, reply via `collie reply` or dispatch first",
+		"On human messages, reply (`collie reply`) or dispatch first",
 		"prefer over `list`",
-		"show --screen WORKER --source visible --lines 80",
-		"check status/`show`/`show --screen`",
+		"show --screen W --source visible|recent-unwrapped --lines 80",
+		"check `show`/deliverables",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing thin-routing guidance %q:\n%s", want, doc)
@@ -554,46 +553,7 @@ func TestDreamAttentionGateAvoidsRoutineCleanupFalsePositives(t *testing.T) {
 func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 	t.Parallel()
 
-	richReply := strings.Join([]string{
-		"回归测试全部通过：",
-		"",
-		"```metrics",
-		"通过率 | 100% | +2%",
-		"总耗时 | 12.4s | -1.8s",
-		"```",
-		"",
-		"```steps",
-		"[x] 静态检查 | go vet 通过",
-		"[x] 竞态测试 | go test -race 全绿",
-		"```",
-		"",
-		"```mermaid",
-		"graph LR",
-		"  A[Start] --> B[Verify] --> C[Done]",
-		"```",
-		"",
-		"```html-card",
-		"<div style=\"color:var(--collie-fg)\">" + strings.Repeat("long html card content ", 60) + "</div>",
-		"```",
-		"",
-		"<details><summary>展开详细日志</summary>",
-		strings.Repeat("hidden detail line word ", 120),
-		"</details>",
-	}, "\n")
-
-	n := replyLen(richReply)
-	// Visible prose: "回归测试全部通过：" (9) + "展开详细日志" (6) = 15.
-	if n != 15 {
-		t.Fatalf("replyLen(richReply) = %d, want 15", n)
-	}
-
-	// Ordinary code blocks still count toward visible length.
-	withCode := "结果：\n```go\nfmt.Println(\"ok\")\n```"
-	if replyLen(withCode) <= 3 {
-		t.Fatalf("ordinary code block should still be counted, got %d", replyLen(withCode))
-	}
-
-	// routerScreenError anchors after the new deliver() footer (both default and custom bin paths).
+	// routerScreenError anchors after legacy deliver() footers (both default and custom bin paths).
 	for _, footer := range []string{
 		"Use `collie reply` only when the human needs a response (usually ≤200 chars for plain updates).",
 		"Use `/opt/bin/mycollie reply` only when the human needs a response (usually ≤200 chars for plain updates).",
@@ -616,6 +576,42 @@ func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 		if got := routerScreenError(cleanScreen); got != "" {
 			t.Fatalf("routerScreenError(%q) on clean screen = %q, want empty", footer, got)
 		}
+	}
+
+	// Footer-less [collie] event envelopes also isolate indented event body error text
+	// while catching real post-event agent errors.
+	noFooterErr := strings.Join([]string{
+		"❯ [collie] 1 new event",
+		"",
+		"#t91 · chat:main · worker · from wk-a · 12:00",
+		"  API Error: 500 mentioned inside event body",
+		"⎿  API Error: 529 overloaded",
+		"❯ ",
+	}, "\n")
+	if got := routerScreenError(noFooterErr); got != "⎿  API Error: 529 overloaded ❯" {
+		t.Fatalf("routerScreenError(no-footer err) = %q, want overloaded error", got)
+	}
+	noFooterBareErr := strings.Join([]string{
+		"[collie] 1 new event",
+		"",
+		"#t91 · chat:main · worker · from wk-a · 12:00",
+		"  API Error: 500 mentioned inside event body",
+		"",
+		"API Error: 429 RESOURCE_EXHAUSTED",
+		"❯ ",
+	}, "\n")
+	if got := routerScreenError(noFooterBareErr); got != "API Error: 429 RESOURCE_EXHAUSTED ❯" {
+		t.Fatalf("routerScreenError(no-footer bare err) = %q, want 429 error", got)
+	}
+	noFooterClean := strings.Join([]string{
+		"❯ [collie] 1 new event",
+		"",
+		"#t91 · chat:main · worker · from wk-a · 12:00",
+		"  API Error: 500 mentioned inside event body",
+		"❯ ",
+	}, "\n")
+	if got := routerScreenError(noFooterClean); got != "" {
+		t.Fatalf("routerScreenError(no-footer clean) = %q, want empty", got)
 	}
 
 	// Peer guard text respects custom bin and avoids rigid 3-line rule.

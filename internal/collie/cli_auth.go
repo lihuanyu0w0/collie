@@ -265,11 +265,12 @@ func isRouterPromptAnchorLine(s string) bool {
 	if t == "" {
 		return false
 	}
+	unpref := strings.TrimSpace(strings.TrimLeft(t, "❯›> "))
 	return cliAuthRouterFootRe.MatchString(t) ||
 		strings.Contains(t, routerRetryMark) ||
 		strings.Contains(t, "Reply with `collie reply`") ||
 		strings.Contains(t, "collie reply` only when") ||
-		strings.HasPrefix(t, "> [collie]")
+		strings.HasPrefix(unpref, "[collie] ")
 }
 
 func isUserPromptInputLine(s string) bool {
@@ -424,7 +425,8 @@ func markCollieRelayLines(scanned []screenLineInfo) []bool {
 			isAssistantBullet := strings.HasPrefix(t, "⏺ ") || strings.HasPrefix(t, "● ")
 			isPrompt := isUserPromptInputLine(t)
 			isFooter := codexFooterStopRe.MatchString(t)
-			if isAssistantBullet || isPrompt || isFooter || hasExplicitErrorPrefix(t) {
+			unindentedAfterBlank := info.hadBlankBefore && info.raw == strings.TrimLeft(info.raw, " \t")
+			if isAssistantBullet || isPrompt || isFooter || hasExplicitErrorPrefix(t) || unindentedAfterBlank {
 				inEnvelope = false
 				inPara = false
 				continue
@@ -752,8 +754,7 @@ func formatWorkerCLIAuthTrigger(workerName, kind string, reasons ...string) stri
 		rule = classifyCLIAuthRule(reasons[0])
 	}
 	return fmt.Sprintf(
-		"worker %s stopped on an underlying CLI auth gate (summary: rule=%s, kind=%s; %s/%s; this is the CLI account, NOT Collie itself). "+
-			"Do not retry %s or answer prompts in its pane; hand the job to another signed-in engine if available, or tell the human in one line to re-authenticate via `%s` in their terminal.",
+		"worker %s stopped on an underlying CLI auth gate (summary: rule=%s, kind=%s; %s/%s; this is the CLI account, NOT Collie itself). Do not retry %s or answer pane prompts; terminal login: `%s`.",
 		workerName, rule, spec.WebKind, spec.DisplayName, spec.Bin, spec.Bin, spec.LoginCmd,
 	)
 }

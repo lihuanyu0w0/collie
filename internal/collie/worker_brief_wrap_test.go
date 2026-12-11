@@ -125,9 +125,8 @@ func TestRouterEventEnvelopeFormatRemainsUnchanged(t *testing.T) {
 	if !strings.Contains(got, "  Please review the brief-wrap change.") {
 		t.Fatalf("router event body must keep its two-space indent:\n%s", got)
 	}
-	wantFooter := "Use `collie reply` only when the human needs a response (usually ≤200 chars for plain updates)."
-	if !strings.HasSuffix(got, wantFooter) {
-		t.Fatalf("router reply footer missing or changed, tail=%q", tailRunes(got, len(wantFooter)+20))
+	if strings.Contains(got, "only when the human needs a response") {
+		t.Fatalf("router delivery must not append redundant per-turn reply tail:\n%s", got)
 	}
 
 	batch := []*Trigger{

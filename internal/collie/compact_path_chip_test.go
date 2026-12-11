@@ -311,10 +311,9 @@ func TestRouterDocPrefersFileCardsOverInlinePaths(t *testing.T) {
 	normalized := strings.Join(strings.Fields(routerStr), " ")
 	for _, want := range []string{
 		"--file PATH",
-		"file cards",
 	} {
 		if !strings.Contains(normalized, want) {
-			t.Fatalf("ROUTER.md missing --file file-card guidance %q:\n%s", want, routerStr)
+			t.Fatalf("ROUTER.md missing --file guidance %q:\n%s", want, routerStr)
 		}
 	}
 	if strings.Contains(normalized, "add the full path of any file with the details") {

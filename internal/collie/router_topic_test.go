@@ -293,7 +293,7 @@ func TestReplyTopicPersistenceBackbindAndMessagesMD(t *testing.T) {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
 	routerStr := string(routerBytes)
-	for _, want := range []string{`[--topic "title"]`, "`--topic \"4–12 chars\"`", "`messages.md`"} {
+	for _, want := range []string{`[--topic "t"]`, "`--topic`", "`messages.md`"} {
 		if !strings.Contains(routerStr, want) {
 			t.Fatalf("ROUTER.md missing %q:\n%s", want, routerStr)
 		}

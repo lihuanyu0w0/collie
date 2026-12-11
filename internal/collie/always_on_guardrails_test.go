@@ -193,12 +193,11 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 	routerText := string(routerRaw)
 	for _, want := range []string{
 		"tasks/index.md",
-		"skip `tasks/` for one-off single-worker jobs",
+		"`tasks/`: skip one-off single-worker jobs",
 		"`collie list`",
-		"≤1 KB",
-		"`tasks/<slug>.md`",
-		"`notes/<topic>.md` or `okr.md`",
-		"`` `code` ``",
+		"<=1KB",
+		"tasks/<slug>.md",
+		"`notes/<topic>.md`/`okr.md`",
 		"--confirm=TOKEN",
 	} {
 		if !strings.Contains(routerText, want) {
@@ -206,28 +205,28 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 		}
 	}
 
-	// 2) handoverPrompt contract.
+	// 2) handoverPrompt contract (slim pointer referencing ROUTER.md rules).
 	hp := sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000})
 	for _, want := range []string{
-		"skip one-off single-worker jobs",
-		"≤1 KB pointer files",
-		"notes/<topic>.md or okr.md",
-		"tasks/index.md",
-		"open tasks ≤1.5 KB and main notes ≤10 KB",
+		"[collie] Handover.",
+		"ROUTER.md",
+		"tasks/done/",
+		"when in doubt, keep open",
 	} {
 		if !strings.Contains(hp, want) {
 			t.Fatalf("handoverPrompt missing %q:\n%s", want, hp)
 		}
 	}
+	if len(hp) > 512 {
+		t.Fatalf("handoverPrompt exceeded 512 byte budget: %d\n%s", len(hp), hp)
+	}
 
-	// 3) dreamPrompt contract: rule 1b & hygiene strictly in dreams/ (never in memory/tasks/).
+	// 3) dreamPrompt contract: lean tasks & hygiene strictly in dreams/ (never in memory/tasks/).
 	dp := renderDreamPrompt("2026-12-04-0400", "collie", 10, "", false)
 	for _, want := range []string{
-		"1b. Keep open tasks lean and single-purpose",
-		"exceeding 1.5 KB or bundling multiple goals",
-		"≤1 KB pointer",
+		"slim open tasks >1.5 KB to ≤1 KB pointers",
 		"notes/archive/<topic>-history.md",
-		"never write hygiene reminders into `memory/tasks/`",
+		"never write hygiene items to `memory/tasks/`",
 	} {
 		if !strings.Contains(dp, want) {
 			t.Fatalf("dreamPrompt missing %q:\n%s", want, dp)
@@ -263,20 +262,12 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 		t.Fatalf("expected exactly 2 oversized files (1 task + 1 top-level note, archive excluded), got %+v", rep.Oversized)
 	}
 
-	startWarn := sp.sessionStart()
-	for _, want := range []string{
-		"over the ~10 KB budget",
-		"instructions.md",
-		"Oversized memory files:",
-		"tasks/todo-error-oversized.md",
-		"notes/big-topic.md",
-	} {
-		if !strings.Contains(startWarn, want) {
-			t.Fatalf("sessionStart missing guardrail detail %q:\n%s", want, startWarn)
+	// sessionStart stays clean (no cold-start memory-size nag; dream handles slimming).
+	startPreamble := sp.sessionStart()
+	for _, banned := range []string{"over the ~10 KB budget", "Oversized memory files:", "big-topic-history.md"} {
+		if strings.Contains(startPreamble, banned) {
+			t.Fatalf("sessionStart must not inject cold-start memory-size nag %q:\n%s", banned, startPreamble)
 		}
-	}
-	if strings.Contains(startWarn, "big-topic-history.md") {
-		t.Fatalf("sessionStart must not flag cold archive note:\n%s", startWarn)
 	}
 
 	// finishHandover surfaces violation summary on the handover event.

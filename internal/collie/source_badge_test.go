@@ -517,7 +517,7 @@ func TestEmitHumanSourceLabelInTriggerAndRouterDoc(t *testing.T) {
 	if err := sp.writeRouterFiles(); err != nil {
 		t.Fatalf("writeRouterFiles: %v", err)
 	}
-	if !strings.Contains(routerDoc, "`via …`") || !strings.Contains(routerDoc, "ready-to-paste text") {
+	if !strings.Contains(routerDoc, "`via …`") || !strings.Contains(routerDoc, "ready-to-paste") {
 		t.Fatalf("routerDoc missing concise positive external-chat drafting convention")
 	}
 	if !strings.Contains(routerDoc, "`--check` if standalone") {

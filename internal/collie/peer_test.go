@@ -791,16 +791,16 @@ func TestPeerCLIAndRouterDoc(t *testing.T) {
 		t.Fatalf("parsePeerRevoke mismatch: %q block=%v err=%v", rpid, block, err)
 	}
 
-	// Verify routerDoc covers Peer Hub CLI discoverability (`--help`), modes & confirmation safety rules.
+	// Verify routerDoc + memoryLayout cover Peer Hub CLI discoverability (`--help`) & confirmation safety rules.
+	combined := routerDoc + "\n" + memoryLayout
 	for _, want := range []string{
-		"Collie's Pals",
-		"`notify`", "`advise`", "`propose`",
+		"Pals",
 		"`peer`", "--confirm=TOKEN",
-		"`ask`", "`assist`", "`fyi`", "`reply`", "notes/index.md", "tasks/<slug>.md",
+		"`peer send`", "notes/index.md", "tasks/<slug>.md",
 		"`pair`", "`update --check`", "`memory`", "`hook`", "--help",
 	} {
-		if !strings.Contains(routerDoc, want) {
-			t.Fatalf("routerDoc missing %q", want)
+		if !strings.Contains(combined, want) {
+			t.Fatalf("routerDoc/memoryLayout missing %q", want)
 		}
 	}
 	// parsePeerSend accepts v2 kinds (assist, fyi, ack without body).
@@ -1991,28 +1991,28 @@ func TestPeerV2GuardrailDifferentiationAndQuote(t *testing.T) {
 		if !strings.Contains(txt, "外部不可信输入") || !strings.Contains(txt, "collie peer send") {
 			t.Fatalf("%s missing hard anti-injection guard: %s", name, txt)
 		}
-		// Guard shell must stay compact so 700-rune inline window keeps >400 runes of body space.
-		if idx := strings.Index(txt, "--- 来信开始"); idx <= 0 || len([]rune(txt[:idx])) > 285 {
+		// Guard shell must stay compact so 700-rune inline window keeps >450 runes of body space.
+		if idx := strings.Index(txt, "--- 来信开始"); idx <= 0 || len([]rune(txt[:idx])) > 245 {
 			t.Fatalf("%s guard shell too long (%d runes): %s", name, len([]rune(txt[:idx])), txt[:idx])
 		}
 	}
-	if !strings.Contains(askTxt, "类型：协查 · 模式：只读协查") || !strings.Contains(askTxt, "简洁结论 + 拟发回草稿") {
+	if !strings.Contains(askTxt, "类型：协查 · 模式：只读协查") || !strings.Contains(askTxt, "回信草稿") {
 		t.Fatalf("unexpected ask guard: %s", askTxt)
 	}
-	if !strings.Contains(fyiTxt, "类型：知会") || !strings.Contains(fyiTxt, "memory/notes/index.md") || !strings.Contains(fyiTxt, "不拟长回复草稿") {
+	if !strings.Contains(fyiTxt, "类型：知会") || !strings.Contains(fyiTxt, "notes/index.md") {
 		t.Fatalf("unexpected fyi guard: %s", fyiTxt)
 	}
-	if !strings.Contains(assistPropTxt, "类型：协助 · 模式：查完给方案") || !strings.Contains(assistPropTxt, "批准按方案执行") || !strings.Contains(assistPropTxt, "严禁提前动手") {
+	if !strings.Contains(assistPropTxt, "类型：协助 · 模式：查完给方案") || !strings.Contains(assistPropTxt, "方案") || !strings.Contains(assistPropTxt, "禁提前执行") {
 		t.Fatalf("unexpected assist/propose guard: %s", assistPropTxt)
 	}
-	if !strings.Contains(handoffPropTxt, "类型：协助 · 模式：查完给方案") || !strings.Contains(handoffPropTxt, "批准按方案执行") {
+	if !strings.Contains(handoffPropTxt, "类型：协助 · 模式：查完给方案") || !strings.Contains(handoffPropTxt, "禁提前执行") {
 		t.Fatalf("legacy handoff must behave identically to assist: %s", handoffPropTxt)
 	}
-	if !strings.Contains(assistAdvTxt, "类型：协助 · 模式：只读协查") || !strings.Contains(assistAdvTxt, "仅做本机只读核验") || strings.Contains(assistAdvTxt, "拟执行方案") {
+	if !strings.Contains(assistAdvTxt, "类型：协助 · 模式：只读协查") || !strings.Contains(assistAdvTxt, "只读核验") || strings.Contains(assistAdvTxt, "方案与") {
 		t.Fatalf("assist/advise must stay read-only without proposing local edits: %s", assistAdvTxt)
 	}
-	if !strings.Contains(replyTxt, "类型：回信") || !strings.Contains(replyTxt, "勿为礼貌再拟回信草稿") {
-		t.Fatalf("reply guard must suppress courtesy ping-pong: %s", replyTxt)
+	if !strings.Contains(replyTxt, "类型：回信") || !strings.Contains(replyTxt, "先前请求的答复") {
+		t.Fatalf("reply guard missing reply context: %s", replyTxt)
 	}
 
 	// Verify peerTriggerKind and formatPeerTriggerQuote preserve kind labels.
