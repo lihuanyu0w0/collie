@@ -202,6 +202,20 @@ func workerQuoteText(t *Trigger, linked *Entry, w *Worker, name string) string {
 			}
 			return "出错了"
 		}
+		if rest, ok := cutPrefixFold(raw, "worker "+name+" stopped on an error"); ok {
+			if _, after, hasColon := strings.Cut(rest, ":"); hasColon {
+				body := after
+				for _, cut := range []string{"\nLast message before it:", "\nLast:\n"} {
+					if i := strings.Index(body, cut); i >= 0 {
+						body = body[:i]
+					}
+				}
+				if body = strings.TrimSpace(body); body != "" {
+					return clip("出错了："+body, 600)
+				}
+				return "出错了"
+			}
+		}
 		if strings.HasPrefix(raw, "worker "+name+" is BLOCKED on a dialog") {
 			body := ""
 			if _, after, ok := strings.Cut(raw, "Screen:\n"); ok {
@@ -240,8 +254,10 @@ func workerQuoteText(t *Trigger, linked *Entry, w *Worker, name string) string {
 		}
 		if t.From == "watchdog" && strings.HasPrefix(raw, "watchdog:") {
 			body := strings.TrimSpace(strings.TrimPrefix(raw, "watchdog:"))
-			if i := strings.Index(body, " Inspect with"); i >= 0 {
-				body = body[:i]
+			for _, cut := range []string{" Inspect with", " Check `"} {
+				if i := strings.Index(body, cut); i >= 0 {
+					body = body[:i]
+				}
 			}
 			if body != "" {
 				return clip(strings.TrimSpace(body), 600)
@@ -380,7 +396,7 @@ func workerTriggerSemanticallyHidden(t *Trigger, name string) bool {
 	}
 	prefixes := []string{
 		"worker " + name + " finished a turn.",
-		"worker " + name + " stopped on an error from its agent",
+		"worker " + name + " stopped on an error",
 		"worker " + name + " stopped on a hard quota-exhausted 429",
 		"worker " + name + " stopped on a region-restricted API error",
 		"worker " + name + " stopped on an underlying CLI auth gate",
@@ -389,6 +405,9 @@ func workerTriggerSemanticallyHidden(t *Trigger, name string) bool {
 		"worker " + name + " is BLOCKED on a dialog",
 		"worker " + name + " failed:",
 		"worker " + name + " did not appear to start after delivering its prompt",
+		"worker " + name + " did not start after ",
+		"worker " + name + " settled with empty output",
+		"worker " + name + " settled with no visible assistant text output",
 	}
 	for _, p := range prefixes {
 		if strings.HasPrefix(raw, p) {

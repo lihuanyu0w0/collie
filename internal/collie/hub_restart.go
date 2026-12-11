@@ -26,6 +26,7 @@ type hubRestartCheckpoint struct {
 	Version      string                              `json:"version"`
 	Turn         routerActiveTurnCheckpoint          `json:"turn"`
 	AskedChat    bool                                `json:"asked_chat"`
+	LastPrompts  []string                            `json:"last_prompts,omitempty"`
 	PendingAck   []pendingRouterDelivery             `json:"pending_ack,omitempty"`
 	Retries      int                                 `json:"retries,omitempty"`
 	RetryAt      time.Time                           `json:"retry_at,omitempty"`
@@ -73,6 +74,7 @@ func (sp *Super) hubRestartCheckpointLocked(target string) *hubRestartCheckpoint
 			Delivery:     sp.routerInterruptedDelivery,
 		},
 		AskedChat:    sp.routerAskedChat,
+		LastPrompts:  append([]string(nil), sp.routerLastPrompts...),
 		PendingAck:   append([]pendingRouterDelivery(nil), sp.routerPendingAck...),
 		Retries:      sp.routerRetries,
 		RetryAt:      sp.routerRetryNextAt,
@@ -122,6 +124,9 @@ func (sp *Super) loadHubRestartCheckpointLocked() bool {
 	sp.routerTurnSession = cp.Turn.Session
 	sp.routerTurnPreUserCnt = cp.Turn.PreUserCnt
 	sp.restoreRouterDeliveryCheckpointLocked(&cp.Turn)
+	for _, p := range cp.LastPrompts {
+		sp.recordRouterPromptLocked(p)
+	}
 	sp.routerPendingAck = cp.PendingAck
 	for _, ack := range cp.PendingAck {
 		sp.routerAckSeq = max(sp.routerAckSeq, ack.Seq)

@@ -250,6 +250,10 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 		"--approval-action peer_send|feishu_reply|forge_comment",
 		"--approval-target ID",
 		"--approve-opt 1",
+		"mixed cards:",
+		"view draft",
+		"from pick event",
+		"Feishu allowlist bare `--confirm` = that group reply only",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing external approval contract guidance %q:\n%s", want, doc)

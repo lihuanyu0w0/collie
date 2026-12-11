@@ -668,6 +668,10 @@ func lineLooksHardWrapped(raw, trimmed string) bool {
 // hard-wrapped continuation lines inside tool blocks so autonomous tool output
 // during debugging never masquerades as worker crashes or CLI sign-in walls.
 func scanWorkerScreenLines(rawLines []string) []screenLineInfo {
+	return scanWorkerScreenLinesSkipping(rawLines, nil)
+}
+
+func scanWorkerScreenLinesSkipping(rawLines []string, skip []bool) []screenLineInfo {
 	var out []screenLineInfo
 	inToolBlock := false
 	inCheckmarkTool := false
@@ -675,7 +679,7 @@ func scanWorkerScreenLines(rawLines []string) []screenLineInfo {
 	blankSeen := false
 	prevToolRaw := ""
 	prevToolTrimmed := ""
-	for _, raw := range rawLines {
+	for i, raw := range rawLines {
 		t := strings.TrimSpace(raw)
 		if t == "" {
 			blankSeen = true
@@ -684,6 +688,16 @@ func scanWorkerScreenLines(rawLines []string) []screenLineInfo {
 			sawClaudeResult = false
 			prevToolRaw = ""
 			prevToolTrimmed = ""
+			continue
+		}
+		if i < len(skip) && skip[i] {
+			inToolBlock = false
+			inCheckmarkTool = false
+			sawClaudeResult = false
+			prevToolRaw = ""
+			prevToolTrimmed = ""
+			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: false, hadBlankBefore: blankSeen})
+			blankSeen = false
 			continue
 		}
 		if isToolCallHeaderLine(t) {

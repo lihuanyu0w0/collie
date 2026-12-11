@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,8 +145,10 @@ func TestSpawnAndSendExternalTagGuardCLIAndAPI(t *testing.T) {
 	if code, out := postJSON("/api/super/send", map[string]any{
 		"to":   "wk-live",
 		"text": "Run go test ./internal/collie and report summary.",
-	}); code != http.StatusAccepted || out["trigger"] == "" {
-		t.Fatalf("POST /api/super/send clean message = (%d, %+v), want 202 with trigger", code, out)
+	}); code != http.StatusAccepted || out["trigger"] == "" || out["status"] != "queued" {
+		t.Fatalf("POST /api/super/send clean message = (%d, %+v), want 202 with trigger and status=queued", code, out)
+	} else if _, hasNote := out["note"]; hasNote {
+		t.Fatalf("POST /api/super/send must omit legacy note field: %+v", out)
 	}
 }
 
@@ -542,6 +545,28 @@ func TestSpawnSendAndReplyOmitSoftNannyWarningsAndNotes(t *testing.T) {
 	}
 	if w, hasWarn := out["warning"]; hasWarn && w != "" {
 		t.Fatalf("spawn 202 must not emit soft brief/topic warnings, got %v", w)
+	}
+
+	// Real POST /api/super/send to the spawned worker returns 202 with status:"queued" and no legacy note field.
+	sendPayload, _ := json.Marshal(map[string]any{
+		"to":   "wk-long-clean",
+		"text": "Verify unit tests and report results.",
+	})
+	sendReq := httptest.NewRequest(http.MethodPost, "/api/super/send", bytes.NewReader(sendPayload))
+	sendRec := httptest.NewRecorder()
+	srv.superSend(sendRec, sendReq)
+	var sendOut map[string]any
+	if err := json.Unmarshal(sendRec.Body.Bytes(), &sendOut); err != nil {
+		t.Fatalf("unmarshal superSend response (%d): %v; body=%s", sendRec.Code, err, sendRec.Body.String())
+	}
+	if sendRec.Code != http.StatusAccepted || sendOut["trigger"] == "" || sendOut["status"] != "queued" {
+		t.Fatalf("send 202 = (%d, %+v), want 202 with trigger and status=queued", sendRec.Code, sendOut)
+	}
+	if _, hasNote := sendOut["note"]; hasNote {
+		t.Fatalf("send 202 must omit legacy note field: %+v", sendOut)
+	}
+	if w, hasWarn := sendOut["warning"]; hasWarn && w != "" {
+		t.Fatalf("send 202 must not emit soft warning, got %v", w)
 	}
 
 	// writeResult still prints real diagnostic warnings (such as unknown --re) before JSON.

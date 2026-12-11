@@ -973,7 +973,7 @@ func (sp *Super) writeRouterFiles() error {
 	}
 	defaultsParts = append(defaultsParts, "permissions "+permsMode)
 	wdefaults := strings.Join(defaultsParts, ", ")
-	layout := "   " + strings.ReplaceAll(memoryLayout, "\n", "\n   ")
+	layout := "  " + strings.ReplaceAll(memoryLayout, "\n", "\n  ")
 	doc := strings.NewReplacer(
 		"{{LAYOUT}}", layout,
 		"{{MEMDIR}}", sp.routerMemDisplayDir(),
@@ -1189,63 +1189,24 @@ func isWarnContinuation(s string) bool {
 	return false
 }
 
-func isCollieDeliverHeaderLine(s string) bool {
-	unpref := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(s), "❯›> "))
-	return strings.HasPrefix(unpref, "[collie] ")
-}
-
 // routerScreenError scans the router's recent screen output after our last
 // prompt (and after the last normal assistant reply block) and returns the
 // first fatal agent/API error block, skipping tool output, code/diff lines,
 // thinking chrome, and non-fatal CLI warnings with their continuation lines.
 func routerScreenError(screen string) string {
+	return routerScreenErrorEx(screen, nil)
+}
+
+func (sp *Super) routerScreenError(screen string, extraPrompts ...string) string {
+	return routerScreenErrorEx(screen, sp.routerDeliveredPrompts(extraPrompts...))
+}
+
+func routerScreenErrorEx(screen string, deliveredPrompts []string) string {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
 	// Only look at what the agent printed after our prompt, never at the event text itself.
-	start := 0
-	startedInEnvelope := false
-	for i, l := range lines {
-		if strings.Contains(l, "collie reply") || strings.Contains(l, " reply`") || strings.Contains(l, "only when the human needs a response") || strings.Contains(l, "yourself.") || strings.Contains(l, routerRetryMark) {
-			start = i + 1
-			startedInEnvelope = false
-		} else if isCollieDeliverHeaderLine(l) {
-			start = i + 1
-			startedInEnvelope = true
-		}
-	}
-	// Mark lines belonging to a footer-less delivered [collie] event envelope
-	// (trigger headers, indented trigger bodies, and their wrapped lines) so
-	// relayed error text inside an event body cannot masquerade as a router error.
-	envelope := make([]bool, len(lines))
-	inEnvelope := startedInEnvelope
-	hadBlank := false
-	for i := start; i < len(lines); i++ {
-		raw := lines[i]
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			hadBlank = true
-			continue
-		}
-		unpref := strings.TrimSpace(strings.TrimLeft(trimmed, "❯›> "))
-		if isCollieDeliverHeaderLine(trimmed) || cliAuthTriggerHdrRe.MatchString(unpref) {
-			inEnvelope = true
-			hadBlank = false
-			envelope[i] = true
-			continue
-		}
-		if !inEnvelope {
-			hadBlank = false
-			continue
-		}
-		if isRouterPromptChromeLine(trimmed) || isToolCallHeaderLine(trimmed) ||
-			strings.HasPrefix(trimmed, "⎿") || strings.HasPrefix(trimmed, "■") || strings.HasPrefix(trimmed, "⚠") ||
-			(hadBlank && raw == strings.TrimLeft(raw, " \t")) {
-			inEnvelope = false
-			hadBlank = false
-			continue
-		}
-		envelope[i] = true
-		hadBlank = false
-	}
+	boundary := analyzeCollieInputBoundary(lines, deliveredPrompts, true)
+	start := boundary.scanStart
+	envelope := boundary.relayLines
 	// Prefer scanning only the tail after the last normal assistant reply block
 	// so stale errors from earlier on screen or wrapped prose inside a completed
 	// assistant reply cannot trigger false fatal/quota errors.
@@ -1435,7 +1396,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.handleRouterAuthWall(ctx, pane, curKind, wall)
 		return
 	}
-	if msg := routerScreenError(rr.Text); msg != "" {
+	if msg := sp.routerScreenError(rr.Text); msg != "" {
 		// Deterministic quota / usage-limit / credit exhaustion never recovers
 		// from short backoff retries: skip all 3 retries immediately and either
 		// auto-switch to the configured fallback or present one-click switch
@@ -1885,6 +1846,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 	if sp.routerRetryGen == gen {
 		sp.routerRetrying = false
 		sp.routerRetryWasChat = false
+		sp.recordRouterPromptLocked(routerRetryPrompt)
 		if sp.routerAskedAt.IsZero() {
 			sp.routerAskedAt = time.Now() // so this turn is checked like any other
 			sp.routerAskedChat = wasChat
@@ -2681,7 +2643,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.mu.Unlock()
 		return true
 	}
-	if msg := routerScreenError(rr.Text); msg != "" {
+	if msg := sp.routerScreenError(rr.Text, due.Prompt); msg != "" {
 		log.Printf("router delivery ack: screen error on %s; hand off to router error path (triggers=%v)", checkPane, due.TriggerIDs)
 		sp.mu.Lock()
 		sp.clearRouterPendingAcksLocked()

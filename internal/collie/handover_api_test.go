@@ -109,7 +109,7 @@ func TestHandoverPromptAndUsageHelper(t *testing.T) {
 	_, sp := newHandoverTestSuper(t)
 
 	prompt := sp.handoverPrompt(ctxUsage{Used: 156000, Window: 200000})
-	for _, want := range []string{"78%", "[collie] Handover.", "ROUTER.md", "tasks/done/"} {
+	for _, want := range []string{"78%", "[collie] Handover.", "standing rules/prefs", "instructions.md", "ROUTER.md", "tasks/done/"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("handover prompt missing %q:\n%s", want, prompt)
 		}

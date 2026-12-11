@@ -904,6 +904,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	nudgePrompt := ""
 	err := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": attempt.Pane, "keys": []string{"esc"}}, nil)
 	if err == nil {
 		time.Sleep(2 * time.Second)
@@ -913,7 +914,8 @@ func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 		if !current {
 			return
 		}
-		err = sp.s.herdr.Prompt(ctx, attempt.Pane, fmt.Sprintf("%s: screen unchanged for %dm; interrupted. Resume your pending events.", routerRetryMark, mins))
+		nudgePrompt = fmt.Sprintf("%s: screen unchanged for %dm; interrupted. Resume your pending events.", routerRetryMark, mins)
+		err = sp.s.herdr.Prompt(ctx, attempt.Pane, nudgePrompt)
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -926,6 +928,7 @@ func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 		sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
 		return
 	}
+	sp.recordRouterPromptLocked(nudgePrompt)
 	now := sp.now()
 	sp.routerNudged = true
 	m := sp.lastScreen[routerName]

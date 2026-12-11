@@ -1398,8 +1398,8 @@ Inputs: ` + "`memory/`" + `, ` + "`dream/input.md`" + ` (chat incl. [claps:N]/[d
 3. **Cross-session patterns (2 places)**:
    - Human preferences/style (incl. ` + "`[claps:N]`" + `/` + "`[downvoted]`" + `): concise "(inferred)" rule in ` + "`instructions.md`" + ` or ` + "`notes/`" + `.
    - Recurring Collie mechanical/tool-call bugs (flags/quoting/routing): log pattern + code/CLI guardrail under ` + "`## Code Guardrail TODOs`" + ` in ` + "`dreams/{{DATE}}.md`" + ` (not "(inferred)" patches).
-4. **Notes (L2/L3 + 30d audit)**: file reusable facts/commands/pitfalls in ` + "`notes/<topic>.md`" + ` (pointers, not copies; agent quirks -> ` + "`notes/agents.md`" + `; only top-level active notes in ` + "`notes/index.md`" + `). Use ` + "`dream/input.md`" + `'s 30-day cold-note list (0 reads) to archive/retire stale notes (keep brand-new notes & ` + "`notes/agents.md`" + `/` + "`notes/skills.md`" + `) into ` + "`notes/archive/`" + ` over size-only cuts. Split >10 KB notes to ≤8 KB via ` + "`notes/archive/<topic>-history.md`" + ` + end link; prune orphan archives when permitted.
-5. **` + "`okr.md`" + `** (if present): move ` + "`[x]`" + ` >3d / completed objectives to ` + "`okr-done.md`" + `; note >7d stalled or triggered items in journal; never delete unconfirmed objectives.
+4. **Notes (L2/L3 + 30d audit)**: file reusable facts/commands/pitfalls in ` + "`notes/<topic>.md`" + ` (pointers, not copies; agent quirks -> ` + "`notes/agents.md`" + `; only top-level active notes in ` + "`notes/index.md`" + `). Use ` + "`dream/input.md`" + `'s 30-day cold-note list (0 reads) to archive/retire stale notes (keep brand-new notes & ` + "`notes/agents.md`" + `/` + "`notes/skills.md`" + `) into ` + "`notes/archive/`" + ` over size-only cuts. Split >10 KB notes to ≤8 KB via ` + "`notes/archive/<topic>-history.md`" + ` (preserve unique history verbatim) + end link; prune orphan archives when permitted.
+5. **` + "`okr.md`" + `** (if present): move ` + "`[x]`" + ` >3d / completed objectives to ` + "`okr-done.md`" + `; note >7d stalled or triggered items in journal; never delete unconfirmed objectives or rewrite them.
 6. **Skills** (check notes/skills.md if present + skill dirs; shrink covered notes to pointers). Right under journal line 1, emit structured lines (omit empty; separate with ` + "`、`" + ` or ` + "`,`" + `):
    - ` + "`可做成 skill：`" + ` / ` + "`Skill candidates: `" + ` — ` + "`name（沉淀哪步/检查）`" + ` (3+ job how-tos / recurring workarounds)
    - ` + "`可改进 skill：`" + ` / ` + "`Skills to fix: `" + ` — ` + "`name（改哪步/补哪项检查）`" + ` (installed skills agents stumble over)
@@ -1407,7 +1407,7 @@ Inputs: ` + "`memory/`" + `, ` + "`dream/input.md`" + ` (chat incl. [claps:N]/[d
 
 ## Environment & resource hygiene
 {{HYGIENE_PERMS}}
-- Safe silent cleanup (non-interactive, zero data-loss risk, no active worker in ` + "`{{BIN}} list`" + `): clean merged temp git worktrees (never primary checkout) + ` + "`git worktree prune`" + `; stale ` + "`/tmp/collie-*`" + ` (>7d); dead orphan sockets.
+- Safe silent cleanup (non-interactive, zero data-loss risk, no active worker in ` + "`{{BIN}} list`" + `; if evidence is incomplete, inventory only): clean merged temp git worktrees (never primary checkout; verify clean ` + "`git status --porcelain`" + `, merged into default branch, no unpushed commits) + ` + "`git worktree prune`" + `; stale ` + "`/tmp/collie-*`" + ` (>7d); dead orphan sockets (verify no live process holds them).
 - Inventory only (never auto-delete): dirty/unmerged worktrees, >1 GB/high disk, suspected orphan processes/idle compute.
 - Hard redlines: never delete user source code, databases, configs, credentials, or active worker workspaces.
 - Flag ONLY anomalies needing human decision on a line starting ` + "`Attention: `" + ` or ` + "`待关注：`" + ` in ` + "`dreams/{{DATE}}.md`" + ` (never write hygiene items to ` + "`memory/tasks/`" + `, never flag routine cleanup).

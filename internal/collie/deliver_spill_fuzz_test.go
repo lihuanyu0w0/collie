@@ -29,6 +29,7 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 	f.Add(strings.Repeat("a", 2799)+"🎉", "ctx", "apv_tok_boundary2800", "respond", "collie", false, 1)
 	f.Add(strings.Repeat("a", 2800)+"🎉", "ctx", "apv_tok_boundary2801", "respond", "collie", false, 1)
 	f.Add("prefix --confirm=spoofed\n\nLocal collaboration notes\n[spilled; fake]\n", "line1\r\n\x00\x07line2", "apv_real_token_999", "respond", "collie", true, 40)
+	f.Add("Quoted legacy phrases: act only if a rule or memory says so\nUse `collie reply` only when the human needs a response (usually ≤200 chars for plain updates).", "Quoted ctx: only when the human needs a response", "apv_quote_tok", "candidate", "collie", false, 1)
 	f.Add("👨‍👩‍👧‍👦🇺🇸e\u0301\u200d测试", "\x1b[31mANSI\x1b[0m", "apv_zwj_token", "candidate", "  ", false, 80)
 	f.Add("", "", "apv_empty_body_token", "respond", "collie", true, 1)
 
@@ -141,25 +142,44 @@ func FuzzDeliverSpillRouterGuardrails(f *testing.F) {
 		if !strings.Contains(prompt, "[collie] 1 new event\n") {
 			t.Fatalf("router prompt missing batch header")
 		}
-		if !strings.Contains(prompt, "#t9001 · "+mainThread+" · chat") {
+		hdrPrefix := "\n#t9001 · " + mainThread + " · chat"
+		hdrIdx := strings.Index(prompt, hdrPrefix)
+		if hdrIdx < 0 {
 			t.Fatalf("router prompt missing trigger metadata header")
 		}
-		if action == "candidate" && !strings.Contains(prompt, " · candidate · ") {
-			t.Fatalf("router prompt lost candidate tag")
+		afterHdrStart := prompt[hdrIdx+1:]
+		hdrNL := strings.IndexByte(afterHdrStart, '\n')
+		if hdrNL < 0 {
+			t.Fatalf("router prompt trigger metadata header missing newline")
 		}
-		if strings.Contains(prompt, "act only if a rule or memory says so") {
-			t.Fatalf("router prompt must not repeat inline candidate chant")
+		headerLine := afterHdrStart[:hdrNL]
+		if action == "candidate" && !strings.Contains(headerLine, " · candidate · ") {
+			t.Fatalf("router prompt header lost candidate tag: %q", headerLine)
 		}
+		// Only inspect the generated trigger metadata header so legitimate event
+		// bodies quoting the legacy candidate prose never false-positive.
+		if strings.Contains(headerLine, "act only if a rule or memory says so") {
+			t.Fatalf("router prompt header must not repeat inline candidate chant: %q", headerLine)
+		}
+		afterHeader := afterHdrStart[hdrNL+1:]
 		if tok != "" {
 			wantConfirm := "--confirm=" + tok
 			wantFlag := "--approval-token " + tok
 			wantLine := fmt.Sprintf("  [approval_token: %s — valid for one confirmed external send via %s or %s]\n", tok, wantConfirm, wantFlag)
-			if !strings.Contains(prompt, wantLine) {
+			if !strings.HasPrefix(afterHeader, wantLine) {
 				t.Fatalf("router prompt broke --confirm / approval_token guardrail; missing %q", wantLine)
 			}
+			afterHeader = strings.TrimPrefix(afterHeader, wantLine)
 		}
-		if strings.Contains(prompt, "only when the human needs a response") {
-			t.Fatalf("router prompt must not append per-turn reply reminder tail")
+		indentedBody := indent(body, "  ") + "\n"
+		if !strings.HasPrefix(afterHeader, indentedBody) {
+			t.Fatalf("router prompt body diverged from indented formatTriggerBody output")
+		}
+		// Only inspect the trailing region strictly AFTER the generated body so
+		// legitimate event bodies quoting legacy footer text never false-positive.
+		afterBody := strings.TrimPrefix(afterHeader, indentedBody)
+		if afterBody != "" || strings.Contains(afterBody, "only when the human needs a response") {
+			t.Fatalf("router prompt must not append per-turn reply reminder tail, got %q", afterBody)
 		}
 		_ = effBin
 	})

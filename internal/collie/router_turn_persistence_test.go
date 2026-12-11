@@ -41,6 +41,7 @@ func openRouterTurnTestSuper(t *testing.T, dir string) (*Super, *routerAckMockHe
 	if err != nil {
 		t.Fatal(err)
 	}
+	sp.st.Settings.DreamAt = "off"
 	srv.sup = sp
 	t.Cleanup(func() { _ = sp.db.Close() })
 	return sp, mock, live

@@ -322,7 +322,7 @@ func TestMorningBriefZeroTokenGateSignalsAndDedup(t *testing.T) {
 		}
 	}
 	if strings.Contains(ts[0].Text, "Anti-duplicate `--opt` rule") {
-		t.Fatalf("morning brief should not repeat anti-duplicate --opt chant (handled in dup_opts.go):\n%s", ts[0].Text)
+		t.Fatalf("morning brief should not repeat legacy anti-duplicate --opt chant (covered by shared ROUTER.md pending-card rule):\n%s", ts[0].Text)
 	}
 	if ts[0].Source != "system" || ts[0].Thread != mainThread || strings.Contains(ts[0].Text, "5 行以内") {
 		t.Fatalf("unexpected morning brief trigger: %+v", ts[0])
@@ -501,13 +501,21 @@ func TestStaleFollowZeroTokenGateAndWeekdays(t *testing.T) {
 		t.Fatalf("expected skipped state for mon, got %+v", rs)
 	}
 
-	// Tuesday 17:35: freshOpt is now 27h old (>24h) -> fires with one-tap options guidance!
+	// Tuesday 17:35: freshOpt is now 27h old (>24h, outside dup_opts.go's 30m window) ->
+	// fires with the shared anti-duplicate card rule so it references the existing pending
+	// card instead of blindly adding duplicate --opt buttons.
 	tue := time.Date(2026, 12, 1, 17, 35, 0, 0, loc)
 	sp.checkRoutinesAt(context.Background(), tue, nil, false)
 	if got := routineTriggers(sp, "routine:stale_follow"); len(got) != 1 {
 		t.Fatalf("tue stale pending triggers = %d, want 1", len(got))
 	} else {
-		for _, want := range []string{freshOpt.ID, "--opt", "reply", "stay silent if resolved"} {
+		for _, want := range []string{
+			freshOpt.ID,
+			"cite existing open pending cards without duplicating `--opt`",
+			"add `--opt` only when no card is open",
+			"reply",
+			"stay silent if resolved",
+		} {
 			if !strings.Contains(got[0].Text, want) {
 				t.Fatalf("stale_follow trigger missing %q:\n%s", want, got[0].Text)
 			}

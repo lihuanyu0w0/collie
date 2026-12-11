@@ -233,6 +233,7 @@ func newRouterAckTestEnv(t *testing.T, kind, status, screen string, withClaudeTr
 	st.Settings.RouterKind = kind
 	st.Settings.WorkerIdleGCMinutes = -1
 	st.Settings.StallMinutes = 0
+	st.Settings.DreamAt = "off"
 	sp := &Super{
 		s:    srv,
 		db:   db,

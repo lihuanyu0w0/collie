@@ -442,29 +442,30 @@ func (sp *Super) recordWorkerPromptLocked(name, prompt string) {
 	sp.workerLastPrompts[name] = ps
 }
 
-func (sp *Super) routerAuthDetectOptions(extraSpans ...string) cliAuthDetectOptions {
-	if sp == nil {
-		return cliAuthDetectOptions{
-			IgnoreSpans:             extraSpans,
-			AnchorAfterRouterPrompt: true,
+func (sp *Super) routerDeliveredPrompts(extraSpans ...string) []string {
+	var spans []string
+	if sp != nil {
+		sp.mu.Lock()
+		spans = make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
+		spans = append(spans, sp.routerLastPrompts...)
+		for _, p := range sp.routerPendingAck {
+			if strings.TrimSpace(p.Prompt) != "" {
+				spans = append(spans, p.Prompt)
+			}
 		}
+		sp.mu.Unlock()
 	}
-	sp.mu.Lock()
-	spans := make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
-	spans = append(spans, sp.routerLastPrompts...)
-	for _, p := range sp.routerPendingAck {
-		if strings.TrimSpace(p.Prompt) != "" {
-			spans = append(spans, p.Prompt)
-		}
-	}
-	sp.mu.Unlock()
 	for _, s := range extraSpans {
 		if strings.TrimSpace(s) != "" {
 			spans = append(spans, s)
 		}
 	}
+	return spans
+}
+
+func (sp *Super) routerAuthDetectOptions(extraSpans ...string) cliAuthDetectOptions {
 	return cliAuthDetectOptions{
-		IgnoreSpans:             spans,
+		IgnoreSpans:             sp.routerDeliveredPrompts(extraSpans...),
 		AnchorAfterRouterPrompt: true,
 	}
 }

@@ -1565,6 +1565,11 @@ func (sp *Super) evalProactiveCheckinGate(now time.Time, cfg *RoutineConfig, pre
 	return routineSignal{Fired: true, Summary: summary}, standingKeys
 }
 
+// routinePendingOptRule is the concise shared pending-card dedup guardrail for
+// routines whose scan windows (24h-7d) exceed dup_opts.go's recent 20-entry /
+// 30-minute automatic supersession window.
+const routinePendingOptRule = "cite existing open pending cards without duplicating `--opt`; add `--opt` only when no card is open"
+
 func buildProactiveCheckinPrompt(bin string, now time.Time, customPrompt string, signals []string) string {
 	bin = orStr(strings.TrimSpace(bin), "collie")
 	stamp := now.Format("2006-01-02 15:04")
@@ -1579,7 +1584,7 @@ func buildProactiveCheckinPrompt(bin string, now time.Time, customPrompt string,
 			"Cross-check memory/okr.md, memory/tasks/*.md, and memory/messages.md. Reply once via `%s reply` only for substantive new progress, blockers, or actionable next steps; else silent.", custom, bin)
 		return b.String()
 	}
-	fmt.Fprintf(&b, "Cross-check memory/okr.md, memory/tasks/*.md, memory/messages.md, and recent project progress. Reply once via `%s reply` (with `--opt` if a decision/kickoff helps) only for substantive unraised progress, blockers/stalled items, or concrete next steps; else silent.", bin)
+	fmt.Fprintf(&b, "Cross-check memory/okr.md, memory/tasks/*.md, memory/messages.md, and recent project progress. Reply once via `%s reply` (with `--opt` if a decision/kickoff helps and no open card exists) only for substantive unraised progress, blockers/stalled items, or concrete next steps; else silent.", bin)
 	return b.String()
 }
 
@@ -1599,13 +1604,13 @@ func buildRoutinePrompt(bin, kind string, now time.Time, signals []string) strin
 		for _, s := range slices.Compact(dedupStrings(signals)) {
 			b.WriteString("- " + s + "\n")
 		}
-		fmt.Fprintf(&b, "Review 7d memory/tasks/done/, open memory/tasks/*.md, memory/notes/*.md, and recent dreams/. Send 1 weekly review via `%s reply` (milestones, >7d stalled tasks with `--opt` continue/close, next week's priorities); stay silent if nothing substantial needs a recap.", bin)
+		fmt.Fprintf(&b, "Review 7d memory/tasks/done/, open memory/tasks/*.md, memory/notes/*.md, and recent dreams/. Send 1 weekly review via `%s reply` (milestones, >7d stalled tasks lacking an open card with `--opt` continue/close, next week's priorities); stay silent if nothing substantial needs a recap.", bin)
 	case routineStaleFollow:
 		fmt.Fprintf(&b, "[Official Routine · Stale Follow-up] %s — signals:\n", stamp)
 		for _, s := range slices.Compact(dedupStrings(signals)) {
 			b.WriteString("- " + s + "\n")
 		}
-		fmt.Fprintf(&b, "Verify whether these items still need action. If so, send 1 brief nudge via `%s reply` (attach `--opt` choices for stalled open tasks); stay silent if resolved.", bin)
+		fmt.Fprintf(&b, "Verify whether these items still need action. If so, send 1 brief nudge via `%s reply` (%s); stay silent if resolved.", bin, routinePendingOptRule)
 	}
 	return b.String()
 }
@@ -1622,6 +1627,6 @@ func buildCombinedMorningWeeklyPrompt(bin string, now time.Time, morningSignals,
 	for _, s := range dedupStrings(merged) {
 		b.WriteString("- " + s + "\n")
 	}
-	fmt.Fprintf(&b, "Send ONE combined weekly review + morning brief via `%s reply` (not two messages) cross-checking memory/notes/*.md, memory/tasks/*.md, 7d memory/tasks/done/, memory/messages.md, dreams/ anomalies, >7d stalled tasks (`--opt` continue/close), priorities, and today's timers; stay silent if nothing substantial needs attention.", bin)
+	fmt.Fprintf(&b, "Send ONE combined weekly review + morning brief via `%s reply` (not two messages) cross-checking memory/notes/*.md, memory/tasks/*.md, 7d memory/tasks/done/, memory/messages.md, dreams/ anomalies, >7d stalled tasks lacking an open card (`--opt` continue/close), priorities, and today's timers; stay silent if nothing substantial needs attention.", bin)
 	return b.String()
 }

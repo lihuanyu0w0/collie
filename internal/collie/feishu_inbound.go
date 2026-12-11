@@ -154,7 +154,7 @@ func formatFeishuGroupFeedbackWithOptions(bin, senderLabel, chatID, messageID, t
 	}
 	if chatID != "" && messageID != "" {
 		if autoApprove {
-			fmt.Fprintf(&b, "\n[受控回群指引：白名单预授权，可直接 `%s feishu reply --chat %s --reply-to %s --confirm \"…\"`]", bin, chatID, messageID)
+			fmt.Fprintf(&b, "\n[受控回群指引：白名单仅预授权该群回信，可直接 `%s feishu reply --chat %s --reply-to %s --confirm \"…\"`]", bin, chatID, messageID)
 		} else {
 			fmt.Fprintf(&b, "\n[受控回群指引：用 `%s reply --approval-action feishu_reply --approval-target %s:%s` 发草稿与 `--opt`（可选 `--approve-opt 1`）；获令牌后 `%s feishu reply --chat %s --reply-to %s --confirm=<approval_token> \"…\"`]", bin, chatID, messageID, bin, chatID, messageID)
 		}
@@ -168,7 +168,10 @@ func formatFeishuGroupFeedbackWithOptions(bin, senderLabel, chatID, messageID, t
 
 func isFeishuGroupFeedbackText(text string) bool {
 	s := strings.TrimSpace(text)
-	return strings.HasPrefix(s, feishuGroupFeedbackTag) || strings.HasPrefix(s, feishuGroupFeedbackAutoApproveTag)
+	return strings.HasPrefix(s, feishuGroupFeedbackTag) ||
+		strings.HasPrefix(s, feishuGroupFeedbackAutoApproveTag) ||
+		strings.HasPrefix(s, feishuGroupFeedbackTagLegacy) ||
+		strings.HasPrefix(s, feishuGroupFeedbackAutoApproveTagLegacy)
 }
 
 func (f *FeishuAdapter) isAutoApproveFeishuChat(chatID string) bool {

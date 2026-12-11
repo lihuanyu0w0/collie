@@ -192,6 +192,8 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 	}
 	routerText := string(routerRaw)
 	for _, want := range []string{
+		"`instructions.md`: save user corrections/prefs promptly",
+		"Reminders: cite open pending cards; `--opt` only if none.",
 		"tasks/index.md",
 		"`tasks/`: skip one-off single-worker jobs",
 		"`collie list`",
@@ -209,6 +211,8 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 	hp := sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000})
 	for _, want := range []string{
 		"[collie] Handover.",
+		"standing rules/prefs",
+		"instructions.md",
 		"ROUTER.md",
 		"tasks/done/",
 		"when in doubt, keep open",

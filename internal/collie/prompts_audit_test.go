@@ -625,3 +625,283 @@ func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 		t.Fatalf("buildPeerGuardTextWithBin should not hardcode rigid 3-line conclusion:\n%s", peerText)
 	}
 }
+
+func hardWrapForTest(s string, width int) string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		r := []rune(line)
+		if len(r) <= width {
+			out = append(out, line)
+			continue
+		}
+		for len(r) > width {
+			out = append(out, string(r[:width]))
+			r = r[width:]
+		}
+		if len(r) > 0 {
+			out = append(out, string(r))
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestDeliveredPromptUnifiedScreenErrorAndAuthBoundary(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)
+	// Build a realistic multi-event batch with the real formatDeliverPrompt formatter,
+	// embedding blank-line paragraphs, ⎿ API Error, [collie] headers, all three
+	// prompt glyphs, legacy footer substrings, and a long wrappable line containing
+	// raw API/login text.
+	triggers := []*Trigger{
+		{
+			ID:     "t9101",
+			Source: "worker",
+			Thread: mainThread,
+			From:   "wk-alpha",
+			At:     now,
+			Text: strings.Join([]string{
+				"worker wk-alpha saw a simulated downstream log snippet:",
+				"⎿  API Error: 529 overloaded",
+				"> [collie] 1 new event",
+				"❯ quoted claude prompt line",
+				"› quoted codex prompt line",
+				"> quoted markdown blockquote",
+				"",
+				"Use `collie reply` only when the human needs a response (usually ≤200 chars for plain updates).",
+				"Reply with `collie reply`.",
+				"[collie] Your last turn stopped after a temporary interruption.",
+			}, "\n"),
+		},
+		{
+			ID:     "t9102",
+			Source: "chat",
+			Thread: mainThread,
+			From:   "you",
+			At:     now.Add(time.Second),
+			Text: strings.Join([]string{
+				"Please check why a relayed message mentioning Welcome to the Antigravity CLI. You are currently not signed in. and API Error: 429 RESOURCE_EXHAUSTED wrapped cleanly.",
+				"",
+				"Second paragraph after blank line: ⎿  API Error: 529 overloaded",
+			}, "\n"),
+		},
+	}
+	delivered := formatDeliverPrompt(routerName, false, "", 200, "collie", triggers)
+	if strings.Contains(delivered, "only when the human needs a response\n") {
+		t.Fatalf("unexpected footer in delivered prompt:\n%s", delivered)
+	}
+
+	// Render the delivered prompt in multiple terminal shapes:
+	// - all three prompt glyphs (❯, ›, >) + bare
+	// - normal echo, terminal-stripped blank lines, hard-wrapped at 68 cols,
+	//   and unindented paragraph echo after blank lines.
+	stripBlankIndent := func(s string) string {
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			if strings.TrimSpace(l) == "" {
+				lines[i] = ""
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	unindentBody := func(s string) string {
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimLeft(l, " ")
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	variants := []struct {
+		name           string
+		echoed         string
+		needPromptSpan bool
+	}{
+		{"claude_prompt_glyph", "❯ " + stripBlankIndent(delivered), false},
+		{"codex_prompt_glyph", "› " + stripBlankIndent(delivered), false},
+		{"gemini_prompt_glyph", "> " + stripBlankIndent(delivered), false},
+		{"bare_no_glyph", stripBlankIndent(delivered), false},
+		{"hard_wrapped_68col_claude", hardWrapForTest("❯ "+stripBlankIndent(delivered), 68), true},
+		{"hard_wrapped_68col_codex", hardWrapForTest("› "+stripBlankIndent(delivered), 68), true},
+		{"hard_wrapped_68col_gemini", hardWrapForTest("> "+stripBlankIndent(delivered), 68), true},
+		{"unindented_blank_paragraph_echo", "❯ " + unindentBody(stripBlankIndent(delivered)), true},
+	}
+
+	authOpts := cliAuthDetectOptions{
+		IgnoreSpans:             []string{delivered},
+		AnchorAfterRouterPrompt: true,
+	}
+
+	for _, v := range variants {
+		v := v
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			base := strings.TrimRight(v.echoed, "\n")
+
+			// 1. Fake errors & auth strings strictly inside the event body MUST NEVER trigger.
+			cleanScreen := base + "\n❯ \n"
+			if got := routerScreenErrorEx(cleanScreen, []string{delivered}); got != "" {
+				t.Fatalf("routerScreenErrorEx false-positived on clean echoed batch: %q", got)
+			}
+			if wall, ok := detectCLIAuthWallEx(cleanScreen, authOpts); ok {
+				t.Fatalf("detectCLIAuthWallEx false-positived on clean echoed batch: %+v", wall)
+			}
+			if !v.needPromptSpan {
+				if got := routerScreenError(cleanScreen); got != "" {
+					t.Fatalf("routerScreenError (structural fallback) false-positived: %q", got)
+				}
+				if wall, ok := detectCLIAuthWallEx(cleanScreen, cliAuthDetectOptions{AnchorAfterRouterPrompt: true}); ok {
+					t.Fatalf("detectCLIAuthWallEx (structural fallback) false-positived: %+v", wall)
+				}
+			}
+
+			// 2. Real bare 429 immediately after the last event (NO blank line, NO chrome!) MUST trigger.
+			bare429Screen := base + "\nAPI Error: 429 RESOURCE_EXHAUSTED\n"
+			if got := routerScreenErrorEx(bare429Screen, []string{delivered}); !strings.Contains(got, "API Error: 429 RESOURCE_EXHAUSTED") {
+				t.Fatalf("routerScreenErrorEx missed immediately-following bare 429: got %q", got)
+			}
+			if !v.needPromptSpan {
+				if got := routerScreenError(bare429Screen); !strings.Contains(got, "API Error: 429 RESOURCE_EXHAUSTED") {
+					t.Fatalf("routerScreenError (structural fallback) missed bare 429: got %q", got)
+				}
+			}
+
+			// 3. Real bare login prompts immediately after the last event (NO blank line!) MUST trigger,
+			//    even when the exact same login banner phrase appeared inside the event body.
+			for _, loginLine := range []string{
+				"Welcome to the Antigravity CLI. You are currently not signed in.",
+				"Not logged in · Please run /login",
+			} {
+				bareLoginScreen := base + "\n" + loginLine + "\n"
+				if wall, ok := detectCLIAuthWallEx(bareLoginScreen, authOpts); !ok {
+					t.Fatalf("detectCLIAuthWallEx missed immediately-following bare login %q (wall=%+v)", loginLine, wall)
+				}
+				if !v.needPromptSpan {
+					if wall, ok := detectCLIAuthWallEx(bareLoginScreen, cliAuthDetectOptions{AnchorAfterRouterPrompt: true}); !ok {
+						t.Fatalf("detectCLIAuthWallEx (structural fallback) missed bare login %q (wall=%+v)", loginLine, wall)
+					}
+				}
+			}
+		})
+	}
+
+	// 4. markCollieRelayLines directly shares the same input-end boundary:
+	//    lines inside the delivered batch are flagged; bare post-batch login is NOT flagged.
+	t.Run("markCollieRelayLines_shares_unified_end_boundary", func(t *testing.T) {
+		t.Parallel()
+		screen := strings.TrimRight("❯ "+stripBlankIndent(delivered), "\n") + "\nWelcome to the Antigravity CLI. You are currently not signed in.\n"
+		rawLines := strings.Split(screen, "\n")
+		scanned := scanWorkerScreenLines(rawLines)
+		flags := markCollieRelayLines(scanned, delivered)
+		if len(flags) != len(scanned) || len(flags) < 2 {
+			t.Fatalf("unexpected relay flags len=%d scanned=%d", len(flags), len(scanned))
+		}
+		if flags[len(flags)-1] {
+			t.Fatalf("markCollieRelayLines wrongly masked post-batch bare login line: %q", scanned[len(scanned)-1].raw)
+		}
+		for i := 0; i < len(flags)-1; i++ {
+			if !flags[i] {
+				t.Fatalf("markCollieRelayLines failed to mask delivered batch line %d: %q", i, scanned[i].raw)
+			}
+		}
+	})
+
+	// 5. Scrolled-off-top delivered prompt still isolates body fake errors and catches real post-event 429.
+	t.Run("scrolled_off_top_tail_with_delivered_prompt", func(t *testing.T) {
+		t.Parallel()
+		allLines := strings.Split(strings.TrimRight(stripBlankIndent(delivered), "\n"), "\n")
+		// Drop the top [collie] header and first event so only event 2 remains at top of screen.
+		cut := 0
+		for i, l := range allLines {
+			if strings.HasPrefix(l, "#t9102") {
+				cut = i
+				break
+			}
+		}
+		if cut <= 0 {
+			t.Fatalf("could not locate #t9102 in formatted prompt")
+		}
+		tailOnly := strings.Join(allLines[cut:], "\n")
+		if got := routerScreenErrorEx(tailOnly+"\n❯ \n", []string{delivered}); got != "" {
+			t.Fatalf("scrolled tail clean screen false-positived: %q", got)
+		}
+		if got := routerScreenErrorEx(tailOnly+"\nAPI Error: 429 RESOURCE_EXHAUSTED\n", []string{delivered}); !strings.Contains(got, "API Error: 429 RESOURCE_EXHAUSTED") {
+			t.Fatalf("scrolled tail missed bare 429: %q", got)
+		}
+	})
+
+	// 6. Legacy pre-upgrade footers remain accurately anchored (both default and custom bin),
+	//    while indented legacy footer substrings inside a new footer-less event body never shift the anchor.
+	t.Run("legacy_footer_exact_compat_vs_indented_substring", func(t *testing.T) {
+		t.Parallel()
+		legacy := strings.Join([]string{
+			"❯ [collie] 1 new event",
+			"",
+			"#t9103 · chat:main · worker · from wk-a · 14:01",
+			"  ⎿  API Error: 529 overloaded",
+			"",
+			"Use `/opt/bin/collie reply` only when the human needs a response (usually ≤200 chars for plain updates).",
+			"API Error: 429 RESOURCE_EXHAUSTED",
+		}, "\n")
+		if got := routerScreenError(legacy); got != "API Error: 429 RESOURCE_EXHAUSTED" {
+			t.Fatalf("legacy custom-bin footer missed post-footer 429: %q", got)
+		}
+		legacyClean := strings.TrimSuffix(legacy, "API Error: 429 RESOURCE_EXHAUSTED") + "❯ "
+		if got := routerScreenError(legacyClean); got != "" {
+			t.Fatalf("legacy custom-bin footer clean screen false-positived: %q", got)
+		}
+	})
+
+	// 7. End-to-end routerSettled: clean delivered prompt with fake ⎿ 529 stays silent (no retry/error);
+	//    same prompt followed immediately (no blank line) by bare 429 triggers retry instead of silent settle.
+	t.Run("routerSettled_uses_recorded_delivered_prompt_boundary", func(t *testing.T) {
+		base := strings.TrimRight("❯ "+stripBlankIndent(delivered), "\n")
+
+		// 7a: Clean turn with fake ⎿ 529 inside body -> zero retry, zero error.
+		_, spClean, _, _ := newQuotaFallbackTestEnv(t, base+"\n❯ \n")
+		t.Cleanup(spClean.cancelRouterRetry)
+		spClean.mu.Lock()
+		spClean.recordRouterPromptLocked(delivered)
+		spClean.routerAskedAt = time.Now().Add(-10 * time.Second)
+		spClean.mu.Unlock()
+		spClean.routerSettled(context.Background(), "w1:p1")
+		spClean.mu.Lock()
+		cleanRetries, cleanErr := spClean.routerRetries, spClean.routerErr
+		spClean.mu.Unlock()
+		if cleanRetries != 0 || cleanErr != nil {
+			t.Fatalf("routerSettled false-positived on delivered body fake 529: retries=%d err=%+v", cleanRetries, cleanErr)
+		}
+
+		// 7b: Same delivered prompt followed immediately (no blank line) by bare 429 -> enters retry, NOT silent done.
+		_, spFail, _, _ := newQuotaFallbackTestEnv(t, base+"\nAPI Error: 429 RESOURCE_EXHAUSTED\n")
+		t.Cleanup(spFail.cancelRouterRetry)
+		spFail.mu.Lock()
+		spFail.st.Settings.RouterKind = "claude"
+		spFail.recordRouterPromptLocked(delivered)
+		spFail.routerAskedAt = time.Now().Add(-10 * time.Second)
+		spFail.mu.Unlock()
+		spFail.routerSettled(context.Background(), "w1:p1")
+		spFail.mu.Lock()
+		failRetries, failRetrying := spFail.routerRetries, spFail.routerRetrying
+		spFail.mu.Unlock()
+		if failRetries == 0 || !failRetrying {
+			t.Fatalf("routerSettled silently dropped bare 429 immediately after delivered batch: retries=%d retrying=%v", failRetries, failRetrying)
+		}
+
+		// 7c: Same delivered prompt followed immediately (no blank line) by bare login wall -> triggers router auth wall.
+		_, spAuth, _, _ := newQuotaFallbackTestEnv(t, base+"\nWelcome to the Antigravity CLI. You are currently not signed in.\n")
+		t.Cleanup(spAuth.cancelRouterRetry)
+		spAuth.mu.Lock()
+		spAuth.st.Settings.RouterKind = "antigravity"
+		spAuth.recordRouterPromptLocked(delivered)
+		spAuth.routerAskedAt = time.Now().Add(-10 * time.Second)
+		spAuth.mu.Unlock()
+		spAuth.routerSettled(context.Background(), "w1:p1")
+		spAuth.mu.Lock()
+		authErr := spAuth.routerErr
+		spAuth.mu.Unlock()
+		if authErr == nil || authErr.Code != "auth" {
+			t.Fatalf("routerSettled silently dropped bare login wall immediately after delivered batch: err=%+v", authErr)
+		}
+	})
+}

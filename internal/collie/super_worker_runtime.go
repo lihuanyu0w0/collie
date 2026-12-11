@@ -1818,10 +1818,14 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, w *Worker, ack pend
 		if cur := sp.st.Workers[w.Name]; cur == w && !w.Ended && !w.Stopped {
 			log.Printf("worker %s: prompt still unconsumed after retries on %s", w.Name, pane)
 			sp.ingestLocked("worker", w.Thread, w.Name,
-				fmt.Sprintf("worker %s did not start after %d prompt retries; inspect or resend.", w.Name, ack.attempts), "", "", w.Name)
+				formatWorkerPromptRetryExhaustedTrigger(w.Name, ack.attempts), "", "", w.Name)
 		}
 	}
 	sp.mu.Unlock()
+}
+
+func formatWorkerPromptRetryExhaustedTrigger(workerName string, attempts int) string {
+	return fmt.Sprintf("worker %s did not start after %d prompt retries; inspect or resend.", workerName, attempts)
 }
 
 // choicesText lists a dialog's choices for the router, numbered as `collie
