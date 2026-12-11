@@ -645,25 +645,23 @@ async function runSuite(label, appSrc) {
   H.clickTaskToggle("tk-opt-topic");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking independent step toggle must NOT open worker drawer");
   assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking independent step toggle expands steps in-place without opening thread drawer");
-  H.clickTaskContinue("e30");
-  assert.equal(T.getActiveThreadRoot(), "e30", label + ": fused pending task 续聊 still opens thread drawer e30");
-  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": fused pending task 续聊 must NOT hijack into worker drawer");
-  const tdTaskE31 = H.getTdNode("e31");
-  assert.ok(Boolean(tdTaskE31 && tdTaskE31.classList.contains("is-focused") && tdTaskE31.classList.contains("is-focus-attn")),
-    label + ": fused pending task 续聊 focuses & amber-pulses e31 inside topic");
-  T.closeThreadDrawer({ immediate: true });
+  assert.equal(getEl("#collie-threads-list").innerHTML.includes('data-th-continue="e30"'), false, label + ": fused task omits redundant bottom 续聊 when title opens thread drawer directly");
 
-  // 5b) Standalone stuck task WITHOUT topic on mobile: clicking its row expands in-place, then jump link closes sheet & flashes blocked event e70
+  // 5b) Standalone stuck task WITHOUT topic on mobile (linked to main-chat entry e70):
+  //     clicking its title directly closes sheet & flashes blocked event e70 in 1 click,
+  //     while clicking its independent step toggle expands details in-place without leaving sheet.
   ctx.innerWidth = 390;
   T.openNotesOverlay("threads");
+  H.clickTaskToggle("tk-stuck-solo");
+  assert.equal(T.getNotesOpen(), true, label + ": clicking standalone stuck task step toggle keeps mobile notebook sheet open");
+  assert.equal(T.getActiveThreadRoot(), null, label + ": clicking step toggle does not open thread drawer");
   H.clickTaskRow("tk-stuck-solo");
-  H.clickTaskJump("tk-stuck-solo");
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(T.getActiveThreadRoot(), null, label + ": topicless stuck task must NOT open thread drawer");
-  assert.equal(T.getNotesOpen(), false, label + ": mobile notebook sheet closes on main-chat fallback jump");
+  assert.equal(T.getNotesOpen(), false, label + ": mobile notebook sheet closes on direct main-chat jump from title");
   const msgE70 = H.getMsgNode("e70");
   assert.ok(Boolean(msgE70 && msgE70.classList.contains("flash") && msgE70.classList.contains("is-flash-stuck")),
-    label + ": main chat flashes & red-pulses blocked event e70");
+    label + ": main chat flashes & red-pulses blocked event e70 directly from title click");
 
   // 5c) Normal non-urgent active fused topic opens thread drawer on title click, while step toggle expands in-place and 运行详情 opens worker drawer
   ctx.innerWidth = 1440;

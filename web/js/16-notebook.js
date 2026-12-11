@@ -36,7 +36,6 @@
     if (!notebookData && !notebookFetching) loadNotebook(false);
   }
   const notesExpandedTasks = new Set();
-  const notesCollapsedTasks = new Set();
   function isAdHocNotebookTask(tk) {
     return Boolean(tk && (tk.ad_hoc === true || tk.kind === "ad_hoc" || (!tk.kind && String(tk.id || "").startsWith("w:"))));
   }
@@ -65,8 +64,7 @@
   }
   function isTaskOpen(id) {
     const k = String(id || "").trim();
-    if (!k) return false;
-    return isNotebookExpanded() ? !notesCollapsedTasks.has(k) : notesExpandedTasks.has(k);
+    return !!k && notesExpandedTasks.has(k);
   }
   function taskProgressRatio(done, doing, total, state, hasRunning = false) {
     if (total <= 0) return 0;
@@ -546,9 +544,10 @@
       if (typeof renderNotebookPins === "function") renderNotebookPins();
       return;
     }
-    notesExpandedTasks.clear();
-    notesCollapsedTasks.clear();
-    if (!want) notesRefExpanded.clear();
+    if (!want) {
+      notesExpandedTasks.clear();
+      notesRefExpanded.clear();
+    }
     runNotebookMorph(() => {
       syncNotebookExpanded();
       if (typeof renderNotebookPins === "function") renderNotebookPins();
@@ -639,16 +638,10 @@
     const card = thPopList?.querySelector?.(`[data-np-task-card="${escId}"]`);
     const isLiveCard = !!(card && card.dataset?.npTaskCard === id);
     if (isLiveCard && card.dataset?.npHasExp === "0") return;
-    const globalExp = isNotebookExpanded();
     const willOpen = !isTaskOpen(id);
     const mutate = () => {
-      if (globalExp) {
-        if (willOpen) notesCollapsedTasks.delete(id);
-        else notesCollapsedTasks.add(id);
-      } else {
-        if (willOpen) notesExpandedTasks.add(id);
-        else notesExpandedTasks.delete(id);
-      }
+      if (willOpen) notesExpandedTasks.add(id);
+      else notesExpandedTasks.delete(id);
       if (isLiveCard) {
         card.classList.toggle("is-open", willOpen);
         const btn = card.querySelector?.("[data-np-task-toggle]");
@@ -692,7 +685,6 @@
     const mainTasks = allTasks.filter((x) => !x.adHoc);
     const mainIdSet = new Set(mainTasks.map((x) => x.tk?.id || ""));
     for (const id of [...notesExpandedTasks]) if (!mainIdSet.has(id)) notesExpandedTasks.delete(id);
-    for (const id of [...notesCollapsedTasks]) if (!mainIdSet.has(id)) notesCollapsedTasks.delete(id);
     const nextTaskStuck = allTasks.filter((x) => x.state === "stuck").length;
     if (nextTaskStuck !== _nbTaskStuckCount) {
       _nbTaskStuckCount = nextTaskStuck;

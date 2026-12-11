@@ -949,6 +949,9 @@
       if (st === "done") {
         return '<svg class="np-phase-ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 5.2l1.9 1.9 3.7-4"/></svg>';
       }
+      if (st === "doing") {
+        return '<svg class="np-phase-ico is-doing" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h5.5M5.3 2.8L7.7 5 5.3 7.2"/></svg>';
+      }
       return `<span class="np-phase-dot is-${st}" aria-hidden="true"></span>`;
     };
     const renderRow = (r, foldPreview) => {
@@ -1002,11 +1005,13 @@
       const dispFullTitle = cleanNotebookTitle(th.fullTitle) || dispTitle;
       const cleanRowTitle = dispTitle;
 
-      // Task card accordion details (phases + Continue / Run details / Task file footer; supports 1..N tasks on one topic row)
+      // Task card accordion details (phases + Run details / Task file footer; supports 1..N tasks on one topic row).
+      // Primary row title/body opens the topic/entry directly, so omit duplicate bottom "续聊" links.
       let taskExpHtml = "";
       let taskHasExp = false;
       let taskIsOpen = false;
       const taskId = hasTask && primaryTask?.tk?.id ? String(primaryTask.tk.id) : "";
+      const primaryJumpEntryId = !th.rootId ? String(primaryTask?.targetEntryId || primaryTask?.tk?.entry_id || "").trim() : "";
       if (hasTask && rowTasks.length) {
         const renderSingleTaskBody = (t, idx, isMulti) => {
           const subTaskId = t?.tk?.id ? String(t.tk.id) : "";
@@ -1015,17 +1020,12 @@
             : "";
           const stageHtml = (!phasesHtml && t.tk?.note) ? `<div class="np-item-note np-task-stage">${esc(t.tk.note)}</div>` : "";
           const footLeft = [];
-          if (idx === 0 && th.rootId) {
-            const contTitle = tx("notes.taskContinueTitle", "在右侧话题抽屉继续对话");
-            const focusId = urgentTargetId || entryKey(th.latest) || th.rootId;
-            const urgencyAttr = stuck ? "stuck" : (pending ? "attn" : "");
-            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump" data-th-continue="${esc(th.rootId)}" data-th-focus="${esc(focusId)}" data-np-urgency="${esc(urgencyAttr)}" title="${esc(contTitle)}">${ICON_NP_CONTINUE}<span>${esc(tx("notes.taskContinue", "续聊"))}</span></button>`);
-          } else if (!th.rootId && (t.targetEntryId || t.tk?.entry_id)) {
-            const eid = t.targetEntryId || t.tk.entry_id;
+          const subJumpEntry = String(t.targetEntryId || t.tk?.entry_id || "").trim();
+          if (idx > 0 && !th.rootId && subJumpEntry && subJumpEntry !== primaryJumpEntryId) {
             const tStuck = t.state === "stuck";
             const tPending = t.state === "attn";
             const jumpLabel = tStuck ? tx("notes.locateStuck", "定位") : tPending ? tx("notes.handlePending", "去处理") : tx("notes.taskContinue", "续聊");
-            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump${tStuck ? " is-stuck" : ""}" data-np-task-jump="${esc(subTaskId)}" data-np-urgency="${esc(t.state)}" data-np-thread-root="" data-np-target-entry="${esc(eid)}" data-np-entry="${esc(t.tk?.entry_id || "")}">${ICON_NP_CONTINUE}<span>${esc(jumpLabel)}</span></button>`);
+            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump${tStuck ? " is-stuck" : ""}" data-np-task-jump="${esc(subTaskId)}" data-np-urgency="${esc(t.state)}" data-np-thread-root="" data-np-target-entry="${esc(subJumpEntry)}" data-np-entry="${esc(t.tk?.entry_id || "")}">${ICON_NP_CONTINUE}<span>${esc(jumpLabel)}</span></button>`);
           }
           const taskWorkers = t.workers?.length ? t.workers : (idx === 0 ? activeWorkers : []);
           if (taskWorkers && taskWorkers.length > 0) {
@@ -1057,7 +1057,8 @@
         }
       }
 
-      const isFusedExpandable = !!(hasTask && taskHasExp && th.rootId);
+      const hasConversationTarget = !!(th.rootId || primaryJumpEntryId);
+      const isFusedExpandable = !!(hasTask && taskHasExp && hasConversationTarget);
       const stepStatText = hasProgress
         ? `${aggDone}/${aggTotal}`
         : (!cue && aggRunning > 1 ? tx("notes.runningCount", "{n} 在跑", { n: aggRunning }) : "");
@@ -1067,21 +1068,23 @@
       const dateHtml = crossDayDate
         ? `<time class="th-pop-date" datetime="${esc(new Date(rowAt).toISOString())}" title="${esc(fullDateTip)}">${esc(crossDayDate)}</time>`
         : "";
+      // Task rows preserve title readability: prioritize urgent cue and tight progress+chevron
+      // trigger, omitting visual cross-day date when cue/progress already occupies the tail
+      // (full local datetime stays in title tooltip; date is never sandwiched between progress & chevron).
+      const showTaskDate = !cue && !stepStatText && !!dateHtml;
       let cueHtml = "";
       if (isFusedExpandable) {
-        const tailParts = [];
-        if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
-        if (dateHtml) tailParts.push(dateHtml);
-        if (tailParts.length > 1) cueHtml = `<span class="th-tail">${tailParts.join("")}</span>`;
-        else if (tailParts.length === 1) cueHtml = tailParts[0];
+        if (cue) cueHtml = `<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`;
+        else if (showTaskDate) cueHtml = dateHtml;
       } else if (hasTask && rowTasks.length) {
         const tailParts = [];
         if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
-        if (stepStatText) tailParts.push(`<span class="th-pop-cue is-stat" aria-hidden="true">${esc(stepStatText)}</span>`);
-        const concise = tailParts.slice(0, 2);
-        if (dateHtml) concise.push(dateHtml);
-        if (taskHasExp) concise.push(ICON_TH_TASK_CHEV);
-        if (concise.length) cueHtml = `<span class="th-tail">${concise.join("")}</span>`;
+        else if (showTaskDate) tailParts.push(dateHtml);
+        if (stepStatText || taskHasExp) {
+          const trigInner = `${stepStatText ? `<span class="th-pop-cue is-stat" aria-hidden="true">${esc(stepStatText)}</span>` : ""}${taskHasExp ? ICON_TH_TASK_CHEV : ""}`;
+          tailParts.push(taskHasExp ? `<span class="th-task-inline-trig">${trigInner}</span>` : trigInner);
+        }
+        if (tailParts.length) cueHtml = `<span class="th-tail">${tailParts.join("")}</span>`;
       } else if (cue && dateHtml) {
         cueHtml = `<span class="th-tail"><span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>${dateHtml}</span>`;
       } else if (cue) {
@@ -1125,10 +1128,14 @@
       const rowAttrs = standaloneWorker && activeWorkers[0]?.name
         ? `data-th-standalone-worker="${esc(activeWorkers[0].name)}" data-np-title="${esc(dispTitle)}" data-np-note="${esc(primaryTask?.tk?.note || "")}" data-np-entry="${esc(primaryTask?.tk?.entry_id || "")}"`
         : isFusedExpandable
-          ? `data-th-pick="${esc(th.rootId)}" data-np-task="${esc(taskId)}"`
+          ? (th.rootId
+            ? `data-th-pick="${esc(th.rootId)}" data-np-task="${esc(taskId)}"`
+            : `data-th-pick="${esc(primaryJumpEntryId)}" data-th-focus="${esc(primaryJumpEntryId)}" data-th-main-jump="1" data-np-task="${esc(taskId)}"`)
           : (hasTask && taskHasExp)
             ? `data-np-task-toggle="${esc(taskId)}" data-np-task="${esc(taskId)}" aria-expanded="${taskIsOpen ? "true" : "false"}"`
-            : `data-th-pick="${esc(th.rootId)}"`;
+            : (hasTask && primaryJumpEntryId)
+              ? `data-th-pick="${esc(primaryJumpEntryId)}" data-th-focus="${esc(primaryJumpEntryId)}" data-th-main-jump="1" data-np-task="${esc(taskId)}"`
+              : `data-th-pick="${esc(th.rootId)}"${hasTask && taskId ? ` data-np-task="${esc(taskId)}"` : ""}`;
       const rowMetaAttrs = `${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${hasTopic ? ' data-th-has-topic="1"' : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""}`;
       const baseRowTitleTip = (hasTask && taskHasExp && !isFusedExpandable)
         ? (taskIsOpen ? tx("notes.taskToggleCollapse", "{title} · 点击收起任务步骤", { title: dispTitle }) : tx("notes.taskToggleExpand", "{title} · 点击展开任务步骤", { title: dispTitle }))
@@ -1376,7 +1383,8 @@
     const focusId = item.dataset.thFocus || item.dataset.thLatest || rootId || "";
     const urgentTone = item.dataset.thStuck === "1" ? "stuck" : (item.dataset.thPending === "1" ? "attn" : "");
     const hasTopic = item.dataset.thHasTopic === "1";
-    if (urgentTone && !hasTopic && focusId) {
+    const mainJump = item.dataset.thMainJump === "1";
+    if ((mainJump || (urgentTone && !hasTopic)) && focusId) {
       DrawerShell.clearNotesOverlay({ sync: true });
       clearDrawerReturnStack({ syncHistory: false });
       jumpToNotebookEntry(focusId, urgentTone);
