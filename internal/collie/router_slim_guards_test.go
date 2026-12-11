@@ -498,6 +498,63 @@ func TestRouterDocAsyncContextLeadGuidance(t *testing.T) {
 	}
 }
 
+func TestRouterDocSelfContainedGuidanceAndBudget(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	sp.bin = "collie"
+	if err := sp.writeRouterFiles(); err != nil {
+		t.Fatalf("writeRouterFiles: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
+	if err != nil {
+		t.Fatalf("read ROUTER.md: %v", err)
+	}
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
+	}
+	doc := string(b)
+
+	turnStart := strings.Index(doc, "## Turn & Reply\n")
+	turnEnd := strings.Index(doc, "\n## Memory ")
+	if turnStart < 0 || turnEnd <= turnStart {
+		t.Fatalf("ROUTER.md missing ## Turn & Reply section boundaries:\n%s", doc)
+	}
+	turnSec := strings.TrimSpace(doc[turnStart:turnEnd])
+	if len(turnSec) > 750 {
+		t.Fatalf("ROUTER.md Turn & Reply exceeded 750 byte budget: %d\n%s", len(turnSec), turnSec)
+	}
+	if !strings.Contains(turnSec, "plain, self-contained (target/change/result)") {
+		t.Fatalf("ROUTER.md Turn & Reply missing positive self-contained guidance:\n%s", turnSec)
+	}
+	for _, want := range []string{
+		"self-contained brief (local file pointers, inline facts for remote `--machine`)",
+		`"self-contained text"`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("ROUTER.md missing self-contained dispatch/timer rule %q:\n%s", want, doc)
+		}
+	}
+	// Confirm rendered size stays within budget even with long binary path and full defaults.
+	sp.bin = "/usr/local/bin/collie"
+	sp.mu.Lock()
+	sp.st.Settings.WorkerKind = "codex"
+	sp.st.Settings.WorkerCwd = sp.s.home
+	sp.st.Settings.WorkerMachine = "macbook"
+	sp.st.Settings.WorkerModel = "o4-mini"
+	sp.st.Settings.WorkerEffort = "high"
+	sp.mu.Unlock()
+	if err := sp.writeRouterFiles(); err != nil {
+		t.Fatalf("writeRouterFiles long defaults: %v", err)
+	}
+	bLong, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
+	if err != nil {
+		t.Fatalf("read long ROUTER.md: %v", err)
+	}
+	if len(bLong) > 4300 {
+		t.Fatalf("ROUTER.md with long defaults exceeded 4300 byte budget: %d", len(bLong))
+	}
+}
+
 func TestWorkerBriefDefaultScopeFooterPositiveAndPreserved(t *testing.T) {
 	t.Parallel()
 

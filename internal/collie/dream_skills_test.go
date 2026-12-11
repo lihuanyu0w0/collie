@@ -677,6 +677,7 @@ func TestDreamPromptRule5SkillDiscoveryAndNoInternalTerms(t *testing.T) {
 	rendered := renderDreamPrompt("2026-11-28-0400", "collie", 10, "", false)
 
 	for _, want := range []string{
+		"Write saved skills/notes/tasks/rules positive, self-contained so fresh sessions can execute standalone.",
 		"check notes/skills.md if present",
 		"3+ job how-tos",
 		"recurring workarounds",
@@ -692,13 +693,17 @@ func TestDreamPromptRule5SkillDiscoveryAndNoInternalTerms(t *testing.T) {
 		"dreams/2026-11-28-0400.md",
 	} {
 		if !strings.Contains(rendered, want) {
-			t.Errorf("dreamPrompt rule 6 missing %q", want)
+			t.Errorf("dreamPrompt missing %q", want)
 		}
 	}
 	// Combined dreamPrompt + buildDreamSkillsPrompt static budget stays <= 4.5 KB.
 	staticSkillsPrompt := buildDreamSkillsPrompt("collie", time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC), nil)
 	if total := len(rendered) + len(staticSkillsPrompt); total > 4608 {
 		t.Errorf("dreamPrompt (%d B) + buildDreamSkillsPrompt (%d B) = %d B, want <= 4608 B (4.5 KB)", len(rendered), len(staticSkillsPrompt), total)
+	}
+	renderedAsk := renderDreamPrompt("2026-11-28-0400", "collie", 10, "", true)
+	if totalAsk := len(renderedAsk) + len(staticSkillsPrompt); totalAsk > 4608 {
+		t.Errorf("dreamPrompt(ask-before-tool) (%d B) + buildDreamSkillsPrompt (%d B) = %d B, want <= 4608 B (4.5 KB)", len(renderedAsk), len(staticSkillsPrompt), totalAsk)
 	}
 
 	// Ensure buildDreamSkillsPrompt also remains completely open-source clean.
