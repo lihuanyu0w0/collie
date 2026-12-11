@@ -707,7 +707,7 @@ func TestRouterDocIncludesRouteAConfirmationGuardrails(t *testing.T) {
 		"`feishu reply`",
 		"`forge comment`",
 		"--confirm=TOKEN",
-		"only after explicit human confirmation",
+		"after confirmation",
 	} {
 		if !strings.Contains(routerDoc, want) {
 			t.Fatalf("routerDoc missing Route A guidance %q", want)

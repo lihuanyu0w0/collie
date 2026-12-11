@@ -370,15 +370,10 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 	// offline actions (login re-test, approval continuation) to a one-tap --opt button
 	// that clears the todo and wakes the router.
 	for _, want := range []string{
-		"Updates/FYIs (acks/thanks/conclusions/patrols): neither `--opt` nor `--check`",
-		"neither `--opt` nor `--check`",
-		"`--check` (exclusive with `--opt`)",
-		"pure offline wrap-ups",
-		"human acts off-chat: paste draft/offline step",
+		"FYIs: no `--opt`/`--check`",
+		"`--check` (excl. `--opt`) = offline wrap-up",
 		"`--check` if standalone outbound draft",
 		"verify/continue",
-		`"Done — check/continue"`,
-		"(「已办好，继续」)",
 	} {
 		if !strings.Contains(routerDoc, want) {
 			t.Fatalf("routerDoc missing --check/--opt follow-up guidance %q", want)
@@ -947,18 +942,18 @@ func TestStaleFollowIncludesUnansweredCardsOutsideWorkingSet(t *testing.T) {
 	}
 	restarted := &Super{db: db, dir: sp.dir, st: reloaded}
 	var ids []string
-	for _, item := range restarted.staleFollowPending(now) {
+	for _, item := range restarted.pendingWithin7Days(now) {
 		ids = append(ids, item.ID)
 	}
-	if want := []string{opt.ID, atDay.ID, check.ID, atWeek.ID}; !slices.Equal(ids, want) {
-		t.Fatalf("stale follow = %v, want %v", ids, want)
+	if want := []string{opt.ID, fresh.ID, atDay.ID, check.ID, atWeek.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("seven-day pending context = %v, want %v", ids, want)
 	}
 	sig := restarted.evalStaleFollowGate(now)
 	line := strings.Join(sig.Summary, "\n")
-	if !sig.Fired || !strings.Contains(line, "（4 项）") {
+	if !sig.Fired || !strings.Contains(line, "超 24h 待拍板/待确认（4 项）") || !strings.Contains(line, fresh.Text) {
 		t.Fatalf("stale follow summary = %+v", sig)
 	}
-	for _, e := range []*Entry{tooOld, fresh, other, handled, answered} {
+	for _, e := range []*Entry{tooOld, other, handled, answered} {
 		if strings.Contains(line, e.Text) {
 			t.Fatalf("stale follow included %s: %s", e.ID, line)
 		}

@@ -454,15 +454,12 @@ func TestRouterThreeGuardrailsAndDreamIsolation(t *testing.T) {
 		t.Fatalf("writeRouterFiles restore bin: %v", err)
 	}
 	for _, want := range []string{
-		"You own the outcome",
-		"delegate coding, heavy repo dives, builds, and long research to workers",
-		"read docs, gather context, review deliverables, or do light checks directly",
-		"gather facts directly or via a read-only worker for a clear pick",
-		"investigate via read-only worker",
+		"Delegate coding, repo dives, builds, and long research to herdr workers",
+		"handle discussion, reviews, and light checks directly",
 		"read-only check",
 		"[spilled; run ...]",
-		"spawn --resume WORKER",
-		"Expand on demand",
+		"[--resume W]",
+		"expand on demand",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing expected guidance %q", want)
@@ -619,8 +616,8 @@ func TestPeerAskTemplateOmitsRedundantEditOption(t *testing.T) {
 	if strings.Contains(got, "改一下再发") {
 		t.Fatalf("peer ask template must not include redundant '改一下再发' option:\n%s", got)
 	}
-	if !strings.Contains(got, "按草稿发回") || !strings.Contains(got, "先不回") {
-		t.Fatalf("peer ask template missing concrete draft options:\n%s", got)
+	if !strings.Contains(got, "回信草稿") || !strings.Contains(got, "--approval-action peer_send --approval-target pal-a") {
+		t.Fatalf("peer ask template missing draft/approval protocol:\n%s", got)
 	}
 }
 

@@ -954,7 +954,7 @@ func TestWorkerLoginTimeoutNeverMarksDoneAndAlertsRouter(t *testing.T) {
 			trig := sp.st.Triggers[0].Text
 			sp.mu.Unlock()
 
-			if !strings.Contains(trig, "stopped on an error") || !strings.Contains(trig, "rule=") || !strings.Contains(trig, "kind=claude") || !strings.Contains(trig, tc.wantHint) {
+			if !strings.Contains(trig, "stopped on an underlying CLI auth gate") || !strings.Contains(trig, "rule=") || !strings.Contains(trig, "kind=claude") || !strings.Contains(trig, tc.wantHint) {
 				t.Fatalf("router trigger missing sanitized login alert details: %q", trig)
 			}
 			if strings.Contains(trig, tc.wantSub) {
@@ -1395,7 +1395,7 @@ func TestWorkerHardQuota429Classification(t *testing.T) {
 
 	// Reset hints survive into the router-facing trigger.
 	trigger := formatWorkerHardQuotaTrigger("wk-q", "claude", "API Error: 429 quota exceeded, resets in 4h 12m")
-	for _, want := range []string{"hard quota-exhausted", "(resets 4h 12m)", "another available engine", "kind=claude"} {
+	for _, want := range []string{"hard quota-exhausted", "(resets 4h 12m)", "Switch engine", "kind=claude"} {
 		if !strings.Contains(trigger, want) {
 			t.Fatalf("formatWorkerHardQuotaTrigger missing %q:\n%s", want, trigger)
 		}
@@ -1540,7 +1540,7 @@ func TestWatchdogAbortsHardQuota429(t *testing.T) {
 	if trig.Source != "worker" || trig.From != "wk-quota" || trig.Ref != "wk-quota" {
 		t.Fatalf("trigger source/from/ref = %q/%q/%q, want worker/wk-quota/wk-quota", trig.Source, trig.From, trig.Ref)
 	}
-	for _, want := range []string{"hard quota-exhausted", "another available engine", "kind=claude", "模型套餐 用量上限"} {
+	for _, want := range []string{"hard quota-exhausted", "Switch engine", "kind=claude", "模型套餐 用量上限"} {
 		if !strings.Contains(trig.Text, want) {
 			t.Fatalf("trigger text missing %q:\n%s", want, trig.Text)
 		}

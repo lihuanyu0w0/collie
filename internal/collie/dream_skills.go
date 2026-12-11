@@ -939,7 +939,7 @@ func buildDreamSkillsPrompt(bin string, now time.Time, items []DreamSkillSuggest
 	bin = orStr(strings.TrimSpace(bin), "collie")
 	stamp := now.Format("2006-01-02 15:04")
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Official Routine · Dream Skill Suggestions] %s — %d pending skill suggestion(s) from recent dream journal(s):\n", stamp, len(items))
+	fmt.Fprintf(&b, "[Official Routine · Dream Skill Suggestions] %s — %d pending:\n", stamp, len(items))
 	for i, it := range items {
 		kindLabel := "create"
 		if it.Kind == dreamSkillKindFix {
@@ -951,11 +951,7 @@ func buildDreamSkillsPrompt(bin string, now time.Time, items []DreamSkillSuggest
 		}
 		fmt.Fprintf(&b, "%d. [%s] %s (source: %s, key: %s)\n", i+1, kindLabel, it.Raw, src, it.Key)
 	}
-	fmt.Fprintf(&b, "\nSend ONE standalone, concise decision card via `%s reply` in the human's language (kept separate from Morning Brief so it is never buried in a long briefing; use a fixed `--topic` title with no date/time prefix, e.g. `Skill 演进` or `Skill Updates`, and pass `--re` pointing to this trigger ID):\n"+
-		"- Briefly verify against existing skills and the source dream journal(s) that each suggestion is still actionable and not already landed; drop any already-landed item (stay silent if none remain).\n"+
-		"- Keep the card mobile-scannable: 1–2 crisp lines per suggestion stating what to create or which exact step to update, so approving can dispatch implementation immediately.\n"+
-		"- Attach concise, mutually exclusive `--opt` buttons with the recommended action first (e.g. `--opt \"一键落盘更新\" --opt \"先跳过\"`, or concise English equivalents matching the human's language).\n"+
-		"- When the human taps approve, immediately execute or dispatch the skill creation/update without re-asking; if they tap skip, acknowledge briefly or stay silent.", bin)
+	fmt.Fprintf(&b, "\nVerify against installed skills and source dream journal(s); drop already-landed items (stay silent if none remain). Otherwise send ONE standalone `--opt` decision card via `%s reply` (fixed `--topic` e.g. `Skill 演进`/`Skill Updates`, `--re` to this trigger ID); execute immediately once approved.", bin)
 	return b.String()
 }
 

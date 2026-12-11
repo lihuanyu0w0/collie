@@ -478,14 +478,13 @@ func TestRouterDocSearchGuidanceAndReadmeSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(b))
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
 	}
 	doc := string(b)
 	for _, want := range []string{
-		"`search [--scope all|chat|worker|topic|memory|file] \"q\"`",
-		"recall past chat, archived workers, old notes & dreams",
-		"verify live code/releases via a read-only repo worker",
+		"`search \"q\"`",
+		"`<cmd> --help`",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing search guidance %q:\n%s", want, doc)

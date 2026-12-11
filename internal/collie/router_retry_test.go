@@ -26,6 +26,21 @@ func waitForRouterPrompts(t *testing.T, mock *workerErrMockHerdr, want int, time
 	return nil
 }
 
+func waitForRouterRetryIdle(t *testing.T, sp *Super, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		sp.mu.Lock()
+		retrying := sp.routerRetrying
+		sp.mu.Unlock()
+		if !retrying {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for routerRetrying to clear")
+}
+
 func TestRouterErrorClassification(t *testing.T) {
 	t.Parallel()
 
@@ -326,6 +341,7 @@ func TestRouterRetryConsecutiveFailuresEmitSingleHumanReadableNotice(t *testing.
 		sp.mu.Unlock()
 		sp.routerSettled(ctx, "w1:p1")
 		waitForRouterPrompts(t, mock, 1, 2*time.Second)
+		waitForRouterRetryIdle(t, sp, 2*time.Second)
 
 		sp.mu.Lock()
 		if len(sp.st.Entries) != 0 || sp.routerRetries != 1 {
@@ -337,6 +353,7 @@ func TestRouterRetryConsecutiveFailuresEmitSingleHumanReadableNotice(t *testing.
 		sp.mu.Unlock()
 		sp.routerSettled(ctx, "w1:p1")
 		waitForRouterPrompts(t, mock, 2, 2*time.Second)
+		waitForRouterRetryIdle(t, sp, 2*time.Second)
 
 		sp.mu.Lock()
 		if len(sp.st.Entries) != 0 || sp.routerRetries != 2 {
@@ -405,6 +422,7 @@ func TestRouterRetryConsecutiveFailuresEmitSingleHumanReadableNotice(t *testing.
 			sp.mu.Unlock()
 			sp.routerSettled(ctx, "w1:p1")
 			waitForRouterPrompts(t, mock, attempt, 2*time.Second)
+			waitForRouterRetryIdle(t, sp, 2*time.Second)
 
 			sp.mu.Lock()
 			nEntries := len(sp.st.Entries)

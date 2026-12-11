@@ -40,7 +40,6 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		w         *Worker
 		name      string
 		thread    string
-		task      string
 		createdAt time.Time
 	}
 	sp.mu.Lock()
@@ -52,7 +51,6 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 				w:         w,
 				name:      w.Name,
 				thread:    w.Thread,
-				task:      w.Task,
 				createdAt: w.CreatedAt,
 			})
 		}
@@ -76,10 +74,17 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		if !stillWorking {
 			continue
 		}
-		if matched, _ := sp.handleWorkerScreenAuthWall(ctx, w, a.Pane, res.Text, now); matched {
+		lines := strings.Split(strings.ReplaceAll(res.Text, "\r\n", "\n"), "\n")
+		boundary := analyzeCollieInputBoundary(lines, sp.workerAuthDetectOptions(w))
+		start := workerRetryStart(lines, boundary)
+		if wall, ok := detectCLIAuthWallWithBoundary(lines, boundary, start); ok {
+			if sp.confirmAuthWall(cand.name, a.Pane, wall, now) {
+				sp.failWorkerCLIAuthWall(ctx, w, wall)
+			}
 			continue
 		}
-		if msg, ok := detectWorkerHardQuotaScreen(res.Text, cand.task); ok {
+		tail := workerActiveDiagnosticTail(workerScreenLines(lines, boundary, start))
+		if msg, ok := workerHardQuotaLine(tail); ok {
 			// Hard quota exhaustion cannot be fixed by the CLI's built-in retries;
 			// abort early so the Router can switch to a backup engine.
 			if sp.confirmAuthWall(cand.name, a.Pane, cliAuthWall{Rule: workerHardQuotaRule, Reason: msg}, now) {
@@ -87,7 +92,7 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 			}
 			continue
 		}
-		if errInfo, ok := sp.detectWorkerStaleAPIError(ctx, w, res.Text, a.TerminalTitle); ok {
+		if errInfo, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, w, res.Text, a.TerminalTitle, tail); ok {
 			if sp.confirmAuthWall(cand.name, a.Pane, cliAuthWall{Rule: workerStaleAPIErrorRule, Reason: errInfo.Message}, now) {
 				screenHash := progressHash(res.Text)
 				sp.mu.Lock()
@@ -143,7 +148,7 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		}
 		if fireMins > 0 {
 			sp.ingestLocked("system", cand.thread, "watchdog",
-				fmt.Sprintf("watchdog: worker %s has shown no visible progress for %d min while 'working'. Inspect with `%s show %s`; send guidance, stop it, or tell the human.", cand.name, fireMins, sp.cliBin(), cand.name), "", "", cand.name)
+				fmt.Sprintf("watchdog: worker %s no progress for %dm ('working'). Check `%s show %s`.", cand.name, fireMins, sp.cliBin(), cand.name), "", "", cand.name)
 		}
 		sp.mu.Unlock()
 	}
@@ -530,9 +535,9 @@ func (sp *Super) failStartingWorker(ctx context.Context, w *Worker, reason, scre
 			sp.ignoreWorkerTriggerLocked(tr, timerRunStatusFailed, "目标任务启动失败："+name, now)
 		}
 	}
-	trigBody := fmt.Sprintf("worker %s failed to start (%s): %s. Spawn a new worker to retry.", name, kind, reason)
+	trigBody := fmt.Sprintf("worker %s failed to start (%s): %s", name, kind, reason)
 	if tail := strings.TrimSpace(screenTail); tail != "" {
-		trigBody = fmt.Sprintf("worker %s failed to start (%s): %s\nLast lines on its screen:\n%s\nFix the cause or tell the human; spawn a new worker to retry.", name, kind, reason, tail)
+		trigBody = fmt.Sprintf("worker %s failed to start (%s): %s\nScreen:\n%s", name, kind, reason, tail)
 	}
 	sp.ingestLocked("worker", thread, name, trigBody, "", "", name)
 	sp.changedLocked()
@@ -823,7 +828,7 @@ func (sp *Super) checkStartingWorker(ctx context.Context, w *Worker, live map[st
 		tail = tailLines(rr.Text, 12)
 	}
 	secs := int(now.Sub(createdAt).Seconds())
-	msg := fmt.Sprintf("watchdog: worker %s has been stuck in 'starting' for %ds without becoming ready. Inspect with `%s show %s`; send guidance, stop it, or tell the human.", name, secs, bin, name)
+	msg := fmt.Sprintf("watchdog: worker %s stuck in 'starting' for %ds. Check `%s show %s`.", name, secs, bin, name)
 	if tail != "" {
 		msg += "\nLast lines on its screen:\n" + tail
 	}
@@ -866,7 +871,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	// open automatically") without stalling for StallMinutes or pressing Esc
 	// into an infinite Select-login-method loop, after a short re-scan confirms
 	// the sign-in screen is persistent rather than transient command output.
-	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerAuthDetectOptions()); ok {
+	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerScreenOptions(ctx, a.Pane, res.Text)); ok {
 		if sp.confirmAuthWall(routerName, a.Pane, wall, now) {
 			sp.handleRouterAuthWall(ctx, a.Pane, a.Kind, wall)
 		}
@@ -884,7 +889,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		sp.mu.Unlock()
 		return
 	}
-	if m.flag || sp.routerNudgeInFlight != nil || now.Sub(m.since) < stall {
+	if m.flag || sp.routerNudgeInFlight != nil || sp.hubUpdating || now.Sub(m.since) < stall {
 		sp.mu.Unlock()
 		return
 	}
@@ -897,13 +902,16 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		return
 	}
 	sp.routerNudgeInFlight = &a
+	sp.hubDeliveries++
 	sp.mu.Unlock()
 	go sp.nudgeStalledRouter(&a, mins)
 }
 
 func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
+	defer sp.finishHubDelivery()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	nudgePrompt := ""
 	err := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": attempt.Pane, "keys": []string{"esc"}}, nil)
 	if err == nil {
 		time.Sleep(2 * time.Second)
@@ -913,7 +921,8 @@ func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 		if !current {
 			return
 		}
-		err = sp.s.herdr.Prompt(ctx, attempt.Pane, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Collie interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins))
+		nudgePrompt = fmt.Sprintf("%s: screen unchanged for %dm; interrupted. Resume your pending events.", routerRetryMark, mins)
+		err = sp.s.herdr.Prompt(ctx, attempt.Pane, nudgePrompt)
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -926,6 +935,7 @@ func (sp *Super) nudgeStalledRouter(attempt *liveAgent, mins int) {
 		sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
 		return
 	}
+	sp.recordRouterPromptLocked(nudgePrompt)
 	now := sp.now()
 	sp.routerNudged = true
 	m := sp.lastScreen[routerName]

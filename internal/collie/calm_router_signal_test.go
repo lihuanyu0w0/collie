@@ -439,57 +439,31 @@ func TestRouterDocCalmContractAndByteBudget(t *testing.T) {
 	}
 	doc := string(b)
 
-	// Strictly disciplined prompt size (~9 KB budget while retaining project-lead guidance).
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md grew too large (%d bytes > 9216)", len(b))
+	// Strictly disciplined prompt size (<= 4.2 KB budget while retaining core protocol & safety boundaries).
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md grew too large (%d bytes > 4300)", len(b))
 	}
 	for _, want := range []string{
-		"Keep turns light",
-		"skip `tasks/` for one-off single-worker jobs",
-		"`tasks/<slug>.md`",
-		"worthwhile one-tap next step",
-		"read-only worker",
-		"You own the outcome",
+		"dispatch first",
+		"`tasks/`: skip one-off single-worker jobs",
+		"tasks/<slug>.md",
+		"read-only check",
 		"`--opt`",
-		"patrol side-work",
-		"**Ask first**",
-		"state plainly what remains",
-		"At milestones",
+		"Ask first",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing %q:\n%s", want, doc)
 		}
 	}
-	eachStart := strings.Index(doc, "## Each turn\n")
-	eachEnd := strings.Index(doc, "\n## Talking to the human\n")
-	if eachStart < 0 || eachEnd <= eachStart {
-		t.Fatalf("ROUTER.md missing ## Each turn section boundaries:\n%s", doc)
+	turnStart := strings.Index(doc, "## Turn & Reply\n")
+	turnEnd := strings.Index(doc, "\n## Memory ")
+	if turnStart < 0 || turnEnd <= turnStart {
+		t.Fatalf("ROUTER.md missing ## Turn & Reply section boundaries:\n%s", doc)
 	}
-	eachTurnLower := strings.ToLower(doc[eachStart:eachEnd])
-	for _, neg := range []string{"never", "don't", "do not", "avoid"} {
-		if strings.Contains(eachTurnLower, neg) {
-			t.Fatalf("ROUTER.md ## Each turn should stay strictly positive (found %q):\n%s", neg, doc[eachStart:eachEnd])
-		}
-	}
-	talkStart := eachEnd + 1
-	talkEnd := strings.Index(doc, "\n## Memory\n")
-	if talkEnd <= talkStart {
-		t.Fatalf("ROUTER.md missing ## Talking to the human section boundaries:\n%s", doc)
-	}
-	talkLower := strings.ToLower(doc[talkStart:talkEnd])
+	turnLower := strings.ToLower(doc[turnStart:turnEnd])
 	for _, neg := range []string{"never", "don't", "do not", "avoid", "instead of"} {
-		if strings.Contains(talkLower, neg) {
-			t.Fatalf("ROUTER.md ## Talking to the human should stay strictly positive (found %q):\n%s", neg, doc[talkStart:talkEnd])
-		}
-	}
-	driveStart := strings.Index(doc, "## Drive it forward\n")
-	if driveStart < 0 {
-		t.Fatalf("ROUTER.md missing ## Drive it forward section:\n%s", doc)
-	}
-	driveLower := strings.ToLower(doc[driveStart:])
-	for _, neg := range []string{"never", "don't", "do not", "avoid"} {
-		if strings.Contains(driveLower, neg) {
-			t.Fatalf("ROUTER.md ## Drive it forward should stay strictly positive (found %q):\n%s", neg, doc[driveStart:])
+		if strings.Contains(turnLower, neg) {
+			t.Fatalf("ROUTER.md ## Turn & Reply should stay strictly positive (found %q):\n%s", neg, doc[turnStart:turnEnd])
 		}
 	}
 	if strings.Contains(doc, "whenever you propose an actionable suggestion") {

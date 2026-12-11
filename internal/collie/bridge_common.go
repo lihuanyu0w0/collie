@@ -27,6 +27,8 @@ import (
 // local .panes metadata, incremental JSONL transcripts, Herdr socket lifecycle
 // reporting, and numbered approval menus matching Collie's parseApproval().
 
+const bridgePromptPreviewBytes = 120
+
 // isBridgeKind reports whether a canonical herdr kind runs via `collie _bridge`.
 func isBridgeKind(kind string) bool {
 	switch kind {

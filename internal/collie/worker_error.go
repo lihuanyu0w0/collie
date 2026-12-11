@@ -275,23 +275,6 @@ var (
 // brief echoed back by the CLI (for example a prompt that literally mentions
 // "usage limit" or "retry"), so a brief about quota detection never aborts its
 // own worker.
-func workerTaskEchoLine(line, task string) bool {
-	line = strings.TrimSpace(trimWorkerErrorLine(line))
-	task = strings.TrimSpace(task)
-	if line == "" || task == "" {
-		return false
-	}
-	normLine := normalizeSpanText(line)
-	if len([]rune(normLine)) < 8 {
-		return false
-	}
-	normTask := normalizeSpanText(task)
-	if normTask == "" {
-		return false
-	}
-	return strings.Contains(normTask, normLine)
-}
-
 // detectWorkerHardQuotaScreen scans the bottom active tail of a terminal screen
 // snapshot for a deterministic hard-quota exhaustion error (e.g. HTTP 429 plus
 // "已达到 模型套餐 用量上限", "insufficient_quota", or "Individual quota
@@ -303,41 +286,20 @@ func workerTaskEchoLine(line, task string) bool {
 // detector source, test logs, or the worker's own brief, it:
 //   - only inspects the tail after the last normal assistant reply (a past
 //     turn's quota banner never leaks into a recovered turn);
-//   - reuses scanWorkerScreenLines and drops tool output, tool JSON, code/diff
-//     lines, detector/grep source, and task-echo lines;
+//   - uses the shared screen boundary to drop tool output and task echoes,
+//     and ignores code, diffs, and detector source;
 //   - requires an explicit CLI retry banner in the same bottom window as the
 //     hard-quota line.
 func detectWorkerHardQuotaScreen(screen, task string) (string, bool) {
-	text := strings.ReplaceAll(screen, "\r\n", "\n")
-	infos := stitchExplicitErrorBanners(scanWorkerScreenLines(strings.Split(text, "\n")))
+	return workerHardQuotaLine(workerActiveScreenLines(screen, cliAuthDetectOptions{IgnoreSpans: []string{task}}))
+}
 
-	// Bottom active tail: start after the last normal assistant reply.
-	start := 0
-	for i, info := range infos {
-		if info.isTool {
-			continue
-		}
-		t := trimWorkerErrorLine(info.trimmed)
-		if (strings.HasPrefix(info.trimmed, "⏺") || strings.HasPrefix(info.trimmed, "●")) && !workerQuotaRe.MatchString(t) {
-			start = i + 1
-		}
-	}
-	tail := infos[start:]
-	if len(tail) == 0 {
-		return "", false
-	}
-	if len(tail) > 16 {
-		tail = tail[len(tail)-16:]
-	}
-
+func workerHardQuotaLine(tail []screenLineInfo) (string, bool) {
 	filtered := make([]screenLineInfo, 0, len(tail))
 	for _, info := range tail {
 		t := info.trimmed
 		if info.isTool || isToolOutputLine(t) || looksLikeToolJSONLine(t) ||
 			isCodeOrDiffLine(t) || isDetectorSourceOrGrepLine(t) {
-			continue
-		}
-		if workerTaskEchoLine(t, task) {
 			continue
 		}
 		filtered = append(filtered, info)
@@ -388,9 +350,8 @@ func formatWorkerHardQuotaTrigger(workerName, kind, msg string) string {
 		resetNote = " (resets " + reset.Text + ")"
 	}
 	return fmt.Sprintf(
-		"worker %s stopped on a hard quota-exhausted 429 from its agent (kind=%s; %s; retrying can never succeed%s):\n%s\n"+
-			"Hand the job to another available engine right away (spawn a fresh worker with this brief and what this one got done) and tell the human in one line that %s has run out of quota.",
-		workerName, spec.WebKind, spec.DisplayName, resetNote, clip(msg, 400), spec.DisplayName,
+		"worker %s stopped on an error: hard quota-exhausted 429 (kind=%s, %s%s; non-retryable):\n%s\nSwitch engine or inform human.",
+		workerName, spec.WebKind, spec.DisplayName, resetNote, clip(msg, 400),
 	)
 }
 
@@ -406,7 +367,7 @@ var (
 
 var workerToolJSONFieldRe = regexp.MustCompile(`^"[^"]+"\s*:`)
 
-const workerLineTrimCutset = "⎿⏺●•✗✘⚠■>❯ "
+const workerLineTrimCutset = "⎿⏺●•✦✗✘⚠■>❯› "
 
 func trimWorkerErrorLine(s string) string {
 	return strings.TrimSpace(strings.Trim(strings.TrimSpace(s), workerLineTrimCutset))
@@ -566,7 +527,7 @@ func stitchExplicitErrorBanners(lines []screenLineInfo) []screenLineInfo {
 				break
 			}
 			next := lines[i+1]
-			if next.isTool || isToolOutputLine(next.trimmed) || hasExplicitErrorPrefix(next.trimmed) ||
+			if next.isTool || next.hadBlankBefore || isToolOutputLine(next.trimmed) || hasExplicitErrorPrefix(next.trimmed) ||
 				strings.HasPrefix(next.trimmed, "•") || strings.HasPrefix(next.trimmed, "●") || strings.HasPrefix(next.trimmed, "⏺") ||
 				codexFooterStopRe.MatchString(next.trimmed) {
 				break
@@ -664,73 +625,97 @@ func lineLooksHardWrapped(raw, trimmed string) bool {
 	return false
 }
 
+type workerToolBlockScanner struct {
+	inToolBlock     bool
+	inCheckmarkTool bool
+	sawClaudeResult bool
+	prevToolRaw     string
+	prevToolTrimmed string
+}
+
+func (s *workerToolBlockScanner) reset() {
+	s.inToolBlock = false
+	s.inCheckmarkTool = false
+	s.sawClaudeResult = false
+	s.prevToolRaw = ""
+	s.prevToolTrimmed = ""
+}
+
+// tryContinue reports whether raw/trimmed continues an already-open tool block.
+// When the line terminates the block, scanner state is reset and false is returned.
+func (s *workerToolBlockScanner) tryContinue(raw, t string) bool {
+	if !s.inToolBlock {
+		return false
+	}
+	isAssistantBullet := strings.HasPrefix(t, "⏺") || strings.HasPrefix(t, "●") || strings.HasPrefix(t, "• ")
+	low := strings.ToLower(t)
+	isFooter := codexFooterStopRe.MatchString(t) || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "esc to cancel")
+	isIndented := raw != strings.TrimLeft(raw, " \t")
+	isPrompt := !isIndented && isUserPromptInputLine(t)
+	isTreeOrSub := isToolOutputLine(t) || strings.HasPrefix(t, "⎿")
+	isSecondClaudeSub := s.sawClaudeResult && strings.HasPrefix(t, "⎿")
+	isWrappedCont := !isIndented && !isTreeOrSub && (s.inCheckmarkTool || lineLooksHardWrapped(s.prevToolRaw, s.prevToolTrimmed))
+	if hasExplicitErrorPrefix(t) || isPrompt || isAssistantBullet || isFooter || isSecondClaudeSub || (!isIndented && !isTreeOrSub && !isWrappedCont) {
+		s.reset()
+		return false
+	}
+	if strings.HasPrefix(t, "⎿") {
+		s.sawClaudeResult = true
+	}
+	s.prevToolRaw = raw
+	s.prevToolTrimmed = t
+	return true
+}
+
+// tryStart reports whether raw/trimmed opens a new tool block (call header or
+// tree-connected stdout/stderr line).
+func (s *workerToolBlockScanner) tryStart(raw, t string) bool {
+	if isToolCallHeaderLine(t) {
+		s.inToolBlock = true
+		s.inCheckmarkTool = workerCheckmarkToolHeaderRe.MatchString(t)
+		s.sawClaudeResult = false
+		s.prevToolRaw = raw
+		s.prevToolTrimmed = t
+		return true
+	}
+	if isToolOutputLine(t) {
+		s.inToolBlock = true
+		s.inCheckmarkTool = false
+		s.sawClaudeResult = false
+		s.prevToolRaw = raw
+		s.prevToolTrimmed = t
+		return true
+	}
+	return false
+}
+
 // scanWorkerScreenLines classifies non-empty terminal/transcript lines and
 // marks tool-call headers, their indented/tree-connected stdout/stderr, and
 // hard-wrapped continuation lines inside tool blocks so autonomous tool output
 // during debugging never masquerades as worker crashes or CLI sign-in walls.
 func scanWorkerScreenLines(rawLines []string) []screenLineInfo {
 	var out []screenLineInfo
-	inToolBlock := false
-	inCheckmarkTool := false
-	sawClaudeResult := false
+	var ts workerToolBlockScanner
 	blankSeen := false
-	prevToolRaw := ""
-	prevToolTrimmed := ""
 	for _, raw := range rawLines {
 		t := strings.TrimSpace(raw)
 		if t == "" {
 			blankSeen = true
-			inToolBlock = false
-			inCheckmarkTool = false
-			sawClaudeResult = false
-			prevToolRaw = ""
-			prevToolTrimmed = ""
+			ts.reset()
 			continue
 		}
 		if isToolCallHeaderLine(t) {
-			inToolBlock = true
-			inCheckmarkTool = workerCheckmarkToolHeaderRe.MatchString(t)
-			sawClaudeResult = false
-			prevToolRaw = raw
-			prevToolTrimmed = t
+			ts.tryStart(raw, t)
 			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
 			blankSeen = false
 			continue
 		}
-		if inToolBlock {
-			isPrompt := strings.HasPrefix(t, "❯") || strings.HasPrefix(t, ">") || strings.HasPrefix(t, "›")
-			isAssistantBullet := strings.HasPrefix(t, "⏺") || strings.HasPrefix(t, "●") || strings.HasPrefix(t, "• ")
-			low := strings.ToLower(t)
-			isFooter := codexFooterStopRe.MatchString(t) || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "esc to cancel")
-			isIndented := raw != strings.TrimLeft(raw, " \t")
-			isTreeOrSub := isToolOutputLine(t) || strings.HasPrefix(t, "⎿")
-			isSecondClaudeSub := sawClaudeResult && strings.HasPrefix(t, "⎿")
-			isWrappedCont := !isIndented && !isTreeOrSub && (inCheckmarkTool || lineLooksHardWrapped(prevToolRaw, prevToolTrimmed))
-			if hasExplicitErrorPrefix(t) || isPrompt || isAssistantBullet || isFooter || isSecondClaudeSub || (!isIndented && !isTreeOrSub && !isWrappedCont) {
-				inToolBlock = false
-				inCheckmarkTool = false
-				sawClaudeResult = false
-				prevToolRaw = ""
-				prevToolTrimmed = ""
-			} else {
-				if strings.HasPrefix(t, "⎿") {
-					sawClaudeResult = true
-				}
-				prevToolRaw = raw
-				prevToolTrimmed = t
-				out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
-				blankSeen = false
-				continue
-			}
+		if ts.tryContinue(raw, t) {
+			out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: true, hadBlankBefore: blankSeen})
+			blankSeen = false
+			continue
 		}
-		isTree := isToolOutputLine(t)
-		if isTree {
-			inToolBlock = true
-			inCheckmarkTool = false
-			sawClaudeResult = false
-			prevToolRaw = raw
-			prevToolTrimmed = t
-		}
+		isTree := ts.tryStart(raw, t)
 		out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: isTree, hadBlankBefore: blankSeen})
 		blankSeen = false
 	}
@@ -874,39 +859,68 @@ func workerSummaryError(summary string) string {
 // output lines, JSON tool payloads, and lines belonging to a normal assistant
 // response.
 func agentStopLine(screen, summary string) string {
-	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	// Anchor after the latest retry prompt so a previous turn's error never
-	// leaks into a successful retry turn.
-	anchor := 0
-	for i, l := range rawLines {
-		if strings.Contains(l, workerRetryMark) {
-			anchor = i + 1
+	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	boundary := analyzeCollieInputBoundary(lines, cliAuthDetectOptions{})
+	start, summaryIsErr := workerScreenStart(lines, boundary, summary)
+	return workerStopLine(workerScreenLines(lines, boundary, start), summary, summaryIsErr)
+}
+
+func workerRetryStart(lines []string, boundary collieInputBoundary) int {
+	start := 0
+	for i, line := range lines {
+		if boundary.toolLines[i] {
+			continue
+		}
+		if strings.HasPrefix(trimWorkerErrorLine(line), workerRetryMark+" —") {
+			start = i + 1
 		}
 	}
-	tail := stitchExplicitErrorBanners(scanWorkerScreenLines(rawLines[anchor:]))
-	if len(tail) > 16 {
-		tail = tail[len(tail)-16:]
-	}
+	return start
+}
+
+func workerScreenStart(lines []string, boundary collieInputBoundary, summary string) (int, bool) {
+	start := workerRetryStart(lines, boundary)
 	summaryIsErr := workerSummaryError(summary) != ""
-	// When summary is a normal assistant response and appears on screen, only
-	// scan lines strictly after it so earlier tool/error lines don't overshadow
-	// a clean reply (while still catching an error printed right after partial
-	// assistant output, e.g. "⏺ 正在读文件\n⎿ You've hit your usage limit").
-	scanStart := 0
-	if !summaryIsErr {
-		if normSum := lastNonEmptyLine(summary); len([]rune(normSum)) >= 4 {
-			cleanSum := trimWorkerErrorLine(normSum)
-			for i := len(tail) - 1; i >= 0; i-- {
-				cleanLine := trimWorkerErrorLine(tail[i].trimmed)
-				if cleanLine != "" && (cleanLine == cleanSum || strings.Contains(cleanLine, cleanSum) || (len([]rune(cleanLine)) >= 8 && strings.Contains(summary, cleanLine))) {
-					scanStart = i + 1
-					break
-				}
+	cleanSum := trimWorkerErrorLine(lastNonEmptyLine(summary))
+	if !summaryIsErr && len([]rune(cleanSum)) >= 4 {
+		// Match a rendered assistant line, never the same text in tool output
+		// or in the prompt echo.
+		for i := len(lines) - 1; i >= start; i-- {
+			if boundary.ignored(i) || isUserPromptInputLine(lines[i]) {
+				continue
+			}
+			clean := trimWorkerErrorLine(lines[i])
+			if strings.Contains(clean, cleanSum) || (len([]rune(clean)) > 8 && strings.Contains(summary, clean)) {
+				return i + 1, false
 			}
 		}
 	}
-	for _, l := range tail[scanStart:] {
-		if l.isTool || isToolOutputLine(l.trimmed) {
+	return start, summaryIsErr
+}
+
+func workerScreenLines(lines []string, boundary collieInputBoundary, start int) []screenLineInfo {
+	var out []screenLineInfo
+	blankSeen := false
+	for i := start; i < len(lines); i++ {
+		raw := lines[i]
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			blankSeen = true
+			continue
+		}
+		// Keep excluded rows as block boundaries so stitching cannot cross them.
+		out = append(out, screenLineInfo{raw: raw, trimmed: t, isTool: boundary.ignored(i) || isUserPromptInputLine(t), hadBlankBefore: blankSeen})
+		blankSeen = false
+	}
+	return stitchExplicitErrorBanners(out)
+}
+
+func workerStopLine(tail []screenLineInfo, summary string, summaryIsErr bool) string {
+	if len(tail) > 16 {
+		tail = tail[len(tail)-16:]
+	}
+	for _, l := range tail {
+		if l.isTool || isToolOutputLine(l.trimmed) || isCodeOrDiffLine(l.trimmed) || isDetectorSourceOrGrepLine(l.trimmed) {
 			continue
 		}
 		clean, fromExplicitJSON := normalizeWorkerErrorCandidate(l.trimmed)
@@ -937,39 +951,16 @@ func lastNonEmptyLine(s string) string {
 	return ""
 }
 
-// detectCLIAuthWallAfterSummary checks the post-retry, post-summary tail of a
-// worker terminal screen for an interactive CLI sign-in wall or OAuth wait so
-// multi-line login prompts never slip past agentStopLine into "done".
-func detectCLIAuthWallAfterSummary(screen, summary string) (cliAuthWall, bool) {
-	return detectCLIAuthWallAfterSummaryEx(screen, summary, cliAuthDetectOptions{})
-}
-
-func detectCLIAuthWallAfterSummaryEx(screen, summary string, opts cliAuthDetectOptions) (cliAuthWall, bool) {
-	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	anchor := 0
-	for i, l := range rawLines {
-		if strings.Contains(l, workerRetryMark) {
-			anchor = i + 1
-		}
+// inspectWorkerScreen shares one echo and tool classification between the
+// auth detector and the worker's API error scan.
+func inspectWorkerScreen(screen, summary string, opts cliAuthDetectOptions) (cliAuthWall, bool, string) {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	boundary := analyzeCollieInputBoundary(lines, opts)
+	start, summaryIsErr := workerScreenStart(lines, boundary, summary)
+	if wall, ok := detectCLIAuthWallWithBoundary(lines, boundary, start); ok {
+		return wall, true, ""
 	}
-	lines := rawLines[anchor:]
-	summaryIsErr := workerSummaryError(summary) != ""
-	if !summaryIsErr {
-		if normSum := lastNonEmptyLine(summary); len([]rune(normSum)) >= 4 {
-			cleanSum := trimWorkerErrorLine(normSum)
-			for i := len(lines) - 1; i >= 0; i-- {
-				cleanLine := trimWorkerErrorLine(strings.TrimSpace(lines[i]))
-				if cleanLine != "" && (cleanLine == cleanSum || strings.Contains(cleanLine, cleanSum) || (len([]rune(cleanLine)) >= 8 && strings.Contains(summary, cleanLine))) {
-					lines = lines[i+1:]
-					break
-				}
-			}
-		}
-	}
-	if len(lines) == 0 {
-		return cliAuthWall{}, false
-	}
-	return detectCLIAuthWallEx(strings.Join(lines, "\n"), opts)
+	return cliAuthWall{}, false, workerStopLine(workerScreenLines(lines, boundary, start), summary, summaryIsErr)
 }
 
 // workerAgentError reads the bottom of a worker's terminal after a turn:
@@ -982,13 +973,11 @@ func (sp *Super) workerAgentError(ctx context.Context, w *Worker, summary string
 	if err != nil {
 		return "", false
 	}
-	if msg := agentStopLine(rr.Text, summary); msg != "" {
-		return msg, false
-	}
-	if wall, ok := detectCLIAuthWallAfterSummaryEx(rr.Text, summary, sp.workerAuthDetectOptions(w)); ok {
+	wall, hasWall, msg := inspectWorkerScreen(rr.Text, summary, sp.workerAuthDetectOptions(w))
+	if hasWall {
 		return wall.Reason, true
 	}
-	return "", false
+	return msg, false
 }
 
 // detectWorkerAPIError inspects both the worker's last assistant transcript
@@ -1019,57 +1008,21 @@ func screenHasResendPrompt(screen string) bool {
 	return false
 }
 
-// staleScreenAPIErrorLine inspects the bottom active tail of an already-idle
-// terminal screen for an API error banner, ignoring earlier turns (before
-// workerRetryMark or the last normal assistant reply bullet), tool output,
-// code/diff lines, user prompt lines, and lines echoed from the worker's task.
-func staleScreenAPIErrorLine(screen, task string) string {
-	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	anchor := 0
-	for i, l := range rawLines {
-		if strings.Contains(l, workerRetryMark) {
-			anchor = i + 1
-		}
-	}
-	infos := stitchExplicitErrorBanners(scanWorkerScreenLines(rawLines[anchor:]))
-	if len(infos) == 0 {
-		return ""
-	}
-	scanStart := 0
-	for i := len(infos) - 1; i >= 0; i-- {
+func workerActiveScreenLines(screen string, opts cliAuthDetectOptions) []screenLineInfo {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	boundary := analyzeCollieInputBoundary(lines, opts)
+	return workerActiveDiagnosticTail(workerScreenLines(lines, boundary, workerRetryStart(lines, boundary)))
+}
+
+func workerActiveDiagnosticTail(infos []screenLineInfo) []screenLineInfo {
+	start := max(0, len(infos)-16)
+	for i := len(infos) - 1; i >= start; i-- {
 		info := infos[i]
-		if info.isTool {
-			continue
-		}
-		t := trimWorkerErrorLine(info.trimmed)
-		if (strings.HasPrefix(info.trimmed, "⏺") || strings.HasPrefix(info.trimmed, "●")) && !workerQuotaRe.MatchString(t) {
-			scanStart = i + 1
-			break
+		if !info.isTool && isRouterNormalAssistantLine(info.trimmed) {
+			return infos[i+1:]
 		}
 	}
-	tail := infos[scanStart:]
-	if len(tail) > 16 {
-		tail = tail[len(tail)-16:]
-	}
-	var filtered []string
-	for _, info := range tail {
-		t := info.trimmed
-		if info.isTool || isToolOutputLine(t) || looksLikeToolJSONLine(t) ||
-			isCodeOrDiffLine(t) || isDetectorSourceOrGrepLine(t) {
-			continue
-		}
-		if strings.HasPrefix(t, "❯") || strings.HasPrefix(t, "›") || strings.HasPrefix(t, ">") {
-			continue
-		}
-		if workerTaskEchoLine(t, task) {
-			continue
-		}
-		filtered = append(filtered, info.raw)
-	}
-	if len(filtered) == 0 {
-		return ""
-	}
-	return agentStopLine(strings.Join(filtered, "\n"), "")
+	return infos[start:]
 }
 
 func (sp *Super) localWorkerTailAPIError(w *Worker) (workerAPIError, bool) {
@@ -1171,6 +1124,10 @@ func (sp *Super) localWorkerTailAPIError(w *Worker) (workerAPIError, bool) {
 // "working" even though its live terminal screen is idle on a model API error
 // or resend prompt (zero extra I/O while the screen shows active working cues).
 func (sp *Super) detectWorkerStaleAPIError(ctx context.Context, w *Worker, screen, terminalTitle string) (workerAPIError, bool) {
+	return sp.detectWorkerStaleAPIErrorWithLines(ctx, w, screen, terminalTitle, nil)
+}
+
+func (sp *Super) detectWorkerStaleAPIErrorWithLines(ctx context.Context, w *Worker, screen, terminalTitle string, tail []screenLineInfo) (workerAPIError, bool) {
 	if sp == nil || w == nil || strings.TrimSpace(screen) == "" {
 		return workerAPIError{}, false
 	}
@@ -1178,14 +1135,17 @@ func (sp *Super) detectWorkerStaleAPIError(ctx context.Context, w *Worker, scree
 		return workerAPIError{}, false
 	}
 	hasResend := screenHasResendPrompt(screen)
-	if msg := staleScreenAPIErrorLine(screen, w.Task); msg != "" {
+	if tail == nil {
+		tail = workerActiveScreenLines(screen, sp.workerAuthDetectOptions(w))
+	}
+	if msg := workerStopLine(tail, "", false); msg != "" {
 		if info := sp.enrichWorkerAPIError(w, classifyWorkerAPIError(msg)); info.Message != "" {
 			return info, true
 		}
 	}
 	if (hasResend || hasWorkingSpinnerTitle(terminalTitle)) && w.PaneID != "" && sp.s != nil && sp.s.herdr != nil {
 		if rr, err := sp.s.herdr.Read(ctx, w.PaneID, "recent_unwrapped", "text", 40); err == nil {
-			if msg := staleScreenAPIErrorLine(rr.Text, w.Task); msg != "" {
+			if msg := workerStopLine(workerActiveScreenLines(rr.Text, sp.workerAuthDetectOptions(w)), "", false); msg != "" {
 				if info := sp.enrichWorkerAPIError(w, classifyWorkerAPIError(msg)); info.Message != "" {
 					return info, true
 				}
@@ -1526,12 +1486,8 @@ func (sp *Super) failWorkerAPIErrorLocked(w *Worker, errMsg, summary string, ret
 		spec := cliAuthSpecFor(w.Kind)
 		rule := classifyCLIAuthRule(errMsg)
 		body = fmt.Sprintf(
-			"worker %s stopped on an error from its agent, not because it was done (CLI auth gate: rule=%s, kind=%s)%s.\n"+
-				"This is the underlying %s CLI (%s) account on that machine (NOT Collie itself). "+
-				"Do NOT treat this turn as done or retry blindly: hand the job to another signed-in engine if available, "+
-				"and clearly tell the human in one line that %s needs terminal re-authentication (command: `%s`).",
-			w.Name, rule, spec.WebKind, retryNote,
-			spec.DisplayName, spec.Bin, spec.DisplayName, spec.LoginCmd,
+			"worker %s stopped on an underlying CLI auth gate (summary: rule=%s, kind=%s; %s/%s; this is the CLI account, NOT Collie itself)%s. Do not retry; terminal login: `%s`.",
+			w.Name, rule, spec.WebKind, spec.DisplayName, spec.Bin, retryNote, spec.LoginCmd,
 		)
 	} else {
 		safeSummary := strings.TrimSpace(summary)
@@ -1542,19 +1498,19 @@ func (sp *Super) failWorkerAPIErrorLocked(w *Worker, errMsg, summary string, ret
 		if isRegionRestrictedError(errMsg) {
 			spec := cliAuthSpecFor(w.Kind)
 			body = fmt.Sprintf(
-				"worker %s stopped on a region-restricted API error%s (kind=%s; current network egress appears to be in an unsupported region, often caused by proxy node drift):\n%s\nLast message before it:\n%s\nHand the job to another available engine or ask the human to check/switch their proxy node and retry.",
+				"worker %s stopped on an error: region-restricted API%s (kind=%s; likely proxy egress drift):\n%s\nLast:\n%s",
 				w.Name, retryNote, spec.WebKind, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		} else if isWorkerContentBlockedError(errMsg) {
 			spec := cliAuthSpecFor(w.Kind)
 			body = fmt.Sprintf(
-				"worker %s stopped on an error from its agent (deterministic upstream content/safety block%s; kind=%s — retrying the same session prefix will repeat the block):\n%s\nLast message before it:\n%s\nDo NOT retry or --resume this session with the tainted prefix; start a fresh worker session (with a concise handoff or rephrased/split input) or switch engines, then tell the human in one line what happened.",
+				"worker %s stopped on an error: upstream content/safety block%s (kind=%s). Do NOT retry or --resume this tainted session prefix; use a fresh worker session or another engine.\n%s\nLast:\n%s",
 				w.Name, retryNote, spec.WebKind, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		} else {
 			body = fmt.Sprintf(
-				"worker %s stopped on an error from its agent, not because it was done:\n%s%s\nLast message before it:\n%s\nIf this is a usage limit, a login, an invalid model or a persistent outage, hand the job to another kind of agent (spawn a fresh one with the brief and what this one got done; --resume only works with the same agent), then tell the human in one line what happened and who carries on.",
-				w.Name, errMsg, retryNote, orStr(safeSummary, "(no output captured)"),
+				"worker %s stopped on an error%s:\n%s\nLast:\n%s",
+				w.Name, retryNote, errMsg, orStr(safeSummary, "(no output captured)"),
 			)
 		}
 	}

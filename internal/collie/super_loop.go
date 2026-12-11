@@ -1226,7 +1226,7 @@ func (sp *Super) processBlockedTickPanes(ctx context.Context, live map[string]li
 	routerAuthPending := false
 	if plan.blockedRouterPane != "" {
 		if rr, rerr := sp.s.herdr.Read(ctx, plan.blockedRouterPane, "detection", "text", 0); rerr == nil {
-			if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerAuthDetectOptions()); ok {
+			if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)); ok {
 				if sp.confirmAuthWall(routerName, plan.blockedRouterPane, wall, now) {
 					sp.handleRouterAuthWall(ctx, plan.blockedRouterPane, plan.blockedRouterKind, wall)
 					routerAuthStopped = true

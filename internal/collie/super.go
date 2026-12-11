@@ -442,31 +442,56 @@ func (sp *Super) recordWorkerPromptLocked(name, prompt string) {
 	sp.workerLastPrompts[name] = ps
 }
 
-func (sp *Super) routerAuthDetectOptions(extraSpans ...string) cliAuthDetectOptions {
-	if sp == nil {
-		return cliAuthDetectOptions{
-			IgnoreSpans:             extraSpans,
-			AnchorAfterRouterPrompt: true,
+func (sp *Super) routerDeliveredPrompts(extraSpans ...string) []string {
+	var raw []string
+	if sp != nil {
+		sp.mu.Lock()
+		raw = make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
+		raw = append(raw, sp.routerLastPrompts...)
+		for _, p := range sp.routerPendingAck {
+			if strings.TrimSpace(p.Prompt) != "" {
+				raw = append(raw, p.Prompt)
+			}
 		}
+		sp.mu.Unlock()
 	}
-	sp.mu.Lock()
-	spans := make([]string, 0, len(sp.routerLastPrompts)+len(sp.routerPendingAck)+len(extraSpans))
-	spans = append(spans, sp.routerLastPrompts...)
-	for _, p := range sp.routerPendingAck {
-		if strings.TrimSpace(p.Prompt) != "" {
-			spans = append(spans, p.Prompt)
-		}
-	}
-	sp.mu.Unlock()
 	for _, s := range extraSpans {
 		if strings.TrimSpace(s) != "" {
-			spans = append(spans, s)
+			raw = append(raw, s)
 		}
 	}
-	return cliAuthDetectOptions{
-		IgnoreSpans:             spans,
+	if len(raw) <= 1 {
+		return raw
+	}
+	seen := make(map[string]struct{}, len(raw))
+	spans := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		spans = append(spans, s)
+	}
+	return spans
+}
+
+func (sp *Super) routerScreenOptions(ctx context.Context, pane, screen string, extraSpans ...string) cliAuthDetectOptions {
+	opts := cliAuthDetectOptions{
+		IgnoreSpans:             sp.routerDeliveredPrompts(extraSpans...),
 		AnchorAfterRouterPrompt: true,
 	}
+	// recent_unwrapped joins terminal soft wraps. For a col-zero diagnostic
+	// under a native TUI's rendered prompt, use the pane's actual width to
+	// recognize the remaining hard wrap, including a single wrapped row.
+	if sp.s != nil && sp.s.herdr != nil && pane != "" && strings.Contains(screen, "\n⎿") &&
+		(strings.Contains(screen, "[collie] ") || strings.HasPrefix(screen, "#t")) {
+		layoutCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		if size, err := sp.s.herdr.PaneSize(layoutCtx, pane); err == nil {
+			opts.columns = size.Width
+		}
+	}
+	return opts
 }
 
 func (sp *Super) workerAuthDetectOptions(w *Worker, extraSpans ...string) cliAuthDetectOptions {
@@ -1436,64 +1461,21 @@ func stripLeadingTopicDateTime(s string) (string, bool) {
 }
 
 // normalizeTopicInput cleans an explicit --topic value from CLI/API callers:
-// collapses control characters/whitespace, strips leading date/time prefixes
-// (rejecting pure date/time topics), and enforces topicInputMaxRunes.
-func normalizeTopicInput(raw string) (topic, warn string, err error) {
+// collapses control characters/whitespace, silently strips leading date/time
+// prefixes (rejecting pure date/time topics), and enforces topicInputMaxRunes.
+func normalizeTopicInput(raw string) (topic string, err error) {
 	orig := cleanTopicSpaces(raw)
 	if orig == "" {
-		return "", "", nil
+		return "", nil
 	}
 	cleaned, stripped := stripLeadingTopicDateTime(orig)
 	if stripped && cleaned == "" {
-		return "", "", fmt.Errorf("--topic %q contains only a date/time; pass a short fixed title without a date/time prefix", orig)
+		return "", fmt.Errorf("--topic %q contains only a date/time; pass a short fixed title without a date/time prefix", orig)
 	}
 	if n := utf8.RuneCountInString(cleaned); n > topicInputMaxRunes {
-		return "", "", fmt.Errorf("--topic is too long (%d chars, max %d); pass a concise title (4–12 CJK chars or a few English words)", n, topicInputMaxRunes)
+		return "", fmt.Errorf("--topic is too long (%d chars, max %d); pass a concise title (4–12 CJK chars or a few English words)", n, topicInputMaxRunes)
 	}
-	if stripped {
-		warn = fmt.Sprintf("stripped date/time prefix from --topic (%q -> %q); routines should use a fixed title without a date/time prefix", orig, cleaned)
-	}
-	return cleaned, warn, nil
-}
-
-const (
-	// spawnBriefWarnRunesLocal is the soft rune threshold above which local
-	// `collie spawn` briefs emit a non-blocking hint to prefer file-path pointers
-	// over pasting large on-disk bodies inline.
-	spawnBriefWarnRunesLocal = 2000
-	// spawnBriefWarnRunesRemote relaxes the soft rune threshold for remote
-	// `--machine` workers whose filesystem is separate from the Hub and may
-	// legitimately require extra inline context.
-	spawnBriefWarnRunesRemote = 4000
-)
-
-// spawnBriefLengthWarning returns a non-blocking soft warning when a spawn
-// brief exceeds the rune threshold (2,000 locally; 4,000 for remote --machine
-// workers), mirroring reply's soft length warning without ever blocking real
-// large tasks.
-func spawnBriefLengthWarning(task string, remote bool) string {
-	n := utf8.RuneCountInString(strings.TrimSpace(task))
-	limit := spawnBriefWarnRunesLocal
-	if remote {
-		limit = spawnBriefWarnRunesRemote
-	}
-	if n <= limit {
-		return ""
-	}
-	if remote {
-		return fmt.Sprintf("brief is %d characters; remote --machine spawn briefs are usually ≤%d. Fine when remote workers need extra inline context; otherwise keep only essential facts or split into a probe + main run", n, limit)
-	}
-	return fmt.Sprintf("brief is %d characters; local spawn briefs are usually ≤%d. Fine for genuinely complex work; otherwise pass on-disk file paths + section refs instead of pasting large bodies inline", n, limit)
-}
-
-func joinWarnings(parts ...string) string {
-	var out []string
-	for _, p := range parts {
-		if s := strings.TrimSpace(p); s != "" {
-			out = append(out, s)
-		}
-	}
-	return strings.Join(out, "; ")
+	return cleaned, nil
 }
 
 func (sp *Super) lookupSayDedupLocked(id string, now time.Time) (sayReceipt, bool) {
@@ -1597,7 +1579,6 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 	tp := cleanTopic(topic)
 	sp.mu.Lock()
 	now := time.Now()
-	limit := sp.st.Settings.ReplyChars
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
 	var workerWarn, resolvedWorker string
 	if re == nil && strings.TrimSpace(reID) == "" {
@@ -1620,7 +1601,7 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 			}
 		}
 	}
-	originChain := sp.originEntryChainLocked(re, effReID)
+	originChain := sp.originEntryChainLocked(re, effReID, now)
 	reFromFeishu := false
 	for _, oid := range originChain {
 		if ref := sp.findEntryLocked(oid); ref != nil && ref.Channel == feishuKind {
@@ -1753,7 +1734,9 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 				if wname == "" {
 					wname = strings.TrimSpace(trig.From)
 				}
-				effectiveWorkerLabel = sp.readableWorkerLabelLocked(wname)
+				if sp.workerForEventLocked(wname, trig.At) != nil {
+					effectiveWorkerLabel = sp.readableWorkerLabelLocked(wname)
+				}
 			}
 		}
 	}
@@ -1836,14 +1819,6 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 		warn = workerWarn
 	} else if strings.TrimSpace(reID) != "" && re == nil {
 		warn = "--re " + reID + " is not an event or message I know; the reply went out without it"
-	}
-	if n := replyLen(text); limit > 0 && n > limit {
-		lenWarn := fmt.Sprintf("reply is %d characters; chat replies are usually ≤%d. Fine if the human asked for detail or the result needs a list; otherwise keep the next one shorter", n, limit)
-		if warn != "" {
-			warn += "; " + lenWarn
-		} else {
-			warn = lenWarn
-		}
 	}
 	return e, warn, nil
 }

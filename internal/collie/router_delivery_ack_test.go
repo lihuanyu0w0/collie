@@ -20,6 +20,7 @@ type routerAckMockHerdr struct {
 	mu       sync.Mutex
 	pane     workerErrMockPane
 	session  string
+	columns  int
 	prompts  []struct{ target, text string }
 	sentKeys []struct {
 		pane string
@@ -106,6 +107,12 @@ func (m *routerAckMockHerdr) handle(method string, params map[string]any) (any, 
 		p := m.pane
 		m.mu.Unlock()
 		return map[string]any{"read": map[string]any{"text": p.screen, "revision": 1}}, nil
+	case "pane.layout":
+		pane, columns := m.pane.paneID, m.columns
+		m.mu.Unlock()
+		return map[string]any{"layout": map[string]any{"panes": []map[string]any{
+			{"pane_id": pane, "rect": Rect{Width: columns, Height: 40}},
+		}}}, nil
 	case "agent.prompt":
 		target, _ := params["target"].(string)
 		text, _ := params["text"].(string)
@@ -233,6 +240,7 @@ func newRouterAckTestEnv(t *testing.T, kind, status, screen string, withClaudeTr
 	st.Settings.RouterKind = kind
 	st.Settings.WorkerIdleGCMinutes = -1
 	st.Settings.StallMinutes = 0
+	st.Settings.DreamAt = "off"
 	sp := &Super{
 		s:    srv,
 		db:   db,

@@ -27,10 +27,8 @@ func (sp *Super) entryOriginFromTriggerLocked(t *Trigger, depth int) string {
 		if name == "" {
 			name = strings.TrimSpace(t.From)
 		}
-		if name != "" {
-			if w := sp.st.Workers[name]; w != nil && strings.TrimSpace(w.OriginEntry) != "" {
-				return strings.TrimSpace(w.OriginEntry)
-			}
+		if w := sp.workerForEventLocked(name, t.At); w != nil {
+			return strings.TrimSpace(w.OriginEntry)
 		}
 		return ""
 	default:
@@ -121,16 +119,16 @@ func effectiveEntryTopicDisplay(e *Entry, workers map[string]*Worker, entry func
 	seenWorkers := map[string]bool{}
 
 	var walkEntry func(cur *Entry, depth int) string
-	walkWorker := func(name string, depth int) string {
+	walkWorker := func(name string, at time.Time, depth int) string {
 		name = strings.TrimSpace(name)
 		if name == "" || depth > 64 || seenWorkers[name] {
 			return ""
 		}
-		seenWorkers[name] = true
 		w := workers[name]
-		if w == nil {
+		if w == nil || workerStartedAfterEvent(w, at, entry) {
 			return ""
 		}
+		seenWorkers[name] = true
 		if tp := cleanTopic(w.Topic); tp != "" {
 			return tp
 		}
@@ -150,12 +148,12 @@ func effectiveEntryTopicDisplay(e *Entry, workers map[string]*Worker, entry func
 			return tp
 		}
 		if cur.Re != nil && cur.Re.Worker != "" {
-			if tp := walkWorker(cur.Re.Worker, depth+1); tp != "" {
+			if tp := walkWorker(cur.Re.Worker, quotedWorkerEventAt(cur.Re, cur.At, entry), depth+1); tp != "" {
 				return tp
 			}
 		}
 		if cur.Role == "event" && isWorkerEntryRef(cur.Ref) {
-			if tp := walkWorker(cur.Ref, depth+1); tp != "" {
+			if tp := walkWorker(cur.Ref, cur.At, depth+1); tp != "" {
 				return tp
 			}
 		}
@@ -237,18 +235,19 @@ func (sp *Super) effectiveEntryWorkerLabelLocked(e *Entry) string {
 	if sp == nil || sp.st == nil {
 		return ""
 	}
-	if e.Re != nil && e.Re.Worker != "" {
+	if e.Re != nil && sp.workerForEventLocked(e.Re.Worker, quotedWorkerEventAt(e.Re, e.At, sp.findEntryLocked)) != nil {
 		if lbl := sp.readableWorkerLabelLocked(e.Re.Worker); lbl != "" {
 			return lbl
 		}
 	}
-	if e.Role == "event" && isWorkerEntryRef(e.Ref) {
+	if e.Role == "event" && isWorkerEntryRef(e.Ref) && sp.workerForEventLocked(e.Ref, e.At) != nil {
 		if lbl := sp.readableWorkerLabelLocked(e.Ref); lbl != "" {
 			return lbl
 		}
 	}
 	if e.Re != nil && e.Re.Entry != "" {
-		if ref := sp.findEntryLocked(e.Re.Entry); ref != nil && ref.Role == "event" && isWorkerEntryRef(ref.Ref) {
+		if ref := sp.findEntryLocked(e.Re.Entry); ref != nil && ref.Role == "event" && isWorkerEntryRef(ref.Ref) &&
+			sp.workerForEventLocked(ref.Ref, ref.At) != nil {
 			if lbl := sp.readableWorkerLabelLocked(ref.Ref); lbl != "" {
 				return lbl
 			}
@@ -381,7 +380,7 @@ func (sp *Super) resolveExplicitOriginLocked(raw string) string {
 			return e.ID
 		case "event":
 			if isWorkerEntryRef(e.Ref) {
-				if w := sp.st.Workers[e.Ref]; w != nil && strings.TrimSpace(w.OriginEntry) != "" {
+				if w := sp.workerForEventLocked(e.Ref, e.At); w != nil {
 					return strings.TrimSpace(w.OriginEntry)
 				}
 			}
@@ -490,7 +489,7 @@ func (sp *Super) captureActiveOriginLocked(thread string) (string, bool) {
 // routing a reply back to its originating external topic (ordered most-specific
 // first, deduplicated). It walks worker reports through worker.OriginEntry and
 // Collie reply chains without ever walking past a human ("user") entry.
-func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
+func (sp *Super) originEntryChainLocked(re *Quote, reID string, replyAt time.Time) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(id string) {
@@ -501,15 +500,14 @@ func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
 		}
 	}
 
-	var walkQuote func(q *Quote, depth int)
+	var walkQuote func(q *Quote, at time.Time, depth int)
 	var walkEntry func(eid string, depth int)
 
-	walkWorker := func(name string, depth int) {
-		name = strings.TrimSpace(name)
-		if name == "" || depth > 6 {
+	walkWorker := func(name string, at time.Time, depth int) {
+		if depth > 6 {
 			return
 		}
-		if w := sp.st.Workers[name]; w != nil && strings.TrimSpace(w.OriginEntry) != "" {
+		if w := sp.workerForEventLocked(name, at); w != nil && strings.TrimSpace(w.OriginEntry) != "" {
 			orig := strings.TrimSpace(w.OriginEntry)
 			add(orig)
 			walkEntry(orig, depth+1)
@@ -532,16 +530,16 @@ func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
 			return
 		case "event":
 			if isWorkerEntryRef(e.Ref) {
-				walkWorker(e.Ref, depth+1)
+				walkWorker(e.Ref, e.At, depth+1)
 			}
 		case "collie":
 			if e.Re != nil {
-				walkQuote(e.Re, depth+1)
+				walkQuote(e.Re, e.At, depth+1)
 			}
 		}
 	}
 
-	walkQuote = func(q *Quote, depth int) {
+	walkQuote = func(q *Quote, at time.Time, depth int) {
 		if q == nil || depth > 6 {
 			return
 		}
@@ -549,7 +547,7 @@ func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
 			add(q.Entry)
 		}
 		if q.Worker != "" {
-			walkWorker(q.Worker, depth+1)
+			walkWorker(q.Worker, quotedWorkerEventAt(q, at, sp.findEntryLocked), depth+1)
 		}
 		if q.Entry != "" {
 			walkEntry(q.Entry, depth+1)
@@ -557,7 +555,7 @@ func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
 	}
 
 	if re != nil {
-		walkQuote(re, 0)
+		walkQuote(re, replyAt, 0)
 	}
 	if tid := strings.TrimPrefix(strings.TrimSpace(reID), "#"); tid != "" {
 		if t := sp.findTriggerLocked(tid); t != nil {
@@ -572,7 +570,7 @@ func (sp *Super) originEntryChainLocked(re *Quote, reID string) []string {
 				if name == "" {
 					name = strings.TrimSpace(t.From)
 				}
-				walkWorker(name, 1)
+				walkWorker(name, t.At, 1)
 			}
 		}
 	}
@@ -585,7 +583,7 @@ func (sp *Super) originEntryChain(e *Entry) []string {
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	return sp.originEntryChainLocked(e.Re, "")
+	return sp.originEntryChainLocked(e.Re, "", e.At)
 }
 
 func (sp *Super) isLinkedToEntryLocked(entryID, targetID string) bool {
@@ -605,7 +603,7 @@ func (sp *Super) isLinkedToEntryLocked(entryID, targetID string) bool {
 		if ent.Re != nil && ent.Re.Entry != "" {
 			next = ent.Re.Entry
 		} else if ent.Role == "event" && isWorkerEntryRef(ent.Ref) && sp.st != nil {
-			if w := sp.st.Workers[ent.Ref]; w != nil {
+			if w := sp.workerForEventLocked(ent.Ref, ent.At); w != nil {
 				next = strings.TrimSpace(w.OriginEntry)
 			}
 		}

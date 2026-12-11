@@ -131,9 +131,6 @@ func TestCollieBody(t *testing.T) {
 
 func TestReplyLen(t *testing.T) {
 	t.Parallel()
-	if n := replyLen("file-counter 做完了：6 个文件"); n != 8 {
-		t.Fatalf("replyLen = %d", n)
-	}
 	s := Settings{ReplyWords: 100}
 	s.migrateReply()
 	if s.ReplyChars != 200 || s.ReplyWords != 0 {

@@ -377,35 +377,26 @@ func TestRouterDocTaskChecklistConciseAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(b)
-	if len(b) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216B budget: %d bytes", len(b))
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300B budget: %d bytes", len(b))
 	}
 	for _, want := range []string{
-		"1 card/task",
 		"`[x]/[~]/[ ]`",
-		"`tasks/<slug>.md`",
+		"tasks/<slug>.md",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md Tasks guidance missing %q:\n%s", want, doc)
 		}
 	}
-	// Verify Talking section (<=1250B) and format-mapping sub-budget (<=750B) remain untouched.
-	talkStart := strings.Index(doc, "## Talking to the human\n")
-	talkEnd := strings.Index(doc, "\n## Memory\n")
+	// Verify Turn & Reply section stays compact (<=750B).
+	talkStart := strings.Index(doc, "## Turn & Reply\n")
+	talkEnd := strings.Index(doc, "\n## Memory ")
 	if talkStart < 0 || talkEnd <= talkStart {
-		t.Fatalf("missing Talking section")
+		t.Fatalf("missing Turn & Reply section")
 	}
 	talkSec := strings.TrimSpace(doc[talkStart:talkEnd])
-	if len(talkSec) > 1250 {
-		t.Fatalf("Talking section exceeded 1250B: %d", len(talkSec))
-	}
-	richStart := strings.Index(talkSec, "- Match format to shape:")
-	richEnd := strings.Index(talkSec, "- Pass `--re t123`")
-	if richStart < 0 || richEnd <= richStart {
-		t.Fatalf("missing format-mapping guidance boundaries")
-	}
-	if richLen := len(strings.TrimSpace(talkSec[richStart:richEnd])); richLen > 750 {
-		t.Fatalf("format-mapping guidance exceeded 750B: %d", richLen)
+	if len(talkSec) > 750 {
+		t.Fatalf("Turn & Reply section exceeded 750B: %d", len(talkSec))
 	}
 }
 

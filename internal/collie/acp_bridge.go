@@ -1423,7 +1423,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 
 	// Real-time session/prompt does not echo user_message_chunk, so bridge logs it.
 	b.appendLog(acpLogEntry{Type: "user", Text: text})
-	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), 120))
+	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), bridgePromptPreviewBytes))
 	b.reportAgent("working", "Thinking…")
 
 	resRaw, err := b.callACP(ctx, "session/prompt", map[string]any{

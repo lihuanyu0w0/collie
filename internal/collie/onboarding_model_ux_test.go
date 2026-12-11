@@ -23,16 +23,14 @@ func TestRouterDocDispatchReceiptAndPreferenceContract(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", fname, err)
 		}
-		if len(b) > 9216 {
-			t.Fatalf("%s exceeded 9216 byte budget: %d", fname, len(b))
+		if len(b) > 4300 {
+			t.Fatalf("%s exceeded 4300 byte budget: %d", fname, len(b))
 		}
 		doc := string(b)
 		for _, want := range []string{
-			"dispatch directly",
-			"`Codex`/`Claude`/`Gemini`",
-			"no parentheses",
-			"hint once early",
-			"save corrections to `memory/instructions.md`",
+			"dispatch first",
+			"omit `--kind`/`--model`/`--effort`",
+			"instructions.md",
 		} {
 			if !strings.Contains(doc, want) {
 				t.Fatalf("%s missing %q", fname, want)

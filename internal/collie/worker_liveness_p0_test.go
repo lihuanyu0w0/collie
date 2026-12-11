@@ -439,7 +439,7 @@ func TestP01_NoAgentLivenessCrossCheckPreventsFalseFailed(t *testing.T) {
 		}
 		foundAlert := false
 		for _, tr := range sp.st.Triggers {
-			if strings.Contains(tr.Text, "isn't running in its pane") {
+			if strings.Contains(tr.Text, "not running in pane") {
 				foundAlert = true
 				break
 			}

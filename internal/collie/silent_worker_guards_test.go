@@ -70,7 +70,7 @@ func TestSilentWorkerGuardP0AbnormalZeroTextSettle(t *testing.T) {
 			t.Fatalf("expected 1 abnormal empty-turn alert trigger, got %d: %+v", len(sp.st.Triggers), sp.st.Triggers)
 		}
 		trig := sp.st.Triggers[0]
-		if !strings.Contains(trig.Text, "no visible assistant text output") || !strings.Contains(trig.Text, "1 thought block") {
+		if !strings.Contains(trig.Text, "settled with empty output and no report") || !strings.Contains(trig.Text, "1 thought block") {
 			sp.mu.Unlock()
 			t.Fatalf("unexpected alert text: %q", trig.Text)
 		}
@@ -183,7 +183,7 @@ func TestSilentWorkerGuardP0AbnormalZeroTextSettle(t *testing.T) {
 
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		if len(sp.st.Triggers) != 1 || !strings.Contains(sp.st.Triggers[0].Text, "no visible assistant text output") {
+		if len(sp.st.Triggers) != 1 || !strings.Contains(sp.st.Triggers[0].Text, "settled with empty output and no report") {
 			t.Fatalf("expected abnormal alert for redacted-thinking empty turn, got %+v", sp.st.Triggers)
 		}
 	})

@@ -876,12 +876,8 @@ func (sp *Super) handoverPrompt(u ctxUsage) string {
 	if mdir := sp.resolvedMemDir(); mdir != "" {
 		memRef = filepath.ToSlash(mdir) + "/"
 	}
-	return fmt.Sprintf(`[collie] Handover. Your context window is %s, so Collie will restart you in a fresh session as soon as you finish this. Nothing from this conversation carries over except %s (layout in ROUTER.md), so bring it up to date now:
-- instructions.md: every standing instruction or preference the human gave; merge duplicates.
-- tasks/: skip one-off single-worker jobs (%s list is the live source of truth); keep only ≤1 KB pointer files (goal, worker/timer pointers, next step) for multi-step work or items waiting on the human, external replies, or a timer. Put umbrella plans/queues in notes/<topic>.md or okr.md. Move a task to tasks/done/ ONLY with clear closure evidence — NEVER archive tasks whose worker is running or recently hibernated awaiting human decision, still in read-only triage/diagnosis/proposal phase, holding an unresolved pending decision card, or tied to an enabled timer (when in doubt, keep open; the hub maintains tasks/index.md automatically).
-- notes/: what you learned that will matter later; keep notes/index.md in step.
-Keep the up-front files (instructions.md, notes/index.md, tasks/index.md) under ~%d KB together, and keep open tasks ≤1.5 KB and main notes ≤10 KB.%s
-This turn is for the files alone: edit them, then stop. Your next session handles the human and the workers.`, sizeDesc, memRef, sp.cliBin(), upFrontBudget/1024, func() string {
+	return fmt.Sprintf(`[collie] Handover. Context is %s; restarting fresh once you finish. Persist unsaved standing rules/prefs (`+"`instructions.md`"+`), decisions, facts, and task states into %s (follow ROUTER.md rules, incl. conservative tasks/done/ archival — when in doubt, keep open).%s
+Files only: update memory and stop; do not reply to the human or touch workers.`, sizeDesc, memRef, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote
 		}

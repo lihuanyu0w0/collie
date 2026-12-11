@@ -418,7 +418,7 @@ func TestDreamInputIncludesDownvotedAndLinkedCorrections(t *testing.T) {
 
 	// Dream prompt mentions downvoted feedback gently without rigid constraints.
 	prompt := renderDreamPrompt("2026-12-03-0400", "/usr/local/bin/collie", 10, "", false)
-	for _, want := range []string{"[downvoted]", "Replies the human downvoted"} {
+	for _, want := range []string{"[downvoted]", "[claps:N]"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("renderDreamPrompt missing %q", want)
 		}

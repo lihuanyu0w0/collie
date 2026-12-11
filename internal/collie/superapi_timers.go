@@ -139,7 +139,7 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	topic, _, err := normalizeTopicInput(body.Topic)
+	topic, err := normalizeTopicInput(body.Topic)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return

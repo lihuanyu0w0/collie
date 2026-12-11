@@ -1041,16 +1041,24 @@ func formatPendingSignalLine(items []PendingItem) string {
 	if len(items) == 0 {
 		return ""
 	}
-	ids := make([]string, 0, len(items))
+	cards := make([]string, 0, len(items))
 	for _, p := range items {
-		if p.ID != "" {
-			ids = append(ids, p.ID)
+		if p.ID == "" {
+			continue
 		}
+		card := p.ID
+		if topic := oneLine(p.Topic); topic != "" {
+			card += " [" + topic + "]"
+		}
+		if summary := clip(oneLine(p.Summary), 64); summary != "" {
+			card += " " + summary
+		}
+		cards = append(cards, card)
 	}
-	if len(ids) == 0 {
+	if len(cards) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("当前已有独立待拍板/待确认卡片（%d 项：%s）", len(ids), joinClipNames(ids, 6))
+	return fmt.Sprintf("当前已有独立待拍板/待确认卡片（%d 项：%s）", len(cards), strings.Join(cards, "、"))
 }
 
 func dedupStrings(in []string) []string {
@@ -1174,7 +1182,6 @@ func (sp *Super) evalMorningBriefGate(now time.Time, prevTriggeredAt time.Time) 
 			workerTriggers++
 		}
 	}
-	pendingItems := sp.pendingLocked(now)
 	var todayTimers []string
 	ny, nm, nd := now.Date()
 	for _, tm := range sortedTimers(sp.st.Timers) {
@@ -1215,7 +1222,7 @@ func (sp *Super) evalMorningBriefGate(now time.Time, prevTriggeredAt time.Time) 
 	if len(summary) == 0 {
 		return routineSignal{Fired: false}
 	}
-	if line := formatPendingSignalLine(pendingItems); line != "" {
+	if line := formatPendingSignalLine(sp.pendingWithin7Days(now)); line != "" {
 		summary = append(summary, line)
 	}
 	if len(todayTimers) > 0 {
@@ -1267,10 +1274,7 @@ func (sp *Super) evalWeeklyReviewGate(now time.Time) routineSignal {
 	if len(summary) == 0 {
 		return routineSignal{Fired: false}
 	}
-	sp.mu.Lock()
-	pendingItems := sp.pendingLocked(now)
-	sp.mu.Unlock()
-	if line := formatPendingSignalLine(pendingItems); line != "" {
+	if line := formatPendingSignalLine(sp.pendingWithin7Days(now)); line != "" {
 		summary = append(summary, line)
 	}
 	return routineSignal{Fired: true, Summary: summary}
@@ -1283,16 +1287,15 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 	taskCutoff := now.Add(-48 * time.Hour)
 	var summary []string
 
-	stalePending := sp.staleFollowPending(now)
-	if len(stalePending) > 0 {
-		parts := make([]string, 0, min(len(stalePending), 5))
-		for i, p := range stalePending {
-			if i >= 5 {
-				break
-			}
-			parts = append(parts, fmt.Sprintf("%s（已等 %s：%s）", p.ID, formatAgeZH(now.Sub(p.At)), clip(oneLine(p.Summary), 48)))
+	pending := sp.pendingWithin7Days(now)
+	staleCount := 0
+	for _, p := range pending {
+		if now.Sub(p.At) >= 24*time.Hour {
+			staleCount++
 		}
-		summary = append(summary, fmt.Sprintf("超 24h 待拍板/待确认（%d 项）：%s", len(stalePending), strings.Join(parts, "；")))
+	}
+	if staleCount > 0 {
+		summary = append(summary, fmt.Sprintf("超 24h 待拍板/待确认（%d 项）", staleCount))
 	}
 
 	openFiles := listOpenTaskMarkdown(filepath.Join(sp.memDir(), "tasks"))
@@ -1313,6 +1316,9 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 
 	if len(summary) == 0 {
 		return routineSignal{Fired: false}
+	}
+	if line := formatPendingSignalLine(pending); line != "" {
+		summary = append(summary, line)
 	}
 	return routineSignal{Fired: true, Summary: summary}
 }
@@ -1523,7 +1529,6 @@ func (sp *Super) evalProactiveCheckinGate(now time.Time, cfg *RoutineConfig, pre
 			collabTriggers++
 		}
 	}
-	pendingItems := sp.pendingLocked(now)
 	sp.mu.Unlock()
 
 	if len(recentWorkers) > 0 {
@@ -1559,31 +1564,35 @@ func (sp *Super) evalProactiveCheckinGate(now time.Time, cfg *RoutineConfig, pre
 		}
 		summary = append(summary, fmt.Sprintf("当前进行中任务（%d 项）：%s", len(names), joinClipNames(names, 6)))
 	}
-	if line := formatPendingSignalLine(pendingItems); line != "" {
+	if line := formatPendingSignalLine(sp.pendingWithin7Days(now)); line != "" {
 		summary = append(summary, line)
 	}
 	return routineSignal{Fired: true, Summary: summary}, standingKeys
+}
+
+// routinePendingOptRule is the concise shared per-item pending-card dedup
+// guardrail for routines whose scan windows (24h-7d) exceed dup_opts.go's
+// recent 20-entry / 30-minute automatic supersession window.
+const routinePendingOptRule = "per item, cite open pending cards without duplicating `--opt`; add `--opt` only if none"
+
+func writeRoutineSignals(b *strings.Builder, signals []string) {
+	for _, signal := range dedupStrings(signals) {
+		fmt.Fprintf(b, "\n- %s", signal)
+	}
 }
 
 func buildProactiveCheckinPrompt(bin string, now time.Time, customPrompt string, signals []string) string {
 	bin = orStr(strings.TrimSpace(bin), "collie")
 	stamp := now.Format("2006-01-02 15:04")
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Official Routine · Proactive Check-in] %s — daytime check-in signals detected:\n", stamp)
-	for _, s := range slices.Compact(dedupStrings(signals)) {
-		b.WriteString("- " + s + "\n")
-	}
+	fmt.Fprintf(&b, "[Official Routine · Proactive Check-in] %s\n", stamp)
 	custom := normalizeRoutinePrompt(customPrompt)
 	if custom != "" {
-		fmt.Fprintf(&b, "Custom check-in instructions from the human:\n%s\n\n"+
-			"Cross-check memory/okr.md, memory/tasks/*.md, and memory/messages.md before replying via `%s reply` in the human's language (use one fixed topic title with no date/time prefix; anti-duplicate `--opt` rule: skip `--opt` for any item that already has an open pending decision card earlier in chat).\n"+
-			"Proactive nudge guideline: send 1 brief, scannable message whenever this check-in surfaces high-value progress, a blocker or stalled item to move forward, a timely next step, or a useful cross-task insight aligned with the instructions above. Save the human's attention and stay silent when there is no substantive progress, only routine/trivial churn, or points already covered recently in memory/messages.md with nothing new to add.", custom, bin)
-		return b.String()
+		fmt.Fprintf(&b, "Cross-check memory/okr.md, memory/tasks/*.md, memory/messages.md. Reply once via `%s reply` (per item: cite open pending cards; `--opt` only if none) only for substantive new progress, blockers, or next steps; else silent.\n\nCustom instructions:\n%s", bin, custom)
+	} else {
+		fmt.Fprintf(&b, "Cross-check memory/okr.md, memory/tasks/*.md, memory/messages.md, recent progress. Reply once via `%s reply` (per item: cite open pending cards; `--opt` only if decision/kickoff helps and none open) only for substantive unraised progress, blockers/stalled items, or concrete next steps; else silent.", bin)
 	}
-	fmt.Fprintf(&b, "Run a lightweight proactive check-in across memory/okr.md (goals and deferred plans), memory/tasks/*.md (in-progress tasks), memory/messages.md (recent replies), and recent code, project progress, and collaboration context:\n"+
-		"1. Progress, loose ends & blockers — check meaningful milestones, discussed-but-unlanded items ready to wrap up, deferred plans worth moving forward, and stalled tasks or blockers that need a nudge.\n"+
-		"2. Concrete next moves & cross-task insights — from recent code, project momentum, and collaboration context, distill 1–2 useful, concrete suggestions, blind spots, or cross-task connections worth acting on now (share only what is genuinely relevant; attach 2–4 concise, mutually exclusive `--opt` choices when a decision or one-tap kickoff helps; anti-duplicate `--opt` rule: skip `--opt` for any item that already has an open pending decision card earlier in chat).\n"+
-		"Proactive nudge guideline: send 1 brief, scannable message via `%s reply` in the human's language (using one fixed topic title with no date/time prefix) whenever this check-in surfaces high-value progress, a blocker or stalled item to move forward, a timely next step, or a useful cross-task insight that has not been raised recently. Save the human's attention and stay silent when verification shows no substantive progress, only routine/trivial churn, or points already covered recently in memory/messages.md with nothing new to add.", bin)
+	writeRoutineSignals(&b, signals)
 	return b.String()
 }
 
@@ -1593,36 +1602,18 @@ func buildRoutinePrompt(bin, kind string, now time.Time, signals []string) strin
 	var b strings.Builder
 	switch kind {
 	case routineMorningBrief:
-		fmt.Fprintf(&b, "[Official Routine · Morning Brief] %s — near-24h signals detected:\n", stamp)
-		for _, s := range slices.Compact(dedupStrings(signals)) {
-			b.WriteString("- " + s + "\n")
-		}
-		fmt.Fprintf(&b, "Send a 30-second mobile-scannable morning brief combining big-picture tracks and near-24h progress via `%s reply` in the human's language (use rich blocks like `metrics`/`steps` when helpful; omit any empty section):\n"+
-			"1. Active long-term tracks — cross-check memory/notes/*.md and memory/tasks/*.md; one crisp line per active track stating its current stage and what remains to reach the next milestone.\n"+
-			"2. Completed in the last 24h — scan memory/tasks/done/ and memory/messages.md; synthesize key numbers and artifact paths instead of dumping a raw log.\n"+
-			"3. In-flight & pending decisions — list running workers, blocked items, and any flagged environment anomalies or attention items from the latest dreams/ journal. Anti-duplicate `--opt` rule: if an item already has an open pending decision card earlier in chat, remind in plain text only and do NOT attach duplicate `--opt` buttons for the same unresolved decision.\n"+
-			"4. Today's scheduled checkpoints — list upcoming timers due today (omit if none).\n"+
-			"Stay silent if verification shows nothing needs attention.", bin)
+		fmt.Fprintf(&b, "[Official Routine · Morning Brief] %s\n", stamp)
+		fmt.Fprintf(&b, "Cross-check memory/notes/*.md, memory/tasks/*.md, memory/tasks/done/, memory/messages.md, latest dreams/ (`Attention:`/`待关注：`), running workers, today's timers. Send 1 morning brief via `%s reply` (omit empty sections); stay silent if nothing needs attention.", bin)
 	case routineWeeklyReview:
-		fmt.Fprintf(&b, "[Official Routine · Weekly Review] %s — weekly signals detected:\n", stamp)
-		for _, s := range slices.Compact(dedupStrings(signals)) {
-			b.WriteString("- " + s + "\n")
-		}
-		fmt.Fprintf(&b, "Review the last 7 days of memory/tasks/done/, open memory/tasks/*.md, memory/notes/*.md, and recent dreams/ journals, then send a big-picture weekly review via `%s reply` in the human's language (omit empty sections):\n"+
-			"1. Main-track stage transitions — summarize key milestones and stage leaps achieved across active tracks this week with concrete numbers/deliverables.\n"+
-			"2. Stalled debt (>7 days idle) & cleanup proposals — surface tasks idle for over a week with concrete continue-vs-close recommendations, attaching concise `--opt` choices (skip `--opt` for any item that already has an open pending decision card earlier in chat so you never duplicate pending buttons).\n"+
-			"3. Next week's primary focus — recommend 1–3 top priorities and any candidate Skill or workflow improvements surfaced this week.\n"+
-			"Stay silent if nothing substantial needs a recap.", bin)
+		fmt.Fprintf(&b, "[Official Routine · Weekly Review] %s\n", stamp)
+		fmt.Fprintf(&b, "Review 7d memory/tasks/done/, open memory/tasks/*.md, memory/notes/*.md, dreams/. Send 1 weekly review via `%s reply` (milestones, >7d stalled tasks: per item cite open pending cards or `--opt` continue/close if none, next week's priorities); stay silent if nothing substantial needs a recap.", bin)
 	case routineStaleFollow:
-		fmt.Fprintf(&b, "[Official Routine · Stale Follow-up] %s — stale items detected:\n", stamp)
-		for _, s := range slices.Compact(dedupStrings(signals)) {
-			b.WriteString("- " + s + "\n")
-		}
-		fmt.Fprintf(&b, "Check whether these items still need action. If so, send a brief, gentle nudge via `%s reply` in the human's language:\n"+
-			"- Anti-duplicate `--opt` rule: for items that already have an open pending decision card earlier in chat (such as unanswered >24h pending cards), remind in plain text referencing the existing card and do NOT attach duplicate `--opt` buttons for the same unresolved decision.\n"+
-			"- For stalled open tasks that do not yet have an open pending card, attach 2–4 concise `--opt` choices tailored to the specific items (e.g. continue, defer, or close).\n"+
-			"Stay silent if everything is already resolved.", bin)
+		fmt.Fprintf(&b, "[Official Routine · Stale Follow-up] %s\n", stamp)
+		fmt.Fprintf(&b, "Verify whether these items still need action. If so, send 1 brief nudge via `%s reply` (%s); stay silent if resolved.", bin, routinePendingOptRule)
+	default:
+		return ""
 	}
+	writeRoutineSignals(&b, signals)
 	return b.String()
 }
 
@@ -1634,15 +1625,8 @@ func buildCombinedMorningWeeklyPrompt(bin string, now time.Time, morningSignals,
 	merged = append(merged, morningSignals...)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Official Routine · Weekly Review + Morning Brief] %s — weekly & near-24h signals detected (merged):\n", stamp)
-	for _, s := range dedupStrings(merged) {
-		b.WriteString("- " + s + "\n")
-	}
-	fmt.Fprintf(&b, "Both Weekly Review and Morning Brief triggered at the same scheduled slot. Send ONE combined, mobile-scannable weekly review + morning brief via `%s reply` in the human's language (do NOT send two separate messages; use rich blocks like `metrics`/`steps` when helpful; omit empty sections):\n"+
-		"1. Active long-term tracks & weekly stage transitions — cross-check memory/notes/*.md, memory/tasks/*.md, and the last 7 days of memory/tasks/done/; one line per active track noting its current stage, weekly leap, and gap to the next milestone.\n"+
-		"2. Key completions (last 24h & past 7 days) — scan memory/tasks/done/ and memory/messages.md; synthesize key numbers and artifact paths instead of dumping a raw log.\n"+
-		"3. In-flight, pending decisions & >7d stalled debt — list running workers, dreams/ anomalies, and tasks idle for over a week with continue-vs-close proposals. Anti-duplicate `--opt` rule: attach concise `--opt` choices only for items without an existing open pending decision card; if an item already has an open pending card earlier in chat, remind in plain text only without duplicating `--opt`.\n"+
-		"4. This week's primary focus & today's checkpoints — recommend 1–3 top priorities (plus any candidate Skill improvements) and note upcoming timers due today if any.\n"+
-		"Stay silent if verification shows nothing substantial needs attention.", bin)
+	fmt.Fprintf(&b, "[Official Routine · Weekly Review + Morning Brief] %s\n", stamp)
+	fmt.Fprintf(&b, "Send ONE combined weekly review + morning brief via `%s reply` (not two messages) cross-checking memory/notes/*.md, memory/tasks/*.md, 7d memory/tasks/done/, memory/messages.md, dreams/ anomalies, >7d stalled tasks (per item cite open pending cards; `--opt` continue/close if none), priorities, today's timers; stay silent if nothing needs attention.", bin)
+	writeRoutineSignals(&b, merged)
 	return b.String()
 }

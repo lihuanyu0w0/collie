@@ -249,28 +249,38 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 	for _, want := range []string{
 		"--approval-action peer_send|feishu_reply|forge_comment",
 		"--approval-target ID",
+		"--approve-opt <label|index>",
 		"--approve-opt 1",
+		"mixed cards: require",
+		"view draft",
+		"from pick event",
+		"Feishu allowlist bare `--confirm` = that group reply only",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing external approval contract guidance %q:\n%s", want, doc)
 		}
 	}
 
-	// 2) Collie's Pals guardrail specifies --approval-action peer_send --approval-target <peer_id>.
+	// 2) Collie's Pals guardrail specifies --approval-action peer_send --approval-target <peer_id>
+	//    and requires --approve-opt on mixed cards.
 	peerTxt := buildPeerGuardTextWithBin("collie", &Peer{ID: "sam", Name: "Sam", Mode: "advise"}, PeerInboxPayload{
 		MsgID: "pm_apv", TopicID: "sync", Kind: "ask", Subject: "Check", Body: "Status?",
 	}, "peer:sam:sync")
-	if !strings.Contains(peerTxt, "--approval-action peer_send --approval-target sam") {
-		t.Fatalf("peer guardrail missing --approval-action peer_send target:\n%s", peerTxt)
+	if !strings.Contains(peerTxt, "--approval-action peer_send --approval-target sam") ||
+		!strings.Contains(peerTxt, "混合卡必填`--approve-opt 确认发送项标签/序号`") {
+		t.Fatalf("peer guardrail missing --approval-action peer_send or required --approve-opt guidance:\n%s", peerTxt)
 	}
 
-	// 3) Feishu group feedback guardrail specifies --approval-action feishu_reply --approval-target <chat>:<msg>.
+	// 3) Feishu group feedback guardrail requires --approve-opt on mixed cards (never "可选").
 	fbTxt := formatFeishuGroupFeedbackWithBin("collie", "Alice (ou_1…9)", "oc_grp1", "om_msg9", "按钮遮挡", "")
-	if !strings.Contains(fbTxt, "--approval-action feishu_reply --approval-target oc_grp1:om_msg9") || !strings.Contains(fbTxt, "--approve-opt 1") {
-		t.Fatalf("feishu group feedback guardrail missing --approval-action feishu_reply guidance:\n%s", fbTxt)
+	if !strings.Contains(fbTxt, "--approval-action feishu_reply --approval-target oc_grp1:om_msg9") ||
+		!strings.Contains(fbTxt, "混合卡必填 `--approve-opt <发送选项标签或序号>`") ||
+		!strings.Contains(fbTxt, "--approve-opt 1") ||
+		strings.Contains(fbTxt, "可选 `--approve-opt") {
+		t.Fatalf("feishu group feedback guardrail missing required mixed-card --approve-opt guidance:\n%s", fbTxt)
 	}
 
-	// 4) GitForge advise + agent-fallback guardrails specify --approval-action forge_comment --approval-target <thread>.
+	// 4) GitForge advise + agent-fallback guardrails require --approve-opt on mixed cards (never "可选").
 	for _, mode := range []string{forgeModeAdvise, forgeModeAgent} {
 		fsp, mgr, adapter, _ := newTestForgeEnv(t, &stubForgeProvider{name: "mockforge"})
 		fsp.bin = "collie"
@@ -295,8 +305,11 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 			t.Fatalf("emitItem(%s) emitted %d triggers, want 1", mode, len(trigs))
 		}
 		want := "--approval-action forge_comment --approval-target mockforge:octo/collie#42"
-		if !strings.Contains(trigs[0].Text, want) || !strings.Contains(trigs[0].Text, "--approve-opt 1") {
-			t.Fatalf("gitforge(%s) guardrail missing %q:\n%s", mode, want, trigs[0].Text)
+		if !strings.Contains(trigs[0].Text, want) ||
+			!strings.Contains(trigs[0].Text, "混合卡必填 `--approve-opt <发送选项标签或序号>`") ||
+			!strings.Contains(trigs[0].Text, "--approve-opt 1") ||
+			strings.Contains(trigs[0].Text, "可选 `--approve-opt") {
+			t.Fatalf("gitforge(%s) guardrail missing required mixed-card --approve-opt guidance:\n%s", mode, trigs[0].Text)
 		}
 	}
 

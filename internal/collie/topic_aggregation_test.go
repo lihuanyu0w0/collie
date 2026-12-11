@@ -454,16 +454,15 @@ func TestRouterDocTopicAggregationGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
-	if len(rb) > 9216 {
-		t.Fatalf("ROUTER.md exceeded 9216 byte budget: %d", len(rb))
+	if len(rb) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(rb))
 	}
 	doc := string(rb)
 	for _, want := range []string{
 		"Pass `--re t123`",
 		"`[topic: X]`",
 		"`Active topics`",
-		"fixed title per task/routine",
-		"mint new on switch",
+		"fixed, no date prefix",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("ROUTER.md missing topic aggregation rule %q:\n%s", want, doc)

@@ -689,15 +689,15 @@ func TestColdStartMemoryPathsResolvedAndOpenSourceClean(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc := string(docBytes)
-		if len(docBytes) > 12700 {
-			t.Fatalf("ROUTER.md exceeded 12700 byte budget: %d", len(docBytes))
+		if len(docBytes) > 4300 {
+			t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(docBytes))
 		}
 		if re := regexp.MustCompile(`\{\{[^}]+\}\}`); re.MatchString(doc) {
 			t.Fatalf("ROUTER.md has unreplaced placeholders: %v", re.FindAllString(doc, -1))
 		}
 		for _, want := range []string{
 			"`~/.collie/router/memory/`",
-			"(under `router/`, not the parent data dir)",
+			"under `router/`",
 			"router/memory/",
 		} {
 			if !strings.Contains(doc, want) {

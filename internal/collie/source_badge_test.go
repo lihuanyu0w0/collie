@@ -517,7 +517,7 @@ func TestEmitHumanSourceLabelInTriggerAndRouterDoc(t *testing.T) {
 	if err := sp.writeRouterFiles(); err != nil {
 		t.Fatalf("writeRouterFiles: %v", err)
 	}
-	if !strings.Contains(routerDoc, "`via …`") || !strings.Contains(routerDoc, "ready-to-paste text") {
+	if !strings.Contains(routerDoc, "`via …`") || !strings.Contains(routerDoc, "ready-to-paste") {
 		t.Fatalf("routerDoc missing concise positive external-chat drafting convention")
 	}
 	if !strings.Contains(routerDoc, "`--check` if standalone") {
@@ -2067,7 +2067,7 @@ func TestReplyAutoAttachExternalSourceGuardrails(t *testing.T) {
 	spWorker, extID, extTrig := newExternalEnv(t)
 	spWorker.mu.Lock()
 	extAt := spWorker.findEntryLocked(extID).At
-	spWorker.st.Workers["after-w"] = &Worker{Name: "after-w", Thread: mainThread, CreatedBy: routerName, OriginEntry: extID, CreatedAt: extAt.Add(time.Second)}
+	spWorker.st.Workers["after-w"] = &Worker{Name: "after-w", Thread: mainThread, CreatedBy: routerName, OriginEntry: extID, CreatedAt: time.Now()}
 	afterTr := spWorker.ingestLocked("worker", mainThread, "after-w", "report from after-w:\ndone", "", "", "after-w")
 	spWorker.mu.Unlock()
 	deliverRouterTurnForTest(spWorker, extTrig, afterTr.ID)

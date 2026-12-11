@@ -32,27 +32,24 @@ func TestNotebookArchiveGuardPrompts(t *testing.T) {
 	for _, want := range []string{
 		"when in doubt, keep open",
 		"clear closure evidence",
-		"NEVER auto-archive a task into `tasks/done/`",
-		"still running or recently hibernated",
+		"NEVER auto-archive",
+		"running/hibernated worker awaiting sign-off",
 		"read-only triage/diagnosis/proposal",
-		"unresolved decision card (`pending`)",
+		"unresolved `pending` card",
 		"enabled timer",
-		"only suggest closing it in tonight's dream journal",
-		"Never delete or auto-archive an open task file merely because it tracks a single worker",
+		"suggest closing long-stalled tasks in the dream journal only",
+		"Never delete merely for tracking a single worker",
 	} {
 		if !strings.Contains(dp, want) {
 			t.Fatalf("dreamPrompt missing archive-guard rule %q:\n%s", want, dp)
 		}
 	}
 
-	// 2) Handover prompt enforces the same conservative archive redlines.
+	// 2) Handover prompt points back to ROUTER.md conservative archive redline (no copy-paste bloat).
 	hp := sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000})
 	for _, want := range []string{
-		"ONLY with clear closure evidence",
-		"NEVER archive tasks whose worker is running or recently hibernated",
-		"read-only triage/diagnosis/proposal",
-		"unresolved pending decision card",
-		"enabled timer",
+		"ROUTER.md",
+		"tasks/done/",
 		"when in doubt, keep open",
 	} {
 		if !strings.Contains(hp, want) {
@@ -60,13 +57,13 @@ func TestNotebookArchiveGuardPrompts(t *testing.T) {
 		}
 	}
 
-	// 3) ROUTER.md enforces conservative archive redlines while staying strictly under 9216 bytes (~9 KB).
+	// 3) ROUTER.md enforces conservative archive redlines while staying strictly under 4300 bytes (<=4.2 KB).
 	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
 	if err != nil {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
-	if len(routerBytes) > 9216 {
-		t.Fatalf("ROUTER.md grew too large (%d bytes > 9216)", len(routerBytes))
+	if len(routerBytes) > 4300 {
+		t.Fatalf("ROUTER.md grew too large (%d bytes > 4300)", len(routerBytes))
 	}
 	routerText := string(routerBytes)
 	for _, want := range []string{

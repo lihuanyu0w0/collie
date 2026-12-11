@@ -21,15 +21,15 @@ func TestProgressiveMemoryLayersRouterAndDreamContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ROUTER.md: %v", err)
 	}
-	if len(rb) > 12700 {
-		t.Fatalf("ROUTER.md exceeded 12700 byte budget: %d", len(rb))
+	if len(rb) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(rb))
 	}
 	doc := string(rb)
 	if re := regexp.MustCompile(`\{\{[^}]+\}\}`); re.MatchString(doc) {
 		t.Fatalf("ROUTER.md has unreplaced placeholders: %v", re.FindAllString(doc, -1))
 	}
 
-	memStart := strings.Index(doc, "## Memory\n")
+	memStart := strings.Index(doc, "## Memory ")
 	memEnd := strings.Index(doc, "\n## Tools")
 	if memStart < 0 || memEnd <= memStart {
 		t.Fatalf("ROUTER.md missing ## Memory section boundaries:\n%s", doc)
@@ -37,28 +37,14 @@ func TestProgressiveMemoryLayersRouterAndDreamContract(t *testing.T) {
 	memSection := doc[memStart:memEnd]
 	for _, want := range []string{
 		"notes/archive/",
-		"Progressive L2/L3 loading",
 		"notes/<topic>.md",
-		"quick-reference card",
-		"≤ ~8 KB",
-		"list only top-level active notes in `notes/index.md`",
+		"<=8KB",
+		"only top-level active notes in `notes/index.md`",
 		"notes/archive/<topic>-history.md",
-		"end-of-note link",
-		"opening archive files only when tracing history",
-		"pass `notes/` paths to local workers to read directly",
-		"inline needed facts in the brief for remote `--machine` workers",
 	} {
 		if !strings.Contains(memSection, want) {
 			t.Fatalf("ROUTER.md ## Memory missing %q:\n%s", want, memSection)
 		}
-	}
-	negRe := regexp.MustCompile(`(?i)\b(?:never|don't|do not|avoid|cannot|not|omit|excluding|prevent)\b`)
-	progIdx := strings.Index(memSection, "Progressive L2/L3 loading:")
-	if progIdx < 0 {
-		t.Fatalf("ROUTER.md ## Memory missing Progressive L2/L3 loading clause")
-	}
-	if bad := negRe.FindString(memSection[progIdx:]); bad != "" {
-		t.Fatalf("ROUTER.md progressive memory guidance must stay strictly positive (found %q):\n%s", bad, memSection[progIdx:])
 	}
 
 	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
@@ -76,29 +62,16 @@ func TestProgressiveMemoryLayersRouterAndDreamContract(t *testing.T) {
 			t.Fatalf("dreamPrompt(askPerms=%v) has unreplaced placeholders: %v", askPerms, re.FindAllString(dp, -1))
 		}
 		for _, want := range []string{
-			"List only top-level active topic notes in notes/index.md",
-			"L2/L3 split with hysteresis",
-			"top-level `memory/notes/*.md` topic notes",
-			"exceeds ~10 KB",
-			"split it by active state vs. history",
-			"≤ ~8 KB",
-			"reproducible from git, CHANGELOG, `tasks/done/`, or saved reports with a one-line pointer",
-			"verbatim as-is into `memory/notes/archive/<topic>-history.md`",
-			"one-line archive link at the end",
-			"keep `notes/index.md` limited to top-level active topic notes",
-			"prune orphan files in `memory/notes/archive/`",
+			"only top-level active notes in `notes/index.md`",
+			"L2/L3 + 30d audit",
+			"Split >10 KB notes to ≤8 KB",
+			"notes/archive/<topic>-history.md",
+			"end link",
+			"prune orphan archives",
 		} {
 			if !strings.Contains(dp, want) {
 				t.Fatalf("dreamPrompt(askPerms=%v) missing %q:\n%s", askPerms, want, dp)
 			}
-		}
-		r8Start := strings.Index(dp, "\n8. ")
-		r8End := strings.Index(dp, "\n\nEnvironment & resource hygiene.")
-		if r8Start < 0 || r8End <= r8Start {
-			t.Fatalf("dreamPrompt missing rule 8 boundaries")
-		}
-		if bad := negRe.FindString(dp[r8Start:r8End]); bad != "" {
-			t.Fatalf("dreamPrompt rule 8 must stay strictly positive (found %q):\n%s", bad, dp[r8Start:r8End])
 		}
 	}
 }

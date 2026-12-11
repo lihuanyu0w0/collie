@@ -381,7 +381,8 @@ func (sp *Super) resolveWorkerGroundingSourcesLocked(e *Entry, thread, effReID, 
 	if wn := strings.TrimSpace(explicitWorker); wn != "" && sp.st.Workers[wn] != nil {
 		addWorker(wn)
 	}
-	if e != nil && e.Re != nil && strings.TrimSpace(e.Re.Worker) != "" {
+	if e != nil && e.Re != nil && e.Re.Worker != "" &&
+		sp.workerForEventLocked(e.Re.Worker, quotedWorkerEventAt(e.Re, e.At, sp.findEntryLocked)) != nil {
 		addWorker(e.Re.Worker)
 	}
 	// Inspect any explicit --re target (trigger or entry) and any resolved
@@ -403,12 +404,19 @@ func (sp *Super) resolveWorkerGroundingSourcesLocked(e *Entry, thread, effReID, 
 		reTopic               string
 		checkEntryID          string
 	)
+	addEventWorker := func(name string, at time.Time) {
+		if sp.workerForEventLocked(name, at) == nil {
+			explicitTurnNonWorker = true
+			return
+		}
+		addWorker(name)
+	}
 	if tid := strings.TrimPrefix(strings.TrimSpace(effReID), "#"); tid != "" {
 		if trig := sp.findTriggerLocked(tid); trig != nil {
 			if trig.Source == "worker" {
-				addWorker(firstNonEmpty(trig.Ref, trig.From))
+				addEventWorker(firstNonEmpty(trig.Ref, trig.From), trig.At)
 			} else if trig.Source == "system" && trig.From == "watchdog" {
-				addWorker(trig.Ref)
+				addEventWorker(trig.Ref, trig.At)
 			} else if sp.isCurrentTurnTriggerLocked(trig.ID) {
 				explicitTurnNonWorker = true
 			} else {
@@ -427,7 +435,7 @@ func (sp *Super) resolveWorkerGroundingSourcesLocked(e *Entry, thread, effReID, 
 			}
 		} else if ref := sp.findEntryLocked(tid); ref != nil {
 			if ref.Role == "event" && isWorkerEntryRef(ref.Ref) && ref.Tone != "spawn" {
-				addWorker(ref.Ref)
+				addEventWorker(ref.Ref, ref.At)
 			} else if ref.Role == "user" || ref.Role == "collie" {
 				historicalRe = true
 				reRefEntry = ref
@@ -631,7 +639,7 @@ func (sp *Super) pureTurnWorkersLocked(thread, replyTopic string, allowAllFallba
 			recordNonWorker(t)
 			continue
 		}
-		if wName == "" {
+		if sp.workerForEventLocked(wName, t.At) == nil {
 			hasNonWorker = true
 			continue
 		}

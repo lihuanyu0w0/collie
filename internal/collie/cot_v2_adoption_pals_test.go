@@ -168,7 +168,7 @@ func TestActivePalsStartContextAndRouterRule(t *testing.T) {
 		t.Fatalf("session-start prefix through Active pals should be stable:\n%s\n\n%s", fullStart, nextStart)
 	}
 	last := -1
-	for _, marker := range []string{"Active pals", "1 open task(s) indexed", "over the ~", "Previous session", unflushedSnapshotStartMarker, "Previous turn context"} {
+	for _, marker := range []string{"Active pals", "1 open task(s) indexed", "Previous session", unflushedSnapshotStartMarker, "Previous turn context"} {
 		i := strings.Index(nextStart, marker)
 		if i <= last {
 			t.Fatalf("preamble is missing or misorders %q:\n%s", marker, nextStart)
@@ -176,10 +176,10 @@ func TestActivePalsStartContextAndRouterRule(t *testing.T) {
 		last = i
 	}
 
-	// 4) ROUTER.md Pals rule guides proactive confirmation-gated draft proposals without breaking confirmation guard.
+	// 4) ROUTER.md Pals rule guides confirmation-gated draft proposals without breaking confirmation guard.
 	doc := routerDoc
-	if !strings.Contains(doc, "proactively propose") || !strings.Contains(doc, "--confirm=TOKEN") {
-		t.Fatalf("routerDoc must include proactive Pals proposal guidance and strict --confirm guard")
+	if !strings.Contains(doc, "peer send") || !strings.Contains(doc, "--confirm=TOKEN") {
+		t.Fatalf("routerDoc must include Pals send guidance and strict --confirm guard")
 	}
 }
 

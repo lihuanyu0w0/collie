@@ -949,7 +949,7 @@ func TestAPIErrorAndExitNeverSwallowedByReport(t *testing.T) {
 		wStatus, wErr := w.Status, w.LastError
 		foundErrTrig := false
 		for _, tr := range sp.st.Triggers {
-			if strings.Contains(tr.Text, "stopped on an error from its agent") {
+			if strings.Contains(tr.Text, "stopped on an error") {
 				foundErrTrig = true
 				break
 			}
