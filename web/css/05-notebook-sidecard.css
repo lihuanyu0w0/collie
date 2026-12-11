@@ -280,6 +280,18 @@
 .np-ref-sec.is-ref-open .np-fold > .np-fold-inner {
   opacity: 1;
 }
+.th-task-summary-fold > .np-fold-inner { visibility: hidden; }
+.notepane.is-expanded .np-sec-primary .th-card:not(.is-open):not(.is-np-folding) .th-task-summary-fold > .np-fold-inner {
+  visibility: visible;
+}
+.notepane.is-expanded .np-sec-primary .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold {
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+.notepane.is-expanded .np-sec-primary .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold > .np-fold-inner {
+  opacity: 0;
+  transition: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   .np-fold > .np-fold-inner {
     transition: opacity 160ms var(--np-ease-close);
@@ -1143,6 +1155,8 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane.is-expanded .np-fold { display: block; grid-template-rows: none; pointer-events: auto; transition: none !important; }
   .notepane .np-fold > .np-fold-inner,
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
+  .notepane .th-card:not(.is-open):not(.is-np-folding) .th-task-summary-fold > .np-fold-inner { visibility: visible; }
+  .notepane .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold { display: none; }
 }
 @media (max-width: 1279px) and (prefers-color-scheme: dark), (hover: none) and (prefers-color-scheme: dark), (pointer: coarse) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .notepane,

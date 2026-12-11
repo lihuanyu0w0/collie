@@ -951,6 +951,40 @@
       }
       return `<span class="np-phase-dot is-${st}" aria-hidden="true"></span>`;
     };
+    const pickTaskCollapsedSummary = (rowTasks, dispTitle) => {
+      let firstDoing = "", firstTodo = "", firstNote = "";
+      let hasIncomplete = false, anyInProgress = false;
+      for (let i = 0; i < rowTasks.length; i++) {
+        const t = rowTasks[i];
+        if (!t) continue;
+        const total = t.progressTotal || 0, done = t.progressDone || 0, doingCnt = t.progressInProgress || 0;
+        const phases = Array.isArray(t.phases) ? t.phases : [];
+        const taskAllDone = total > 0
+          ? (done >= total && doingCnt === 0 && !phases.some((p) => p.status !== "done"))
+          : (phases.length > 0 && phases.every((p) => p.status === "done"));
+        if (!taskAllDone) hasIncomplete = true;
+        if (doingCnt > 0) anyInProgress = true;
+        for (let pi = 0; pi < phases.length; pi++) {
+          const ph = phases[pi];
+          if (ph.status === "doing" && !firstDoing) firstDoing = ph.text;
+          else if (ph.status === "todo" && !firstTodo) firstTodo = ph.text;
+        }
+        if (!taskAllDone && !firstNote && t.tk?.note) {
+          firstNote = String(t.tk.note).trim();
+        }
+      }
+      if (!hasIncomplete) return null;
+      const picked = firstDoing
+        ? { kind: "doing", text: firstDoing }
+        : firstTodo
+          ? { kind: "todo", text: firstTodo }
+          : (firstNote ? { kind: anyInProgress ? "doing" : "note", text: firstNote } : null);
+      if (!picked || !picked.text) return null;
+      const sumKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(picked.text) : picked.text.toLowerCase();
+      const titleKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(dispTitle) : String(dispTitle || "").toLowerCase();
+      if (sumKey && titleKey && sumKey === titleKey) return null;
+      return picked;
+    };
     const renderRow = (r, foldPreview) => {
       const { th, isPinned, isStub, hasTopic, pending, pendingKind, urgentTargetId, unread, activeWorkers, hasActiveWorker, hasBlockedWorker, hasCollieBusy, hasWaitingTimer, waitingTimerNextRun, inProgress, hasTask, standaloneTask, standaloneWorker, pinnedFallback, task, tasks } = r;
       const rowTasks = Array.isArray(tasks) && tasks.length ? tasks : (hasTask && task ? [task] : []);
@@ -1002,11 +1036,13 @@
       const dispFullTitle = cleanNotebookTitle(th.fullTitle) || dispTitle;
       const cleanRowTitle = dispTitle;
 
-      // Task card accordion details (phases + Continue / Run details / Task file footer; supports 1..N tasks on one topic row)
+      // Task card accordion details (phases + Run details / Task file footer; supports 1..N tasks on one topic row).
+      // Primary row title/body opens the topic/entry directly, so omit duplicate bottom "续聊" links.
       let taskExpHtml = "";
       let taskHasExp = false;
       let taskIsOpen = false;
       const taskId = hasTask && primaryTask?.tk?.id ? String(primaryTask.tk.id) : "";
+      const primaryJumpEntryId = !th.rootId ? String(primaryTask?.targetEntryId || primaryTask?.tk?.entry_id || "").trim() : "";
       if (hasTask && rowTasks.length) {
         const renderSingleTaskBody = (t, idx, isMulti) => {
           const subTaskId = t?.tk?.id ? String(t.tk.id) : "";
@@ -1015,17 +1051,12 @@
             : "";
           const stageHtml = (!phasesHtml && t.tk?.note) ? `<div class="np-item-note np-task-stage">${esc(t.tk.note)}</div>` : "";
           const footLeft = [];
-          if (idx === 0 && th.rootId) {
-            const contTitle = tx("notes.taskContinueTitle", "在右侧话题抽屉继续对话");
-            const focusId = urgentTargetId || entryKey(th.latest) || th.rootId;
-            const urgencyAttr = stuck ? "stuck" : (pending ? "attn" : "");
-            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump" data-th-continue="${esc(th.rootId)}" data-th-focus="${esc(focusId)}" data-np-urgency="${esc(urgencyAttr)}" title="${esc(contTitle)}">${ICON_NP_CONTINUE}<span>${esc(tx("notes.taskContinue", "续聊"))}</span></button>`);
-          } else if (!th.rootId && (t.targetEntryId || t.tk?.entry_id)) {
-            const eid = t.targetEntryId || t.tk.entry_id;
+          const subJumpEntry = String(t.targetEntryId || t.tk?.entry_id || "").trim();
+          if (idx > 0 && !th.rootId && subJumpEntry && subJumpEntry !== primaryJumpEntryId) {
             const tStuck = t.state === "stuck";
             const tPending = t.state === "attn";
             const jumpLabel = tStuck ? tx("notes.locateStuck", "定位") : tPending ? tx("notes.handlePending", "去处理") : tx("notes.taskContinue", "续聊");
-            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump${tStuck ? " is-stuck" : ""}" data-np-task-jump="${esc(subTaskId)}" data-np-urgency="${esc(t.state)}" data-np-thread-root="" data-np-target-entry="${esc(eid)}" data-np-entry="${esc(t.tk?.entry_id || "")}">${ICON_NP_CONTINUE}<span>${esc(jumpLabel)}</span></button>`);
+            footLeft.push(`<button type="button" class="np-task-foot-btn np-task-jump${tStuck ? " is-stuck" : ""}" data-np-task-jump="${esc(subTaskId)}" data-np-urgency="${esc(t.state)}" data-np-thread-root="" data-np-target-entry="${esc(subJumpEntry)}" data-np-entry="${esc(t.tk?.entry_id || "")}">${ICON_NP_CONTINUE}<span>${esc(jumpLabel)}</span></button>`);
           }
           const taskWorkers = t.workers?.length ? t.workers : (idx === 0 ? activeWorkers : []);
           if (taskWorkers && taskWorkers.length > 0) {
@@ -1057,7 +1088,8 @@
         }
       }
 
-      const isFusedExpandable = !!(hasTask && taskHasExp && th.rootId);
+      const hasConversationTarget = !!(th.rootId || primaryJumpEntryId);
+      const isFusedExpandable = !!(hasTask && taskHasExp && hasConversationTarget);
       const stepStatText = hasProgress
         ? `${aggDone}/${aggTotal}`
         : (!cue && aggRunning > 1 ? tx("notes.runningCount", "{n} 在跑", { n: aggRunning }) : "");
@@ -1108,8 +1140,17 @@
         }
       }
 
-      const previewInner = (!hasTask && !standaloneWorker && th.preview) ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>` : "";
-      const previewHtml = previewInner ? (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";
+      const taskSummary = (hasTask && rowTasks.length) ? pickTaskCollapsedSummary(rowTasks, dispTitle) : null;
+      const previewInner = (!hasTask && !standaloneWorker && th.preview)
+        ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>`
+        : (taskSummary
+          ? `<div class="th-pop-preview th-task-summary is-${taskSummary.kind}" title="${esc(taskSummary.text)}">${taskSummary.kind === "note" ? "" : `<span class="np-phase-dot is-${taskSummary.kind}" aria-hidden="true"></span>`}<span class="th-task-summary-txt">${esc(taskSummary.text)}</span></div>`
+          : "");
+      const previewHtml = previewInner
+        ? (taskSummary
+          ? `<div class="np-fold th-task-summary-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>`
+          : (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner))
+        : "";
 
       const canPin = !standaloneWorker && !!cleanRowTopic && !!cleanRowTitle;
       const pinKey = canPin ? normalizePinnedTopicKey(cleanRowTopic) : "";
@@ -1125,10 +1166,14 @@
       const rowAttrs = standaloneWorker && activeWorkers[0]?.name
         ? `data-th-standalone-worker="${esc(activeWorkers[0].name)}" data-np-title="${esc(dispTitle)}" data-np-note="${esc(primaryTask?.tk?.note || "")}" data-np-entry="${esc(primaryTask?.tk?.entry_id || "")}"`
         : isFusedExpandable
-          ? `data-th-pick="${esc(th.rootId)}" data-np-task="${esc(taskId)}"`
+          ? (th.rootId
+            ? `data-th-pick="${esc(th.rootId)}" data-np-task="${esc(taskId)}"`
+            : `data-th-pick="${esc(primaryJumpEntryId)}" data-th-focus="${esc(primaryJumpEntryId)}" data-th-main-jump="1" data-np-task="${esc(taskId)}"`)
           : (hasTask && taskHasExp)
             ? `data-np-task-toggle="${esc(taskId)}" data-np-task="${esc(taskId)}" aria-expanded="${taskIsOpen ? "true" : "false"}"`
-            : `data-th-pick="${esc(th.rootId)}"`;
+            : (hasTask && primaryJumpEntryId)
+              ? `data-th-pick="${esc(primaryJumpEntryId)}" data-th-focus="${esc(primaryJumpEntryId)}" data-th-main-jump="1" data-np-task="${esc(taskId)}"`
+              : `data-th-pick="${esc(th.rootId)}"${hasTask && taskId ? ` data-np-task="${esc(taskId)}"` : ""}`;
       const rowMetaAttrs = `${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${hasTopic ? ' data-th-has-topic="1"' : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""}`;
       const baseRowTitleTip = (hasTask && taskHasExp && !isFusedExpandable)
         ? (taskIsOpen ? tx("notes.taskToggleCollapse", "{title} · 点击收起任务步骤", { title: dispTitle }) : tx("notes.taskToggleExpand", "{title} · 点击展开任务步骤", { title: dispTitle }))
@@ -1376,7 +1421,8 @@
     const focusId = item.dataset.thFocus || item.dataset.thLatest || rootId || "";
     const urgentTone = item.dataset.thStuck === "1" ? "stuck" : (item.dataset.thPending === "1" ? "attn" : "");
     const hasTopic = item.dataset.thHasTopic === "1";
-    if (urgentTone && !hasTopic && focusId) {
+    const mainJump = item.dataset.thMainJump === "1";
+    if ((mainJump || (urgentTone && !hasTopic)) && focusId) {
       DrawerShell.clearNotesOverlay({ sync: true });
       clearDrawerReturnStack({ syncHistory: false });
       jumpToNotebookEntry(focusId, urgentTone);

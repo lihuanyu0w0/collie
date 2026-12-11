@@ -13017,6 +13017,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   border-radius: 7px;
   transition: background-color .12s ease;
 }
+.th-row-wrap.has-task-toggle { align-items: flex-start; }
 .th-row-wrap:hover, .th-row-wrap.is-active { background: var(--bg-2); }
 .th-row-wrap.is-active:hover { background: var(--bg-3); }
 .th-pop-item {
@@ -13041,9 +13042,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .th-pop-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1.5px; box-shadow: none; }
 .th-task-toggle {
   flex: none;
+  align-self: flex-start;
   display: inline-flex; align-items: center; justify-content: center; gap: 2.5px;
   min-inline-size: 24px; min-block-size: 24px;
-  padding: 2px 4px; margin: 0 2px 0 0;
+  padding: 2px 4px; margin: 0.5px 2px 0 0;
   border: 0; border-radius: 5px;
   background: transparent; color: var(--fg-3);
   cursor: pointer; white-space: nowrap;
@@ -13234,6 +13236,14 @@ html.is-idle .th-pop-dot.is-worker::after {
   font-size: 11px; font-weight: 400; line-height: 1.4;
   color: var(--fg-2);
   color: color-mix(in oklab, var(--fg-2) 78%, var(--fg-3));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.th-pop-preview.th-task-summary {
+  display: flex; align-items: center; gap: 5px;
+}
+.th-task-summary > .np-phase-dot.is-doing { opacity: .65; }
+.th-task-summary-txt {
+  min-width: 0; flex: 1 1 auto;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .th-pop-item.is-inactive .th-pop-preview {
@@ -16552,6 +16562,18 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input {
 .np-ref-sec.is-ref-open .np-fold > .np-fold-inner {
   opacity: 1;
 }
+.th-task-summary-fold > .np-fold-inner { visibility: hidden; }
+.notepane.is-expanded .np-sec-primary .th-card:not(.is-open):not(.is-np-folding) .th-task-summary-fold > .np-fold-inner {
+  visibility: visible;
+}
+.notepane.is-expanded .np-sec-primary .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold {
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+.notepane.is-expanded .np-sec-primary .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold > .np-fold-inner {
+  opacity: 0;
+  transition: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   .np-fold > .np-fold-inner {
     transition: opacity 160ms var(--np-ease-close);
@@ -17415,6 +17437,8 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane.is-expanded .np-fold { display: block; grid-template-rows: none; pointer-events: auto; transition: none !important; }
   .notepane .np-fold > .np-fold-inner,
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
+  .notepane .th-card:not(.is-open):not(.is-np-folding) .th-task-summary-fold > .np-fold-inner { visibility: visible; }
+  .notepane .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold { display: none; }
 }
 @media (max-width: 1279px) and (prefers-color-scheme: dark), (hover: none) and (prefers-color-scheme: dark), (pointer: coarse) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .notepane,

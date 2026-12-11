@@ -914,33 +914,40 @@ async function runSuite(label, appSrc) {
   assert.equal(openedFiles[0].path, "~/.collie/router/memory/tasks/t-stuck-ring.md");
   assert.equal(openedFiles[0].hasReturn, true);
 
-  // Global expand -> opens ALL fused task cards in-place WITHOUT rebuilding #collie-threads-list.innerHTML
+  // Global expand -> keeps untouched task cards COLLAPSED by default (no wall of completed phases) while preserving manually opened cards, with ZERO #collie-threads-list.innerHTML rebuild
   T.setNotesExpanded(true);
   assert.equal(T.getNotesExpanded(), true, label + ": global expand active");
   assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": global expand must NOT rebuild #collie-threads-list.innerHTML");
   assert.equal(tasksListEl.innerHTML, htmlBeforeToggle, label + ": #collie-threads-list.innerHTML string stays byte-identical on global expand");
-  for (const tid of ["t-stuck-ring", "t-zero-running", "t-workers-only", "t-zero-idle"]) {
-    assert.equal(cardOpenState(tid), true, label + ": global expand opens " + tid);
-    assert.equal(cardAriaExpanded(tid), "true", label + ": global expand sets aria-expanded=true on " + tid);
-    assert.equal(cardExpAriaHidden(tid), "false", label + ": global expand sets aria-hidden=false on " + tid);
-    assert.equal(cardExpInert(tid), false, label + ": global expand clears inert on " + tid);
+  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": manually opened card stays open across global expand");
+  assert.equal(cardAriaExpanded("t-stuck-ring"), "true", label + ": manually opened card keeps aria-expanded=true");
+  assert.equal(cardExpAriaHidden("t-stuck-ring"), "false", label + ": manually opened card keeps aria-hidden=false");
+  assert.equal(cardExpInert("t-stuck-ring"), false, label + ": manually opened card stays non-inert");
+  for (const tid of ["t-zero-running", "t-workers-only", "t-zero-idle"]) {
+    assert.equal(cardOpenState(tid), false, label + ": global expand keeps untouched card " + tid + " collapsed by default");
+    assert.equal(cardAriaExpanded(tid), "false", label + ": global expand keeps aria-expanded=false on " + tid);
+    assert.equal(cardExpAriaHidden(tid), "true", label + ": global expand keeps aria-hidden=true on " + tid);
+    assert.equal(cardExpInert(tid), true, label + ": global expand keeps inert=true on " + tid);
   }
 
-  // Single-item reverse collapse while globally expanded
+  // Single-item on-demand expand while globally expanded (in-place, zero innerHTML rebuild)
   clickAttrInTasks("data-np-task-toggle", "t-zero-running");
-  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": reverse collapse stays in-place");
-  assert.equal(T.isTaskOpen("t-zero-running"), false, label + ": reverse click overrides single task to collapsed");
-  assert.equal(cardOpenState("t-zero-running"), false, label + ": reverse collapsed card drops .is-open");
-  assert.equal(cardAriaExpanded("t-zero-running"), "false", label + ": reverse collapsed card sets aria-expanded=false");
-  assert.equal(cardExpInert("t-zero-running"), true, label + ": reverse collapsed card sets inert=true");
-  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": other cards stay open while one is reverse-collapsed");
+  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": on-demand expand while globally expanded stays in-place");
+  assert.equal(T.isTaskOpen("t-zero-running"), true, label + ": clicking toggle opens single task while globally expanded");
+  assert.equal(cardOpenState("t-zero-running"), true, label + ": opened card gains .is-open");
+  assert.equal(cardAriaExpanded("t-zero-running"), "true", label + ": opened card sets aria-expanded=true");
+  assert.equal(cardExpInert("t-zero-running"), false, label + ": opened card clears inert");
+  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": previously opened card stays open");
+  assert.equal(cardOpenState("t-zero-idle"), false, label + ": sibling card stays collapsed");
 
-  // Re-open single task while globally expanded
+  // Re-collapse single task while globally expanded
   clickAttrInTasks("data-np-task-toggle", "t-zero-running");
-  assert.equal(T.isTaskOpen("t-zero-running"), true, label + ": clicking reverse-collapsed card again re-opens it");
-  assert.equal(cardOpenState("t-zero-running"), true);
+  assert.equal(T.isTaskOpen("t-zero-running"), false, label + ": clicking opened card again collapses it cleanly");
+  assert.equal(cardOpenState("t-zero-running"), false);
+  assert.equal(cardAriaExpanded("t-zero-running"), "false");
+  assert.equal(cardExpInert("t-zero-running"), true);
 
-  // Global collapse -> clears ALL single-item overrides and closes all cards in-place (zero innerHTML rebuild)
+  // Global collapse -> clears ALL manually opened cards back to compact in-place (zero innerHTML rebuild)
   T.setNotesExpanded(false);
   assert.equal(T.getNotesExpanded(), false, label + ": global collapse active");
   assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": global collapse must NOT rebuild #collie-threads-list.innerHTML");
