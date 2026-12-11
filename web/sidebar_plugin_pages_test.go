@@ -64,6 +64,7 @@ func TestSidebarAdaptivePagePluginsEntry(t *testing.T) {
 	popEnd := strings.Index(sideCSS[popIdx:], "}")
 	popRule := sideCSS[popIdx : popIdx+popEnd+1]
 	for _, want := range []string{
+		"display: none;",
 		"inset: auto;",
 		"border: 1px solid var(--line-2);",
 		"box-shadow: none;",
@@ -83,6 +84,8 @@ func TestSidebarAdaptivePagePluginsEntry(t *testing.T) {
 	for _, want := range []string{
 		".side-plugins[hidden] { display: none; }",
 		".sr-plugins[hidden] { display: none; }",
+		"@supports not selector(:popover-open)",
+		"@media (max-width: 760px), (pointer: coarse)",
 		".spp-foot {",
 		".spp-manage {",
 	} {
@@ -91,6 +94,29 @@ func TestSidebarAdaptivePagePluginsEntry(t *testing.T) {
 		}
 		if !strings.Contains(string(demoCSSBytes), want) {
 			t.Errorf("docs/demo/app.css out of sync (missing %q)", want)
+		}
+	}
+	// Ensure zero main chat area (#v-collie) injection for plugin entries
+	vCollieStart := strings.Index(indexHTML, `<section class="view" id="v-collie"`)
+	vCollieEnd := strings.Index(indexHTML[vCollieStart+1:], "</section>")
+	if vCollieStart >= 0 && vCollieEnd > 0 {
+		vCollieHTML := indexHTML[vCollieStart : vCollieStart+1+vCollieEnd]
+		if strings.Contains(vCollieHTML, "side-plugins") || strings.Contains(vCollieHTML, "nav-plugin") {
+			t.Fatal("#v-collie main chat view must not inject sidebar plugin entries")
+		}
+	}
+	// Ensure helper functions use hoisted function declarations (anti-TDZ)
+	appJSStr := string(AppJS())
+	for _, hoisted := range []string{
+		"function parseSafePluginPageUrl(",
+		"function pluginSidebarEntry(",
+		"function pluginIsEnabledForPage(",
+		"function sidePluginsGlyphSVG(",
+		"function sidePluginExtSVG(",
+		"function sidePluginChevSVG(",
+	} {
+		if !strings.Contains(appJSStr, hoisted) {
+			t.Errorf("web/app.js must declare %q as hoisted function to prevent TDZ", hoisted)
 		}
 	}
 
@@ -259,7 +285,10 @@ const ctx = {
   HTMLElement, Element: HTMLElement, HTMLDialogElement: HTMLElement, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
   Event: class Event { constructor(t) { this.type = t; } },
   CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
-  dispatchEvent() {},
+  dispatchEvent(ev) {
+    const type = ev?.type;
+    for (const fn of (winListeners.get(type) || []).slice()) fn(ev);
+  },
   MutationObserver: NoopObserver, ResizeObserver: NoopObserver, IntersectionObserver: NoopObserver,
   EventSource: FakeEventSource,
   performance: { now: () => 1000 },
@@ -305,7 +334,7 @@ ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(i18nSrc, ctx);
 
-const hook = "  globalThis.__T = { sidebarWebPlugins, renderSidePluginPages, openSidePluginsPop, closeSidePluginsPop, isSidePluginsPopOpen, setPluginsPayload: (p) => { pluginsPayload = p; }, getAutoTab: () => autoTab, setAutoTab: (t) => { autoTab = t; }, setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, setSideCollapsed, connect };\n})();";
+const hook = "  globalThis.__T = { parseSafePluginPageUrl, pluginSidebarEntry, pluginCanOpenWeb, pluginOpenWebHref, sidebarWebPlugins, writeSidePluginsCache, clearSidePluginsCache, renderSidePluginPages, openSidePluginsPop, closeSidePluginsPop, isSidePluginsPopOpen, setPluginsPayload: (p) => { pluginsPayload = p; }, getAutoTab: () => autoTab, setAutoTab: (t) => { autoTab = t; }, setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, setSideCollapsed, connect };\n})();";
 vm.runInContext(appSrc.replace(marker, hook), ctx);
 
 const T = ctx.__T;
@@ -385,6 +414,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
   assert.equal(pop.style.bottom, "54px", "bottom-left desktop popover anchors upward from viewport bottom (800 - 746)");
   assert.equal(pop.style.top, "", "bottom-anchored desktop popover leaves top unset");
   assert.equal((pop.innerHTML.match(/class="spp-item"/g) || []).length, 3, "popover lists all 3 enabled page plugins");
+  assert.ok(pop.innerHTML.includes('<ul class="spp-list" role="list">'), "popover list declares role=list for Safari/VoiceOver");
   assert.ok(pop.innerHTML.includes('id="spp-manage-link"') && pop.innerHTML.includes('href="#/auto?tab=integrations"') && pop.innerHTML.includes("管理 ›"), "popover footer includes 管理 › jumping to integrations");
   // Ensure zero OS color emoji or iframe shell
   assert.ok(!/[\u{1F300}-\u{1FAFF}]/u.test(sidePlugins.innerHTML + railPlugins.innerHTML + pop.innerHTML), "no OS color emoji in plugin UI");
@@ -502,6 +532,78 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
   assert.ok(fetchLog.some((u) => u.startsWith("/api/super/plugins")), "SSE plugins_summary change fetches /api/super/plugins outside Integrations view");
   assert.equal(sidePlugins.hidden, false, "SSE refresh populates sidebar plugin entry");
   assert.ok(sidePlugins.innerHTML.includes("Live Dash"), "sidebar displays newly started page plugin");
+
+  // 5) URL safety validator matrix (safe root-relative & http/https vs unsafe schemes/traversal)
+  assert.equal(T.parseSafePluginPageUrl("/plugins/dash/"), "/plugins/dash/");
+  assert.equal(T.parseSafePluginPageUrl("/plugins/dash/board?tab=1#top"), "/plugins/dash/board?tab=1#top");
+  assert.equal(T.parseSafePluginPageUrl("/custom-page"), "/custom-page");
+  assert.equal(T.parseSafePluginPageUrl("https://docs.example.com/guide"), "https://docs.example.com/guide");
+  assert.equal(T.parseSafePluginPageUrl("http://127.0.0.1:9000/ui"), "http://127.0.0.1:9000/ui");
+  for (const bad of [
+    "", "javascript:alert(1)", "  JavaScript:alert(1)", "java\tscript:alert(1)",
+    "data:text/html,<script>alert(1)</script>", "vbscript:msgbox(1)", "file:///etc/passwd",
+    "blob:https://example.com/1", "//evil.example.com/x", "/\\evil.example.com/x",
+    "/%5cevil.example.com/x", "/../etc/passwd", "/plugins/dash/%2e%2e/other",
+    "https://user:pass@example.com/", "relative/no-slash", "/has space", "/line\nbreak",
+  ]) {
+    assert.equal(T.parseSafePluginPageUrl(bad), "", "unsafe URL must be rejected: " + JSON.stringify(bad));
+  }
+
+  // 6) Backend sidebar metadata: custom short title, safe relative path, custom git icon, opt-out, fail-closed unsafe sidebar URL
+  ctx.window.CollieI18n.setLang("zh");
+  const optOutPlugin = { id: "hidden-ui", name: "Hidden UI", kind: "service", state: "connected", enabled: true, capabilities: { start: true }, web_url: "http://127.0.0.1:9009", web_proxy_url: "/plugins/hidden-ui/", sidebar: { enabled: false } };
+  const unsafeSbPlugin = { id: "bad-sb", name: "Bad SB", kind: "service", state: "connected", enabled: true, capabilities: { start: true }, web_url: "https://safe.example.com", sidebar: { enabled: true, title: "Bad", url: "javascript:alert(1)" } };
+  const customSbPlugin = { id: "custom-sb", name: "Very Long Plugin Name", kind: "service", icon: "plug", state: "connected", enabled: true, capabilities: { start: true }, sidebar: { enabled: true, title: "概览", url: "/plugins/custom-sb/overview?tab=1", icon: "git" } };
+  const errProvider = { id: "err-prov", name: "Broken Provider", kind: "provider", state: "error", enabled: true, capabilities: { toggle: true }, web_url: "https://broken.example.com" };
+  assert.equal(T.pluginCanOpenWeb(optOutPlugin), true, "opt-out plugin remains openable from Integrations card");
+  assert.equal(T.pluginSidebarEntry(optOutPlugin), null, "sidebar.enabled=false hides plugin from sidebar");
+  assert.equal(T.pluginSidebarEntry(unsafeSbPlugin), null, "unsafe sidebar.url fails closed instead of falling back");
+  assert.equal(T.pluginSidebarEntry(errProvider), null, "error-state provider excluded from sidebar");
+  T.setPluginsPayload({ plugins: [optOutPlugin, unsafeSbPlugin, customSbPlugin, errProvider] });
+  T.renderSidePluginPages();
+  assert.equal(T.sidebarWebPlugins().length, 1, "only valid non-opted-out sidebar plugin rendered");
+  assert.equal(sidePlugins.dataset.mode, "inline");
+  assert.ok(sidePlugins.innerHTML.includes('href="/plugins/custom-sb/overview?tab=1"') && sidePlugins.innerHTML.includes(">概览<"), "sidebar uses custom short title and safe relative URL");
+  assert.ok(sidePlugins.innerHTML.includes('cx="6.5" cy="6.5"'), "sidebar.icon=git renders monochrome gitforge SVG");
+  assert.ok(!sidePlugins.innerHTML.includes("Hidden UI") && !sidePlugins.innerHTML.includes("Bad SB") && !sidePlugins.innerHTML.includes("Broken Provider"), "excluded plugins never render in sidebar");
+
+  // 7) Cache round-trip preserves custom short title, relative path, and sidebar icon across cold start
+  T.writeSidePluginsCache({ plugins: [customSbPlugin] });
+  T.setSup({ plugins_summary: { total: 1, running: 1, stopped: 0, error: 0 } });
+  T.setPluginsPayload(null);
+  const cachedItems = T.sidebarWebPlugins();
+  assert.equal(cachedItems.length, 1);
+  assert.equal(cachedItems[0].name, "概览");
+  assert.equal(cachedItems[0].href, "/plugins/custom-sb/overview?tab=1");
+  assert.equal(cachedItems[0].icon, "git");
+  T.clearSidePluginsCache();
+
+  // 8) Live language switch event re-renders sidebar plugin trigger labels automatically
+  T.setPluginsPayload({
+    plugins: [
+      { id: "p1", name: "One", kind: "service", state: "connected", enabled: true, sidebar: { enabled: true, title: "One", url: "/p1" } },
+      { id: "p2", name: "Two", kind: "service", state: "connected", enabled: true, sidebar: { enabled: true, title: "Two", url: "/p2" } },
+      { id: "p3", name: "Three", kind: "service", state: "connected", enabled: true, sidebar: { enabled: true, title: "Three", url: "/p3" } },
+    ],
+  });
+  T.renderSidePluginPages();
+  assert.ok(sidePlugins.innerHTML.includes(">插件页面<"), "starts in zh");
+  ctx.window.CollieI18n.setLang("en");
+  assert.ok(sidePlugins.innerHTML.includes(">Plugin pages<"), "collie:lang event updates sidebar plugin label to en automatically");
+
+  // 9) Tablet breakpoint (761-1000px) overlay .side-full alignment anchors popover outside drawer border
+  fakeInnerW = 820;
+  fakeInnerH = 900;
+  const fakeSideFull = makeEl("#side-full");
+  fakeSideFull.setRect({ left: 0, right: 286, top: 0, bottom: 900, width: 286, height: 900 });
+  const tabletBtn = makeEl("#nav-plugins-btn", "BUTTON");
+  tabletBtn.classList.add("nav-plugin-trigger");
+  tabletBtn.setRect({ left: 10, right: 276, top: 800, bottom: 834, width: 266, height: 34 });
+  tabletBtn.closest = (sel) => (sel === ".side-full" ? fakeSideFull : null);
+  T.openSidePluginsPop(tabletBtn, { fromPointer: true });
+  assert.equal(pop.style.left, "294px", "tablet overlay popover aligns right of .side-full (286 + 8)");
+  assert.equal(pop.style.bottom, "66px", "tablet overlay popover anchors upward cleanly (900 - 834)");
+  T.closeSidePluginsPop();
 })().catch((err) => {
   console.error(err);
   process.exit(1);

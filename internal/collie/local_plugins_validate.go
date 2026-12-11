@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -162,6 +163,134 @@ func validatePluginWebURL(raw string) (string, error) {
 	return scheme + s[len(u.Scheme):], nil
 }
 
+// validatePluginSidebarURL validates a plugin sidebar page target.
+// It accepts:
+//   - empty string (no explicit sidebar URL override)
+//   - safe root-relative paths starting with a single "/" (no "//", no "\" or
+//     encoded backslash, no ".." traversal segments raw or decoded, no control
+//     characters or whitespace)
+//   - strict http:// or https:// URLs validated by validatePluginWebURL.
+//
+// Unsafe protocols (javascript:, data:, vbscript:, file:, blob:, etc.),
+// protocol-relative URLs, embedded credentials, and path traversal are rejected.
+func validatePluginSidebarURL(field, raw string) (string, error) {
+	if field == "" {
+		field = "sidebar.url"
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > localPluginMaxWebURLLen {
+		return "", fmt.Errorf("%s is too long (max %d bytes)", field, localPluginMaxWebURLLen)
+	}
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", fmt.Errorf("invalid %s %q (contains forbidden whitespace or control character)", field, s)
+		}
+		if r == '\\' {
+			return "", fmt.Errorf("invalid %s %q (backslashes are not allowed)", field, s)
+		}
+	}
+	if strings.HasPrefix(s, "/") {
+		if strings.HasPrefix(s, "//") {
+			return "", fmt.Errorf("invalid %s %q (protocol-relative URLs are not allowed)", field, s)
+		}
+		rawPath := s
+		if idx := strings.IndexAny(rawPath, "?#"); idx >= 0 {
+			rawPath = rawPath[:idx]
+		}
+		if strings.Contains(strings.ToLower(rawPath), "%5c") {
+			return "", fmt.Errorf("invalid %s %q (encoded backslashes are not allowed)", field, s)
+		}
+		if hasPathTraversalSegment(rawPath) {
+			return "", fmt.Errorf("invalid %s %q (path traversal is not allowed)", field, s)
+		}
+		unescaped, err := url.PathUnescape(rawPath)
+		if err != nil {
+			return "", fmt.Errorf("invalid %s %q: %w", field, s, err)
+		}
+		if strings.HasPrefix(unescaped, "//") || strings.Contains(unescaped, "\\") || hasPathTraversalSegment(unescaped) {
+			return "", fmt.Errorf("invalid %s %q (unsafe relative path)", field, s)
+		}
+		for _, r := range unescaped {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+				return "", fmt.Errorf("invalid %s %q (contains encoded control character)", field, s)
+			}
+		}
+		u, err := url.Parse(s)
+		if err != nil {
+			return "", fmt.Errorf("invalid %s %q: %w", field, s, err)
+		}
+		if u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") || hasPathTraversalSegment(u.Path) {
+			return "", fmt.Errorf("invalid %s %q (must be a safe root-relative path)", field, s)
+		}
+		return s, nil
+	}
+	clean, err := validatePluginWebURL(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid %s %q (only safe root-relative paths or http:// and https:// URLs are allowed)", field, s)
+	}
+	return clean, nil
+}
+
+func validatePluginSidebar(sb *LocalPluginSidebar) error {
+	if sb == nil {
+		return nil
+	}
+	sb.Title = strings.TrimSpace(sb.Title)
+	if sb.Title != "" {
+		for _, r := range sb.Title {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+				return errors.New("invalid sidebar.title (must be single-line without control characters)")
+			}
+		}
+		if utf8.RuneCountInString(sb.Title) > localPluginMaxSidebarTitleRunes {
+			return fmt.Errorf("sidebar.title is too long (max %d characters)", localPluginMaxSidebarTitleRunes)
+		}
+	}
+	cleanPath, err := validatePluginSidebarURL("sidebar.path", sb.Path)
+	if err != nil {
+		return err
+	}
+	cleanURL, err := validatePluginSidebarURL("sidebar.url", sb.URL)
+	if err != nil {
+		return err
+	}
+	if cleanPath != "" && cleanURL != "" && cleanPath != cleanURL {
+		return errors.New("sidebar cannot specify both path and url with different values")
+	}
+	sb.Path = cleanPath
+	sb.URL = cleanURL
+	sb.Icon = strings.ToLower(strings.TrimSpace(sb.Icon))
+	if sb.Icon != "" && !localPluginIcons[sb.Icon] {
+		sb.Icon = ""
+	}
+	return nil
+}
+
+func cloneLocalPluginSidebar(sb *LocalPluginSidebar) *LocalPluginSidebar {
+	if sb == nil {
+		return nil
+	}
+	cp := *sb
+	if sb.Enabled != nil {
+		b := *sb.Enabled
+		cp.Enabled = &b
+	}
+	return &cp
+}
+
+func sidebarManifestTarget(sb *LocalPluginSidebar) string {
+	if sb == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(sb.Path); s != "" {
+		return s
+	}
+	return strings.TrimSpace(sb.URL)
+}
+
 func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) error {
 	if mf.SchemaVersion < 0 || mf.SchemaVersion > localPluginMaxSchemaVersion {
 		return fmt.Errorf("unsupported schema_version %d (supported: 1, %d)", mf.SchemaVersion, localPluginMaxSchemaVersion)
@@ -230,6 +359,9 @@ func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) err
 		return err
 	}
 	mf.WebURL = cleanWebURL
+	if err := validatePluginSidebar(mf.Sidebar); err != nil {
+		return err
+	}
 	if len(mf.Keywords) > 0 {
 		if len(mf.Keywords) > 20 {
 			return errors.New("keywords has too many entries (max 20)")

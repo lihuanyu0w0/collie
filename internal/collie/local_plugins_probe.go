@@ -358,6 +358,7 @@ type statusCmdJSON struct {
 	UptimeSec              int64                `json:"uptime_sec"`
 	Version                string               `json:"version"`
 	WebURL                 string               `json:"web_url,omitempty"`
+	Sidebar                *LocalPluginSidebar  `json:"sidebar,omitempty"`
 	Error                  string               `json:"error"`
 	Quota                  *PluginQuotaPayload  `json:"quota,omitempty"`
 	ContextWindow          int                  `json:"context_window,omitempty"`
@@ -936,10 +937,14 @@ func (m *LocalPluginManager) runProbe(ctx context.Context, it *discoveredLocalPl
 			}
 		}
 		webURL := ""
+		var dynamicSidebar *LocalPluginSidebar
 		if hasJSON && strings.TrimSpace(parsed.WebURL) != "" {
 			if clean, uerr := validatePluginWebURL(parsed.WebURL); uerr == nil {
 				webURL = clean
 			}
+		}
+		if hasJSON && parsed.Sidebar != nil {
+			dynamicSidebar = sanitizeDynamicPluginSidebar(parsed.Sidebar)
 		}
 		hasExplicitErrJSON := hasJSON && (strings.TrimSpace(parsed.Error) != "" || mapRawStatusState(parsed.State, "") == "error")
 		timedOut := err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out"))
@@ -957,6 +962,7 @@ func (m *LocalPluginManager) runProbe(ctx context.Context, it *discoveredLocalPl
 			uptimeSec:          parsed.UptimeSec,
 			version:            strings.TrimSpace(parsed.Version),
 			webURL:             webURL,
+			sidebar:            dynamicSidebar,
 			timedOut:           timedOut,
 			hasExplicitErrJSON: hasExplicitErrJSON,
 			quota:              parsed.Quota,
@@ -1128,6 +1134,7 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 
 	webURL := m.effectiveWebURL(it, probe)
 	webProxyURL := pluginWebProxyURL(it.id, webURL)
+	sidebarView := m.effectiveSidebarView(it, probe, webURL, webProxyURL)
 
 	var latestVer, updateCheckErr string
 	var updateAvail bool
@@ -1152,6 +1159,7 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		Repository:       it.manifest.Repository,
 		WebURL:           webURL,
 		WebProxyURL:      webProxyURL,
+		Sidebar:          sidebarView,
 		Keywords:         slices.Clone(it.manifest.Keywords),
 		Requires:         it.manifest.Requires,
 		Permissions:      it.manifest.Permissions,

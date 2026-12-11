@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -194,6 +196,133 @@ func (m *LocalPluginManager) effectiveWebURL(it *discoveredLocalPlugin, probe ca
 		}
 	}
 	return ""
+}
+
+func sanitizeDynamicPluginSidebar(raw *LocalPluginSidebar) *LocalPluginSidebar {
+	if raw == nil {
+		return nil
+	}
+	var out LocalPluginSidebar
+	hasAny := false
+	if raw.Enabled != nil {
+		b := *raw.Enabled
+		out.Enabled = &b
+		hasAny = true
+	}
+	if title := strings.TrimSpace(raw.Title); title != "" && utf8.RuneCountInString(title) <= localPluginMaxSidebarTitleRunes {
+		validTitle := true
+		for _, r := range title {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+				validTitle = false
+				break
+			}
+		}
+		if validTitle {
+			out.Title = title
+			hasAny = true
+		}
+	}
+	if cleanPath, err := validatePluginSidebarURL("sidebar.path", raw.Path); err == nil && cleanPath != "" {
+		out.Path = cleanPath
+		hasAny = true
+	}
+	if cleanURL, err := validatePluginSidebarURL("sidebar.url", raw.URL); err == nil && cleanURL != "" {
+		out.URL = cleanURL
+		hasAny = true
+	}
+	if icon := strings.ToLower(strings.TrimSpace(raw.Icon)); icon != "" && localPluginIcons[icon] {
+		out.Icon = icon
+		hasAny = true
+	}
+	if !hasAny {
+		return nil
+	}
+	return &out
+}
+
+func validatedSidebarSpecTarget(sb *LocalPluginSidebar) string {
+	if sb == nil {
+		return ""
+	}
+	if raw := strings.TrimSpace(sb.Path); raw != "" {
+		if clean, err := validatePluginSidebarURL("sidebar.path", raw); err == nil && clean != "" {
+			return clean
+		}
+	}
+	if raw := strings.TrimSpace(sb.URL); raw != "" {
+		if clean, err := validatePluginSidebarURL("sidebar.url", raw); err == nil && clean != "" {
+			return clean
+		}
+	}
+	return ""
+}
+
+// effectiveSidebarView resolves the sanitized sidebar page entry for a plugin.
+// Background plugins without a valid page target return nil (omitted in JSON).
+// Plugins with a web target that explicitly set sidebar.enabled=false return
+// &LocalPluginSidebarView{Enabled: false} so clients suppress fallback to web_url.
+func (m *LocalPluginManager) effectiveSidebarView(it *discoveredLocalPlugin, probe cachedPluginProbe, webURL, webProxyURL string) *LocalPluginSidebarView {
+	if it == nil || it.permError != "" {
+		return nil
+	}
+	var explicitEnabled *bool
+	if probe.sidebar != nil && probe.sidebar.Enabled != nil {
+		explicitEnabled = probe.sidebar.Enabled
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.Enabled != nil {
+		explicitEnabled = it.manifest.Sidebar.Enabled
+	}
+
+	target := validatedSidebarSpecTarget(probe.sidebar)
+	if target == "" {
+		target = validatedSidebarSpecTarget(it.manifest.Sidebar)
+	}
+	if target == "" && webProxyURL != "" {
+		if clean, err := validatePluginSidebarURL("web_proxy_url", webProxyURL); err == nil {
+			target = clean
+		}
+	}
+	if target == "" && webURL != "" {
+		if clean, err := validatePluginWebURL(webURL); err == nil {
+			target = clean
+		}
+	}
+
+	if explicitEnabled != nil && !*explicitEnabled {
+		if target != "" || webURL != "" || webProxyURL != "" {
+			return &LocalPluginSidebarView{Enabled: false}
+		}
+		return nil
+	}
+	if target == "" {
+		return nil
+	}
+
+	title := ""
+	if probe.sidebar != nil && probe.sidebar.Title != "" {
+		title = probe.sidebar.Title
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.Title != "" {
+		title = it.manifest.Sidebar.Title
+	} else if it.manifest.Name != "" {
+		title = it.manifest.Name
+	} else {
+		title = it.id
+	}
+
+	icon := ""
+	if probe.sidebar != nil && localPluginIcons[probe.sidebar.Icon] {
+		icon = probe.sidebar.Icon
+	} else if it.manifest.Sidebar != nil && localPluginIcons[it.manifest.Sidebar.Icon] {
+		icon = it.manifest.Sidebar.Icon
+	} else {
+		icon = orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind))
+	}
+
+	return &LocalPluginSidebarView{
+		Enabled: true,
+		Title:   title,
+		URL:     target,
+		Icon:    icon,
+	}
 }
 
 // resolveWebProxyTarget looks up an installed plugin by ID and returns its

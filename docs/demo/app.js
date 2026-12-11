@@ -27455,14 +27455,20 @@
     }
     return s;
   }
-  function pluginIconSVG(p) {
-    return (p?.icon && INT_ICONS[p.icon]) || (p?.kind === "provider" ? INT_ICONS.gitforge : p?.kind === "bridge" ? INT_ICONS.cpu : INT_ICONS.plug);
+  function pluginIconSVG(p, iconOverride = "") {
+    const raw = String(iconOverride || p?.icon || "").trim().toLowerCase();
+    const key = raw === "git" ? "gitforge" : raw;
+    return (key && INT_ICONS[key]) || (p?.kind === "provider" ? INT_ICONS.gitforge : p?.kind === "bridge" ? INT_ICONS.cpu : INT_ICONS.plug);
+  }
+  function pluginIsEnabledForPage(p) {
+    if (!p) return false;
+    if (p.kind === "service" || p.capabilities?.start) return p.state === "connected";
+    if (!p.readonly && p.capabilities?.toggle) return p.enabled === true && p.state !== "disabled" && p.state !== "error";
+    return p.state !== "disabled" && p.state !== "error";
   }
   function pluginCanOpenWeb(p) {
     if (!p || !pluginOpenWebHref(p)) return false;
-    if (p.kind === "service" || p.capabilities?.start) return p.state === "connected";
-    if (!p.readonly && p.capabilities?.toggle) return p.enabled === true && p.state !== "disabled";
-    return p.state !== "disabled";
+    return pluginIsEnabledForPage(p);
   }
   function pluginSourceTypeLabel(t) { return tx("plg.srcType." + (t === "git_https" || t === "git_ssh" ? t : "local")); }
   function parseSafePluginProxyUrl(rawUrl) {
@@ -27470,18 +27476,67 @@
     if (!/^\/plugins\/[a-z0-9][a-z0-9_-]{0,31}\/$/.test(raw)) return "";
     return raw;
   }
+  function parseSafePluginPageUrl(rawUrl) {
+    const raw = String(rawUrl || "").trim();
+    if (!raw || raw.length > 2048) return "";
+    if (/[\u0000-\u0020\u007f\\]/.test(raw)) return "";
+    if (raw.startsWith("/")) {
+      if (raw.startsWith("//")) return "";
+      const pathPart = raw.split(/[?#]/, 1)[0];
+      if (/%5c/i.test(pathPart)) return "";
+      if (pathPart.split("/").includes("..")) return "";
+      let decoded = pathPart;
+      try { decoded = decodeURIComponent(pathPart); } catch { return ""; }
+      if (/[\u0000-\u0020\u007f\\]/.test(decoded) || decoded.startsWith("//") || decoded.split("/").includes("..")) return "";
+      return raw;
+    }
+    const parsed = parseSafeExternalUrl(raw);
+    if (!parsed || parsed.username || parsed.password) return "";
+    return parsed.href;
+  }
   function pluginOpenWebHref(p) {
     if (!p) return "";
-    return parseSafePluginProxyUrl(p.web_proxy_url) || parseSafeExternalUrl(p.web_url)?.href || "";
+    const direct = parseSafePluginProxyUrl(p.web_proxy_url) || parseSafeExternalUrl(p.web_url)?.href || "";
+    if (direct) return direct;
+    if (p.sidebar && typeof p.sidebar === "object" && p.sidebar.enabled !== false) {
+      return parseSafePluginPageUrl(p.sidebar.url || p.sidebar.path);
+    }
+    return "";
   }
-  const SIDE_PLUGINS_GLYPH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="6.5" rx="1.5"/></svg>`;
-  const SIDE_PLUGIN_EXT_SVG = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.25 10.75L10.75 5.25M6.25 5.25h4.5v4.5"/></svg>`;
-  const SIDE_PLUGIN_CHEV_SVG = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>`;
-  let _sidePluginsSig = "";
-  let _sidePluginsPopTrigger = null;
-  let _sidePluginsPendingClose = null;
-  let _sidePluginsWired = false;
-  let _sidePluginsPopWired = false;
+  function pluginSidebarEntry(p) {
+    if (!p || !pluginIsEnabledForPage(p)) return null;
+    const sb = p.sidebar && typeof p.sidebar === "object" ? p.sidebar : null;
+    if (sb && sb.enabled === false) return null;
+    let href = "";
+    if (sb && typeof sb.url === "string" && sb.url.trim()) {
+      href = parseSafePluginPageUrl(sb.url);
+      if (!href) return null;
+    } else if (sb && typeof sb.path === "string" && sb.path.trim()) {
+      href = parseSafePluginPageUrl(sb.path);
+      if (!href) return null;
+    } else {
+      href = pluginOpenWebHref(p);
+    }
+    if (!href) return null;
+    const name = String(sb?.title || p.name || p.id || "").trim();
+    if (!name) return null;
+    const icon = String(sb?.icon || p.icon || "").trim();
+    return { id: String(p.id || name), name, href, icon, kind: p.kind || "service", p };
+  }
+  function sidePluginsGlyphSVG() {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="6.5" rx="1.5"/></svg>`;
+  }
+  function sidePluginExtSVG() {
+    return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.25 10.75L10.75 5.25M6.25 5.25h4.5v4.5"/></svg>`;
+  }
+  function sidePluginChevSVG() {
+    return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>`;
+  }
+  var _sidePluginsSig = "";
+  var _sidePluginsPopTrigger = null;
+  var _sidePluginsPendingClose = null;
+  var _sidePluginsWired = false;
+  var _sidePluginsPopWired = false;
   var _sidePluginsCache = null;
   var _sidePluginsCacheLoaded = false;
   function readSidePluginsCache() {
@@ -27501,11 +27556,17 @@
       const p = it.p || {};
       const out = {
         id: it.id,
-        name: it.name,
+        name: p.name || it.name,
         kind: it.kind || "service",
         icon: it.icon || "",
         state: p.state || "connected",
         enabled: p.enabled !== false,
+        sidebar: {
+          enabled: true,
+          title: it.name,
+          url: it.href,
+          icon: it.icon || "",
+        },
       };
       if (p.readonly) out.readonly = true;
       if (p.capabilities && typeof p.capabilities === "object") {
@@ -27544,11 +27605,8 @@
     if (!list) return [];
     const out = [];
     for (const p of list) {
-      const href = pluginOpenWebHref(p);
-      if (!href || !pluginCanOpenWeb(p)) continue;
-      const name = String(p.name || p.id || "").trim();
-      if (!name) continue;
-      out.push({ id: String(p.id || name), name, href, icon: p.icon || "", kind: p.kind || "service", p });
+      const entry = pluginSidebarEntry(p);
+      if (entry) out.push(entry);
     }
     return out;
   }
@@ -27581,11 +27639,12 @@
   function renderSidePluginsPopBody(items = sidebarWebPlugins()) {
     const pop = $("#side-plugins-pop");
     if (!pop) return;
+    const extSvg = sidePluginExtSVG();
     const rows = items.map((it) => {
       const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-      return `<li><a class="spp-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p)}</span><span class="spp-name">${esc(it.name)}</span><span class="spp-ext" aria-hidden="true">${SIDE_PLUGIN_EXT_SVG}</span></a></li>`;
+      return `<li><a class="spp-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span><span class="spp-ext" aria-hidden="true">${extSvg}</span></a></li>`;
     }).join("");
-    pop.innerHTML = `<ul class="spp-list">${rows}</ul><div class="spp-foot"><a class="spp-manage" id="spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div>`;
+    pop.innerHTML = `<ul class="spp-list" role="list">${rows}</ul><div class="spp-foot"><a class="spp-manage" id="spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div>`;
   }
   function positionSidePluginsPop(pop, triggerEl) {
     if (!pop?.style) return;
@@ -27623,7 +27682,7 @@
     const popW = Math.min(244, vw - 24);
     pop.style.width = `${Math.round(popW)}px`;
     if (hasRect) {
-      const sideRect = triggerEl?.closest?.(".side")?.getBoundingClientRect?.();
+      const sideRect = triggerEl?.closest?.(".side-full")?.getBoundingClientRect?.() || triggerEl?.closest?.(".side")?.getBoundingClientRect?.();
       const anchorRight = sideRect && sideRect.width > 0 && sideRect.right >= r.right ? sideRect.right : r.right;
       if (anchorRight + 8 + popW <= vw - 12) {
         pop.style.left = `${Math.round(anchorRight + 8)}px`;
@@ -27779,6 +27838,7 @@
     const boxes = [$("#side-plugins"), $("#rail-plugins")].filter(Boolean);
     if (!boxes.length) return;
     _sidePluginsWired = true;
+    window.addEventListener("collie:lang", () => { renderSidePluginPages(); });
     for (const box of boxes) {
       box.addEventListener("pointerdown", (ev) => {
         if (ev.isPrimary === false) return;
@@ -27842,12 +27902,13 @@
     }
     if (mode === "inline") {
       closeSidePluginsPop();
+      const extSvg = sidePluginExtSVG();
       if (sideBox) {
         sideBox.hidden = false;
         if (sideBox.dataset) sideBox.dataset.mode = "inline";
         sideBox.innerHTML = items.map((it) => {
           const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="nav-item nav-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p)}</span><span class="body"><span class="name">${esc(it.name)}</span></span><span class="nav-plugin-ext" aria-hidden="true">${SIDE_PLUGIN_EXT_SVG}</span></a>`;
+          return `<a class="nav-item nav-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="body"><span class="name">${esc(it.name)}</span></span><span class="nav-plugin-ext" aria-hidden="true">${extSvg}</span></a>`;
         }).join("");
       }
       if (railBox) {
@@ -27855,7 +27916,7 @@
         if (railBox.dataset) railBox.dataset.mode = "inline";
         railBox.innerHTML = items.map((it) => {
           const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="sr-btn sr-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p)}</a>`;
+          return `<a class="sr-btn sr-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p, it.icon)}</a>`;
         }).join("");
       }
       return;
@@ -27864,15 +27925,17 @@
     const prevTriggerId = _sidePluginsPopTrigger?.id || "";
     const pagesLabel = tx("side.pluginPages", "插件页面");
     const pagesTitle = tx("side.pluginPagesTitle", "已启用的插件页面");
+    const glyphSvg = sidePluginsGlyphSVG();
+    const chevSvg = sidePluginChevSVG();
     if (sideBox) {
       sideBox.hidden = false;
       if (sideBox.dataset) sideBox.dataset.mode = "popover";
-      sideBox.innerHTML = `<button type="button" class="nav-item nav-plugin-trigger" id="nav-plugins-btn" aria-haspopup="dialog" aria-controls="side-plugins-pop" aria-expanded="${wasPopOpen && prevTriggerId === "nav-plugins-btn" ? "true" : "false"}" title="${esc(pagesTitle)}"><span class="nav-ico-lite" aria-hidden="true">${SIDE_PLUGINS_GLYPH_SVG}</span><span class="body"><span class="name">${esc(pagesLabel)}</span></span><span class="nav-plugin-chev" aria-hidden="true">${SIDE_PLUGIN_CHEV_SVG}</span></button>`;
+      sideBox.innerHTML = `<button type="button" class="nav-item nav-plugin-trigger" id="nav-plugins-btn" aria-haspopup="dialog" aria-controls="side-plugins-pop" aria-expanded="${wasPopOpen && prevTriggerId === "nav-plugins-btn" ? "true" : "false"}" title="${esc(pagesTitle)}"><span class="nav-ico-lite" aria-hidden="true">${glyphSvg}</span><span class="body"><span class="name">${esc(pagesLabel)}</span></span><span class="nav-plugin-chev" aria-hidden="true">${chevSvg}</span></button>`;
     }
     if (railBox) {
       railBox.hidden = false;
       if (railBox.dataset) railBox.dataset.mode = "popover";
-      railBox.innerHTML = `<button type="button" class="sr-btn sr-plugin-trigger" id="rail-plugins-btn" aria-haspopup="dialog" aria-controls="side-plugins-pop" aria-expanded="${wasPopOpen && prevTriggerId === "rail-plugins-btn" ? "true" : "false"}" title="${esc(pagesLabel)}" aria-label="${esc(pagesLabel)}">${SIDE_PLUGINS_GLYPH_SVG}</button>`;
+      railBox.innerHTML = `<button type="button" class="sr-btn sr-plugin-trigger" id="rail-plugins-btn" aria-haspopup="dialog" aria-controls="side-plugins-pop" aria-expanded="${wasPopOpen && prevTriggerId === "rail-plugins-btn" ? "true" : "false"}" title="${esc(pagesLabel)}" aria-label="${esc(pagesLabel)}">${glyphSvg}</button>`;
     }
     if (wasPopOpen) {
       _sidePluginsPopTrigger = prevTriggerId ? $("#" + prevTriggerId) : null;

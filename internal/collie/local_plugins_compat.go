@@ -488,6 +488,42 @@ func (m *LocalPluginManager) computePluginManifestDiff(oldMF, newMF *LocalPlugin
 		}
 	}
 
+	// 4. Compare sidebar page target (path/url).
+	oldSidebarURL := sidebarManifestTarget(oldMF.Sidebar)
+	newSidebarURL := sidebarManifestTarget(newMF.Sidebar)
+	if oldSidebarURL != newSidebarURL {
+		diff.HasChanges = true
+		switch {
+		case oldSidebarURL == "":
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_url_added",
+				Field:    "sidebar.url",
+				Severity: "medium",
+				Summary:  fmt.Sprintf("added sidebar page target: %s", newSidebarURL),
+				After:    []string{newSidebarURL},
+			})
+		case newSidebarURL == "":
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_url_removed",
+				Field:    "sidebar.url",
+				Severity: "info",
+				Summary:  fmt.Sprintf("removed sidebar page target: %s", oldSidebarURL),
+				Before:   []string{oldSidebarURL},
+			})
+		default:
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_url_changed",
+				Field:    "sidebar.url",
+				Severity: "medium",
+				Summary:  fmt.Sprintf("modified sidebar page target: %s -> %s", oldSidebarURL, newSidebarURL),
+				Before:   []string{oldSidebarURL},
+				After:    []string{newSidebarURL},
+			})
+		}
+	}
+
 	return diff
 }
 
