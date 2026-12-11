@@ -24,7 +24,107 @@ const (
 	// feishuOptionCompactBtnWidth caps numbered button labels so full-width
 	// mobile buttons keep the index and leading context readable on one line.
 	feishuOptionCompactBtnWidth = 30
+	// feishuInlineReplyInputName is the Card JSON 2.0 input component identifier
+	// used for both standalone input_value and form_value callback extraction.
+	feishuInlineReplyInputName = "inline_reply"
+	// feishuInlineReplyMaxRunes matches Feishu Card 2.0 input's max_length ceiling.
+	feishuInlineReplyMaxRunes = 1000
+	// feishuInlineReplyPlaceholder hints at direct single-line reply submission.
+	feishuInlineReplyPlaceholder = "补充一句…（回车发送）"
 )
+
+type feishuEntryCardOptions struct {
+	mentionOpenID    string
+	delegateEnabled  bool
+	delegateLabel    string
+	externalApproval bool
+}
+
+func resolveFeishuDelegateLabel(customLabel string) string {
+	if clean := SanitizeDelegateDecisionLabel(customLabel); clean != "" {
+		return clean
+	}
+	return defaultDelegateDecisionLabelZH
+}
+
+func shouldShowFeishuDelegateButton(e *Entry, opts []string, cardOpts feishuEntryCardOptions) bool {
+	if !cardOpts.delegateEnabled {
+		return false
+	}
+	if e == nil || strings.TrimSpace(e.ID) == "" {
+		return false
+	}
+	if e.Role != "" && e.Role != "collie" {
+		return false
+	}
+	if len(opts) < 2 {
+		return false
+	}
+	if len(e.SwitchOptions) > 0 || e.Tone == "quota-switch" || e.Tone == "peer-note" {
+		return false
+	}
+	if cardOpts.externalApproval || entryHasExplicitExternalApproval(e) {
+		return false
+	}
+	for _, opt := range opts {
+		if isDelegateDecisionOptionMatch(opt, cardOpts.delegateLabel) {
+			return false
+		}
+	}
+	return true
+}
+
+func shouldShowFeishuInlineReplyInput(e *Entry, opts []string) bool {
+	if e == nil || strings.TrimSpace(e.ID) == "" {
+		return false
+	}
+	if len(opts) == 0 && !e.Check {
+		return false
+	}
+	if len(e.SwitchOptions) > 0 || e.Tone == "quota-switch" {
+		return false
+	}
+	return true
+}
+
+func buildFeishuDelegateButton(entryID, label string) map[string]any {
+	return map[string]any{
+		"tag":   "button",
+		"type":  "text",
+		"size":  "small",
+		"width": "default",
+		"text":  map[string]string{"tag": "plain_text", "content": label},
+		"behaviors": []any{
+			map[string]any{
+				"type": "callback",
+				"value": map[string]string{
+					"action":   "delegate",
+					"entry_id": entryID,
+				},
+			},
+		},
+	}
+}
+
+func buildFeishuInlineReplyInput(entryID string) map[string]any {
+	return map[string]any{
+		"tag":         "input",
+		"name":        feishuInlineReplyInputName,
+		"width":       "fill",
+		"input_type":  "text",
+		"max_length":  feishuInlineReplyMaxRunes,
+		"placeholder": map[string]string{"tag": "plain_text", "content": feishuInlineReplyPlaceholder},
+		"behaviors": []any{
+			map[string]any{
+				"type": "callback",
+				"value": map[string]string{
+					"action":   "inline_reply",
+					"entry_id": entryID,
+				},
+			},
+		},
+	}
+}
 
 // ---------------------------------------------------------------- card builders (JSON 2.0)
 
@@ -187,10 +287,17 @@ func buildFeishuNoticesCard(ns []notice, link, mentionOpenID string) string {
 }
 
 func buildFeishuEntryCard(e *Entry, link string, resolvedSummary string) map[string]any {
-	return buildFeishuEntryCardWithMention(e, link, resolvedSummary, "")
+	return buildFeishuEntryCardWithOptions(e, link, resolvedSummary, feishuEntryCardOptions{delegateEnabled: true})
 }
 
 func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpenID string) map[string]any {
+	return buildFeishuEntryCardWithOptions(e, link, resolvedSummary, feishuEntryCardOptions{
+		mentionOpenID:   mentionOpenID,
+		delegateEnabled: true,
+	})
+}
+
+func buildFeishuEntryCardWithOptions(e *Entry, link, resolvedSummary string, cardOpts feishuEntryCardOptions) map[string]any {
 	link = larkJumpURL(link)
 	opts := cleanOptions(e.Options)
 	needsAction := len(opts) > 0 || e.Check || e.Tone == "blocked"
@@ -207,7 +314,7 @@ func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpe
 
 	mentionTag := ""
 	if resolvedSummary == "" && entryNeedsFeishuMention(e, opts) {
-		mentionTag = feishuMentionTag(mentionOpenID)
+		mentionTag = feishuMentionTag(cardOpts.mentionOpenID)
 	}
 
 	var els []any
@@ -255,6 +362,12 @@ func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpe
 				},
 			})
 		}
+		if shouldShowFeishuDelegateButton(e, opts, cardOpts) {
+			els = append(els, buildFeishuDelegateButton(e.ID, resolveFeishuDelegateLabel(cardOpts.delegateLabel)))
+		}
+		if shouldShowFeishuInlineReplyInput(e, opts) {
+			els = append(els, buildFeishuInlineReplyInput(e.ID))
+		}
 	} else if e.Check {
 		els = append(els, map[string]any{
 			"tag":   "button",
@@ -271,6 +384,9 @@ func buildFeishuEntryCardWithMention(e *Entry, link, resolvedSummary, mentionOpe
 				},
 			},
 		})
+		if shouldShowFeishuInlineReplyInput(e, opts) {
+			els = append(els, buildFeishuInlineReplyInput(e.ID))
+		}
 	}
 
 	if link != "" {

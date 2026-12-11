@@ -1378,11 +1378,20 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		}
 	}
 	isSilentPick := ev.Pick && pickTarget != nil
-	if ev.cardAction && (!isSilentPick || next.st.Dismissed[pickTarget.ID]) {
+	isCardInlineReply := ev.cardAction && !ev.Pick && reTarget != nil && reTarget.Role == "collie" &&
+		(len(cleanOptions(reTarget.Options)) > 0 || reTarget.Check) &&
+		len(reTarget.SwitchOptions) == 0 && reTarget.Tone != "quota-switch"
+	var cardTarget *Entry
+	if isSilentPick {
+		cardTarget = pickTarget
+	} else if isCardInlineReply {
+		cardTarget = reTarget
+	}
+	if ev.cardAction && (cardTarget == nil || next.st.Dismissed[cardTarget.ID]) {
 		unlockState()
 		return nil
 	}
-	if isSilentPick && pickTarget.Pick != nil && pickTarget.Pick.State != PickStateReceded {
+	if (isSilentPick || isCardInlineReply) && cardTarget.Pick != nil && cardTarget.Pick.State != PickStateReceded {
 		unlockState()
 		return nil
 	}
@@ -1407,6 +1416,11 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		beforeIdx := len(next.st.Entries)
 		e := &Entry{Role: "user", Thread: thread, Text: text, Re: re, Channel: src,
 			SourceLabel: sm.Label, SourceURL: sm.URL, SourceHandoff: sm.Handoff}
+		if isCardInlineReply && reTarget != nil {
+			if tp := next.effectiveEntryTopicDisplayLocked(reTarget); tp != "" {
+				e.Topic = tp
+			}
+		}
 		next.appendHumanLocked(e)
 		entryID = e.ID
 		if reTarget != nil {
@@ -1438,19 +1452,26 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		origin.EntryID = entryID
 		next.humanWrite.origin = &origin
 	}
-	if ev.cardAction && isSilentPick {
-		next.humanWrite.cardID = entryID
+	if ev.cardAction && cardTarget != nil {
+		next.humanWrite.cardID = cardTarget.ID
 	}
 	t := next.queueHumanLocked(thread, from, promptText, "", entryID)
-	wakeImmediate := isSilentPick
-	if isSilentPick {
+	if isCardInlineReply && reTarget != nil && cleanTopic(t.Topic) == "" {
+		if tp := next.effectiveEntryTopicDisplayLocked(reTarget); tp != "" {
+			t.Topic = tp
+		}
+	}
+	wakeImmediate := isSilentPick || isCardInlineReply
+	if wakeImmediate {
 		t.Immediate = true
+	}
+	if isSilentPick {
 		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, text, t.ID, now); ok {
 			t.ApprovalToken = tok
 		}
 	}
 	t.Channel, t.SourceLabel, t.SourceContext = src, sm.Label, srcContext
-	if thread == mainThread && (ev.ChatType != "group" || isSilentPick) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
+	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
 		next.st.LastReadEntryID = entryID
 	}
 	var afterPending []PendingItem
@@ -1500,6 +1521,9 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 			if isSilentPick {
 				directPrefix = "已选择："
 				reSummary = "已选择：" + clip(oneLine(text), 40)
+			} else if isCardInlineReply {
+				directPrefix = "已补充："
+				reSummary = "已补充：" + clip(oneLine(text), 40)
 			}
 			directSummary := directPrefix + clip(oneLine(text), 40)
 			sweptSet := make(map[string]bool, len(sweptPeerIDs))
@@ -1525,6 +1549,8 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		reSummary := "已回复处理"
 		if isSilentPick {
 			reSummary = "已选择：" + clip(oneLine(text), 40)
+		} else if isCardInlineReply {
+			reSummary = "已补充：" + clip(oneLine(text), 40)
 		}
 		go s.mgr.SyncResolved(context.Background(), ev.ReEntryID, reSummary, src)
 	}

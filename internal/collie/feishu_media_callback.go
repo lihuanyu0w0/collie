@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -301,6 +302,13 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 	f.sp.mu.Lock()
 	entry := f.sp.findEntryLocked(entryID)
 	var entryCopy Entry
+	delegateEnabled := true
+	delegateLabel := ""
+	hasExternalApproval := false
+	if f.sp.st != nil {
+		delegateEnabled = f.sp.st.Settings.delegateDecisionEnabled()
+		delegateLabel = f.sp.st.Settings.delegateDecisionLabel()
+	}
 	if entry != nil {
 		entryCopy = *entry
 		if entry.Pick != nil {
@@ -313,6 +321,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		if strings.TrimSpace(entryCopy.feishuWorkerLabel) == "" {
 			entryCopy.feishuWorkerLabel = f.sp.effectiveEntryWorkerLabelLocked(entry)
 		}
+		hasExternalApproval = f.sp.entryHasExternalApprovalLocked(entry)
 	}
 	alreadyDismissed := f.sp.st.Dismissed[entryID] || (entry != nil && entry.Pick != nil && entry.Pick.State != PickStateReceded)
 	f.sp.mu.Unlock()
@@ -322,34 +331,40 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		}, nil
 	}
 
-	// Ordinary picks persist their receipt with the queued human action.
-	// Standalone acknowledgements and engine switches use their own handlers.
-	atomicPick := action == "pick_opt" && len(entryCopy.SwitchOptions) == 0 && sink != nil
 	alreadyResolved := alreadyDismissed
-	if f.mgr != nil && f.mgr.db != nil {
+	if !alreadyResolved && f.mgr != nil && f.mgr.db != nil {
 		if rec, _ := getIntegrationMessage(f.mgr.db, entryID, feishuKind); rec != nil && rec.Resolved {
 			alreadyResolved = true
-		}
-		if !alreadyResolved && !atomicPick {
-			changed, _ := markIntegrationMessageResolved(f.mgr.db, entryID, feishuKind)
-			if !changed {
-				// If a record exists and is already resolved, another click won; if it
-				// was just inserted unresolved by an in-flight SendReply between our
-				// first UPDATE and this SELECT, retry the atomic 0->1 flip once.
-				if rec, _ := getIntegrationMessage(f.mgr.db, entryID, feishuKind); rec != nil {
-					if rec.Resolved {
-						alreadyResolved = true
-					} else if flipped, _ := markIntegrationMessageResolved(f.mgr.db, entryID, feishuKind); !flipped {
-						alreadyResolved = true
-					}
-				} else if ok, _ := dedupInsert(f.mgr.db, "feishu_card", entryID, time.Now()); !ok {
-					alreadyResolved = true
-				}
-			}
 		}
 	}
 	if alreadyResolved {
 		return f.resolvedCardActionResponse(&entryCopy), nil
+	}
+
+	claimNonAtomicResolution := func() bool {
+		if f.mgr == nil || f.mgr.db == nil {
+			return false
+		}
+		changed, _ := markIntegrationMessageResolved(f.mgr.db, entryID, feishuKind)
+		if changed {
+			return false
+		}
+		// If a record exists and is already resolved, another click won; if it
+		// was just inserted unresolved by an in-flight SendReply between our
+		// first UPDATE and this SELECT, retry the atomic 0->1 flip once.
+		if rec, _ := getIntegrationMessage(f.mgr.db, entryID, feishuKind); rec != nil {
+			if rec.Resolved {
+				return true
+			}
+			if flipped, _ := markIntegrationMessageResolved(f.mgr.db, entryID, feishuKind); !flipped {
+				return true
+			}
+			return false
+		}
+		if ok, _ := dedupInsert(f.mgr.db, "feishu_card", entryID, time.Now()); !ok {
+			return true
+		}
+		return false
 	}
 
 	var route feishuRoute
@@ -384,6 +399,18 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		f.recordInboundRoute(route)
 	}
 
+	checkConcurrentResolution := func() *larkcallback.CardActionTriggerResponse {
+		f.sp.mu.Lock()
+		current := cloneEntry(f.sp.findEntryLocked(entryID))
+		dismissed := f.sp.st.Dismissed[entryID]
+		f.sp.mu.Unlock()
+		if current != nil && (dismissed || (current.Pick != nil && current.Pick.State != PickStateReceded)) {
+			entryCopy.Pick = current.Pick
+			return f.resolvedCardActionResponse(&entryCopy)
+		}
+		return nil
+	}
+
 	switch action {
 	case "pick_opt":
 		optIdx, ok := valueInt(val, "opt_idx")
@@ -392,6 +419,9 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				return &larkcallback.CardActionTriggerResponse{
 					Toast: &larkcallback.Toast{Type: "warning", Content: "切换选项索引无效"},
 				}, nil
+			}
+			if claimNonAtomicResolution() {
+				return f.resolvedCardActionResponse(&entryCopy), nil
 			}
 			opt, _, err := f.sp.ApplyQuotaSwitchRecovery(ctx, entryID, optIdx)
 			if err != nil {
@@ -449,18 +479,17 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				}, nil
 			}
 			if !committed {
-				// A concurrent callback may have committed after the initial read.
-				f.sp.mu.Lock()
-				current := cloneEntry(f.sp.findEntryLocked(entryID))
-				dismissed := f.sp.st.Dismissed[entryID]
-				f.sp.mu.Unlock()
-				if current != nil && (dismissed || (current.Pick != nil && current.Pick.State != PickStateReceded)) {
-					entryCopy.Pick = current.Pick
-					return f.resolvedCardActionResponse(&entryCopy), nil
+				if resp := checkConcurrentResolution(); resp != nil {
+					return resp, nil
 				}
 			}
-		} else if route.chatID != "" {
-			f.bindEntryOrigin(entryID, route)
+		} else {
+			if claimNonAtomicResolution() {
+				return f.resolvedCardActionResponse(&entryCopy), nil
+			}
+			if route.chatID != "" {
+				f.bindEntryOrigin(entryID, route)
+			}
 		}
 		summary := "已选择：" + choice
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -469,7 +498,152 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			Card:  &larkcallback.Card{Type: "raw", Data: card},
 		}, nil
 
+	case "delegate":
+		// Re-enforce every backend safety guardrail against untrusted callbacks:
+		// never allow delegation on external-approval, single-option, --check,
+		// quota-switch, peer-note, or disabled-preference cards.
+		if hasExternalApproval || entryHasExplicitExternalApproval(&entryCopy) {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "外发审批卡不支持委托，请直接确认或回复"},
+			}, nil
+		}
+		opts := cleanOptions(entryCopy.Options)
+		if !delegateEnabled {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "快捷委托已关闭，请直接选择或回复"},
+			}, nil
+		}
+		cardOpts := feishuEntryCardOptions{
+			delegateEnabled:  delegateEnabled,
+			delegateLabel:    delegateLabel,
+			externalApproval: hasExternalApproval,
+		}
+		if !shouldShowFeishuDelegateButton(&entryCopy, opts, cardOpts) {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "该卡片不支持快捷委托，请直接选择或回复"},
+			}, nil
+		}
+		choice := resolveFeishuDelegateLabel(delegateLabel)
+		dedupID := "card:" + entryID + ":delegate"
+		if event.EventV2Base != nil && event.EventV2Base.Header != nil && event.EventV2Base.Header.EventID != "" {
+			dedupID = "card:" + entryID
+		}
+		if sink != nil {
+			committed := false
+			origin := route.originRecord(cfg.AppID)
+			if err := sink.EmitHuman(ctx, HumanEvent{
+				Source:     feishuKind,
+				DedupKey:   dedupID,
+				Thread:     mainThread,
+				From:       "feishu",
+				Text:       choice,
+				ReEntryID:  entryID,
+				Pick:       true,
+				ChatID:     openChatID,
+				MessageID:  openMsgID,
+				ChatType:   route.chatType,
+				origin:     &origin,
+				cardAction: true,
+				onPick: func(id string) {
+					committed = true
+					f.rememberEntryOrigin(id, route, false)
+				},
+			}); err != nil {
+				return &larkcallback.CardActionTriggerResponse{
+					Toast: &larkcallback.Toast{Type: "error", Content: "提交委托失败，请重试"},
+				}, nil
+			}
+			if !committed {
+				if resp := checkConcurrentResolution(); resp != nil {
+					return resp, nil
+				}
+			}
+		} else {
+			if claimNonAtomicResolution() {
+				return f.resolvedCardActionResponse(&entryCopy), nil
+			}
+			if route.chatID != "" {
+				f.bindEntryOrigin(entryID, route)
+			}
+		}
+		summary := "已选择：" + choice
+		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
+		return &larkcallback.CardActionTriggerResponse{
+			Toast: &larkcallback.Toast{Type: "success", Content: clip(summary, 50)},
+			Card:  &larkcallback.Card{Type: "raw", Data: card},
+		}, nil
+
+	case "inline_reply":
+		opts := cleanOptions(entryCopy.Options)
+		if len(entryCopy.SwitchOptions) > 0 || entryCopy.Tone == "quota-switch" {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "配额切换卡请直接点选切换方案"},
+			}, nil
+		}
+		if !shouldShowFeishuInlineReplyInput(&entryCopy, opts) {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "该消息不支持补充回复"},
+			}, nil
+		}
+		replyText := extractFeishuInlineReplyText(event.Event.Action)
+		if replyText == "" {
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "warning", Content: "请先输入要补充的内容"},
+			}, nil
+		}
+		dedupID := "card:" + entryID + ":inline_reply"
+		if event.EventV2Base != nil && event.EventV2Base.Header != nil && event.EventV2Base.Header.EventID != "" {
+			dedupID = "card:" + entryID
+		}
+		if sink != nil {
+			committed := false
+			origin := route.originRecord(cfg.AppID)
+			if err := sink.EmitHuman(ctx, HumanEvent{
+				Source:     feishuKind,
+				DedupKey:   dedupID,
+				Thread:     mainThread,
+				From:       "feishu",
+				Text:       replyText,
+				ReEntryID:  entryID,
+				Pick:       false,
+				ChatID:     openChatID,
+				MessageID:  openMsgID,
+				ChatType:   route.chatType,
+				origin:     &origin,
+				cardAction: true,
+				OnEntry: func(id string) {
+					committed = true
+					f.rememberEntryOrigin(id, route, false)
+				},
+			}); err != nil {
+				return &larkcallback.CardActionTriggerResponse{
+					Toast: &larkcallback.Toast{Type: "error", Content: "提交补充回复失败，请重试"},
+				}, nil
+			}
+			if !committed {
+				if resp := checkConcurrentResolution(); resp != nil {
+					return resp, nil
+				}
+			}
+		} else {
+			if claimNonAtomicResolution() {
+				return f.resolvedCardActionResponse(&entryCopy), nil
+			}
+			if route.chatID != "" {
+				f.bindEntryOrigin(entryID, route)
+			}
+		}
+		summary := "已补充：" + clip(oneLine(replyText), 120)
+		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
+		return &larkcallback.CardActionTriggerResponse{
+			Toast: &larkcallback.Toast{Type: "success", Content: clip("已补充："+oneLine(replyText), 50)},
+			Card:  &larkcallback.Card{Type: "raw", Data: card},
+		}, nil
+
 	case "ack":
+		if claimNonAtomicResolution() {
+			return f.resolvedCardActionResponse(&entryCopy), nil
+		}
 		f.sp.dismissWithoutSync(entryID)
 		if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
 			_, _, _ = f.sp.MarkChatRead(entryID)
@@ -489,13 +663,43 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 
 func (f *FeishuAdapter) resolvedCardActionResponse(entry *Entry) *larkcallback.CardActionTriggerResponse {
 	summary := "已处理"
-	if entry.Pick != nil && entry.Pick.State == "picked" && entry.Pick.Text != "" {
-		summary = "已选择：" + entry.Pick.Text
+	if entry.Pick != nil && entry.Pick.Text != "" {
+		switch entry.Pick.State {
+		case "picked":
+			summary = "已选择：" + entry.Pick.Text
+		case "custom":
+			summary = "已补充：" + clip(oneLine(entry.Pick.Text), 120)
+		}
 	}
 	return &larkcallback.CardActionTriggerResponse{
 		Toast: &larkcallback.Toast{Type: "info", Content: "这条消息已经处理过了"},
 		Card:  &larkcallback.Card{Type: "raw", Data: buildFeishuEntryCard(entry, f.jumpLink(), summary)},
 	}
+}
+
+func extractFeishuInlineReplyText(act *larkcallback.CallBackAction) string {
+	if act == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(act.InputValue); s != "" {
+		return s
+	}
+	if len(act.FormValue) > 0 {
+		if s := valueString(act.FormValue, feishuInlineReplyInputName); s != "" {
+			return s
+		}
+		keys := make([]string, 0, len(act.FormValue))
+		for k := range act.FormValue {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if s := valueString(act.FormValue, k); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func valueString(m map[string]any, k string) string {

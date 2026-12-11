@@ -495,7 +495,84 @@ var (
 		"your call": true, "you decide": true, "up to you": true, "your choice": true,
 		"leave it to you": true,
 	}
+	// delegateOptDupRe mirrors Web UI DELEGATE_OPT_DUP_RE so Feishu and Web
+	// apply identical option deduplication rules without misclassifying long
+	// multi-step action options that merely mention "你拍板" / "你来定".
+	delegateOptDupRe    = regexp.MustCompile(`(?i)^(?:(?:(?:(?:都可以|都行|无所谓|随便|好的|好|行|可以)[，,\s]+)?(?:那|好|行|直接|还是|干脆|就){0,2}(?:就决定交给你了|决定交给你|全权交给你|交给你(?:了|吧|办|来定|决定|来决定|判断|来判断|处理|安排|拿主意|看着办|定)?|你来定|由你(?:来定|定|决定|来决定|判断|拿主意|做主|来做主)|你看着办|你看着定|看着办|你来判断|你判断|你来决定|你决定|你拿主意|你拍板|你来做主|你做主|都?听你的|听你安排|随你(?:定|决定|便)?)(?:吧|了|就行|就好|即可)?)|(?:(?:(?:ok|okay|sure|fine|either way|any is fine|all good)[,.\s]+)?(?:just\s+)?(?:you\s+(?:decide|choose|pick|handle\s+it|make\s+the\s+call)|your\s+(?:call|choice|judgment|discretion)|(?:it'?s\s+)?up\s+to\s+you|leave\s+it\s+to\s+you|dealer'?s\s+choice|whatever\s+you\s+(?:think|prefer|recommend))(?:\s*(?:is\s+fine|works))?))(?:\s*[（(\[【]?(?:推荐|recommended)[）)\]】]?)?$`)
+	delegateTrimLeadRe  = regexp.MustCompile(`^[「『"'\[\(（【]+`)
+	delegateTrimTrailRe = regexp.MustCompile(`[」』"'\])）】.。!！?？:：;；…~～]+$`)
 )
+
+const (
+	defaultDelegateDecisionLabelZH = "就决定交给你了"
+	defaultDelegateDecisionLabelEN = "Your call"
+)
+
+func normalizeDecisionOptionText(raw string) string {
+	s := strings.NewReplacer("*", "", "_", "", "`", "", "~", "").Replace(raw)
+	s = strings.TrimSpace(s)
+	s = delegateTrimLeadRe.ReplaceAllString(s, "")
+	s = delegateTrimTrailRe.ReplaceAllString(s, "")
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func isDelegateDecisionOptionMatch(raw, customLabel string) bool {
+	norm := normalizeDecisionOptionText(raw)
+	if norm == "" {
+		return false
+	}
+	if delegateDecisionExact[norm] {
+		return true
+	}
+	if norm == normalizeDecisionOptionText(defaultDelegateDecisionLabelZH) ||
+		norm == normalizeDecisionOptionText(defaultDelegateDecisionLabelEN) {
+		return true
+	}
+	if custom := normalizeDecisionOptionText(customLabel); custom != "" && norm == custom {
+		return true
+	}
+	return delegateOptDupRe.MatchString(norm)
+}
+
+func entryHasExplicitExternalApproval(e *Entry) bool {
+	if e == nil {
+		return false
+	}
+	return strings.TrimSpace(e.ApprovalAction) != ""
+}
+
+func approvalTokenHasExplicitScope(rec *approvalToken) bool {
+	if rec == nil {
+		return false
+	}
+	return strings.TrimSpace(rec.Action) != "" ||
+		strings.TrimSpace(rec.Target) != "" ||
+		strings.TrimSpace(rec.PayloadSHA256) != "" ||
+		len(rec.ApproveOpts) > 0
+}
+
+func (sp *Super) entryHasExternalApprovalLocked(e *Entry) bool {
+	if e == nil {
+		return false
+	}
+	if entryHasExplicitExternalApproval(e) {
+		return true
+	}
+	if sp != nil {
+		if approvalTokenHasExplicitScope(sp.findApprovalByEntryLocked(e.ID)) {
+			return true
+		}
+		if e.Re != nil && strings.TrimSpace(e.Re.Entry) != "" {
+			if ref := sp.findEntryLocked(e.Re.Entry); ref != nil {
+				if entryHasExplicitExternalApproval(ref) || approvalTokenHasExplicitScope(sp.findApprovalByEntryLocked(ref.ID)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 func isDelegateDecisionOption(label string) bool {
 	s := strings.TrimSpace(stripMarkdownInline(label))
@@ -503,7 +580,10 @@ func isDelegateDecisionOption(label string) bool {
 		return false
 	}
 	low := strings.ToLower(strings.TrimRight(s, ".。!！"))
-	return delegateDecisionExact[low]
+	if delegateDecisionExact[low] {
+		return true
+	}
+	return isDelegateDecisionOptionMatch(label, "")
 }
 
 func (sp *Super) isCustomDelegateDecisionOptionLocked(label string) bool {
@@ -514,12 +594,8 @@ func (sp *Super) isCustomDelegateDecisionOptionLocked(label string) bool {
 	if custom == "" {
 		return false
 	}
-	norm := func(raw string) string {
-		s := strings.TrimSpace(stripMarkdownInline(raw))
-		return strings.ToLower(strings.TrimRight(s, ".。!！"))
-	}
-	nLabel := norm(label)
-	return nLabel != "" && nLabel == norm(custom)
+	nLabel := normalizeDecisionOptionText(label)
+	return nLabel != "" && nLabel == normalizeDecisionOptionText(custom)
 }
 
 func isDeclineApprovalOption(label string) bool {

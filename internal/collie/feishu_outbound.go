@@ -1083,7 +1083,7 @@ func (f *FeishuAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 		}
 	}
 	link = f.resolveCardLink(link)
-	card := buildFeishuEntryCardWithMention(e, link, "", target.mentionOpenID)
+	card := buildFeishuEntryCardWithOptions(e, link, "", f.entryCardOptions(e, target.mentionOpenID))
 	sent, err := f.sendCardWithMeta(ctx, client, target.recvType, target.recvID, target.replyMsgID, target.replyInThread, card)
 	if err != nil {
 		return OutboundReceipt{}, err
@@ -1104,6 +1104,27 @@ func (f *FeishuAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 		ChatID:     target.recvID,
 		ExternalID: sent.messageID,
 	}, nil
+}
+
+func (f *FeishuAdapter) entryCardOptions(e *Entry, mentionOpenID string) feishuEntryCardOptions {
+	opts := feishuEntryCardOptions{
+		mentionOpenID:    mentionOpenID,
+		delegateEnabled:  true,
+		externalApproval: entryHasExplicitExternalApproval(e),
+	}
+	if f.sp == nil {
+		return opts
+	}
+	f.sp.mu.Lock()
+	if f.sp.st != nil {
+		opts.delegateEnabled = f.sp.st.Settings.delegateDecisionEnabled()
+		opts.delegateLabel = f.sp.st.Settings.delegateDecisionLabel()
+	}
+	if !opts.externalApproval && e != nil {
+		opts.externalApproval = f.sp.entryHasExternalApprovalLocked(e)
+	}
+	f.sp.mu.Unlock()
+	return opts
 }
 
 // SendNotices sends batched asynchronous notifications (when the human is away
