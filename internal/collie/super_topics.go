@@ -344,7 +344,7 @@ func (sp *Super) bindEntryTopicLocked(eid, topic string) bool {
 				sp.entryCache[eid] = &cp
 			}
 		}
-		sp.dirty = true
+		sp.markDirtyLocked()
 		if cp.Role == "user" && cp.Re == nil {
 			sp.recedeAdjacentOptionForEntryLocked(cp.ID)
 		}
@@ -357,6 +357,7 @@ func (sp *Super) bindEntryTopicLocked(eid, topic string) bool {
 			}
 			e.Topic = topic
 			_ = upsertEntryClapsPinned(sp.db, e, sp.pinnedSetLocked())
+			sp.markDirtyLocked()
 			if sp.entryCache != nil {
 				if _, ok := sp.entryCache[eid]; ok {
 					cp := *e

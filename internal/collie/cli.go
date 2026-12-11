@@ -30,6 +30,7 @@ var cliCommands = map[string]func([]string) error{
 	"reply": cliReply, "react": cliReact, "spawn": cliSpawn, "send": cliSend, "report": cliReport,
 	"subscribe": cliSubscribe, "stop": cliStop, "answer": cliAnswer, "show": cliShow, "list": cliList,
 	"search": cliSearch,
+	"topic":  cliTopic,
 	"pin":    cliPin, "dismiss": cliDismiss, "quota": cliQuota, "engines": cliEngines, "rename": cliRename,
 	"timer": cliTimer, "say": cliSay, "hook": cliHook, "pair": cliPair, "memory": cliMemory,
 	"feishu": cliFeishu, "forge": cliForge, "peer": cliPeer, "plugin": cliPlugin,
@@ -2544,9 +2545,9 @@ Delegate coding, repo dives, builds, and long research to herdr workers; handle 
   - FYIs: no ` + "`--opt`" + `/` + "`--check`" + ` (` + "`--no-copy-open`" + ` external receipts). ` + "`--check`" + ` (excl. ` + "`--opt`" + `) = offline wrap-up; ` + "`--opt`" + ` to verify/continue. Decisions: 2-3 ` + "`--opt`" + ` (recommended first). Reminders: cite open pending cards; ` + "`--opt`" + ` only if none.
 - ` + "`spawn [--cwd D] [--machine M] [--name N] [--label L] [--topic \"t\"] [--resume W] \"brief\"`" + `. Defaults: {{WDEFAULTS}}.
   - Short ` + "`--label`" + `; local file pointers, inline facts for remote ` + "`--machine`" + `; omit ` + "`--kind`" + `/` + "`--model`" + `/` + "`--effort`" + ` ({{WKIND}}) unless human/` + "`instructions.md`" + `/host requires. Spawn footer sets local-only default; run deploy/release/external steps separately when asked.
-- ` + "`send W \"text\"`" + ` | ` + "`answer W C`" + ` | ` + "`stop W`" + ` (auto-hibernates) | ` + "`subscribe W T`" + ` | ` + "`show ID`" + ` (prefer over ` + "`list`" + `) | ` + "`show --screen W --source visible|recent-unwrapped --lines 80`" + ` (local/remote).
+- ` + "`send W \"text\"`" + ` | ` + "`answer W C`" + ` | ` + "`stop W`" + ` (auto-hibernates) | ` + "`subscribe W T`" + ` | ` + "`show ID`" + ` (prefer over ` + "`list`" + `) | ` + "`show --screen W --source visible|recent-unwrapped --lines 80`" + `.
 - ` + "`{{BIN}} timer add [--to WORKER] [--thread T] [--topic \"t\"] \"<spec>\" \"text\"`" + ` (` + "`timer ls|rm ID`" + `) | ` + "`search \"q\"`" + `.
-- More: ` + "`react`" + `, ` + "`prefs`" + `, ` + "`peer`" + `, ` + "`pair`" + `, ` + "`update --check`" + `, ` + "`memory`" + `, ` + "`hook`" + `.
+- More: ` + "`topic ls|mv|set`" + `, ` + "`react`" + `, ` + "`prefs`" + `, ` + "`peer`" + `, ` + "`pair`" + `, ` + "`update --check`" + `, ` + "`memory`" + `, ` + "`hook`" + `.
 
 ## Events & Boundaries
 - ` + "`candidate`" + ` webhooks: act only if in ` + "`instructions.md`" + ` or asked; else silent.

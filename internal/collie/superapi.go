@@ -31,6 +31,8 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("POST /api/super/later", s.superLater)
 	api("GET /api/super/pins", s.superPins)
 	api("POST /api/super/pin", s.superPin)
+	api("GET "+topicListPath, s.superTopicList)
+	api("POST "+topicOrganizePath, s.superTopicOrganize)
 	api("POST /api/super/topics/pin", s.superTopicPin)
 	api("POST /api/chat/read", s.superMarkRead)
 	api("POST /api/chat/delete", s.superDeleteChat)
