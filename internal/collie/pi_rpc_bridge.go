@@ -1203,7 +1203,7 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	b.stateMu.Unlock()
 
 	b.appendLog(acpLogEntry{Type: "user", Text: text})
-	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), 120))
+	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), bridgePromptPreviewBytes))
 	b.reportAgent("working", "Thinking…")
 
 	_, err := b.callRPC(ctx, "prompt", map[string]any{"message": text})

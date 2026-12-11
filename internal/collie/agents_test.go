@@ -223,7 +223,7 @@ func TestRouterScreenError(t *testing.T) {
 				"⎿  API Error: 529 overloaded",
 				"❯ ",
 			}, "\n"),
-			want: "⎿  API Error: 529 overloaded ❯",
+			want: "⎿  API Error: 529 overloaded",
 		},
 		{
 			name: "real warning-symbol error is still caught",
@@ -331,7 +331,7 @@ func TestRouterScreenError(t *testing.T) {
 				"API Error: 429 RESOURCE_EXHAUSTED",
 				"❯ ",
 			}, "\n"),
-			want: "API Error: 429 RESOURCE_EXHAUSTED ❯",
+			want: "API Error: 429 RESOURCE_EXHAUSTED",
 		},
 		{
 			name: "real bare quota exhaustion banner after partial assistant line is still caught",
@@ -341,7 +341,7 @@ func TestRouterScreenError(t *testing.T) {
 				"Gemini quota reached. Resets in 2h.",
 				"❯ ",
 			}, "\n"),
-			want: "Gemini quota reached. Resets in 2h. ❯",
+			want: "Gemini quota reached. Resets in 2h.",
 		},
 	}
 	for _, tc := range cases {

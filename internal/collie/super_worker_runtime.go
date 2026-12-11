@@ -1705,7 +1705,8 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, w *Worker, ack pend
 	if err != nil {
 		return
 	}
-	if wall, ok := detectCLIAuthWallEx(rr.Text, sp.workerAuthDetectOptions(w, ack.prompt)); ok {
+	wall, hasWall, stopLine := inspectWorkerScreen(rr.Text, "", sp.workerAuthDetectOptions(w, ack.prompt))
+	if hasWall {
 		sp.failWorkerCLIAuthWall(ctx, w, wall)
 		return
 	}
@@ -1731,8 +1732,8 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, w *Worker, ack pend
 		sp.mu.Unlock()
 		return true
 	}
-	if msg := agentStopLine(rr.Text, ""); msg != "" {
-		errInfo := classifyWorkerAPIError(msg)
+	if stopLine != "" {
+		errInfo := classifyWorkerAPIError(stopLine)
 		if errInfo.Message != "" {
 			if errInfo.Retryable && sendEnterIfUnsent() {
 				return

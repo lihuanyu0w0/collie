@@ -568,7 +568,7 @@ func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 			"⎿  API Error: 529 overloaded",
 			"❯ ",
 		}, "\n")
-		if got := routerScreenError(screen); got != "⎿  API Error: 529 overloaded ❯" {
+		if got := routerScreenError(screen); got != "⎿  API Error: 529 overloaded" {
 			t.Fatalf("routerScreenError(%q) = %q, want overloaded error", footer, got)
 		}
 
@@ -592,7 +592,7 @@ func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 		"⎿  API Error: 529 overloaded",
 		"❯ ",
 	}, "\n")
-	if got := routerScreenError(noFooterErr); got != "⎿  API Error: 529 overloaded ❯" {
+	if got := routerScreenError(noFooterErr); got != "⎿  API Error: 529 overloaded" {
 		t.Fatalf("routerScreenError(no-footer err) = %q, want overloaded error", got)
 	}
 	noFooterBareErr := strings.Join([]string{
@@ -604,7 +604,7 @@ func TestReplyLenStripsRichBlocksAndRouterScreenErrorAnchor(t *testing.T) {
 		"API Error: 429 RESOURCE_EXHAUSTED",
 		"❯ ",
 	}, "\n")
-	if got := routerScreenError(noFooterBareErr); got != "API Error: 429 RESOURCE_EXHAUSTED ❯" {
+	if got := routerScreenError(noFooterBareErr); got != "API Error: 429 RESOURCE_EXHAUSTED" {
 		t.Fatalf("routerScreenError(no-footer bare err) = %q, want 429 error", got)
 	}
 	noFooterClean := strings.Join([]string{

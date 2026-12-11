@@ -163,7 +163,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		}
 		var authOpts cliAuthDetectOptions
 		if target == routerName {
-			authOpts = sp.routerAuthDetectOptions()
+			authOpts = sp.routerScreenOptions(ctx, a.Pane, screen)
 		} else {
 			sp.mu.Lock()
 			w := sp.st.Workers[target]

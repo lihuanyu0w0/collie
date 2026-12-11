@@ -428,18 +428,6 @@ func (sp *Super) recordRouterPromptLocked(prompt string) {
 	}
 }
 
-func (sp *Super) recordRouterPromptIfMissingLocked(prompt string) {
-	if sp == nil || strings.TrimSpace(prompt) == "" {
-		return
-	}
-	for _, existing := range sp.routerLastPrompts {
-		if existing == prompt {
-			return
-		}
-	}
-	sp.recordRouterPromptLocked(prompt)
-}
-
 func (sp *Super) recordWorkerPromptLocked(name, prompt string) {
 	if sp == nil || name == "" || strings.TrimSpace(prompt) == "" {
 		return
@@ -487,11 +475,23 @@ func (sp *Super) routerDeliveredPrompts(extraSpans ...string) []string {
 	return spans
 }
 
-func (sp *Super) routerAuthDetectOptions(extraSpans ...string) cliAuthDetectOptions {
-	return cliAuthDetectOptions{
+func (sp *Super) routerScreenOptions(ctx context.Context, pane, screen string, extraSpans ...string) cliAuthDetectOptions {
+	opts := cliAuthDetectOptions{
 		IgnoreSpans:             sp.routerDeliveredPrompts(extraSpans...),
 		AnchorAfterRouterPrompt: true,
 	}
+	// recent_unwrapped joins terminal soft wraps. For a col-zero diagnostic
+	// under a native TUI's rendered prompt, use the pane's actual width to
+	// recognize the remaining hard wrap, including a single wrapped row.
+	if sp.s != nil && sp.s.herdr != nil && pane != "" && strings.Contains(screen, "\n⎿") &&
+		(strings.Contains(screen, "[collie] ") || strings.HasPrefix(screen, "#t")) {
+		layoutCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		if size, err := sp.s.herdr.PaneSize(layoutCtx, pane); err == nil {
+			opts.columns = size.Width
+		}
+	}
+	return opts
 }
 
 func (sp *Super) workerAuthDetectOptions(w *Worker, extraSpans ...string) cliAuthDetectOptions {
@@ -1601,7 +1601,7 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 			}
 		}
 	}
-	originChain := sp.originEntryChainLocked(re, effReID)
+	originChain := sp.originEntryChainLocked(re, effReID, now)
 	reFromFeishu := false
 	for _, oid := range originChain {
 		if ref := sp.findEntryLocked(oid); ref != nil && ref.Channel == feishuKind {
@@ -1734,7 +1734,9 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 				if wname == "" {
 					wname = strings.TrimSpace(trig.From)
 				}
-				effectiveWorkerLabel = sp.readableWorkerLabelLocked(wname)
+				if sp.workerForEventLocked(wname, trig.At) != nil {
+					effectiveWorkerLabel = sp.readableWorkerLabelLocked(wname)
+				}
 			}
 		}
 	}

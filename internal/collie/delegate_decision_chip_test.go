@@ -267,7 +267,7 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 		MsgID: "pm_apv", TopicID: "sync", Kind: "ask", Subject: "Check", Body: "Status?",
 	}, "peer:sam:sync")
 	if !strings.Contains(peerTxt, "--approval-action peer_send --approval-target sam") ||
-		!strings.Contains(peerTxt, "混合卡必填`--approve-opt 标签/序号`") {
+		!strings.Contains(peerTxt, "混合卡必填`--approve-opt 确认发送项标签/序号`") {
 		t.Fatalf("peer guardrail missing --approval-action peer_send or required --approve-opt guidance:\n%s", peerTxt)
 	}
 

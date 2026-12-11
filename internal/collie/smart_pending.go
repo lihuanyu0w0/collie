@@ -43,47 +43,7 @@ const (
 // its own Topic first, then its quoted worker's Topic, then walking its
 // Re.Entry parent chain (cycle-safe, max 64 hops). Returns "" when untagged.
 func effectiveEntryTopicInMap(e *Entry, byID map[string]*Entry, workers map[string]*Worker) string {
-	cur := e
-	for step := 0; step < 64 && cur != nil; step++ {
-		if k := normalizeTopicKey(cur.Topic); k != "" {
-			return k
-		}
-		if cur.Re != nil && cur.Re.Worker != "" && workers != nil {
-			if w := workers[cur.Re.Worker]; w != nil {
-				if k := normalizeTopicKey(w.Topic); k != "" {
-					return k
-				}
-			}
-		}
-		if cur.Re == nil || cur.Re.Entry == "" || byID == nil {
-			break
-		}
-		cur = byID[cur.Re.Entry]
-	}
-	return ""
-}
-
-// effectiveEntryTopicDisplayInMap mirrors effectiveEntryTopicInMap while
-// preserving display casing (after cleanTopic) for UI badges and summaries.
-func effectiveEntryTopicDisplayInMap(e *Entry, byID map[string]*Entry, workers map[string]*Worker) string {
-	cur := e
-	for step := 0; step < 64 && cur != nil; step++ {
-		if tp := cleanTopic(cur.Topic); tp != "" {
-			return tp
-		}
-		if cur.Re != nil && cur.Re.Worker != "" && workers != nil {
-			if w := workers[cur.Re.Worker]; w != nil {
-				if tp := cleanTopic(w.Topic); tp != "" {
-					return tp
-				}
-			}
-		}
-		if cur.Re == nil || cur.Re.Entry == "" || byID == nil {
-			break
-		}
-		cur = byID[cur.Re.Entry]
-	}
-	return ""
+	return normalizeTopicKey(entryTopicWithHistory(e, byID, workers, nil))
 }
 
 // effectiveEntryTopicLocked resolves e's canonical topic key under sp.mu.
@@ -95,7 +55,7 @@ func (sp *Super) effectiveEntryTopicLocked(e *Entry) string {
 		return k
 	}
 	if e.Re != nil && e.Re.Worker != "" && sp.st.Workers != nil {
-		if w := sp.st.Workers[e.Re.Worker]; w != nil {
+		if w := sp.workerForEventLocked(e.Re.Worker, quotedWorkerEventAt(e.Re, e.At, sp.findEntryLocked)); w != nil {
 			if k := normalizeTopicKey(w.Topic); k != "" {
 				return k
 			}
@@ -140,6 +100,12 @@ func (sp *Super) effectiveEntryTopicDisplayWithCacheLocked(e *Entry, byID map[st
 }
 
 func entryTopicWithHistory(e *Entry, byID map[string]*Entry, workers map[string]*Worker, entry func(string) *Entry) string {
+	lookup := func(id string) *Entry {
+		if found := byID[id]; found != nil || entry == nil {
+			return found
+		}
+		return entry(id)
+	}
 	cur := e
 	for step := 0; step < 64 && cur != nil; step++ {
 		if tp := cleanTopic(cur.Topic); tp != "" {
@@ -147,7 +113,7 @@ func entryTopicWithHistory(e *Entry, byID map[string]*Entry, workers map[string]
 		}
 		if cur.Re != nil && cur.Re.Worker != "" {
 			if w := workers[cur.Re.Worker]; w != nil {
-				if tp := cleanTopic(w.Topic); tp != "" {
+				if tp := cleanTopic(w.Topic); tp != "" && !workerStartedAfterEvent(w, quotedWorkerEventAt(cur.Re, cur.At, lookup), lookup) {
 					return tp
 				}
 			}
@@ -157,7 +123,7 @@ func entryTopicWithHistory(e *Entry, byID map[string]*Entry, workers map[string]
 		}
 		if next := byID[cur.Re.Entry]; next != nil {
 			cur = next
-		} else if step < 8 {
+		} else if entry != nil && step < 8 {
 			cur = entry(cur.Re.Entry)
 		} else {
 			break
@@ -374,20 +340,6 @@ func (sp *Super) pendingWithin7Days(now time.Time) []PendingItem {
 	snapshot := State{Entries: entries, Dismissed: sp.st.Dismissed, Workers: sp.st.Workers}
 	items, _ := pendingForThread(&snapshot, mainThread, now, maxAge, sp.entryByIDCachedLocked)
 	return items
-}
-
-// staleFollowPending returns unresolved pending items from the seven-day
-// window that have been waiting at least 24 hours.
-func (sp *Super) staleFollowPending(now time.Time) []PendingItem {
-	items := sp.pendingWithin7Days(now)
-	cutoff := now.Add(-24 * time.Hour)
-	stale := items[:0]
-	for _, item := range items {
-		if !item.At.After(cutoff) {
-			stale = append(stale, item)
-		}
-	}
-	return stale
 }
 
 // resolvePendingChainForUserReplyLocked durably closes tracked --opt/--check

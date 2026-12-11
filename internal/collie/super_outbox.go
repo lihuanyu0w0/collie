@@ -207,7 +207,7 @@ func (sp *Super) isExternalReplyOriginLocked(thread, tp string, re *Quote, reID 
 			if hasExternalTurnTrigger {
 				return true
 			}
-			turnChain := append([]string{originID}, sp.originEntryChainLocked(&Quote{Entry: originID}, "")...)
+			turnChain := append([]string{originID}, sp.originEntryChainLocked(&Quote{Entry: originID}, "", time.Time{})...)
 			if sp.hasExternalOriginChainLocked(turnChain) {
 				return true
 			}
@@ -231,12 +231,12 @@ func (sp *Super) noticeHasExternalOriginLocked(n notice) bool {
 			if sp.hasExternalOriginChainLocked(e.feishuOriginChain) {
 				return true
 			}
-			if e.Re != nil && sp.hasExternalOriginChainLocked(sp.originEntryChainLocked(e.Re, "")) {
+			if e.Re != nil && sp.hasExternalOriginChainLocked(sp.originEntryChainLocked(e.Re, "", e.At)) {
 				return true
 			}
 		}
 	}
-	if n.re != nil && sp.hasExternalOriginChainLocked(sp.originEntryChainLocked(n.re, "")) {
+	if n.re != nil && sp.hasExternalOriginChainLocked(sp.originEntryChainLocked(n.re, "", time.Time{})) {
 		return true
 	}
 	return false

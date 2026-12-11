@@ -77,6 +77,11 @@ func (sp *Super) workerTriggerEntryLocked(t *Trigger, name string) (string, *Ent
 	if name == "" {
 		return "", linked
 	}
+	// An explicit link identifies the original event. Matching by name and
+	// nearby timestamps can accidentally select a later generation's row.
+	if sp.st.Workers[name] != nil && sp.workerForEventLocked(name, t.At) == nil {
+		return "", linked
+	}
 	raw := strings.TrimSpace(t.Text)
 	reportBody, isReport := cutPrefixFold(raw, "report from "+name+":")
 	reportBody = strings.TrimSpace(reportBody)
@@ -505,13 +510,8 @@ func (sp *Super) workerGenerationForEventLocked(name string, eventAt time.Time) 
 		return workerEventGenUnknown
 	}
 	if !eventAt.IsZero() {
-		if !w.CreatedAt.IsZero() && eventAt.Before(w.CreatedAt) {
+		if workerStartedAfterEvent(w, eventAt, sp.findEntryLocked) {
 			return workerEventGenMismatch
-		}
-		if oid := strings.TrimSpace(w.OriginEntry); oid != "" {
-			if oe := sp.findEntryLocked(oid); oe != nil && !oe.At.IsZero() && eventAt.Before(oe.At) {
-				return workerEventGenMismatch
-			}
 		}
 		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 			e := sp.st.Entries[i]
@@ -538,13 +538,37 @@ func (sp *Super) workerGenerationForEventLocked(name string, eventAt time.Time) 
 	return workerEventGenMatched
 }
 
-// humanOriginQuoteLocked walks a worker's OriginEntry back to the human
-// message that spawned it (through intermediate Collie quotes or a parent
-// worker's report). Workers without a human origin (timers, routines,
-// webhook/system turns) yield nil.
-func (sp *Super) humanOriginQuoteLocked(name string) *Quote {
-	q, _ := sp.humanOriginQuoteForEventLocked(name, time.Time{})
-	return q
+func workerStartedAfterEvent(w *Worker, eventAt time.Time, entry func(string) *Entry) bool {
+	if eventAt.IsZero() {
+		return false
+	}
+	if !w.CreatedAt.IsZero() && eventAt.Before(w.CreatedAt) {
+		return true
+	}
+	if id := strings.TrimSpace(w.OriginEntry); id != "" && entry != nil {
+		if origin := entry(id); origin != nil && eventAt.Before(origin.At) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) workerForEventLocked(name string, at time.Time) *Worker {
+	if sp.workerGenerationForEventLocked(name, at) != workerEventGenMatched {
+		return nil
+	}
+	return sp.st.Workers[strings.TrimSpace(name)]
+}
+
+// A linked worker event supplies its own timestamp. Older worker-only quotes
+// can only use the containing reply's time as an upper bound.
+func quotedWorkerEventAt(q *Quote, replyAt time.Time, entry func(string) *Entry) time.Time {
+	if q.Entry != "" && entry != nil {
+		if e := entry(q.Entry); e != nil && e.Role == "event" && e.Ref == q.Worker {
+			return e.At
+		}
+	}
+	return replyAt
 }
 
 func (sp *Super) humanOriginQuoteForEventLocked(name string, eventAt time.Time) (*Quote, workerEventGenStatus) {
@@ -627,10 +651,8 @@ func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	}
 	if gen != workerEventGenMatched && q != nil && strings.TrimSpace(q.Text) != "" {
 		return &Quote{
-			Entry:  "",
-			Worker: name,
-			Who:    orStr(strings.TrimSpace(q.Who), name),
-			Text:   q.Text,
+			Who:  orStr(strings.TrimSpace(q.Who), name),
+			Text: q.Text,
 		}, ""
 	}
 	return nil, "--re " + raw + " points at a hidden worker event with no human original message; the reply went out without a quote"
@@ -688,6 +710,9 @@ func (sp *Super) quoteLocked(id string) *Quote {
 				targetID = e.ID
 			} else if worker != "" {
 				targetID, _ = sp.workerTriggerEntryLocked(&Trigger{Thread: e.Thread, At: e.At}, worker)
+			}
+			if worker != "" && sp.workerForEventLocked(worker, e.At) == nil {
+				worker = ""
 			}
 			return &Quote{Entry: targetID, Worker: worker, Who: who, Text: clip(text, 600)}
 		}
@@ -754,15 +779,16 @@ func (sp *Super) quoteLocked(id string) *Quote {
 	w := sp.st.Workers[name]
 	if w != nil || (t.Source == "worker" && name != "") {
 		entryID, linked := sp.workerTriggerEntryLocked(t, name)
-		wForQuote := w
-		if w != nil && sp.workerGenerationForEventLocked(name, t.At) != workerEventGenMatched {
-			wForQuote = nil
-		}
+		wForQuote := sp.workerForEventLocked(name, t.At)
 		text := workerQuoteText(t, linked, wForQuote, name)
 		if text == "" {
 			return nil
 		}
-		return &Quote{Entry: entryID, Worker: name, Who: name, Text: text}
+		q := &Quote{Entry: entryID, Who: name, Text: text}
+		if wForQuote != nil {
+			q.Worker = name
+		}
+		return q
 	}
 	return nil
 }
@@ -805,7 +831,7 @@ func (sp *Super) singleTurnWorkerLocked(thread, replyTopic string) string {
 		} else {
 			return ""
 		}
-		if wName == "" {
+		if sp.workerForEventLocked(wName, t.At) == nil {
 			return ""
 		}
 		if tp != "" {

@@ -40,7 +40,6 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		w         *Worker
 		name      string
 		thread    string
-		task      string
 		createdAt time.Time
 	}
 	sp.mu.Lock()
@@ -52,7 +51,6 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 				w:         w,
 				name:      w.Name,
 				thread:    w.Thread,
-				task:      w.Task,
 				createdAt: w.CreatedAt,
 			})
 		}
@@ -76,10 +74,17 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 		if !stillWorking {
 			continue
 		}
-		if matched, _ := sp.handleWorkerScreenAuthWall(ctx, w, a.Pane, res.Text, now); matched {
+		lines := strings.Split(strings.ReplaceAll(res.Text, "\r\n", "\n"), "\n")
+		boundary := analyzeCollieInputBoundary(lines, sp.workerAuthDetectOptions(w))
+		start := workerRetryStart(lines, boundary)
+		if wall, ok := detectCLIAuthWallWithBoundary(lines, boundary, start); ok {
+			if sp.confirmAuthWall(cand.name, a.Pane, wall, now) {
+				sp.failWorkerCLIAuthWall(ctx, w, wall)
+			}
 			continue
 		}
-		if msg, ok := detectWorkerHardQuotaScreen(res.Text, cand.task); ok {
+		tail := workerActiveDiagnosticTail(workerScreenLines(lines, boundary, start))
+		if msg, ok := workerHardQuotaLine(tail); ok {
 			// Hard quota exhaustion cannot be fixed by the CLI's built-in retries;
 			// abort early so the Router can switch to a backup engine.
 			if sp.confirmAuthWall(cand.name, a.Pane, cliAuthWall{Rule: workerHardQuotaRule, Reason: msg}, now) {
@@ -87,7 +92,7 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 			}
 			continue
 		}
-		if errInfo, ok := sp.detectWorkerStaleAPIError(ctx, w, res.Text, a.TerminalTitle); ok {
+		if errInfo, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, w, res.Text, a.TerminalTitle, tail); ok {
 			if sp.confirmAuthWall(cand.name, a.Pane, cliAuthWall{Rule: workerStaleAPIErrorRule, Reason: errInfo.Message}, now) {
 				screenHash := progressHash(res.Text)
 				sp.mu.Lock()
@@ -866,7 +871,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	// open automatically") without stalling for StallMinutes or pressing Esc
 	// into an infinite Select-login-method loop, after a short re-scan confirms
 	// the sign-in screen is persistent rather than transient command output.
-	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerAuthDetectOptions()); ok {
+	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerScreenOptions(ctx, a.Pane, res.Text)); ok {
 		if sp.confirmAuthWall(routerName, a.Pane, wall, now) {
 			sp.handleRouterAuthWall(ctx, a.Pane, a.Kind, wall)
 		}

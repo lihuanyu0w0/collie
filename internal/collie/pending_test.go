@@ -942,18 +942,18 @@ func TestStaleFollowIncludesUnansweredCardsOutsideWorkingSet(t *testing.T) {
 	}
 	restarted := &Super{db: db, dir: sp.dir, st: reloaded}
 	var ids []string
-	for _, item := range restarted.staleFollowPending(now) {
+	for _, item := range restarted.pendingWithin7Days(now) {
 		ids = append(ids, item.ID)
 	}
-	if want := []string{opt.ID, atDay.ID, check.ID, atWeek.ID}; !slices.Equal(ids, want) {
-		t.Fatalf("stale follow = %v, want %v", ids, want)
+	if want := []string{opt.ID, fresh.ID, atDay.ID, check.ID, atWeek.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("seven-day pending context = %v, want %v", ids, want)
 	}
 	sig := restarted.evalStaleFollowGate(now)
 	line := strings.Join(sig.Summary, "\n")
-	if !sig.Fired || !strings.Contains(line, "（4 项）") {
+	if !sig.Fired || !strings.Contains(line, "超 24h 待拍板/待确认（4 项）") || !strings.Contains(line, fresh.Text) {
 		t.Fatalf("stale follow summary = %+v", sig)
 	}
-	for _, e := range []*Entry{tooOld, fresh, other, handled, answered} {
+	for _, e := range []*Entry{tooOld, other, handled, answered} {
 		if strings.Contains(line, e.Text) {
 			t.Fatalf("stale follow included %s: %s", e.ID, line)
 		}

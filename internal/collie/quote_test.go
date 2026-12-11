@@ -566,8 +566,8 @@ func TestWorkerFailureQuoteDoesNotCrossLinkToReusedSameNameWorker(t *testing.T) 
 			t.Fatalf("old failure quote must NOT jump to new worker origin/spawn (got Entry=%q, e2=%q, eSpawn2=%q): %+v",
 				reply.Re.Entry, e2.ID, eSpawn2.ID, reply.Re)
 		}
-		if reply.Re.Worker != "build" || !strings.Contains(reply.Re.Text, "502 Bad Gateway") {
-			t.Fatalf("quote = %+v, want worker=build and gen1 502 summary", reply.Re)
+		if reply.Re.Worker != "" || reply.Re.Who != "build" || !strings.Contains(reply.Re.Text, "502 Bad Gateway") {
+			t.Fatalf("quote = %+v, want display-only gen1 502 summary", reply.Re)
 		}
 		if strings.Contains(reply.Re.Text, "部署文档站点") {
 			t.Fatalf("quote leaked newer worker's task text: %+v", reply.Re)

@@ -125,12 +125,11 @@ func (sp *Super) loadHubRestartCheckpointLocked() bool {
 	sp.routerTurnPreUserCnt = cp.Turn.PreUserCnt
 	sp.restoreRouterDeliveryCheckpointLocked(&cp.Turn)
 	for _, p := range cp.LastPrompts {
-		sp.recordRouterPromptIfMissingLocked(p)
+		sp.recordRouterPromptLocked(p)
 	}
 	sp.routerPendingAck = cp.PendingAck
 	for _, ack := range cp.PendingAck {
 		sp.routerAckSeq = max(sp.routerAckSeq, ack.Seq)
-		sp.recordRouterPromptIfMissingLocked(ack.Prompt)
 	}
 	sp.routerRetries = cp.Retries
 	sp.routerRetryNextAt = cp.RetryAt

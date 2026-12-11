@@ -78,7 +78,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 			rr, rerr := sp.s.herdr.Read(rctx, paneID, "detection", "text", 0)
 			rcancel()
 			if rerr == nil {
-				if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerAuthDetectOptions()); ok {
+				if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(lctx, paneID, rr.Text)); ok {
 					if sp.confirmAuthWall(routerName, paneID, wall, sp.now()) {
 						sp.closeRouterWorkspaces(context.Background(), paneID)
 						sp.mu.Lock()
@@ -1064,23 +1064,13 @@ const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^[\W]*(?:⚠|■|⎿
 // "usage limit", "credit balance") without exhaustion predicates.
 const agentQuotaErrPattern = `quota\s+(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
 
-const agentFatalErrPattern = agentHardNonQuotaErrPattern + `|` + agentQuotaErrPattern
+// Match non-quota diagnostics at the start of the line after TUI chrome.
+var agentHardNonQuotaErrRe = regexp.MustCompile(`(?i)^(?:` + agentHardNonQuotaErrPattern + `)`)
 
-// agentHardNonQuotaErrRe matches explicit non-quota API, auth, region, gRPC,
-// and HTTP status failures regardless of line prefix.
-var agentHardNonQuotaErrRe = regexp.MustCompile(`(?i)(` + agentHardNonQuotaErrPattern + `)`)
-
-// agentFatalErrRe matches explicit API, auth, quota, and HTTP status failures
-// from an agent CLI regardless of line prefix.
-var agentFatalErrRe = regexp.MustCompile(`(?i)(` + agentFatalErrPattern + `)`)
+var agentQuotaErrRe = regexp.MustCompile(`(?i)(` + agentQuotaErrPattern + `)`)
 
 // agentErrPrefixRe matches explicit CLI error prefixes at the start of a line.
 var agentErrPrefixRe = regexp.MustCompile(`(?i)^[\W]*(⚠|■|error\b|error:|agent\s+executor\s+error\b|rpc\s+error\b|grpc\s+error\b)`)
-
-// agentErrRe matches what an agent CLI prints when it can't run (the API
-// refused, the login expired, the quota ran out), not Collie's own words about
-// a task: "the backup failed twice" and "its error output" are work, not errors.
-var agentErrRe = regexp.MustCompile(`(?i)(` + agentFatalErrPattern + `|^[\W]*(⚠|■|error\b|error:|agent\s+executor\s+error\b|rpc\s+error\b|grpc\s+error\b))`)
 
 // agentWarnRe matches non-fatal CLI warnings (such as "⚠ Warning" and
 // model-fallback notices) so a silent router turn does not mistake a soft
@@ -1125,10 +1115,12 @@ func isAgentErrLine(line string) bool {
 	if agentWarnRe.MatchString(l) {
 		return agentWarnHardAPIErrRe.MatchString(l)
 	}
-	if agentHardNonQuotaErrRe.MatchString(l) || agentErrPrefixRe.MatchString(l) {
+	body := trimWorkerErrorLine(l)
+	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
+		agentErrPrefixRe.MatchString(l) || matchCLIAuthBannerLine(l) != "" {
 		return true
 	}
-	if !agentFatalErrRe.MatchString(l) {
+	if !agentQuotaErrRe.MatchString(l) {
 		return false
 	}
 	if workerHardQuotaNegEnRe.MatchString(l) ||
@@ -1159,7 +1151,8 @@ func isRouterNormalAssistantLine(trimmed string) bool {
 	if body == "" {
 		return false
 	}
-	if agentHardNonQuotaErrRe.MatchString(body) || agentErrPrefixRe.MatchString(body) {
+	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
+		agentErrPrefixRe.MatchString(body) || matchCLIAuthBannerLine(trimmed) != "" {
 		return false
 	}
 	if (workerSummaryLeadRe.MatchString(body) || routerAssistantFatalLeadRe.MatchString(body)) &&
@@ -1203,7 +1196,7 @@ func (sp *Super) routerScreenError(screen string, extraPrompts ...string) string
 
 func routerScreenErrorEx(screen string, deliveredPrompts []string) string {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	boundary := analyzeCollieInputBoundary(lines, deliveredPrompts, true)
+	boundary := analyzeCollieInputBoundary(lines, cliAuthDetectOptions{IgnoreSpans: deliveredPrompts, AnchorAfterRouterPrompt: true})
 	return routerScreenErrorWithBoundary(lines, boundary)
 }
 
@@ -1212,35 +1205,31 @@ func routerScreenErrorEx(screen string, deliveredPrompts []string) string {
 // detection and router screen-error detection, avoiding duplicate normalization
 // and guaranteeing identical boundaries across both detectors.
 func inspectRouterScreen(screen string, deliveredPrompts []string) (cliAuthWall, bool, string) {
-	if strings.TrimSpace(screen) == "" {
-		return cliAuthWall{}, false, ""
-	}
+	return inspectRouterScreenWithOptions(screen, cliAuthDetectOptions{IgnoreSpans: deliveredPrompts, AnchorAfterRouterPrompt: true})
+}
+
+func inspectRouterScreenWithOptions(screen string, opts cliAuthDetectOptions) (cliAuthWall, bool, string) {
 	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
-	boundary := analyzeCollieInputBoundary(rawLines, deliveredPrompts, true)
-	if wall, ok := detectCLIAuthWallWithBoundary(rawLines, boundary, cliAuthDetectOptions{
-		IgnoreSpans:             deliveredPrompts,
-		AnchorAfterRouterPrompt: true,
-	}); ok {
+	boundary := analyzeCollieInputBoundary(rawLines, opts)
+	if wall, ok := detectCLIAuthWallWithBoundary(rawLines, boundary, boundary.scanStart); ok {
 		return wall, true, ""
 	}
 	return cliAuthWall{}, false, routerScreenErrorWithBoundary(rawLines, boundary)
 }
 
-func (sp *Super) inspectRouterScreen(screen string, extraPrompts ...string) (cliAuthWall, bool, string) {
-	return inspectRouterScreen(screen, sp.routerDeliveredPrompts(extraPrompts...))
+func (sp *Super) inspectRouterScreen(ctx context.Context, pane, screen string, extraPrompts ...string) (cliAuthWall, bool, string) {
+	return inspectRouterScreenWithOptions(screen, sp.routerScreenOptions(ctx, pane, screen, extraPrompts...))
 }
 
 func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary) string {
 	// Only look at what the agent printed after our prompt, never at the event text itself.
 	start := boundary.scanStart
-	envelope := boundary.relayLines
-	toolLines := boundary.toolLines
 	// Prefer scanning only the tail after the last normal assistant reply block
 	// so stale errors from earlier on screen or wrapped prose inside a completed
 	// assistant reply cannot trigger false fatal/quota errors.
 	lastReply := -1
 	for i := start; i < len(lines); i++ {
-		if envelope[i] || (i < len(toolLines) && toolLines[i]) {
+		if boundary.ignored(i) {
 			continue
 		}
 		trimmed := strings.TrimSpace(lines[i])
@@ -1253,7 +1242,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		for j := lastReply + 1; j < len(lines); j++ {
 			raw := lines[j]
 			next := strings.TrimSpace(raw)
-			if next == "" {
+			if next == "" || boundary.ignored(j) {
 				break
 			}
 			// Only absorb indented wrapped continuation lines belonging to the
@@ -1276,7 +1265,8 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		msg := first
 		for j := idx + 1; j < len(lines) && j <= idx+3; j++ {
 			next := strings.TrimSpace(lines[j])
-			if next == "" || strings.HasPrefix(next, "─") || strings.HasPrefix(next, "✻") || strings.HasPrefix(next, "Error ID") {
+			if next == "" || boundary.ignored(j) || isRouterPromptChromeLine(next) ||
+				hasExplicitErrorPrefix(next) || strings.HasPrefix(next, "Error ID") {
 				break
 			}
 			msg += " " + next
@@ -1287,7 +1277,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		return msg
 	}
 	for i := start; i < len(lines); i++ {
-		if envelope[i] || (i < len(toolLines) && toolLines[i]) {
+		if boundary.ignored(i) {
 			continue
 		}
 		l := strings.TrimSpace(lines[i])
@@ -1301,7 +1291,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		if agentWarnRe.MatchString(l) && !agentWarnHardAPIErrRe.MatchString(l) {
 			for i+1 < len(lines) {
 				next := strings.TrimSpace(lines[i+1])
-				if !isWarnContinuation(next) {
+				if boundary.relayLines[i+1] || !isWarnContinuation(next) {
 					break
 				}
 				if agentWarnHardAPIErrRe.MatchString(next) {
@@ -1417,7 +1407,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		}
 		return
 	}
-	wall, hasWall, msg := sp.inspectRouterScreen(rr.Text)
+	wall, hasWall, msg := sp.inspectRouterScreen(ctx, pane, rr.Text)
 	if hasWall {
 		sp.mu.Lock()
 		curKind := sp.effectiveRouterSettingsLocked().RouterKind
@@ -2665,7 +2655,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 	if err != nil {
 		return false
 	}
-	wall, hasWall, screenErr := sp.inspectRouterScreen(rr.Text, due.Prompt)
+	wall, hasWall, screenErr := sp.inspectRouterScreen(ctx, checkPane, rr.Text, due.Prompt)
 	if hasWall {
 		log.Printf("router delivery ack: auth wall on %s (rule=%s); hand off to router error path (triggers=%v)", checkPane, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)), due.TriggerIDs)
 		sp.mu.Lock()
