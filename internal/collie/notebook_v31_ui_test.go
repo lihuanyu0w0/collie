@@ -62,7 +62,8 @@ for (const [label, html] of [["web/index.html", htmlSrc], ["docs/demo/index.html
   assert.ok(html.includes('id="np-tab-threads"') && html.includes('id="np-tab-pins"'), label + ": keeps 话题 and 书签 tabs");
   assert.ok(!html.includes('id="np-tab-notes"') && !html.includes('id="np-panel-tasks"') && !html.includes('id="np-tasks-more"'), label + ": retired 进行中 tab/panel/pill removed");
   assert.ok(html.includes('id="np-panel-pins" role="tabpanel" aria-labelledby="np-tab-pins" hidden'), label + ": inactive bookmarks panel carries initial HTML hidden");
-  assert.ok(html.includes('M6 4h9l3 3v13l-6-4-6 4V4z'), label + ": 书签 tab includes monochrome dog-eared bookmark SVG");
+  const pinsTabM = tabsM[0].match(/<button[^>]*id="np-tab-pins"[\s\S]*?<\/button>/);
+  assert.ok(pinsTabM && !pinsTabM[0].includes("<svg") && !pinsTabM[0].includes("np-tab-ico"), label + ": 书签 slash tab stays pure text without leading SVG icon");
   const headM = html.match(/<header class="np-head"[^>]*>/);
   assert.ok(headM && headM[0].includes('data-i18n-title="notes.headTitle"'), label + ": #np-head exposes blank-area toggle tooltip");
 }
@@ -390,7 +391,12 @@ async function runSuite(label, src) {
   // C) Verify fused task card + standalone task + unowned running ad-hoc worker in #collie-threads-list
   const thHtml = getEl("#collie-threads-list").innerHTML;
   assert.ok(thHtml.includes('data-np-task-card="tk-sync"') && thHtml.includes('data-th-pick="e1"'), label + ": tk-sync fuses natively into topic e1");
-  assert.ok(thHtml.includes('class="np-ring np-task-ring is-stuck"') && thHtml.includes(">卡住<") && thHtml.includes(">3/5<"), label + ": fused task row renders 12px ring + concise 2-item tail (卡住 + 3/5)");
+  assert.ok(
+    thHtml.includes('<span class="th-pop-dot np-task-compact-dot is-stuck" aria-hidden="true"></span><svg class="np-ring np-task-ring is-stuck"') &&
+      thHtml.includes(">卡住<") &&
+      thHtml.includes(">3/5<"),
+    label + ": fused task row renders compact stuck dot alongside expanded 12px ring + concise tail (卡住 + 3/5)",
+  );
   assert.ok(
     !thHtml.includes('data-th-continue="e1"') && !thHtml.includes(">续聊<")
       && thHtml.includes(">详情<") && thHtml.includes(">任务<")

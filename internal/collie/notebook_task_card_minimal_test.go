@@ -40,6 +40,8 @@ const vm = require("node:vm");
 
 const rootDir = process.argv[1];
 const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
+const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
+const demoHtmlSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "index.html"), "utf8");
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const demoCssSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.css"), "utf8");
 const appSrc = bundle.readWebAppJS(rootDir);
@@ -48,8 +50,35 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay synced with web CSS bundle");
 
+// ─── 0. Collapsed Polish & Pure-Text Slash Tab Contracts ───
+for (const [label, html] of [["web/index.html", htmlSrc], ["docs/demo/index.html", demoHtmlSrc]]) {
+  const pinsTab = (html.match(/<button[^>]*id="np-tab-pins"[\s\S]*?<\/button>/) || [""])[0];
+  assert.ok(pinsTab.includes('data-i18n="notes.tabPins"') && pinsTab.includes('id="np-pins-cnt"'), label + ": #np-tab-pins keeps label + count");
+  assert.equal(pinsTab.includes("<svg") || pinsTab.includes("np-tab-ico"), false, label + ": #np-tab-pins omits redundant bookmark SVG icon");
+}
+
 // ─── 1. Static CSS, JS & Redline Contracts ───
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
+  assert.equal(css.includes("np-tab-ico"), false, label + ": removes dead .np-tab-ico rules");
+  assert.ok(css.includes(".th-pop-dot.np-task-compact-dot { display: none; }"), label + ": hides compact task dot by default (expanded/drawer)");
+  assert.ok(
+    css.includes(".notepane:not(.is-expanded) .th-pop-dot.np-task-compact-dot { display: block; }") &&
+      css.includes(".notepane:not(.is-expanded) .th-pop-main > .np-task-ring,") &&
+      css.includes(".notepane:not(.is-expanded) .th-task-toggle,") &&
+      css.includes(".notepane:not(.is-expanded) .th-task-inline-trig,") &&
+      css.includes(".notepane:not(.is-expanded) .th-pop-cue.is-stat,") &&
+      css.includes(".notepane:not(.is-expanded) .th-tail > .th-task-chev,") &&
+      css.includes(".notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }") &&
+      css.includes(".notepane:not(.is-expanded) .th-row-wrap.has-task-toggle > .th-pop-item { padding-right: 6px; }"),
+    label + ": collapsed .notepane:not(.is-expanded) swaps task ring for uniform dot and hides 2/3 + chevron + secondary date so status cues align flush right",
+  );
+  assert.equal(/:has\([^)]*:has\(/.test(css), false, label + ": forbids invalid nested :has() selectors");
+  assert.ok(
+    css.includes(".th-pop-title {\n  min-width: 0; flex: 0 1 auto;\n  font-size: 12px; font-weight: 400; line-height: 1.42; color: var(--fg);") &&
+      css.includes(".th-pop-item.is-stuck .th-pop-title,\n.th-pop-item.is-pending-opt .th-pop-title,\n.th-pop-item.is-attn:not(.is-pending-check) .th-pop-title { font-weight: 500; }") &&
+      css.includes(".np-item:is(.is-stuck, .is-attn) .np-item-title { font-weight: 500; }"),
+    label + ": unifies regular (400) and urgent (500) title weights across Latin/CJK and topic/task rows",
+  );
   assert.equal(css.includes("th-task-summary"), false, label + ": removes second-line .th-task-summary rules for pure 1-line collapsed tasks");
   assert.ok(css.includes("min-inline-size: 24px; min-block-size: 24px;"), label + ": .th-task-toggle preserves >=24px desktop target");
   assert.ok(
@@ -437,6 +466,19 @@ async function runSuite(label, src) {
   const activeCard = cardHtmlOf("tk-active");
   const activeMainBtn = (activeCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
   const activeToggleBtn = (activeCard.match(/<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/) || [""])[0];
+  assert.ok(
+    activeCard.includes('<span class="th-pop-dot np-task-compact-dot" aria-hidden="true"></span><svg class="np-ring np-task-ring"'),
+    label + ": active task emits uniform compact dot alongside expanded progress ring",
+  );
+  assert.ok(
+    cardHtmlOf("tk-done").includes('<span class="th-pop-dot np-task-compact-dot is-idle" aria-hidden="true"></span><svg class="np-ring np-task-ring is-idle"'),
+    label + ": idle/done task emits matching hollow idle compact dot alongside idle progress ring",
+  );
+  assert.ok(
+    cardHtmlOf("tk-entry-solo").includes('<span class="th-pop-dot np-task-compact-dot is-attn" aria-hidden="true"></span><svg class="np-ring np-task-ring is-attn"') &&
+      cardHtmlOf("tk-entry-solo").includes("is-pending is-pending-opt"),
+    label + ": decision-pending task emits matching attn compact dot + is-pending-opt title weight class alongside attn ring",
+  );
   assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": collapsed main area never leaks completed historical phases");
   assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task with progress omits visual .th-pop-date to reclaim title width");
   assert.ok(activeToggleBtn.includes(">2/4<") && activeToggleBtn.includes("th-task-chev") && !activeToggleBtn.includes("th-pop-date"), label + ": .th-task-toggle pairs only progress stat + chevron");
