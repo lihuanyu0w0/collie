@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -408,7 +410,7 @@ func parseReplyWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	approvalPayloadSHA256 := fs.String("approval-payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
 	var approveOpts flagList
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
-	reordered := reorderKnownFlagsFirst(args,
+	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
 			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true,
 			"source-label": true, "source-url": true,
@@ -420,6 +422,9 @@ func parseReplyWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 		return nil, "", err
 	}
 	if err := validateReplyCheckOptExclusion(*check, opts); err != nil {
+		return nil, "", err
+	}
+	if err := validateReplyPositionalGuard(fs.Args(), reorderMeta, in, tty); err != nil {
 		return nil, "", err
 	}
 	tp, topicWarn, err := normalizeTopicInput(*topic)
@@ -1519,19 +1524,66 @@ func cliForge(args []string) error {
 	}
 }
 
+type positionalSegment struct {
+	tokens       []string
+	precededFlag string
+	precededVal  bool
+}
+
+type flagReorderMeta struct {
+	segments []positionalSegment
+}
+
 func reorderKnownFlagsFirst(args []string, valueFlags, boolFlags map[string]bool) []string {
-	var flags, pos []string
+	reordered, _ := reorderKnownFlagsFirstDetailed(args, valueFlags, boolFlags)
+	return reordered
+}
+
+func reorderKnownFlagsFirstDetailed(args []string, valueFlags, boolFlags map[string]bool) ([]string, flagReorderMeta) {
+	var (
+		flags       []string
+		pos         []string
+		meta        flagReorderMeta
+		inPosSeg    bool
+		lastFlag    string
+		lastFlagVal bool
+	)
+	addPos := func(tok string) {
+		pos = append(pos, tok)
+		if !inPosSeg {
+			meta.segments = append(meta.segments, positionalSegment{
+				tokens:       []string{tok},
+				precededFlag: lastFlag,
+				precededVal:  lastFlagVal,
+			})
+			inPosSeg = true
+			return
+		}
+		seg := &meta.segments[len(meta.segments)-1]
+		seg.tokens = append(seg.tokens, tok)
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			pos = append(pos, args[i:]...)
+			if i+1 < len(args) {
+				meta.segments = append(meta.segments, positionalSegment{
+					tokens:       append([]string(nil), args[i+1:]...),
+					precededFlag: lastFlag,
+					precededVal:  lastFlagVal,
+				})
+			}
 			break
 		}
 		if strings.HasPrefix(a, "-") && a != "-" {
 			raw := strings.TrimLeft(a, "-")
 			name, hasEq := raw, false
+			flagTok := a
 			if eq := strings.IndexByte(raw, '='); eq >= 0 {
 				name, hasEq = raw[:eq], true
+				if eqIdx := strings.IndexByte(a, '='); eqIdx >= 0 {
+					flagTok = a[:eqIdx]
+				}
 			}
 			switch {
 			case valueFlags[name]:
@@ -1540,19 +1592,207 @@ func reorderKnownFlagsFirst(args []string, valueFlags, boolFlags map[string]bool
 					i++
 					flags = append(flags, args[i])
 				}
+				inPosSeg = false
+				lastFlag = flagTok
+				lastFlagVal = true
 			case boolFlags[name]:
 				flags = append(flags, a)
+				inPosSeg = false
+				lastFlag = flagTok
+				lastFlagVal = false
 			case len(pos) == 0:
 				// Preserve unknown flags that appear before positional args so flag.Parse reports them.
 				flags = append(flags, a)
+				inPosSeg = false
 			default:
-				pos = append(pos, a)
+				addPos(a)
 			}
 		} else {
-			pos = append(pos, a)
+			addPos(a)
 		}
 	}
-	return append(flags, pos...)
+	return append(flags, pos...), meta
+}
+
+func validateReplyPositionalGuard(posArgs []string, meta flagReorderMeta, in io.Reader, tty bool) error {
+	if len(meta.segments) > 1 {
+		return splitPositionalArgsError(meta.segments)
+	}
+	if len(posArgs) == 0 {
+		return nil
+	}
+	var (
+		segFlag    string
+		segValFlag bool
+	)
+	if len(meta.segments) == 1 {
+		segFlag = meta.segments[0].precededFlag
+		segValFlag = meta.segments[0].precededVal
+	}
+	if len(posArgs) > 1 && slices.Contains(posArgs, "-") {
+		extra := make([]string, 0, len(posArgs)-1)
+		for _, a := range posArgs {
+			if a != "-" {
+				extra = append(extra, a)
+			}
+		}
+		rawExtra := strings.Join(extra, " ")
+		if rawExtra == "" {
+			rawExtra = strings.Join(posArgs, " ")
+		}
+		snippet := previewArgSnippet(rawExtra)
+		if segValFlag && segFlag != "" {
+			return fmt.Errorf(
+				"positional arguments mix stdin marker \"-\" with stray text %q after %s — likely missing quotes around a %s value containing spaces; wrap values with spaces in quotes (e.g. %s \"A B\") and pass \"-\" alone for stdin",
+				snippet, segFlag, segFlag, segFlag,
+			)
+		}
+		return fmt.Errorf(
+			"positional arguments mix stdin marker \"-\" with extra text %q — pass \"-\" alone (or omit positional text) to read stdin, and wrap any flag value containing spaces in quotes (e.g. --opt \"A B\")",
+			snippet,
+		)
+	}
+	t := strings.Join(posArgs, " ")
+	if t != "" && t != "-" && !tty && hasUnreadStdin(in) {
+		snippet := previewArgSnippet(t)
+		if segValFlag && segFlag != "" {
+			return fmt.Errorf(
+				"refusing to silently discard non-empty stdin alongside positional text %q after %s — likely missing quotes around a %s value containing spaces; wrap values with spaces in quotes (e.g. %s \"A B\") or omit positional text when piping stdin",
+				snippet, segFlag, segFlag, segFlag,
+			)
+		}
+		return fmt.Errorf(
+			"refusing to silently discard non-empty stdin alongside positional text %q — pass reply body via either stdin or positional arguments (not both), and wrap any flag value containing spaces in quotes (e.g. --opt \"A B\")",
+			snippet,
+		)
+	}
+	return nil
+}
+
+func splitPositionalArgsError(segments []positionalSegment) error {
+	var (
+		parts    []string
+		valFlags []string
+		seenFlag = map[string]bool{}
+	)
+	for _, seg := range segments {
+		snippet := previewArgSnippet(strings.Join(seg.tokens, " "))
+		if seg.precededFlag != "" {
+			parts = append(parts, fmt.Sprintf("%q after %s", snippet, seg.precededFlag))
+			if seg.precededVal && !seenFlag[seg.precededFlag] {
+				seenFlag[seg.precededFlag] = true
+				valFlags = append(valFlags, seg.precededFlag)
+			}
+		} else {
+			parts = append(parts, fmt.Sprintf("%q", snippet))
+		}
+	}
+	if len(valFlags) == 1 {
+		f := valFlags[0]
+		return fmt.Errorf(
+			"positional arguments split across flags (%s) — likely missing quotes around a %s value containing spaces; wrap values with spaces in quotes (e.g. %s \"A B\")",
+			strings.Join(parts, ", "), f, f,
+		)
+	}
+	if len(valFlags) > 1 {
+		return fmt.Errorf(
+			"positional arguments split across flags (%s) — likely missing quotes around a flag value containing spaces (check %s; wrap values with spaces in quotes, e.g. %s \"A B\")",
+			strings.Join(parts, ", "), strings.Join(valFlags, " / "), valFlags[0],
+		)
+	}
+	return fmt.Errorf(
+		"positional arguments split across flags (%s) — keep the reply body in one argument and wrap any flag value containing spaces in quotes (e.g. --opt \"A B\")",
+		strings.Join(parts, ", "),
+	)
+}
+
+func previewArgSnippet(s string) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) > 40 {
+		return string(r[:40]) + "…"
+	}
+	return s
+}
+
+func hasUnreadStdin(in io.Reader) bool {
+	if in == nil {
+		return false
+	}
+	switch r := in.(type) {
+	case *os.File:
+		return fileHasUnreadData(r)
+	case *bytes.Buffer:
+		return strings.TrimSpace(string(r.Bytes())) != ""
+	case *strings.Reader:
+		return readerSeekerHasNonWhitespace(r, r.Len())
+	case *bytes.Reader:
+		return readerSeekerHasNonWhitespace(r, r.Len())
+	case *bufio.Reader:
+		if r.Buffered() <= 0 {
+			return false
+		}
+		b, _ := r.Peek(r.Buffered())
+		return strings.TrimSpace(string(b)) != ""
+	default:
+		if l, ok := in.(interface{ Len() int }); ok {
+			return l.Len() > 0
+		}
+		return false
+	}
+}
+
+func readerSeekerHasNonWhitespace(r io.ReadSeeker, rem int) bool {
+	if rem <= 0 {
+		return false
+	}
+	pos, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return true
+	}
+	var buf [4096]byte
+	n, _ := r.Read(buf[:])
+	_, _ = r.Seek(pos, io.SeekStart)
+	if strings.TrimSpace(string(buf[:n])) != "" {
+		return true
+	}
+	return rem > n
+}
+
+func fileHasUnreadData(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	mode := fi.Mode()
+	if mode&os.ModeCharDevice != 0 {
+		return false
+	}
+	if mode.IsRegular() {
+		pos, err := f.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return fi.Size() > 0
+		}
+		rem := fi.Size() - pos
+		if rem <= 0 {
+			return false
+		}
+		var buf [4096]byte
+		n, _ := f.Read(buf[:])
+		_, _ = f.Seek(pos, io.SeekStart)
+		if strings.TrimSpace(string(buf[:n])) != "" {
+			return true
+		}
+		return rem > int64(n)
+	}
+	if mode&(os.ModeNamedPipe|os.ModeSocket) != 0 {
+		n, ok := filePendingReadBytes(f)
+		return ok && n > 0
+	}
+	return false
 }
 
 func reorderFlagsFirst(args []string, valueFlags map[string]bool) []string {
@@ -2311,7 +2551,7 @@ Tasks: skip ` + "`tasks/`" + ` for one-off single-worker jobs (` + "`{{BIN}} lis
 Progressive L2/L3 loading: keep ` + "`notes/<topic>.md`" + ` a quick-reference card (≤ ~8 KB) and list only top-level active notes in ` + "`notes/index.md`" + `; move old logs to ` + "`notes/archive/<topic>-history.md`" + ` with an end-of-note link, opening archive files only when tracing history; pass ` + "`notes/`" + ` paths to local workers to read directly and inline needed facts in the brief for remote ` + "`--machine`" + ` workers.
 
 ## Tools (` + "`{{BIN}} <cmd>`" + `; ` + "`<cmd> --help`" + `)
-- ` + "`reply [--re ID] [--topic \"title\"] [--opt \"c\"]... [--file PATH]... [--check] [--no-copy-open] \"text\"`" + ` (single-quote ` + "`` `code` ``" + ` or pipe ` + "`-`" + `).
+- ` + "`reply [--re ID] [--topic \"title\"] [--opt \"c\"]... [--file PATH]... [--check] [--no-copy-open] \"text\"`" + ` (quote spaced --opt/--topic; '...' ` + "`` `code` ``" + `/pipe ` + "`-`" + `).
   - ` + "`--topic \"4–12 chars\"`" + ` (` + "`reply`" + `/` + "`spawn`" + `): fixed title per task/routine (no date prefix); reuse ` + "`[topic: X]`" + `/` + "`messages.md`" + `/` + "`Active topics`" + `, mint new on switch.
   - Updates/FYIs (acks/thanks/conclusions/patrols): neither ` + "`--opt`" + ` nor ` + "`--check`" + ` (` + "`--no-copy-open`" + ` on external receipts). ` + "`--check`" + ` (exclusive with ` + "`--opt`" + `) only for pure offline wrap-ups (human acts off-chat: paste draft/offline step); if Collie must verify/continue (login, approval), use ` + "`--opt`" + ` "Done — check/continue" (「已办好，继续」).
   - Questions, ` + "`Ask first`" + `, or worthwhile one-tap next step: gather facts directly or via a read-only worker for a clear pick; recommended pick first in 2–3 distinct ` + "`--opt`" + ` buttons.
