@@ -577,13 +577,13 @@ func (sp *Super) unflushedConversationSnapshotLocked(maxTurns, maxBytes int) str
 
 // writeMessages records recent Human + Collie conversation turns and appends a
 // compact deduplicated list of active topics from the last 24 hours.
-func (sp *Super) writeMessages() {
+func (sp *Super) writeMessages() error {
 	sp.msgWriteMu.Lock()
 	defer sp.msgWriteMu.Unlock()
 	sp.mu.Lock()
 	if sp.dir == "" {
 		sp.mu.Unlock()
-		return
+		return nil
 	}
 	memDir := sp.memDir()
 	entries := sp.recentConversationEntriesLocked(recentMessages, nil)
@@ -610,31 +610,10 @@ func (sp *Super) writeMessages() {
 	if len(lines) == 0 && len(activeTopics) == 0 {
 		b.WriteString("\n")
 	}
-	body := b.String()
 	if err := os.MkdirAll(memDir, 0o700); err != nil {
-		return
+		return err
 	}
-	dst := filepath.Join(memDir, "messages.md")
-	tmp, err := os.CreateTemp(memDir, "messages-*.tmp")
-	if err != nil {
-		_ = os.WriteFile(dst, []byte(body), 0o600)
-		return
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write([]byte(body)); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return
-	}
-	_ = tmp.Chmod(0o600)
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		_ = os.Remove(tmpName)
-		_ = os.WriteFile(dst, []byte(body), 0o600)
-	}
+	return writeFileAtomic(filepath.Join(memDir, "messages.md"), []byte(b.String()), 0o600)
 }
 
 func isTasksIndexName(name string) bool {

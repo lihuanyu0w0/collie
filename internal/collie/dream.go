@@ -1405,6 +1405,8 @@ Inputs: ` + "`memory/`" + `, ` + "`dream/input.md`" + ` (chat incl. [claps:N]/[d
    - ` + "`可改进 skill：`" + ` / ` + "`Skills to fix: `" + ` — ` + "`name（改哪步/补哪项检查）`" + ` (installed skills agents stumble over)
    - ` + "`已落地 skill：`" + ` / ` + "`Skills resolved: `" + ` — landed skill names
 
+Use ` + "`{{BIN}} topic`" + ` to preview and tidy clear duplicates or overly broad topics only.
+
 ## Environment & resource hygiene
 {{HYGIENE_PERMS}}
 - Safe silent cleanup (non-interactive, zero data-loss risk, no active worker in ` + "`{{BIN}} list`" + `; if evidence is incomplete, inventory only): clean merged temp git worktrees (never primary checkout; verify clean ` + "`git status --porcelain`" + `, merged into default branch, no unpushed commits) + ` + "`git worktree prune`" + `; stale ` + "`/tmp/collie-*`" + ` (>7d, confirmed temp/scratch only, not active cwd/process-referenced); dead orphan sockets (verify no live process holds them).

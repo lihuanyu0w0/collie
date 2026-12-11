@@ -132,7 +132,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	case <-time.After(8 * time.Second):
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback := wk.Cwd, wk.cwdFallbackNote
+	wkCwd, cwdFallback, wkTopic := wk.Cwd, wk.cwdFallbackNote, wk.Topic
 	s.sup.mu.Unlock()
 	res := map[string]any{"worker": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
 	if cwdFallback != "" {
@@ -141,8 +141,8 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	if wk.Label != "" {
 		res["label"] = wk.Label
 	}
-	if wk.Topic != "" {
-		res["topic"] = wk.Topic
+	if wkTopic != "" {
+		res["topic"] = wkTopic
 	}
 	if wk.OriginEntry != "" {
 		res["origin_entry"] = wk.OriginEntry

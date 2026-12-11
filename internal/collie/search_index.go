@@ -88,9 +88,10 @@ func (d searchDoc) withHash() searchDoc {
 	return d
 }
 
-// sqlExecer is satisfied by *sql.DB and *sql.Tx.
+// sqlExecer is satisfied by *sql.DB, *sql.Tx and sqliteWriteConn.
 type sqlExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
 

@@ -165,8 +165,9 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		Topic: topic, Text: body.Text, NextRun: next, Enabled: true, Owner: body.Owner}
 	sp.st.Timers = append(sp.st.Timers, t)
 	sp.changedLocked()
+	view := cloneTimer(t)
 	sp.mu.Unlock()
-	writeJSON(w, 200, t)
+	writeJSON(w, 200, view)
 }
 
 func (s *Server) superDeleteTimer(w http.ResponseWriter, r *http.Request) {

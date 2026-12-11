@@ -28,6 +28,10 @@ func (c sqliteWriteConn) QueryRow(query string, args ...any) *sql.Row {
 	return c.conn.QueryRowContext(c.ctx, query, args...)
 }
 
+func (c sqliteWriteConn) Query(query string, args ...any) (*sql.Rows, error) {
+	return c.conn.QueryContext(c.ctx, query, args...)
+}
+
 // withSQLiteWrite reserves the SQLite writer before reading or changing rows.
 // The callback can request a rollback for an idempotent no-op.
 func withSQLiteWrite(ctx context.Context, db *sql.DB, timeout time.Duration, write func(sqlExecer) (bool, error)) (bool, error) {
