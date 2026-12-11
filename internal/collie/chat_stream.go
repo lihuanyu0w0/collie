@@ -794,7 +794,7 @@ func (s *Server) lastMessage(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
-			if base.active() {
+			if base.active() || tr.lastBackgroundRaw > tr.lastForegroundRaw {
 				act := selectTurnActivityAfterBaseline(msgs, tr, base)
 				writeJSON(w, 200, map[string]any{
 					"text":                "",

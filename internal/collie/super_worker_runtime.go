@@ -41,6 +41,7 @@ func (b workerTurnBaseline) active() bool {
 type workerTurnActivity struct {
 	hasActivity       bool
 	hasUserTurn       bool
+	hasBackground     bool
 	thoughts          int
 	tools             int
 	asks              int
@@ -765,53 +766,42 @@ func (sp *Super) readWorkerDetectionScreen(ctx context.Context, w *Worker) (stri
 	return rr.Text, true
 }
 
-// workerHasBackgroundWork checks the worker's live terminal status footer for
-// running background tasks, shells, subagents, or timers. Fails open (false) on
-// read errors so genuine completions are never swallowed.
-func (sp *Super) workerHasBackgroundWork(ctx context.Context, w *Worker) bool {
-	screen, ok := sp.readWorkerDetectionScreen(ctx, w)
-	if !ok {
-		return false
-	}
-	return hasBackground(screen)
-}
-
 func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, settledStatus string, turnAt time.Time, errorOnly, fromWaiting bool) {
 	// The human chose to bypass permissions in settings, so a worker's
 	// "trust this folder?" (the folder Collie started it in) isn't theirs to
 	// click. Anything else still goes to them.
 	sp.mu.Lock()
-	ask := sp.st.Settings.AskPermissions
-	trustPaneID, trustCwd := w.PaneID, w.Cwd
-	sp.mu.Unlock()
-	if blocked && !ask && sp.answerTrust(ctx, trustPaneID, trustCwd) {
-		sp.mu.Lock()
-		if cur := sp.st.Workers[w.Name]; cur == w && !w.Ended && !w.Stopped {
-			sp.noteAnsweredLocked(w)
-		}
+	if cur := sp.st.Workers[w.Name]; cur != w || w.Stopped || w.Ended || w.Hibernating ||
+		(fromWaiting && w.Status != workerStatusWaiting) {
 		sp.mu.Unlock()
-		log.Printf("worker %s: trusted its folder %s", w.Name, trustCwd)
 		return
 	}
-	if fromWaiting && !blocked && !errorOnly {
-		if sp.workerHasBackgroundWork(ctx, w) {
-			sp.mu.Lock()
-			if !w.Ended && w.Status == "waiting" {
-				sp.initWorkerRetryMapsLocked()
-				sp.workerBgCheckAt[w.Name] = sp.now()
-			}
-			sp.mu.Unlock()
-			return
-		}
-	}
-	sp.mu.Lock()
+	snapshot := *w
+	ask := sp.st.Settings.AskPermissions
 	base := sp.workerBaseline[w.Name]
+	observedTurnAt := sp.workerTurnAt[w.Name]
 	checkedReportAt := w.ReportAt
 	if rt, ok := sp.workerReportState[w.Name]; ok && !rt.reportAt.IsZero() {
 		checkedReportAt = rt.reportAt
 	}
 	sp.mu.Unlock()
-	outcome := sp.inspectWorkerTurnOutcome(ctx, w, base, checkedReportAt, turnAt, !blocked && !errorOnly)
+	if blocked && !ask && sp.answerTrust(ctx, snapshot.PaneID, snapshot.Cwd) {
+		sp.mu.Lock()
+		if sp.workerSettleCurrentLocked(w, &snapshot, observedTurnAt, false) {
+			sp.noteAnsweredLocked(w)
+		}
+		sp.mu.Unlock()
+		log.Printf("worker %s: trusted its folder %s", snapshot.Name, snapshot.Cwd)
+		return
+	}
+	detectScreen := ""
+	hasDetectScreen := false
+	hasBg := false
+	if !blocked && !errorOnly {
+		detectScreen, hasDetectScreen = sp.readWorkerDetectionScreen(ctx, &snapshot)
+		hasBg = hasBackground(detectScreen)
+	}
+	outcome := sp.inspectWorkerTurnOutcome(ctx, &snapshot, base, checkedReportAt, turnAt, !blocked && !errorOnly && !hasBg)
 	summary := outcome.summary
 	foundNew := outcome.foundNew
 	newTurnID := outcome.newTurnID
@@ -823,25 +813,25 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		var screenText string
 		var readRes ReadResult
 		var readOK bool
-		if w.PaneID != "" && sp.s != nil && sp.s.herdr != nil {
-			if res, err := sp.s.herdr.Read(ctx, w.PaneID, "detection", "text", 0); err == nil {
+		if snapshot.PaneID != "" && sp.s != nil && sp.s.herdr != nil {
+			if res, err := sp.s.herdr.Read(ctx, snapshot.PaneID, "detection", "text", 0); err == nil {
 				readRes = res
 				readOK = true
 				screenText = res.Text
-				if matched, _ := sp.handleWorkerScreenAuthWall(ctx, w, w.PaneID, screenText, sp.now()); matched {
+				if matched, _ := sp.handleWorkerScreenAuthWall(ctx, w, snapshot.PaneID, screenText, sp.now()); matched {
 					return
 				}
-				sp.clearAuthWallPending(w.Name)
+				sp.clearAuthWallPending(snapshot.Name)
 			}
 		}
 		if !foundNew && base.active() && screenText != "" {
 			// On a blocked dialog, the terminal screen itself holds the dialog text.
 			summary = tailLines(screenText, 14)
 		}
-		choices := sp.choicesText(ctx, w.PaneID)
+		choices := sp.choicesText(ctx, snapshot.PaneID)
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		if cur := sp.st.Workers[w.Name]; cur != w || w.Stopped || w.Ended {
+		if !sp.workerSettleCurrentLocked(w, &snapshot, observedTurnAt, false) {
 			return
 		}
 		delete(sp.workerBgCheckAt, w.Name)
@@ -867,24 +857,18 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		}
 		return
 	}
-	errInfo := sp.detectWorkerAPIError(ctx, w, summary)
-	hasBg := false
-	detectScreen := ""
-	hasDetectScreen := false
+	errInfo := sp.detectWorkerAPIError(ctx, &snapshot, summary)
+	if errInfo.Message == "" && !errorOnly && !hasBg && sp.s != nil && sp.s.herdr != nil {
+		hasBg = sp.s.herdr.paneHasLocalWork(ctx, snapshot.PaneID, snapshot.Kind)
+	}
 	screenToolAfter := false
-	if !fromWaiting && errInfo.Message == "" && !errorOnly {
-		detectScreen, hasDetectScreen = sp.readWorkerDetectionScreen(ctx, w)
-		if hasDetectScreen {
-			hasBg = hasBackground(detectScreen)
-			if !hasTranscript && !checkedReportAt.IsZero() {
-				_, screenToolAfter, _ = inspectScreenPostReportTools(detectScreen)
-			}
-		}
+	if hasDetectScreen && !hasTranscript && !checkedReportAt.IsZero() {
+		_, screenToolAfter, _ = inspectScreenPostReportTools(detectScreen)
 	}
 	now := sp.now()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if cur := sp.st.Workers[w.Name]; cur != w || w.Stopped || w.Ended || (fromWaiting && w.Status != workerStatusWaiting) {
+	if !sp.workerSettleCurrentLocked(w, &snapshot, observedTurnAt, fromWaiting) {
 		return
 	}
 	_, hasPendingReport := sp.workerReportState[w.Name]
@@ -903,10 +887,15 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		return
 	}
 	if hasBg {
+		if fromWaiting {
+			return
+		}
 		sp.markWorkerPostReportWorkLocked(w.Name)
 		sp.cancelWorkerRetryLocked(w.Name)
 		sp.initWorkerRetryMapsLocked()
 		delete(sp.workerStaleWorking, w.Name)
+		delete(sp.workerWatchdog, w.Name)
+		delete(sp.lastScreen, w.Name)
 		sp.clearWorkerBlockedLocked(w.Name)
 		delete(sp.workerStartupWarned, w.Name)
 		w.RetryCount = 0
@@ -933,7 +922,9 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 	delete(sp.workerWatchdog, w.Name)
 	delete(sp.workerReportState, w.Name)
 	curBase := sp.workerBaseline[w.Name]
-	if foundNew {
+	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
+		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
+	if foundNew || alertEmpty || turnAct.hasBackground {
 		sp.initWorkerRetryMapsLocked()
 		if newTurnID != "" {
 			curBase.lastTurnID = newTurnID
@@ -941,12 +932,10 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		if newAssistantAt > curBase.lastAssistantAt {
 			curBase.lastAssistantAt = newAssistantAt
 		}
-		if turnAct.latestAt > curBase.lastActivityAt {
-			curBase.lastActivityAt = turnAct.latestAt
+		if newTurnID == "" && turnAct.latestTurnID != "" {
+			curBase.lastTurnID = turnAct.latestTurnID
 		}
-		if newAssistantAt > curBase.lastActivityAt {
-			curBase.lastActivityAt = newAssistantAt
-		}
+		curBase.lastActivityAt = max(curBase.lastActivityAt, turnAct.latestAt, newAssistantAt)
 		if turnAct.msgCount > curBase.msgCount {
 			curBase.msgCount = turnAct.msgCount
 		}
@@ -956,7 +945,7 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		if turnAct.rawAssistantCount > curBase.rawAssistantCount {
 			curBase.rawAssistantCount = turnAct.rawAssistantCount
 		}
-		curBase.emptyAlerted = false
+		curBase.emptyAlerted = alertEmpty || (curBase.emptyAlerted && !foundNew)
 		sp.workerBaseline[w.Name] = curBase
 	}
 	w.RetryCount = 0
@@ -982,25 +971,7 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 		}
 		sp.ingestWorkerEventLocked(w.Thread, w.Name,
 			fmt.Sprintf("worker %s finished a turn. Last message:\n%s", w.Name, fallback), w.Name+" 完成了一轮", "done")
-	} else if shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase) {
-		sp.initWorkerRetryMapsLocked()
-		if turnAct.latestTurnID != "" {
-			curBase.lastTurnID = turnAct.latestTurnID
-		}
-		if turnAct.latestAt > curBase.lastActivityAt {
-			curBase.lastActivityAt = turnAct.latestAt
-		}
-		if turnAct.msgCount > curBase.msgCount {
-			curBase.msgCount = turnAct.msgCount
-		}
-		if turnAct.userCount > curBase.userCount {
-			curBase.userCount = turnAct.userCount
-		}
-		if turnAct.rawAssistantCount > curBase.rawAssistantCount {
-			curBase.rawAssistantCount = turnAct.rawAssistantCount
-		}
-		curBase.emptyAlerted = true
-		sp.workerBaseline[w.Name] = curBase
+	} else if alertEmpty {
 		detail := formatWorkerEmptyTurnActivity(turnAct, hasTranscript)
 		log.Printf("worker %s: abnormal empty-output settle (%s); alerting router", w.Name, detail)
 		bin := sp.cliBin()
@@ -1014,6 +985,13 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool, set
 	if sp.s != nil {
 		sp.s.onWorkerSettledQuota(w.Kind)
 	}
+}
+
+func (sp *Super) workerSettleCurrentLocked(w, snapshot *Worker, observedTurnAt time.Time, fromWaiting bool) bool {
+	cur, sameGen := sp.workerMatchesGenerationLocked(snapshot.Name, w, snapshot.CreatedAt)
+	return sameGen && !cur.Stopped && !cur.Ended && !cur.Hibernating &&
+		cur.PaneID == snapshot.PaneID && cur.Session == snapshot.Session &&
+		sp.workerTurnAt[cur.Name].Equal(observedTurnAt) && (!fromWaiting || cur.Status == workerStatusWaiting)
 }
 
 func (sp *Super) forgetWorkerTranscripts(name string) {
@@ -1038,6 +1016,7 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 	if !base.deliveredAt.IsZero() {
 		sinceMs = base.deliveredAt.UnixMilli() - 1000
 	}
+	watermarkAt := max(base.lastActivityAt, base.lastAssistantAt)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m == nil || m.Kind != "assistant" {
@@ -1046,13 +1025,22 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 		if !base.active() {
 			return m.Text, m.TurnID, m.StartedAt, true
 		}
-		if base.msgCount > 0 && i < base.msgCount {
+		// The tail can stay at a fixed length as new messages displace old
+		// ones. Use timestamps when available and counts as a fallback.
+		if base.msgCount > 0 && i < base.msgCount && (m.StartedAt == 0 || (watermarkAt == 0 && sinceMs == 0)) {
 			continue
 		}
-		if base.lastTurnID != "" && m.TurnID != "" && m.TurnID == base.lastTurnID {
+		if base.lastTurnID != "" && m.TurnID == base.lastTurnID && !m.background {
 			continue
 		}
-		if base.lastAssistantAt > 0 && m.StartedAt > 0 && m.StartedAt <= base.lastAssistantAt {
+		after := base.lastAssistantAt
+		if m.background {
+			after = watermarkAt
+			if m.StartedAt == 0 && base.lastTurnID != "" && m.TurnID == base.lastTurnID {
+				continue
+			}
+		}
+		if m.StartedAt > 0 && m.StartedAt <= after {
 			continue
 		}
 		if m.StartedAt > 0 && sinceMs > 0 {
@@ -1060,6 +1048,9 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 				return m.Text, m.TurnID, m.StartedAt, true
 			}
 			continue
+		}
+		if m.background && m.StartedAt > watermarkAt {
+			return m.Text, m.TurnID, m.StartedAt, true
 		}
 		if base.lastTurnID != "" && m.TurnID != "" && m.TurnID != base.lastTurnID {
 			return m.Text, m.TurnID, m.StartedAt, true
@@ -1090,19 +1081,16 @@ func selectTurnActivityAfterBaseline(msgs []*Message, tr *transcript, base worke
 	if !base.deliveredAt.IsZero() {
 		sinceMs = base.deliveredAt.UnixMilli() - 1000
 	}
-	watermarkAt := base.lastAssistantAt
-	if base.lastActivityAt > watermarkAt {
-		watermarkAt = base.lastActivityAt
-	}
+	watermarkAt := max(base.lastActivityAt, base.lastAssistantAt)
 	for i, m := range msgs {
-		if m == nil {
+		if m == nil || m.background {
 			continue
 		}
 		if m.Kind != "thought" && m.Kind != "tool" && m.Kind != "ask" && m.Kind != "user" {
 			continue
 		}
 		if base.active() {
-			if base.msgCount > 0 && i < base.msgCount {
+			if base.msgCount > 0 && i < base.msgCount && (m.StartedAt == 0 || (watermarkAt == 0 && sinceMs == 0)) {
 				continue
 			}
 			if watermarkAt > 0 && m.StartedAt > 0 && m.StartedAt <= watermarkAt {
@@ -1150,23 +1138,25 @@ func selectTurnActivityAfterBaseline(msgs []*Message, tr *transcript, base worke
 			act.hasUserTurn = true
 		}
 	}
-	if tr != nil && tr.rawAssistantCount > 0 {
-		rawNew := false
-		if !base.active() {
-			rawNew = true
-		} else if base.rawAssistantCount > 0 && tr.rawAssistantCount > base.rawAssistantCount {
-			if tr.lastRawAssistantAt == 0 || (tr.lastRawAssistantAt > watermarkAt && (sinceMs == 0 || tr.lastRawAssistantAt >= sinceMs)) {
-				rawNew = true
+	if tr != nil {
+		fresh := func(index int, at int64) bool {
+			if index == 0 {
+				return false
 			}
-		} else if base.rawAssistantCount == 0 && tr.lastRawAssistantAt > 0 && tr.lastRawAssistantAt > watermarkAt && (sinceMs == 0 || tr.lastRawAssistantAt >= sinceMs) {
-			rawNew = true
+			if !base.active() {
+				return true
+			}
+			if at == 0 {
+				return base.rawAssistantCount > 0 && index > base.rawAssistantCount
+			}
+			return at > watermarkAt && at >= sinceMs && index > base.rawAssistantCount
 		}
-		if rawNew {
-			act.rawAssistant = true
+		if act.rawAssistant = fresh(tr.lastForegroundRaw, tr.lastRawAssistantAt); act.rawAssistant {
 			act.hasActivity = true
-			if tr.lastRawAssistantAt > act.latestAt {
-				act.latestAt = tr.lastRawAssistantAt
-			}
+			act.latestAt = max(act.latestAt, tr.lastRawAssistantAt)
+		}
+		if act.hasBackground = fresh(tr.lastBackgroundRaw, tr.lastBackgroundAt); act.hasBackground {
+			act.latestAt = max(act.latestAt, tr.lastBackgroundAt)
 		}
 	}
 	return act
@@ -1286,9 +1276,7 @@ func (sp *Super) readLocalWorkerTranscriptSnap(ctx context.Context, w *Worker) (
 	msgs := tr.view()
 	base.msgCount = len(msgs)
 	base.rawAssistantCount = tr.rawAssistantCount
-	if tr.lastRawAssistantAt > base.lastActivityAt {
-		base.lastActivityAt = tr.lastRawAssistantAt
-	}
+	base.lastActivityAt = max(tr.lastRawAssistantAt, tr.lastBackgroundAt)
 	inViewUsers := 0
 	for _, m := range msgs {
 		if m == nil {
@@ -1396,6 +1384,11 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 		}
 		return workerTurnOutcome{summary: "(no output captured)"}
 	}
+	if !base.active() && !turnAt.IsZero() && sp.s.resolveTranscriptKind(w.Kind) == "claude" {
+		// Direct input and monitor notifications can start a Claude turn
+		// without a Collie delivery. Use the observed turn as its lower bound.
+		base.deliveredAt = turnAt
+	}
 	if pane, machine := split(w.PaneID); machine != "" {
 		// Its transcript lives on that computer: ask its node.
 		if c, err := sp.s.herdr.Client(machine); err == nil {
@@ -1496,7 +1489,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 					}
 				}
 			}
-			if base.active() {
+			if base.active() || res.hasTranscript {
 				res.summary = "(no new output captured for this turn)"
 				return res
 			}
@@ -1566,7 +1559,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				}
 			}
 		}
-		if base.active() && (lastRes.hasTranscript || base.resumed) {
+		if (base.active() && (lastRes.hasTranscript || base.resumed)) || lastRes.activity.hasBackground {
 			// Do not fall back to raw terminal lines when a transcript exists or the
 			// session was resumed: the screen still holds previous-turn output.
 			lastRes.summary = "(no new output captured for this turn)"

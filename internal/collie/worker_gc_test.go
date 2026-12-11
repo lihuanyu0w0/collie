@@ -28,6 +28,7 @@ type gcMockPane struct {
 	cwd    string
 	sess   string
 	screen string
+	recent string
 }
 
 type gcMockNode struct {
@@ -38,6 +39,8 @@ type gcMockNode struct {
 	startedArgs  [][]string
 	startedCwds  []string
 	readErr      error
+	processInfo  map[string]PaneProcessInfo
+	processCalls int
 	closeErr     error
 	onClose      func(wsID string) (dropPane bool, err error)
 	nextWS, next int
@@ -126,10 +129,18 @@ func (n *gcMockNode) handle(method string, params map[string]any) (any, error) {
 		pid, _ := params["pane_id"].(string)
 		for _, p := range n.panes {
 			if p.paneID == pid {
-				return map[string]any{"read": map[string]any{"text": p.screen, "revision": 1}}, nil
+				screen := p.screen
+				if params["source"] == "recent" && p.recent != "" {
+					screen = p.recent
+				}
+				return map[string]any{"read": ReadResult{Text: screen, Revision: 1}}, nil
 			}
 		}
 		return nil, &HerdrError{Code: "pane_not_found", Message: "pane not found"}
+	case "pane.process_info":
+		n.processCalls++
+		pid, _ := params["pane_id"].(string)
+		return map[string]any{"process_info": n.processInfo[pid]}, nil
 	case "workspace.close":
 		wsID, _ := params["workspace_id"].(string)
 		n.closedWS = append(n.closedWS, wsID)
@@ -193,6 +204,83 @@ func (n *gcMockNode) handle(method string, params map[string]any) (any, error) {
 		return map[string]any{"ok": true}, nil
 	default:
 		return map[string]any{"ok": true}, nil
+	}
+}
+
+func TestWorkerGCReadsCurrentMonitorFooter(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	old := now.Add(-3 * time.Hour)
+	const pane = "w1:p1"
+	node := &gcMockNode{panes: []gcMockPane{{
+		name: "worker", paneID: pane, wsID: "w1", kind: "claude", status: "idle", sess: "session",
+		screen: "❯ \n  2 shells, 1 monitor\n", recent: "❯ ",
+	}}}
+	_, sp := newWorkerGCTestEnv(t, node, nil)
+	w := &Worker{
+		Name: "worker", PaneID: pane, WorkspaceID: "w1", Kind: "claude", Status: workerStatusIdle,
+		CreatedBy: routerName, CreatedAt: old, IdleSince: &old, Session: "session", Thread: mainThread,
+	}
+	sp.st.Workers[w.Name] = w
+	live := map[string]liveAgent{w.Name: {Pane: pane, Status: "idle"}}
+	answered := map[string]bool{"": true}
+	ctx := context.Background()
+
+	if got := sp.runWorkerGCSweep(ctx, live, answered, now); got != 0 || w.Ended || len(node.closedWS) != 0 {
+		t.Fatalf("GC closed worker with a live monitor: closed=%v worker=%+v", node.closedWS, w)
+	}
+	node.mu.Lock()
+	node.panes[0].screen = "● 1 shell, 1 monitor still running earlier.\n❯ \n  0 shells, 0 monitors\n"
+	node.mu.Unlock()
+	if got := sp.runWorkerGCSweep(ctx, live, answered, now); got != 1 || !w.Ended {
+		t.Fatalf("GC did not hibernate after monitor completion: closed=%v worker=%+v", node.closedWS, w)
+	}
+}
+
+func TestWorkerGCRechecksMonitorAfterPersisting(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	old := now.Add(-3 * time.Hour)
+	const pane = "w1:p1"
+	node := &gcMockNode{panes: []gcMockPane{{
+		name: "worker", paneID: pane, wsID: "w1", kind: "claude", status: "idle", sess: "session", screen: "❯ ",
+	}}}
+	_, sp := newWorkerGCTestEnv(t, node, nil)
+	w := &Worker{
+		Name: "worker", PaneID: pane, WorkspaceID: "w1", Kind: "claude", Status: workerStatusIdle,
+		CreatedBy: routerName, CreatedAt: old, IdleSince: &old, Session: "session", Thread: mainThread,
+	}
+	sp.st.Workers[w.Name] = w
+	live := map[string]liveAgent{w.Name: {Pane: pane, Status: "idle"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sp.flushMu.Lock()
+	gcDone := make(chan int, 1)
+	go func() { gcDone <- sp.runWorkerGCSweep(ctx, live, map[string]bool{"": true}, now) }()
+	for {
+		sp.mu.Lock()
+		persisting := w.Hibernating
+		sp.mu.Unlock()
+		if persisting || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	node.mu.Lock()
+	node.panes[0].screen = "❯ \n  ⏵⏵ bypass permissions on · 2 shells, 1 monitor · ↓ to manage"
+	node.mu.Unlock()
+	sp.flushMu.Unlock()
+
+	if got := <-gcDone; got != 0 || w.Hibernating || w.Ended || len(node.closedWS) != 0 || ctx.Err() != nil {
+		t.Fatalf("activity during persistence must cancel GC: closed=%v worker=%+v context=%v", node.closedWS, w, ctx.Err())
+	}
+	state, err := loadState(sp.db, sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted := state.Workers[w.Name]; persisted == nil || persisted.Hibernating || persisted.Ended {
+		t.Fatalf("activity veto did not clear persisted hibernation: %+v", persisted)
 	}
 }
 

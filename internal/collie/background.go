@@ -19,12 +19,13 @@ var bgFooter = regexp.MustCompile(
 		`|\bbackground\s+(?:task|shell|job|agent|subagent|timer|terminal)s?\s+(?:still\s+)?running\b|\btimer\s+(?:running|active|pending)\b)`,
 )
 
-// claudeBgShellFooterRe matches Claude Code's bottom status footer when one or
-// more background shells or monitors are still running while the main REPL
-// prompt is idle (e.g. "1 shell still running", "2 shells still running",
-// "· 1 shell · ↓ to manage", "· 1 monitor · ↓ to manage").
+const claudeBgUnit = `\d+\s+(?:shells?|monitors?)`
+const claudeBgCounts = `(?:` + claudeBgUnit + `\s*,\s*)*[1-9]\d*\s+(?:shells?|monitors?)(?:\s*,\s*` + claudeBgUnit + `)*(?:\s+(?:still\s+)?running)?`
+
+// Claude Code prints these counts in one footer segment, sometimes without a
+// running label or a manage hint. At least one count must be positive.
 var claudeBgShellFooterRe = regexp.MustCompile(
-	`(?i)(?:\b[1-9]\d*\s+(?:shells?|monitors?)\s+still\s+running\b|·\s*[1-9]\d*\s+(?:shells?|monitors?)\s*·\s*↓\s*to\s+manage)`,
+	`(?i)(?:^|[·•|])\s*(?:status\s*:\s*)?` + claudeBgCounts + `\s*(?:$|[·•|]|↓\s*to\s+manage\b)`,
 )
 
 var bgPromptLineRe = regexp.MustCompile(`^[❯›>](?:\s|$)`)
@@ -35,10 +36,10 @@ var bgPromptLineRe = regexp.MustCompile(`^[❯›>](?:\s|$)`)
 // assistant/summary prose above an idle prompt (e.g. "Summary: 1 background
 // task running on another host").
 var bgAbovePromptStatusRe = regexp.MustCompile(
-	`(?i)^(?:(?:status\s*:\s*)|(?:[⏵·•✻✽]\s*)*)(?:[1-9]\d*\s+(?:background\s+(?:task|shell|job|agent|subagent|timer|terminal)s?(?:\s+(?:still\s+)?running)?|task\(s\)|timer\(s\)|subagent\(s\)|agent\(s\)|(?:tasks?|jobs?|shells?|agents?|subagents?|timers?|terminals?|monitors?)\s+(?:still\s+)?running|active\s+timers?|local\s+agents?|running\s+(?:tasks?|jobs?|shells?|agents?|subagents?|timers?|terminals?|monitors?))|background\s+(?:task|shell|job|agent|subagent|timer|terminal)s?\s+(?:still\s+)?running|timer\s+(?:running|active|pending)|[1-9]\d*\s+(?:shells?|monitors?)\s*·\s*↓\s*to\s+manage)(?:\s*[·•|].*)?$`,
+	`(?i)^(?:(?:status\s*:\s*)|(?:[⏵·•✻✽]\s*)*)(?:[1-9]\d*\s+(?:background\s+(?:task|shell|job|agent|subagent|timer|terminal)s?(?:\s+(?:still\s+)?running)?|task\(s\)|timer\(s\)|subagent\(s\)|agent\(s\)|(?:tasks?|jobs?|shells?|agents?|subagents?|timers?|terminals?|monitors?)\s+(?:still\s+)?running|active\s+timers?|local\s+agents?|running\s+(?:tasks?|jobs?|shells?|agents?|subagents?|timers?|terminals?|monitors?))|background\s+(?:task|shell|job|agent|subagent|timer|terminal)s?\s+(?:still\s+)?running|timer\s+(?:running|active|pending)|` + claudeBgCounts + `)(?:\s*[·•|].*)?$`,
 )
 
-func matchBottomFooter(screen string, match func(string) bool) bool {
+func matchBottomFooter(screen string, match func(string, bool) bool) bool {
 	lines := bottomNonEmptyLines(screen, 5)
 	sawFooter := false
 	abovePrompt := false
@@ -57,13 +58,13 @@ func matchBottomFooter(screen string, match func(string) bool) bool {
 			continue
 		}
 		if abovePrompt {
-			if bgAbovePromptStatusRe.MatchString(l) && match(l) {
+			if bgAbovePromptStatusRe.MatchString(l) && match(l, true) {
 				return true
 			}
 			break
 		}
 		sawFooter = true
-		if match(l) {
+		if match(l, false) {
 			return true
 		}
 	}
@@ -74,15 +75,24 @@ func matchBottomFooter(screen string, match func(string) bool) bool {
 // borders and assistant prose above the prompt when a footer is present) to
 // detect running background tasks, shells, subagents, or timers.
 func hasBackground(screen string) bool {
-	return matchBottomFooter(screen, func(l string) bool {
-		return bgFooter.MatchString(l) || claudeBgShellFooterRe.MatchString(l)
+	return matchBottomFooter(screen, func(l string, abovePrompt bool) bool {
+		return bgFooter.MatchString(l) || matchesClaudeBackgroundCounts(l, abovePrompt)
 	})
 }
 
-// hasClaudeBackgroundShell reports whether Claude Code's bottom status footer
-// shows an active background shell still running beneath an idle prompt.
+// hasClaudeBackgroundShell recognizes Claude Code's shell and monitor counts.
 func hasClaudeBackgroundShell(screen string) bool {
-	return matchBottomFooter(screen, claudeBgShellFooterRe.MatchString)
+	return matchBottomFooter(screen, matchesClaudeBackgroundCounts)
+}
+
+func matchesClaudeBackgroundCounts(line string, abovePrompt bool) bool {
+	if !claudeBgShellFooterRe.MatchString(line) {
+		return false
+	}
+	// A bare count above the input can be stale command output. Claude
+	// puts count-only segments below the input or next to a manage hint.
+	return !abovePrompt || bgFooter.MatchString(line) ||
+		strings.HasPrefix(strings.ToLower(line), "status:") || strings.Contains(line, "↓ to manage")
 }
 
 var bgSeen = struct {
