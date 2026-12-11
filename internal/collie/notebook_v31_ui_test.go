@@ -388,24 +388,19 @@ async function runSuite(label, src) {
   T.renderNotebookPins({ force: true });
   T.renderSuper({ force: true });
 
-  // C) Verify fused task card + standalone task + unowned running ad-hoc worker in #collie-threads-list
+  // C) Verify fused task topic + zero standalone task file rows + unowned running ad-hoc worker in #collie-threads-list
   const thHtml = getEl("#collie-threads-list").innerHTML;
-  assert.ok(thHtml.includes('data-np-task-card="tk-sync"') && thHtml.includes('data-th-pick="e1"'), label + ": tk-sync fuses natively into topic e1");
+  assert.ok(thHtml.includes('data-np-task="tk-sync"') && thHtml.includes('data-th-pick="e1"'), label + ": tk-sync fuses natively into topic e1");
   assert.ok(
-    thHtml.includes('<span class="th-pop-dot np-task-compact-dot is-stuck" aria-hidden="true"></span><svg class="np-ring np-task-ring is-stuck"') &&
+    thHtml.includes('<span class="th-pop-dot is-stuck" aria-hidden="true"></span>') &&
       thHtml.includes(">卡住<") &&
-      thHtml.includes(">3/5<"),
-    label + ": fused task row renders compact stuck dot alongside expanded 12px ring + concise tail (卡住 + 3/5)",
+      thHtml.includes(">3/5<") &&
+      !thHtml.includes("th-task-toggle") &&
+      !thHtml.includes("th-task-chev") &&
+      !thHtml.includes("np-task-exp"),
+    label + ": stuck fused topic renders unified stuck dot + read-only tail (卡住 + 3/5) without inline accordion or chevron",
   );
-  assert.ok(
-    !thHtml.includes('data-th-continue="e1"') && !thHtml.includes(">续聊<")
-      && thHtml.includes(">详情<") && thHtml.includes(">任务<")
-      && thHtml.includes('class="np-task-foot-ico"')
-      && !thHtml.includes("np-task-foot-sep")
-      && !thHtml.includes("np-task-jump is-attn"),
-    label + ": fused task detail footer omits redundant 续聊 (title opens thread directly) and keeps frameless micro-icon 详情 / 任务 without separator or amber jump tint",
-  );
-  assert.ok(thHtml.includes('data-np-task-card="tk-solo"'), label + ": unmatched standalone task tk-solo stays visible in active zone");
+  assert.ok(!thHtml.includes('data-np-task="tk-solo"') && !thHtml.includes(">独立跨天任务<"), label + ": unlinked standalone task file tk-solo is omitted from conversation Topics list");
   assert.ok(thHtml.includes('data-th-standalone-worker="wk-adhoc"'), label + ": unowned ad-hoc worker wk-adhoc stays visible in active zone");
   assert.ok(thHtml.includes('data-th-worker="wk-parser"'), label + ": non-task topic renders clickable worker sub-row");
   assert.ok(thHtml.includes("np-th-inactive-fold") && thHtml.includes('data-th-pick="h1"'), label + ": >30m settled topic h1 starts inside history fold");

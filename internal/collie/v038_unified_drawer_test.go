@@ -282,14 +282,28 @@ T.closeFilePane({ immediate: true });
 assert.equal(getEl("#app").classList.contains("has-file"), false);
 assert.equal(getEl("#app").classList.contains("has-drawer"), false);
 
-// 2c) Section-1 inline slash switch 进行中 <-> 话题 replaces ONLY section-1 panel while 今日产物 & 下一条定时 stay untouched (#t12744, #t12746)
+// 2c) Section-1 inline slash switch 话题 <-> 书签 replaces ONLY section-1 panel while 今日产物 & 下一条定时 stay untouched (#t12744, #t12746)
+T.setSup({
+  router: { status: "idle", alive: true },
+  workers: [{ name: "fix-drawer", label: "三合一抽屉", pane_id: "p-w1", status: "working", task: "落地统一抽屉", ended: false }],
+  entries: [
+    { id: "e1", role: "user", text: "帮忙推进三合一抽屉", at: "2026-11-27T10:00:00Z" },
+    { id: "e2", role: "collie", text: "已派 fix-drawer 推进中", at: "2026-11-27T10:01:00Z", re: { entry: "e1", who: "你", text: "帮忙推进三合一抽屉" } },
+  ],
+  topics: [
+    { root_id: "e11", latest_id: "e11", latest_at: "2026-11-28T10:04:00Z", latest_role: "user", topic: "任务 1", title: "任务 1", total_count: 1 },
+    { root_id: "e12", latest_id: "e12", latest_at: "2026-11-28T10:03:00Z", latest_role: "user", topic: "任务 2", title: "任务 2", total_count: 1 },
+    { root_id: "e13", latest_id: "e13", latest_at: "2026-11-28T10:02:00Z", latest_role: "user", topic: "任务 3", title: "任务 3", total_count: 1 },
+    { root_id: "e14", latest_id: "e14", latest_at: "2026-11-28T10:01:00Z", latest_role: "user", topic: "任务 4", title: "任务 4", total_count: 1 },
+  ],
+});
 T.setNotebookData({
   date: "2026-11-28",
   tasks: [
-    { id: "t1", title: "任务 1", note: "进展 1", tone: "live" },
-    { id: "t2", title: "任务 2", note: "进展 2", tone: "live" },
-    { id: "t3", title: "任务 3", note: "进展 3", tone: "live" },
-    { id: "t4", title: "任务 4", note: "进展 4", tone: "idle" },
+    { id: "t1", title: "任务 1", topic: "任务 1", note: "进展 1", tone: "live" },
+    { id: "t2", title: "任务 2", topic: "任务 2", note: "进展 2", tone: "live" },
+    { id: "t3", title: "任务 3", topic: "任务 3", note: "进展 3", tone: "live" },
+    { id: "t4", title: "任务 4", topic: "任务 4", note: "进展 4", tone: "idle" },
   ],
   artifacts: [{ path: "~/report.md", name: "report.md", title: "实验复盘", ext: "md" }],
   timers: [{ id: "tm1", spec: "daily 09:00", text: "晨检", next_run: "2026-11-28T09:00:00Z" }],

@@ -583,13 +583,22 @@ assert.ok(fvBody.innerHTML.includes("/api/r1,1,99.9"), "raw mode must display ex
 
 // 2d) Floating notebook compact <-> expanded with stable DOM (.np-fold) & <1360px / drawer auto-yield
 T.setView("collie");
+T.setSup({
+  router: { status: "idle", alive: true },
+  topics: [
+    { root_id: "e1", latest_id: "e1", latest_at: "2026-11-27T10:04:00Z", latest_role: "user", topic: "任务 1", title: "任务 1", total_count: 1 },
+    { root_id: "e2", latest_id: "e2", latest_at: "2026-11-27T10:03:00Z", latest_role: "user", topic: "任务 2", title: "任务 2", total_count: 1 },
+    { root_id: "e3", latest_id: "e3", latest_at: "2026-11-27T10:02:00Z", latest_role: "user", topic: "任务 3", title: "任务 3", total_count: 1 },
+    { root_id: "e4", latest_id: "e4", latest_at: "2026-11-27T10:01:00Z", latest_role: "user", topic: "任务 4", title: "任务 4", total_count: 1 },
+  ],
+});
 T.setNotebookData({
   date: "2026-11-27",
   tasks: [
-    { id: "t1", title: "任务 1", note: "详情 1", tone: "live" },
-    { id: "t2", title: "任务 2", note: "详情 2", tone: "attn" },
-    { id: "t3", title: "任务 3", note: "详情 3", tone: "live" },
-    { id: "t4", title: "任务 4", note: "详情 4", tone: "idle" },
+    { id: "t1", title: "任务 1", topic: "任务 1", note: "详情 1", tone: "live" },
+    { id: "t2", title: "任务 2", topic: "任务 2", note: "详情 2", tone: "attn" },
+    { id: "t3", title: "任务 3", topic: "任务 3", note: "详情 3", tone: "live" },
+    { id: "t4", title: "任务 4", topic: "任务 4", note: "详情 4", tone: "idle" },
   ],
   artifacts: [
     { path: "~/a.html", name: "a.html", title: "报告 A", ext: "html", at: "2026-11-27T10:00:00Z" },

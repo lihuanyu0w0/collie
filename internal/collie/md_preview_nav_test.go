@@ -483,14 +483,11 @@ async function flush() {
   npBody.scrollTop = 132;
   const histMobStart = histIdx;
 
-  // Open task markdown from 小本本 (v0.3.18 flow)
-  const npTask = makeEl("np-t1", "BUTTON");
-  npTask.dataset.npTask = "t1";
-  npTask.dataset.npWorker = "";
-  npTask.dataset.npEntry = "";
-  npTask.dataset.npFilePath = "~/.collie/router/memory/tasks/t1.md";
-  npTask.closest = (sel) => (sel === "[data-np-task]" ? npTask : null);
-  notesPane.dispatch("click", { target: npTask, button: 0 });
+  // Open markdown artifact from 小本本
+  const npFile = makeEl("np-t1", "BUTTON");
+  npFile.dataset.npFile = "~/.collie/router/memory/tasks/t1.md";
+  npFile.closest = (sel) => (sel === "[data-np-file]" ? npFile : null);
+  notesPane.dispatch("click", { target: npFile, button: 0 });
   await flush();
   assert.equal(T.getFvCur().path, "~/.collie/router/memory/tasks/t1.md");
   assert.equal(T.getReturnStack().length, 1);

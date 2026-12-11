@@ -1048,9 +1048,9 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(item2.includes("is-pending") && item2.includes('class="th-pop-dot is-attn"'), "item2 shows pending amber dot for unresolved check");
   assert.ok(item2.includes("Collie：顺带发现一处重试阈值偏高，你空了确认一眼。"), "item2 renders Collie check preview");
 
-  // Thread 3: stripped worker prefix + user preview (strips attachment trailer & bold) + idle dot (NO attn dot)
+  // Thread 3: stripped worker prefix + settled non-urgent stays single-line (no 2nd-line preview) + idle dot (NO attn dot)
   assert.ok(item3.includes(">夜间基准评测 · 跑出结果了，P99 下降 22%</div>"), "item3 stripped worker prefix cleanly: " + item3);
-  assert.ok(item3.includes("你：先停吧，结论够清楚了"), "item3 renders cleaned user latest-reply preview");
+  assert.ok(!item3.includes("th-pop-preview"), "settled non-urgent thread stays single-line without .th-pop-preview");
   assert.ok(!item3.includes("is-pending") && !item3.includes("is-attn") && item3.includes('class="th-pop-dot is-idle"'), "settled user-ended thread has hollow idle dot and NO pending attn dot");
 
   // Thread 4: dismissed/resolved options (absent from sup.pending) -> idle dot (NO attn dot)
@@ -1846,7 +1846,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(!rowS1.includes("th-pop-meta") && !rowS1.includes("含分支"), "S1 omits redundant 3rd-line meta and 含分支: " + rowS1);
   assert.ok(!rowS2.includes("th-pop-preview"), "S2 suppresses redundant preview matching title (no empty placeholder): " + rowS2);
   assert.ok(!rowS3.includes("th-pop-preview"), "S3 suppresses code-only preview (no empty placeholder): " + rowS3);
-  assert.ok(rowS4.includes('<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner"><div class="th-pop-preview"') && rowS4.includes("Collie：已派 wk-solo 跑预热脚本，预计 3 分钟出结果。"), "S4 wraps non-redundant preview in .np-fold for 1-msg explicit-topic thread: " + rowS4);
+  assert.ok(!rowS4.includes("th-pop-preview"), "S4 calm non-pending running thread stays single-line without .th-pop-preview: " + rowS4);
   assert.ok(!rowS4.includes("1 个在跑") && !rowS4.includes("1 条消息") && !rowS4.includes("th-pop-meta"), "S4 omits redundant 1 个在跑 third line: " + rowS4);
   assert.ok(!rowS5.includes("th-pop-preview") && !rowS5.includes("th-pop-meta"), "S5 suppresses redundant root preview and renders clean single-line title without meta row: " + rowS5);
 

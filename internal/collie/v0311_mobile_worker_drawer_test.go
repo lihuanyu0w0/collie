@@ -294,18 +294,17 @@ T.setNotebookData({ date: "2026-11-28", tasks: [{ id: "t1", title: "分页任务
 T.setSidePaneOverlay("notes");
 T.syncNotebookVisibility({ immediate: true });
 assert.equal(getEl("#v-collie").classList.contains("has-notes"), true);
-const npTask = makeEl("np-t", "BUTTON");
-npTask.dataset.npTask = "t1";
-npTask.dataset.npWorker = "fix-alpha";
-npTask.dataset.npTitle = "分页任务";
-npTask.closest = (sel) => (sel === "[data-np-task]" ? npTask : null);
+const npWorker = makeEl("np-w", "BUTTON");
+npWorker.dataset.thStandaloneWorker = "fix-alpha";
+npWorker.dataset.npTitle = "分页任务";
+npWorker.closest = (sel) => (sel.includes("data-th-standalone-worker") ? npWorker : null);
 let sawNoNotesAnim = false;
 const origColAdd = getEl("#v-collie").classList.add;
 getEl("#v-collie").classList.add = (...cs) => {
   if (cs.includes("no-notes-anim")) sawNoNotesAnim = true;
   return origColAdd(...cs);
 };
-getEl("#notes-pane").dispatch("click", { target: npTask, button: 0 });
+getEl("#collie-threads-list").dispatch("click", { target: npWorker, button: 0 });
 getEl("#v-collie").classList.add = origColAdd;
 assert.equal(getEl("#v-collie").classList.contains("has-notes"), false, "notebook scrim clears immediately when handing off to worker drawer");
 assert.equal(sawNoNotesAnim, true, "notebook handoff applies no-notes-anim to suppress scrim fade overlap");

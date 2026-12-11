@@ -3413,9 +3413,11 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   border-radius: 7px;
   transition: background-color .12s ease;
 }
+.th-row-wrap.is-pinned:not(.is-active) { background: transparent; }
 .th-row-wrap.is-active { background: var(--bg-2); }
 @media (hover: hover) {
-  .th-row-wrap:hover { background: var(--bg-2); }
+  .th-row-wrap:hover,
+  .th-row-wrap.is-pinned:not(.is-active):hover { background: var(--bg-2); }
   .th-row-wrap.is-active:hover { background: var(--bg-3); }
 }
 .th-pop-item {
@@ -3429,7 +3431,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .th-row-wrap > .th-pop-item {
   flex: 1; width: 100%; max-width: 100%; margin: 0; padding: 4px 6px;
 }
-.th-row-wrap.has-task-toggle > .th-pop-item { padding-right: 2px; }
 .th-row-wrap > .th-pop-item:hover,
 .th-row-wrap > .th-pop-item.active,
 .th-row-wrap > .th-pop-item.active:hover { background: transparent; }
@@ -3438,43 +3439,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .th-pop-item.active { background: var(--bg-2); }
 .th-pop-item.active:hover { background: var(--bg-3); }
 .th-pop-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1.5px; box-shadow: none; }
-.th-task-toggle {
-  flex: none;
-  display: inline-flex; align-items: center; justify-content: center; gap: 2.5px;
-  min-inline-size: 24px; min-block-size: 24px;
-  padding: 2px 4px; margin: 0 2px 0 0;
-  border: 0; border-radius: 5px;
-  background: transparent; color: var(--fg-3);
-  cursor: pointer; white-space: nowrap;
-  transition: color 120ms ease, opacity 120ms ease;
-}
-@media (hover: hover) {
-  .th-task-toggle:hover { background: transparent; color: var(--fg); }
-}
-.th-task-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; color: var(--fg); background: transparent; }
-.th-task-toggle[aria-expanded="true"],
-.th-card.is-open .th-task-toggle { background: transparent; color: var(--fg-2); }
-.th-task-inline-trig {
-  display: inline-flex; align-items: center; gap: 2.5px; flex: none;
-}
-.th-task-toggle-stat {
-  font: 450 10px/1.2 var(--mono); font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
-}
-.th-task-chev {
-  width: 10px; height: 10px; flex: none; display: block;
-  fill: none; stroke: currentColor; stroke-width: 1.7;
-  stroke-linecap: round; stroke-linejoin: round;
-  opacity: .72; transform: rotate(0deg);
-}
-.th-tail > .th-task-chev { color: var(--fg-3); margin-inline-start: 1px; }
-.th-card.is-open .th-tail > .th-task-chev { color: var(--fg-2); }
-.th-task-toggle:hover .th-task-chev,
-.th-card.is-open .th-task-chev { opacity: .94; }
-.th-card.is-open .th-task-chev { transform: rotate(90deg); }
-@media (prefers-reduced-motion: no-preference) {
-  .th-task-chev { transition: transform 200ms var(--np-ease, cubic-bezier(.24, .82, .30, 1)), opacity 140ms ease; }
-}
 .th-pop-main {
   display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 7px; align-items: center; min-width: 0;
 }
@@ -3482,13 +3446,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   grid-template-columns: 10px minmax(0, 1fr) auto; gap: 6px;
 }
 .th-pop-main > .np-task-ring { justify-self: center; overflow: visible; transition: opacity 120ms ease; }
-.th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg-2); transform-box: fill-box; }
+.th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg-2); opacity: .78; transform-box: fill-box; }
 .th-pop-item.is-inactive .np-task-ring .np-ring-fl,
-.th-pop-item.is-idle .np-task-ring .np-ring-fl { stroke: var(--fg-3); }
-.th-pop-item.is-pending-opt .np-task-ring .np-ring-fl,
-.th-pop-item.is-attn:not(.is-pending-check) .np-task-ring .np-ring-fl { stroke: var(--attn); }
-.th-pop-item.is-pending-check .np-task-ring .np-ring-fl { stroke: var(--fg-2); }
-.th-pop-item.is-stuck .np-task-ring .np-ring-fl { stroke: var(--danger); }
+.th-pop-item.is-idle .np-task-ring .np-ring-fl { stroke: var(--fg-3); opacity: .72; }
 .th-pop-dot {
   width: 5px; height: 5px; border-radius: 50%; justify-self: center;
   background: var(--fg-2); opacity: .72;
@@ -3570,11 +3530,13 @@ html.is-idle .th-pop-dot.is-worker::after {
 .th-tail {
   display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px;
   flex: none; justify-self: end; min-width: 0;
+  transition: opacity 120ms ease;
 }
 .th-pop-cue {
   flex: none; justify-self: end; white-space: nowrap; pointer-events: none;
   font-size: 10px; font-weight: 500; line-height: 1.2; letter-spacing: .01em;
   padding: 1px 0; border: 0; background: transparent;
+  transition: opacity 120ms ease;
 }
 .th-pop-cue.is-stuck { color: var(--danger); }
 .th-pop-cue.is-opt { color: var(--attn); }
@@ -3588,11 +3550,12 @@ html.is-idle .th-pop-dot.is-worker::after {
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);
   padding: 1px 0; border: 0; background: transparent;
+  transition: opacity 120ms ease;
 }
 .th-pin-btn {
-  position: absolute; top: 12px; left: 2px; transform: translateY(-50%); z-index: 2;
-  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
-  background: transparent; color: var(--fg-3);
+  position: absolute; top: 12px; right: 4px; left: auto; transform: translateY(-50%); z-index: 2;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
+  background: var(--bg-2); color: var(--fg-3);
   display: grid; place-items: center; cursor: pointer;
   opacity: 0; pointer-events: none;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
@@ -3600,17 +3563,15 @@ html.is-idle .th-pop-dot.is-worker::after {
 .th-pin-btn svg { width: 11px; height: 11px; stroke-width: 1.75; }
 .th-pin-btn.is-pinned { color: var(--fg); }
 .th-pin-btn:hover { background: var(--bg-3); color: var(--fg); }
+.th-row-wrap.is-active .th-pin-btn { background: var(--bg-2); }
+.th-row-wrap.is-active:hover .th-pin-btn { background: var(--bg-3); }
 .th-row-wrap.is-active:hover .th-pin-btn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
 .th-pin-btn:focus-visible { opacity: 1; pointer-events: auto; outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; color: var(--fg); }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
   .th-row-wrap:not(.no-pin):hover .th-pin-btn,
   .th-row-wrap:not(.no-pin):focus-within .th-pin-btn { opacity: 1; pointer-events: auto; }
-  .th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot,
-  .th-row-wrap:not(.no-pin):focus-within .th-pop-main > .th-pop-dot,
-  .th-row-wrap:not(.no-pin):hover .th-pop-main > .np-task-ring,
-  .th-row-wrap:not(.no-pin):focus-within .th-pop-main > .np-task-ring { opacity: 0; visibility: hidden; animation: none; }
-  .th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot.is-worker::after,
-  .th-row-wrap:not(.no-pin):focus-within .th-pop-main > .th-pop-dot.is-worker::after { opacity: 0; visibility: hidden; animation: none; }
+  .th-row-wrap:not(.no-pin):hover .th-pop-main > :is(.th-tail, .th-pop-cue, .th-pop-date),
+  .th-row-wrap:not(.no-pin):focus-within .th-pop-main > :is(.th-tail, .th-pop-cue, .th-pop-date),
   .th-row-wrap:not(.no-pin):hover .th-pin-mark,
   .th-row-wrap:not(.no-pin):focus-within .th-pin-mark { opacity: 0; }
 }
@@ -3625,14 +3586,6 @@ html.is-idle .th-pop-dot.is-worker::after {
 .th-wk-sub:hover { background: var(--bg-2); color: var(--fg-2); }
 .th-wk-sub:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: -1px; color: var(--fg); }
 .th-wk-sub-txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.th-card.is-open > .np-task-exp { grid-template-rows: 1fr; pointer-events: auto; }
-.th-card.is-np-folding > .np-task-exp { grid-template-rows: 1fr; pointer-events: none; }
-.th-card.is-open > .np-task-exp > .np-task-exp-inner { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) {
-  .th-card.is-open > .np-task-exp > .np-task-exp-inner {
-    transition: opacity 210ms var(--np-ease-fade, cubic-bezier(.22, .61, .36, 1));
-  }
-}
 .th-pop-preview {
   display: block;
   min-width: 0;
@@ -3695,19 +3648,16 @@ html.is-idle .th-pop-dot.is-worker::after {
   .th-pop-item.is-pending-opt .np-task-ring .np-ring-fl,
   .th-pop-item.is-attn:not(.is-pending-check) .np-task-ring .np-ring-fl { stroke: Highlight; forced-color-adjust: none; }
   .th-pin-btn.is-pinned, .th-pin-mark { color: Highlight; }
-  .th-task-toggle { color: ButtonText; }
   .np-pin-row.is-cur::before { background: Highlight; forced-color-adjust: none; }
   .th-pop-cue, .th-pop-date, .np-item-cue, .np-item-stat { border: 0; color: CanvasText; background: transparent; }
-  .th-pop-cue.is-stuck, .th-pop-cue.is-opt, .np-item-cue.is-stuck, .np-item-cue.is-opt, .np-task-foot-btn.is-stuck, .np-adhoc-link.is-stuck { color: Highlight; }
-  .np-phase-ico.is-doing { stroke: CanvasText; forced-color-adjust: none; }
-  .np-phase-dot.is-todo { border-color: GrayText; forced-color-adjust: none; }
+  .th-pop-cue.is-stuck, .th-pop-cue.is-opt, .np-item-cue.is-stuck, .np-item-cue.is-opt, .np-adhoc-link.is-stuck { color: Highlight; }
   .td-node.is-focused:is(.is-focus-attn, .is-focus-stuck)::after { border-left: 2px solid Highlight; box-shadow: none; background: transparent; }
   .np-slash-tab[aria-selected="true"] { text-decoration: underline; text-underline-offset: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .head-text-btn, .notes-head-btn, .item-th-btn, .item-close-btn,
   .np-th-chev, .np-th-inactive-body-inner { transition: none; }
-  .th-row-wrap, .th-pin-btn, .th-pin-mark, .th-task-toggle, .th-task-chev, .th-pop-dot, .th-pop-main > .np-task-ring, .th-wk-sub { transition: none; }
+  .th-row-wrap, .th-pin-btn, .th-pin-mark, .th-tail, .th-pop-cue, .th-pop-date, .th-pop-dot, .th-pop-main > .np-task-ring, .th-wk-sub { transition: none; }
   .th-pop-dot.is-collie-busy, .th-pop-dot.is-worker::after { animation: none; }
   .notes-head-btn.is-card-open { transform: none; }
   .item-th-btn:active, .item-close-btn:active { transform: none; }

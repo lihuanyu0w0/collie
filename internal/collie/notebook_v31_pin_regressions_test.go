@@ -710,25 +710,12 @@ async function runFrontendRegressions(label, src) {
 
     const thHtml = H.getEl("#collie-threads-list").innerHTML;
     const cardM1 = extractCardByPick(thHtml, "m1");
-    assert.equal(cardM1.includes('data-np-task-item="tk-worker-a"'), true, label + ": 3a renders first worker-matched task");
-    assert.equal(cardM1.includes('data-np-task-item="tk-worker-b"'), true, label + ": 3a renders second worker-matched task");
-    assert.equal((cardM1.match(/data-np-task-item="tk-worker-b"/g) || []).length, 1, label + ": 3a deduplicates repeated task item");
-    assert.equal(cardM1.includes("协议兼容回归") && cardM1.includes("发布收尾归档"), true, label + ": 3a renders steps of both tasks");
-    assert.equal(cardM1.includes('data-np-task-doc="~/.collie/router/memory/tasks/worker-a.md"'), true, label + ": 3a exposes first task file button");
-    assert.equal(cardM1.includes('data-np-task-doc="~/.collie/router/memory/tasks/worker-b.md"'), true, label + ": 3a exposes second task file button");
-    assert.equal(cardM1.includes(">3/5<"), true, label + ": 3a aggregates progress ring stat across both deduplicated tasks");
+    assert.equal(cardM1.includes(">3/5<"), true, label + ": 3a aggregates progress stat (3/5) across both deduplicated worker-matched tasks");
+    assert.equal(cardM1.includes("np-task-exp") || cardM1.includes("np-task-sub") || cardM1.includes("th-task-toggle"), false, label + ": 3a renders pure read-only progress stat without inline accordion");
 
     const cardM10 = extractCardByPick(thHtml, "m10");
-    assert.equal(cardM10.includes('data-np-task-item="tk-root-a"') && cardM10.includes('data-np-task-item="tk-root-b"'), true, label + ": 3b renders both root-matched tasks on m10");
-    assert.equal(cardM10.includes("开启双写开关") && cardM10.includes("抽样核对读流量"), true, label + ": 3b renders steps of both root-matched tasks");
-    assert.equal(cardM10.includes('data-np-task-doc="~/.collie/router/memory/tasks/root-a.md"') && cardM10.includes('data-np-task-doc="~/.collie/router/memory/tasks/root-b.md"'), true, label + ": 3b exposes file buttons for both root-matched tasks");
-
-    // Click second task file button -> opens second task file
-    const docBtn = H.makeEl("doc-b", "BUTTON");
-    docBtn.dataset.npTaskDoc = "~/.collie/router/memory/tasks/worker-b.md";
-    docBtn.closest = (sel) => (sel === "[data-np-task-doc]" ? docBtn : null);
-    H.getEl("#notes-pane").dispatch("click", { target: docBtn });
-    assert.equal(H.openedFiles.includes("~/.collie/router/memory/tasks/worker-b.md"), true, label + ": 3a clicking second task file button opens second task file");
+    assert.equal(cardM10.includes(">1/2<"), true, label + ": 3b aggregates progress stat (1/2) across both root-matched tasks on m10");
+    assert.equal(cardM10.includes("np-task-exp") || cardM10.includes("th-task-chev"), false, label + ": 3b omits inline accordion and chevron on m10");
   }
 
   // ── 4. P1 Out-of-window pinned fallback row + 21 pinned topics never truncated ──
@@ -942,11 +929,10 @@ async function runFrontendRegressions(label, src) {
   }
 }
 
-// ─── D. CSS overflow-free borderless multi-task sub-item guard ───
+// ─── D. CSS removes obsolete inline multi-task accordion sub-item styles ───
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  assert.equal(css.includes(".np-task-sub {"), true, label + ": defines borderless .np-task-sub multi-task container");
-  assert.equal(css.includes(".np-task-sub + .np-task-sub {"), true, label + ": separates sibling sub-tasks with hairline divider");
-  assert.equal(css.includes(".np-task-sub-title {"), true, label + ": truncates long sub-task titles within 256px width");
+  assert.equal(css.includes(".np-task-sub {"), false, label + ": removes obsolete .np-task-sub container CSS");
+  assert.equal(css.includes(".np-task-exp"), false, label + ": removes obsolete .np-task-exp accordion CSS");
 }
 
 (async () => {

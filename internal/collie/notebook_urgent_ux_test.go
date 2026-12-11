@@ -605,8 +605,8 @@ async function runSuite(label, appSrc) {
   const tkOrder = tkRows.map((h) => (h.match(/data-np-task="([^"]+)"/) || [])[1]);
   assert.deepEqual(
     tkOrder,
-    ["tk-stuck-topic", "tk-stuck-solo", "tk-opt-topic", "tk-opt-solo", "tk-run", "tk-idle"],
-    label + ": fused task cards must auto-sort stuck (red) > attn (amber) > active (colorless) > idle (colorless); got " + JSON.stringify(tkOrder),
+    ["tk-stuck-topic", "tk-opt-topic", "tk-run"],
+    label + ": topic-linked tasks sort stuck (red) > attn (amber) > active (colorless) while unlinked standalone tasks stay out of Topics; got " + JSON.stringify(tkOrder),
   );
   const tkRowOf = (id) => tkRows.find((h) => h.includes('data-np-task="' + id + '"')) || "";
   assert.ok(
@@ -627,55 +627,26 @@ async function runSuite(label, appSrc) {
     tkRowOf("tk-run").includes('class="th-pop-dot"') && !tkRowOf("tk-run").includes("th-pop-cue"),
     label + ": active fused task stays colorless with zero cue: " + tkRowOf("tk-run"),
   );
-  assert.ok(
-    tkRowOf("tk-idle").includes('class="th-pop-dot is-idle"') && !tkRowOf("tk-idle").includes("th-pop-cue"),
-    label + ": standalone idle task stays colorless hollow ring with zero cue: " + tkRowOf("tk-idle"),
-  );
+  assert.equal(tkRowOf("tk-idle"), "", label + ": unlinked standalone idle task file is omitted from Topics");
+  assert.equal(tkRowOf("tk-stuck-solo"), "", label + ": unlinked standalone task file without topic is omitted from Topics");
+  assert.equal(getEl("#collie-threads-list").innerHTML.includes("th-task-toggle") || getEl("#collie-threads-list").innerHTML.includes("np-task-exp"), false, label + ": Topics list emits zero inline accordion or toggle buttons");
 
-  // 5a) Clicking fused pending topic title/main row opens thread drawer directly at e31 (NOT hijacked by worker drawer),
-  //     while clicking its independent step toggle button expands steps in-place without opening either drawer.
+  // 5a) Clicking fused pending topic row opens thread drawer directly at e31 (NOT hijacked by worker drawer)
   H.clickTaskRow("tk-opt-topic");
-  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking fused pending topic title/row directly opens thread drawer e30");
+  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking fused pending topic row directly opens thread drawer e30");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking fused pending topic must NOT hijack into worker drawer");
   const tdTaskE31Direct = H.getTdNode("e31");
   assert.ok(Boolean(tdTaskE31Direct && tdTaskE31Direct.classList.contains("is-focused") && tdTaskE31Direct.classList.contains("is-focus-attn")),
-    label + ": clicking fused pending topic title focuses & amber-pulses e31 inside topic");
+    label + ": clicking fused pending topic focuses & amber-pulses e31 inside topic");
   T.closeThreadDrawer({ immediate: true });
 
-  H.clickTaskToggle("tk-opt-topic");
-  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking independent step toggle must NOT open worker drawer");
-  assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking independent step toggle expands steps in-place without opening thread drawer");
-  assert.equal(getEl("#collie-threads-list").innerHTML.includes('data-th-continue="e30"'), false, label + ": fused task omits redundant bottom 续聊 when title opens thread drawer directly");
-
-  // 5b) Standalone stuck task WITHOUT topic on mobile (linked to main-chat entry e70):
-  //     clicking its title directly closes sheet & flashes blocked event e70 in 1 click,
-  //     while clicking its independent step toggle expands details in-place without leaving sheet.
-  ctx.innerWidth = 390;
-  T.openNotesOverlay("threads");
-  H.clickTaskToggle("tk-stuck-solo");
-  assert.equal(T.getNotesOpen(), true, label + ": clicking standalone stuck task step toggle keeps mobile notebook sheet open");
-  assert.equal(T.getActiveThreadRoot(), null, label + ": clicking step toggle does not open thread drawer");
-  H.clickTaskRow("tk-stuck-solo");
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(T.getActiveThreadRoot(), null, label + ": topicless stuck task must NOT open thread drawer");
-  assert.equal(T.getNotesOpen(), false, label + ": mobile notebook sheet closes on direct main-chat jump from title");
-  const msgE70 = H.getMsgNode("e70");
-  assert.ok(Boolean(msgE70 && msgE70.classList.contains("flash") && msgE70.classList.contains("is-flash-stuck")),
-    label + ": main chat flashes & red-pulses blocked event e70 directly from title click");
-
-  // 5c) Normal non-urgent active fused topic opens thread drawer on title click, while step toggle expands in-place and 运行详情 opens worker drawer
+  // 5b) Normal non-urgent active fused topic opens thread drawer on whole-row click
   ctx.innerWidth = 1440;
   T.syncNotebookVisibility({ immediate: true });
   H.clickTaskRow("tk-run");
-  assert.equal(T.getActiveThreadRoot(), "e50", label + ": clicking normal active fused topic title directly opens thread drawer e50");
+  assert.equal(T.getActiveThreadRoot(), "e50", label + ": clicking normal active fused topic row directly opens thread drawer e50");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking normal active fused topic must NOT hijack into worker drawer");
   T.closeThreadDrawer({ immediate: true });
-  H.clickTaskToggle("tk-run");
-  assert.equal(Boolean(T.getActiveThreadRoot()), false, label + ": clicking step toggle on active fused topic expands steps in-place");
-  assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking step toggle must NOT open worker drawer");
-  H.clickTaskWorker("wk-run");
-  assert.equal(T.getActiveWorkerKey(), "wk-run", label + ": clicking 运行详情 inside expanded task opens worker drawer");
-  T.closeWorkerDrawer({ immediate: true });
 
   // ── 6) Far off-window pending entry in split-boundary topic fetches anchor window into thread drawer ──
   H.setFetchHandler(async (url) => {

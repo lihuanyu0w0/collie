@@ -2503,14 +2503,22 @@ func (sp *Super) workerStateSnapshot(pollNow time.Time) workerStateSnap {
 	return snap
 }
 
-func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string) {
+func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time, extraEntryIDs, extraTriggerIDs []string) (entries []*Entry, pending []PendingItem, workers []*Worker, timers []*Timer, pinnedTopics []string, memDir string, history messageHistory) {
 	if sp == nil {
-		return nil, nil, nil, nil, []string{}, ""
+		return nil, nil, nil, nil, []string{}, "", messageHistory{
+			entry:   func(string) *Entry { return nil },
+			trigger: func(string) *Trigger { return nil },
+			topic:   func(*Entry) string { return "" },
+		}
 	}
 	sp.mu.Lock()
 	if sp.st == nil {
 		sp.mu.Unlock()
-		return nil, nil, nil, nil, []string{}, sp.memDir()
+		return nil, nil, nil, nil, []string{}, sp.memDir(), messageHistory{
+			entry:   func(string) *Entry { return nil },
+			trigger: func(string) *Trigger { return nil },
+			topic:   func(*Entry) string { return "" },
+		}
 	}
 	st, cached := sp.snapshotMessagesLocked()
 	workers = make([]*Worker, 0, len(sp.st.Workers))
@@ -2528,7 +2536,25 @@ func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time) (entries [
 	sp.mu.Unlock()
 
 	h := indexHistory(st, cached)
-	_ = h.loadEntryLinks(ctx, sp.db, st, pendingHistoryRoots(st))
-	pending, _ = pendingForThread(st, mainThread, now, pendingMaxAge, h.reader(st.Workers).entry)
-	return st.Entries, pending, workers, sortedTimers(timers), pinnedTopics, sp.memDir()
+	if len(extraTriggerIDs) > 0 {
+		_ = h.loadTriggers(ctx, sp.db, extraTriggerIDs)
+	}
+	roots := pendingHistoryRoots(st)
+	if len(extraEntryIDs) > 0 {
+		roots = append(roots, extraEntryIDs...)
+	}
+	for _, tid := range extraTriggerIDs {
+		if tr := h.triggers[tid]; tr != nil && strings.TrimSpace(tr.Entry) != "" {
+			roots = append(roots, strings.TrimSpace(tr.Entry))
+		}
+	}
+	for _, wk := range workers {
+		if wk != nil && cleanTopic(wk.Topic) == "" && strings.TrimSpace(wk.OriginEntry) != "" {
+			roots = append(roots, strings.TrimSpace(wk.OriginEntry))
+		}
+	}
+	_ = h.loadEntryLinks(ctx, sp.db, st, roots)
+	hr := h.reader(st.Workers)
+	pending, _ = pendingForThread(st, mainThread, now, pendingMaxAge, hr.entry)
+	return st.Entries, pending, workers, sortedTimers(timers), pinnedTopics, sp.memDir(), hr
 }

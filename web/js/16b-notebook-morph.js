@@ -93,7 +93,6 @@
 
     // Snapshot already-visible items before whole-card expand so existing visible rows
     // stay anchored at opacity: 1 while only newly revealed folded items gently fade in.
-    const preOpenTasks = new Set();
     const preOpenRefSecs = new Set();
     const preVisiblePinIds = new Set();
     const prePlansTreeHidden = !!(npPlansTreeEl && npPlansTreeEl.hidden);
@@ -103,10 +102,6 @@
           if (!el.hidden && el.classList?.contains("np-pin-row") && el.dataset?.gotoPin) {
             preVisiblePinIds.add(el.dataset.gotoPin);
           }
-        }
-      } else if (thPopList) {
-        for (const ch of thPopList.children || []) {
-          if (!ch.hidden && ch.classList?.contains("is-open")) preOpenTasks.add(ch);
         }
       }
       for (const s of refSecs) {
@@ -242,10 +237,6 @@
           if (ch.classList?.contains("np-fold-more")) {
             push(directFoldInner(ch) || ch);
           } else {
-            if (ch.classList?.contains("is-open") && !preOpenTasks.has(ch) && ch.dataset?.npHasExp !== "0") {
-              const expInner = ch.querySelector?.(".np-task-exp-inner");
-              if (expInner) push(expInner);
-            }
             const folds = ch.querySelectorAll?.(".np-fold > .np-fold-inner");
             if (folds?.length) {
               for (const inner of folds) {

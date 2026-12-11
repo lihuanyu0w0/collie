@@ -438,8 +438,6 @@ for (const [label, css] of [["web/app.css", webCss], ["docs/demo/app.css", demoC
   assert.equal(css.includes(".np-item .np-task-ring .np-ring-fl { stroke: var(--fg);"), true, label + ": task ring active stroke uses monochrome --fg");
   assert.equal(css.includes(".np-item.is-stuck .np-task-ring .np-ring-fl { stroke: var(--danger); }"), true, label + ": task ring stuck stroke uses --danger");
   assert.equal(css.includes(".np-item-stat {"), true, label + ": defines monospace .np-item-stat single-signal tail");
-  const detailRule = ruleBody(css, ".np-task-detail");
-  assert.equal(detailRule.length > 0 && !detailRule.includes("border-left"), true, label + ": .np-task-detail removes left vertical guide line");
   const adHocLinksRule = ruleBody(css, ".np-adhoc-links");
   assert.equal(adHocLinksRule.length > 0 && !adHocLinksRule.includes("border-left"), true, label + ": .np-adhoc-links removes left vertical guide line");
   const adHocLinkRule = ruleBody(css, ".np-adhoc-link");
@@ -449,12 +447,9 @@ for (const [label, css] of [["web/app.css", webCss], ["docs/demo/app.css", demoC
     label + ": .np-adhoc-link enforces single-line ellipsis truncation",
   );
   assert.equal(adHocLinkRule.includes("text-decoration: underline"), false, label + ": .np-adhoc-link stays frameless without underline");
-  const footBtnRule = ruleBody(css, ".np-task-foot-btn");
-  assert.equal(footBtnRule.length > 0 && !footBtnRule.includes("text-decoration: underline"), true, label + ": .np-task-foot-btn stays light without underline");
-  assert.equal(css.includes(".np-task-phases {") && css.includes(".np-phase.is-doing .np-phase-txt") && css.includes(".np-phase.is-done .np-phase-txt"), true, label + ": defines calm phase list styles");
-  assert.equal(css.includes(".np-task-foot-btn.is-stuck { color: var(--danger);"), true, label + ": only stuck footer link turns red");
   assert.equal(css.includes(".np-adhoc-toggle {"), true, label + ": defines compact bottom ad-hoc toggle row");
-  assert.equal(css.includes(".np-task-exp > .np-task-exp-inner,\n  .np-adhoc-body > .np-adhoc-body-inner"), true, label + ": pure opacity transition & reduced-motion coverage");
+  assert.equal(css.includes(".np-adhoc-body > .np-adhoc-body-inner"), true, label + ": pure opacity transition & reduced-motion coverage");
+  assert.equal(css.includes(".np-task-exp") || css.includes(".np-task-detail") || css.includes(".np-task-foot-btn"), false, label + ": removes obsolete inline task accordion CSS");
 }
 
 // ── 2) Runtime VM suite (Node v22 OOM-safe: scalar assertions only) ──
@@ -645,7 +640,7 @@ async function runSuite(label, appSrc) {
     "    setSup: (s) => { sup = normSup(s); },",
     "    setNotebookData: (d) => { notebookData = d; },",
     "    syncNotebookVisibility, switchNotebookTab, renderNotebook, renderCollieThreadsMenu, renderSuper, setNotesExpanded,",
-    "    isTaskOpen, taskProgressRatio,",
+    "    taskProgressRatio,",
     "    getNotesExpanded: () => notesExpanded,",
     "    getNotebookRefreshSig: () => notebookLastRefreshSig,",
     "  };",
@@ -681,7 +676,7 @@ async function runSuite(label, appSrc) {
   const cardHtmlOf = (taskId) => {
     const html = getEl("#collie-threads-list").innerHTML;
     const parts = html.split('<div class="th-card');
-    for (const p of parts) if (p.includes('data-np-task-card="' + taskId + '"')) return '<div class="th-card' + p;
+    for (const p of parts) if (p.includes('data-np-task="' + taskId + '"')) return '<div class="th-card' + p;
     return "";
   };
   const mainBtnOf = (taskId) => {
@@ -689,33 +684,28 @@ async function runSuite(label, appSrc) {
     const m = card.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/);
     return m ? m[0] : "";
   };
-  const cardOpenState = (taskId) => {
-    const c = liveCards.get(taskId);
-    return Boolean(c && c.classList.contains("is-open"));
-  };
-  const cardAriaExpanded = (taskId) => {
-    const c = liveCards.get(taskId);
-    return c ? c._qs["[data-np-task-toggle]"].getAttribute("aria-expanded") : "";
-  };
-  const cardExpInert = (taskId) => {
-    const c = liveCards.get(taskId);
-    return Boolean(c && c._qs[".np-task-exp"] && c._qs[".np-task-exp"].inert);
-  };
-  const cardExpAriaHidden = (taskId) => {
-    const c = liveCards.get(taskId);
-    return c && c._qs[".np-task-exp"] ? c._qs[".np-task-exp"].getAttribute("aria-hidden") : "";
-  };
 
   // ── 2a) 0/N progress ring ratio checks ──
   assert.equal(T.taskProgressRatio(0, 1, 4, "idle", false) >= 0.22, true, label + ": 0/4 with doing phase renders >=22% advancing arc");
   assert.equal(T.taskProgressRatio(0, 0, 4, "active", true) >= 0.22, true, label + ": 0/4 with running worker renders >=22% advancing arc");
   assert.equal(T.taskProgressRatio(0, 0, 4, "idle", false), 0, label + ": 0/4 idle with no doing/worker stays empty ring");
-  assert.equal(T.taskProgressRatio(0, 0, 4, "stuck", false), 0.25, label + ": 0/4 stuck renders 25% red arc");
+  assert.equal(T.taskProgressRatio(0, 0, 4, "stuck", false), 0.25, label + ": 0/4 stuck renders 25% arc");
 
+  const isoMinAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const baseEntries = [
+    { id: "e1", role: "user", text: "推进发布灰度回归", at: isoMinAgo(20), topic: "发布灰度回归" },
+    { id: "e2", role: "collie", text: "集成验收等待审批权限", at: isoMinAgo(18), re: { entry: "e1" }, topic: "发布灰度回归" },
+    { id: "e10", role: "user", text: "推进索引重构主线", at: isoMinAgo(16), topic: "索引重构主线" },
+    { id: "e11", role: "collie", text: "正在写入首批分片", at: isoMinAgo(15), re: { entry: "e10" }, topic: "索引重构主线" },
+    { id: "e20", role: "user", text: "日志采样清理", at: isoMinAgo(12), topic: "日志采样清理" },
+    { id: "e21", role: "collie", text: "三路并行扫描归档目录", at: isoMinAgo(11), re: { entry: "e20" }, topic: "日志采样清理" },
+    { id: "e30", role: "user", text: "冷启动基准排期", at: isoMinAgo(120), topic: "冷启动基准排期" },
+    { id: "e31", role: "collie", text: "已登记排期", at: isoMinAgo(119), re: { entry: "e30" }, topic: "冷启动基准排期" },
+  ];
   ctx.window.CollieI18n.setLang("zh");
   T.setView("collie");
   T.setState({ agents: [] });
-  T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [], pending: [], tasks_sig: "3:aaa111" });
+  T.setSup({ router: { status: "idle", alive: true }, entries: baseEntries, workers: [], pending: [], tasks_sig: "3:aaa111" });
   T.setNotebookData({
     date: "2026-12-07",
     tasks: [
@@ -830,19 +820,19 @@ async function runSuite(label, appSrc) {
   T.renderNotebook();
   T.renderCollieThreadsMenu();
 
-  // Unified 话题 badge reflects all 6 active items (4 cross-day tasks + 2 standalone ad-hoc running workers)
+  // Unified 话题 badge reflects all 6 active items (4 task-fused topics + 2 standalone ad-hoc running workers)
   assert.equal(getEl("#np-threads-cnt").textContent, "6", label + ": unified 话题 tab badge shows 6 active items");
   assert.equal(getEl("#np-threads-more").hidden, false, label + ": 6 active items exposes +3 compact pill");
 
-  // Concise max-2-item tail & 12px np-ring vs .th-pop-dot degradation & 0/N running arc vs 0/N idle empty ring
+  // Unified leading column (stuck dot for 卡住; monochrome ring for calm tracked tasks; dot for non-checklist) + read-only tail without accordion/chevron
   const bStuck = mainBtnOf("t-stuck-ring");
-  assert.equal(bStuck.includes('class="np-ring np-task-ring is-stuck"'), true, label + ": stuck checklist task renders red 12px np-ring");
+  assert.equal(bStuck.includes('class="th-pop-dot is-stuck"'), true, label + ": stuck fused topic renders unified red .th-pop-dot.is-stuck");
   assert.equal(bStuck.includes('class="th-pop-cue is-stuck"') && bStuck.includes(">卡住<"), true, label + ": stuck priority tail includes 卡住");
-  assert.equal(bStuck.includes('class="th-pop-cue is-stat"') && bStuck.includes(">2/3<"), true, label + ": stuck checklist task keeps concise 2-item tail (卡住 + 2/3)");
+  assert.equal(bStuck.includes('class="th-pop-cue is-stat"') && bStuck.includes(">2/3<"), true, label + ": stuck fused topic keeps concise 2-item read-only tail (卡住 + 2/3)");
 
   const bZeroRun = mainBtnOf("t-zero-running");
-  assert.equal(bZeroRun.includes('class="np-ring np-task-ring"'), true, label + ": 0/4 running task renders monochrome 12px np-ring");
-  assert.equal(bZeroRun.includes('class="th-pop-cue is-stat"') && bZeroRun.includes(">0/4<"), true, label + ": 0/4 running task tail shows 0/4");
+  assert.equal(bZeroRun.includes('class="np-ring np-task-ring"'), true, label + ": 0/4 running task topic renders monochrome 12px np-ring");
+  assert.equal(bZeroRun.includes('class="th-pop-cue is-stat"') && bZeroRun.includes(">0/4<"), true, label + ": 0/4 running task topic tail shows 0/4");
   const zeroRunDash = bZeroRun.match(/stroke-dasharray="([\d.]+)\s+([\d.]+)"/);
   assert.equal(Boolean(zeroRunDash && Number(zeroRunDash[1]) >= 6.5), true, label + ": 0/4 running task ring renders visible >=22% arc");
   assert.equal(bZeroRun.includes('stroke-opacity="0"'), false, label + ": 0/4 running task ring arc is visible");
@@ -852,117 +842,36 @@ async function runSuite(label, appSrc) {
 
   const bWorkers = mainBtnOf("t-workers-only");
   assert.equal(bWorkers.includes('class="th-pop-dot"'), true, label + ": task without checklist degrades to .th-pop-dot");
-  assert.equal(bWorkers.includes('class="th-pop-cue is-stat"') && bWorkers.includes(">3 在跑<"), true, label + ": non-checklist multi-worker task shows 3 在跑");
+  assert.equal(bWorkers.includes('class="th-pop-cue is-stat"') && bWorkers.includes(">3 在跑<"), true, label + ": non-checklist multi-worker topic shows 3 在跑");
 
-  // Human-readable phases rendered cleanly; NO truncated goal/note stacked above phases & NO raw worker long titles dumped
-  const visibleText = (h) => String(h || "").replace(/<[^>]*>/g, "");
-  const stuckCardHtml = cardHtmlOf("t-stuck-ring");
-  const stuckVisible = visibleText(stuckCardHtml);
-  assert.equal(stuckCardHtml.includes('class="np-task-phases"'), true, label + ": task with phases renders clean phase list");
-  assert.equal(stuckCardHtml.includes('class="np-phase is-done"') && stuckCardHtml.includes("完成接口字段改造"), true, label + ": renders done phase row");
-  assert.equal(stuckCardHtml.includes('class="np-phase is-doing"') && stuckCardHtml.includes("排查审批权限阻塞"), true, label + ": renders doing phase row");
-  assert.equal(stuckCardHtml.includes("np-task-stage"), false, label + ": task with phases omits redundant truncated stage note");
-  assert.equal(stuckVisible.includes("集成验收长名称不应堆砌到正文里"), false, label + ": expanded visible body omits raw worker long label text");
-  assert.equal(stuckCardHtml.includes(">详情<") && stuckCardHtml.includes(">任务<") && stuckCardHtml.includes('class="np-task-foot-ico"'), true, label + ": renders lightweight single-line micro-icon footer with 详情 and 任务");
-  assert.equal(stuckCardHtml.includes("每日巡检"), false, label + ": expanded card must NOT duplicate timer rows");
-  assert.equal(stuckCardHtml.includes("归档"), false, label + ": expanded card must NOT contain archive buttons");
+  // Zero inline accordion / phase list / archive / timer duplication inside topic list
+  const listHtml = getEl("#collie-threads-list").innerHTML;
+  assert.equal(listHtml.includes("np-task-exp") || listHtml.includes("np-task-phases") || listHtml.includes("th-task-toggle") || listHtml.includes("th-task-chev"), false, label + ": omits inline task accordion, phases, toggle, and chevron");
+  assert.equal(listHtml.includes("每日巡检"), false, label + ": topic list must NOT duplicate timer rows");
+  assert.equal(listHtml.includes("归档"), false, label + ": topic list must NOT contain archive buttons");
 
-  const zeroRunCardHtml = cardHtmlOf("t-zero-running");
-  const zeroRunVisible = visibleText(zeroRunCardHtml);
-  assert.equal(zeroRunCardHtml.includes('class="np-phase is-todo"') && zeroRunCardHtml.includes("核对抽样精度"), true, label + ": renders todo phase row");
-  assert.equal(zeroRunCardHtml.includes(">详情<") && zeroRunCardHtml.includes(">任务<") && zeroRunCardHtml.includes('class="np-task-foot-ico"'), true, label + ": active multi-worker card shows micro-icon 详情 + 任务");
-  assert.equal(zeroRunVisible.includes("写入切片长标题"), false, label + ": active multi-worker visible body does not dump raw worker long titles");
-
-  const workersOnlyCardHtml = cardHtmlOf("t-workers-only");
-  assert.equal(workersOnlyCardHtml.includes('class="np-item-note np-task-stage"') && workersOnlyCardHtml.includes("三路并行扫描归档目录"), true, label + ": task without phases falls back to calm stage sentence");
-
-  // ── 2b) Bidirectional sync with global expand/collapse + single-item reverse override + ZERO innerHTML rebuild ──
-  assert.equal(cardOpenState("t-stuck-ring"), false, label + ": compact mode starts with cards closed");
-  assert.equal(cardOpenState("t-zero-running"), false, label + ": compact mode starts with t-zero-running closed");
-
-  const rendersBeforeToggle = tasksListInnerSetCount;
-  const htmlBeforeToggle = tasksListEl.innerHTML;
-
-  // Compact single-item expand (in-place, zero innerHTML rebuild)
-  clickAttrInTasks("data-np-task-toggle", "t-stuck-ring");
-  assert.equal(openedWorkers.length, 0, label + ": clicking main row must NOT hijack to worker drawer");
-  assert.equal(openedFiles.length, 0, label + ": clicking main row must NOT immediately open doc");
-  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": single-item expand mutates in-place without innerHTML rebuild");
-  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": clicked card opens in-place");
-  assert.equal(cardAriaExpanded("t-stuck-ring"), "true", label + ": opened card sets aria-expanded=true");
-  assert.equal(cardExpAriaHidden("t-stuck-ring"), "false", label + ": opened card sets aria-hidden=false");
-  assert.equal(cardExpInert("t-stuck-ring"), false, label + ": opened card clears inert");
-  assert.equal(cardOpenState("t-zero-running"), false, label + ": sibling card stays closed in compact mode");
-
-  // Clicking footer worker & 任务文件 links opens worker drawer & markdown preview with returnTo
-  clickAttrInTasks("data-np-task-worker", "wk-ver");
-  assert.equal(openedWorkers.length, 1, label + ": footer 运行详情 opens primary worker drawer");
-  assert.equal(openedWorkers[0].worker, "wk-ver", label + ": opens prioritized stuck worker wk-ver");
-  assert.equal(openedWorkers[0].hasReturn, true, label + ": preserves notebook returnTo");
-
-  clickAttrInTasks("data-np-task-doc", "~/.collie/router/memory/tasks/t-stuck-ring.md");
-  assert.equal(openedFiles.length, 1, label + ": 任务文件 opens task markdown preview");
-  assert.equal(openedFiles[0].path, "~/.collie/router/memory/tasks/t-stuck-ring.md");
-  assert.equal(openedFiles[0].hasReturn, true);
-
-  // Global expand -> keeps untouched task cards COLLAPSED by default (no wall of completed phases) while preserving manually opened cards, with ZERO #collie-threads-list.innerHTML rebuild
+  // Global expand/collapse keeps #collie-threads-list.innerHTML byte-identical (0 rebuilds)
+  const rendersBeforeExpand = tasksListInnerSetCount;
+  const htmlBeforeExpand = tasksListEl.innerHTML;
   T.setNotesExpanded(true);
   assert.equal(T.getNotesExpanded(), true, label + ": global expand active");
-  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": global expand must NOT rebuild #collie-threads-list.innerHTML");
-  assert.equal(tasksListEl.innerHTML, htmlBeforeToggle, label + ": #collie-threads-list.innerHTML string stays byte-identical on global expand");
-  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": manually opened card stays open across global expand");
-  assert.equal(cardAriaExpanded("t-stuck-ring"), "true", label + ": manually opened card keeps aria-expanded=true");
-  assert.equal(cardExpAriaHidden("t-stuck-ring"), "false", label + ": manually opened card keeps aria-hidden=false");
-  assert.equal(cardExpInert("t-stuck-ring"), false, label + ": manually opened card stays non-inert");
-  for (const tid of ["t-zero-running", "t-workers-only", "t-zero-idle"]) {
-    assert.equal(cardOpenState(tid), false, label + ": global expand keeps untouched card " + tid + " collapsed by default");
-    assert.equal(cardAriaExpanded(tid), "false", label + ": global expand keeps aria-expanded=false on " + tid);
-    assert.equal(cardExpAriaHidden(tid), "true", label + ": global expand keeps aria-hidden=true on " + tid);
-    assert.equal(cardExpInert(tid), true, label + ": global expand keeps inert=true on " + tid);
-  }
-
-  // Single-item on-demand expand while globally expanded (in-place, zero innerHTML rebuild)
-  clickAttrInTasks("data-np-task-toggle", "t-zero-running");
-  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": on-demand expand while globally expanded stays in-place");
-  assert.equal(T.isTaskOpen("t-zero-running"), true, label + ": clicking toggle opens single task while globally expanded");
-  assert.equal(cardOpenState("t-zero-running"), true, label + ": opened card gains .is-open");
-  assert.equal(cardAriaExpanded("t-zero-running"), "true", label + ": opened card sets aria-expanded=true");
-  assert.equal(cardExpInert("t-zero-running"), false, label + ": opened card clears inert");
-  assert.equal(cardOpenState("t-stuck-ring"), true, label + ": previously opened card stays open");
-  assert.equal(cardOpenState("t-zero-idle"), false, label + ": sibling card stays collapsed");
-
-  // Re-collapse single task while globally expanded
-  clickAttrInTasks("data-np-task-toggle", "t-zero-running");
-  assert.equal(T.isTaskOpen("t-zero-running"), false, label + ": clicking opened card again collapses it cleanly");
-  assert.equal(cardOpenState("t-zero-running"), false);
-  assert.equal(cardAriaExpanded("t-zero-running"), "false");
-  assert.equal(cardExpInert("t-zero-running"), true);
-
-  // Global collapse -> clears ALL manually opened cards back to compact in-place (zero innerHTML rebuild)
+  assert.equal(tasksListInnerSetCount, rendersBeforeExpand, label + ": global expand must NOT rebuild #collie-threads-list.innerHTML");
+  assert.equal(tasksListEl.innerHTML, htmlBeforeExpand, label + ": #collie-threads-list.innerHTML string stays byte-identical on global expand");
   T.setNotesExpanded(false);
   assert.equal(T.getNotesExpanded(), false, label + ": global collapse active");
-  assert.equal(tasksListInnerSetCount, rendersBeforeToggle, label + ": global collapse must NOT rebuild #collie-threads-list.innerHTML");
-  for (const tid of ["t-stuck-ring", "t-zero-running", "t-workers-only", "t-zero-idle"]) {
-    assert.equal(T.isTaskOpen(tid), false, label + ": global collapse resets " + tid);
-    assert.equal(cardOpenState(tid), false, label + ": global collapse removes .is-open from " + tid);
-    assert.equal(cardAriaExpanded(tid), "false", label + ": global collapse sets aria-expanded=false on " + tid);
-    assert.equal(cardExpInert(tid), true, label + ": global collapse restores inert on " + tid);
-  }
+  assert.equal(tasksListInnerSetCount, rendersBeforeExpand, label + ": global collapse must NOT rebuild #collie-threads-list.innerHTML");
 
   // Unowned standalone ad-hoc workers surface directly in active zone without losing work
-  const listHtml = getEl("#collie-threads-list").innerHTML;
   assert.equal(listHtml.includes('data-th-standalone-worker="wk-quick-1"') && listHtml.includes('data-th-standalone-worker="wk-quick-2"'), true, label + ": unowned ad-hoc workers surface directly in active zone");
   clickAttrInTasks("data-th-standalone-worker", "wk-quick-2");
-  assert.equal(openedWorkers.length, 2, label + ": clicking standalone ad-hoc worker opens worker drawer");
-  assert.equal(openedWorkers[1].worker, "wk-quick-2");
+  assert.equal(openedWorkers.length, 1, label + ": clicking standalone ad-hoc worker opens worker drawer");
+  assert.equal(openedWorkers[0].worker, "wk-quick-2");
 
-  // Bilingual switch to English updates tail, 详情 -> Details, 任务 -> Task cleanly
+  // Bilingual switch to English updates read-only tails cleanly
   ctx.window.CollieI18n.setLang("en");
   T.renderCollieThreadsMenu();
   const enHtml = getEl("#collie-threads-list").innerHTML;
   assert.equal(enHtml.includes(">3 live<"), true, label + ": English running count tail renders 3 live");
-  assert.equal(enHtml.includes(">Task<"), true, label + ": English task file link renders Task");
-  assert.equal(enHtml.includes(">Details<"), true, label + ": English worker link renders Details");
   assert.equal(enHtml.includes(">Running<"), false, label + ": quiet non-urgent standalone running worker omits noisy Running cue");
   assert.equal(enHtml.includes(">Stuck<"), true, label + ": stuck standalone worker keeps restrained Stuck cue");
   ctx.window.CollieI18n.setLang("zh");

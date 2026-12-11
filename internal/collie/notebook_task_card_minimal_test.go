@@ -60,17 +60,14 @@ for (const [label, html] of [["web/index.html", htmlSrc], ["docs/demo/index.html
 // ─── 1. Static CSS, JS & Redline Contracts ───
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
   assert.equal(css.includes("np-tab-ico"), false, label + ": removes dead .np-tab-ico rules");
+  assert.ok(css.includes(".th-pop-dot.np-task-compact-dot { display: block; }") || css.includes(".th-pop-dot.np-task-compact-dot { display: none; }"), label + ": defines compact task dot swap");
   assert.ok(css.includes(".th-pop-dot.np-task-compact-dot { display: none; }"), label + ": hides compact task dot by default (expanded/drawer)");
   assert.ok(
     css.includes(".notepane:not(.is-expanded) .th-pop-dot.np-task-compact-dot { display: block; }") &&
       css.includes(".notepane:not(.is-expanded) .th-pop-main > .np-task-ring,") &&
-      css.includes(".notepane:not(.is-expanded) .th-task-toggle,") &&
-      css.includes(".notepane:not(.is-expanded) .th-task-inline-trig,") &&
       css.includes(".notepane:not(.is-expanded) .th-pop-cue.is-stat,") &&
-      css.includes(".notepane:not(.is-expanded) .th-tail > .th-task-chev,") &&
-      css.includes(".notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }") &&
-      css.includes(".notepane:not(.is-expanded) .th-row-wrap.has-task-toggle > .th-pop-item { padding-right: 6px; }"),
-    label + ": collapsed .notepane:not(.is-expanded) swaps task ring for uniform dot and hides 2/3 + chevron + secondary date so status cues align flush right",
+      css.includes(".notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }"),
+    label + ": collapsed .notepane:not(.is-expanded) swaps task ring for uniform dot and hides 2/3 stat + secondary date so status cues align flush right",
   );
   assert.equal(/:has\([^)]*:has\(/.test(css), false, label + ": forbids invalid nested :has() selectors");
   assert.ok(
@@ -79,32 +76,20 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
       css.includes(".np-item:is(.is-stuck, .is-attn) .np-item-title { font-weight: 500; }"),
     label + ": unifies regular (400) and urgent (500) title weights across Latin/CJK and topic/task rows",
   );
-  assert.equal(css.includes("th-task-summary"), false, label + ": removes second-line .th-task-summary rules for pure 1-line collapsed tasks");
-  assert.ok(css.includes("min-inline-size: 24px; min-block-size: 24px;"), label + ": .th-task-toggle preserves >=24px desktop target");
+  assert.equal(css.includes("th-task-summary"), false, label + ": removes second-line .th-task-summary rules for pure 1-line calm rows");
+  assert.equal(css.includes("th-task-toggle") || css.includes("th-task-chev") || css.includes("np-task-exp"), false, label + ": removes inline task accordion, toggle button, and chevron CSS completely");
   assert.ok(
-    css.includes(".th-task-toggle[aria-expanded=\"true\"],\n.th-card.is-open .th-task-toggle { background: transparent; color: var(--fg-2); }"),
-    label + ": expanded .th-task-toggle stays box-free (transparent background, ink/chevron emphasis only)",
+    css.includes("@media (hover: hover) {\n  .th-row-wrap:hover,\n  .th-row-wrap.is-pinned:not(.is-active):hover { background: var(--bg-2); }"),
+    label + ": guards row hover behind @media (hover: hover) and keeps resting pinned rows background-free",
   );
-  assert.ok(
-    css.includes("@media (hover: hover) {\n  .th-row-wrap:hover { background: var(--bg-2); }") &&
-      css.includes("@media (hover: hover) {\n  .th-task-toggle:hover { background: transparent; color: var(--fg); }\n}"),
-    label + ": guards row/toggle hover behind @media (hover: hover) to prevent sticky touch gray boxes",
-  );
-  assert.ok(css.includes(".th-task-inline-trig {"), label + ": pairs inline progress + chevron cleanly on non-fused tasks");
-  assert.ok(css.includes(".np-phase-ico.is-doing {") && !css.includes(".np-phase-dot.is-doing"), label + ": replaces solid doing dot with monochrome hairline SVG icon");
-  assert.ok(css.includes(".np-phase.is-doing .np-phase-txt { color: var(--fg-2); font-weight: 450; }"), label + ": keeps expanded doing step text subordinate to topic titles");
-  assert.ok(css.includes("padding: 2px 0 3px 17px;") && css.includes(".notepane .th-card .np-task-detail { padding-left: 19px; }"), label + ": indents expanded steps flush with title text start across desktop and drawer");
-  assert.ok(
-    css.includes("justify-content: flex-start; flex-wrap: nowrap; gap: 6px;") &&
-      css.includes(".np-task-foot-btn.np-task-doc { flex: none; color: var(--fg-3); }") &&
-      !css.includes(".np-task-foot-btn.np-task-doc { flex: none; margin-inline-start: auto;"),
-    label + ": left-aligns task footer actions compactly beneath step text",
-  );
+  assert.ok(css.includes(".th-row-wrap.is-pinned:not(.is-active) { background: transparent; }"), label + ": pinned topic rows never get a resting gray fill");
 }
 for (const [label, src] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
-  assert.equal(src.includes("notesCollapsedTasks"), false, label + ": removes inverted notesCollapsedTasks set in favor of single notesExpandedTasks source of truth");
+  assert.equal(src.includes("notesCollapsedTasks"), false, label + ": removes inverted notesCollapsedTasks set");
+  assert.equal(src.includes("notesExpandedTasks"), false, label + ": removes dead notesExpandedTasks accordion state");
   assert.equal(src.includes("pickTaskCollapsedSummary"), false, label + ": removes collapsed task summary picker");
   assert.equal(src.includes("th-task-summary"), false, label + ": never emits .th-task-summary markup");
+  assert.equal(src.includes("th-task-toggle") || src.includes("np-task-exp"), false, label + ": never emits inline task accordion or dual-hotzone toggle");
 }
 const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 for (const rel of [
@@ -306,7 +291,7 @@ async function runSuite(label, src) {
     "    syncNotebookVisibility, setNotesExpanded, switchNotebookTab, renderNotebook, renderCollieThreadsMenu, closeThreadDrawer,",
     "    getActiveThreadRoot: () => activeThreadRoot,",
     "    getNotesOpen: () => notesOpen,",
-    "    isTaskOpen, isNotebookExpanded, isNotesDrawerMode,",
+    "    isNotebookExpanded, isNotesDrawerMode,",
     "  };",
     "})();",
   ].join("\n");
@@ -424,7 +409,7 @@ async function runSuite(label, src) {
     return ds;
   };
   const cardHtmlOf = (tid) => {
-    const part = thListEl.innerHTML.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task-card="' + tid + '"')) || "";
+    const part = thListEl.innerHTML.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task="' + tid + '"')) || "";
     return part ? '<div class="th-card' + part : "";
   };
   const clickBtnFromCard = (tid, selectorRe, matchSel) => {
@@ -441,134 +426,65 @@ async function runSuite(label, src) {
   T.renderNotebook();
   T.renderCollieThreadsMenu();
 
-  // A) Desktop expanded mode: ALL task cards default collapsed & pure 1-line (ZERO .th-task-summary),
-  //    regular non-task topics keep preview & cross-day date intact, and task tails never sandwich date between progress and chevron
+  // A) Single-line calm topics, zero inline accordion/chevron, zero unlinked standalone task file rows
   T.setNotesExpanded(true);
   assert.equal(T.isNotebookExpanded(), true);
-  for (const tid of ["tk-active", "tk-done", "tk-long", "tk-entry-solo", "tk-solo-no-chat"]) {
-    assert.equal(T.isTaskOpen(tid), false, label + ": desktop expanded keeps " + tid + " collapsed by default");
-    const c = liveCards.get(tid);
-    assert.equal(c.classList.contains("is-open"), false, label + ": " + tid + " has no .is-open by default");
-    assert.equal(c._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "false");
-    assert.equal(c._qs[".np-task-exp"].inert, true);
-    assert.equal(c._qs[".np-task-exp"].getAttribute("aria-hidden"), "true");
+  assert.equal(cardHtmlOf("tk-solo-no-chat"), "", label + ": unlinked standalone task file tk-solo-no-chat is excluded from Topics list");
+  assert.equal(thListEl.innerHTML.includes("th-task-toggle") || thListEl.innerHTML.includes("th-task-chev") || thListEl.innerHTML.includes("np-task-exp"), false, label + ": Topics list renders zero inline task accordion, toggle button, or chevron");
+
+  for (const tid of ["tk-active", "tk-done", "tk-long"]) {
     const html = cardHtmlOf(tid);
+    assert.ok(html.length > 0, label + ": linked topic task " + tid + " fuses into its owning topic");
     assert.equal(html.includes("th-task-summary"), false, label + ": " + tid + " emits zero 2nd-line .th-task-summary");
-    assert.equal(html.includes("th-pop-preview"), false, label + ": " + tid + " stays strictly single-line when collapsed");
+    assert.equal(html.includes("th-pop-preview"), false, label + ": calm topic " + tid + " stays strictly single-line");
   }
 
-  // - Regular non-task topic preserves preview & subtle cross-day date
+  // - Calm non-pending topic stays single-line while retaining subtle cross-day date
   const plainTopicCard = thListEl.innerHTML.split('<div class="th-card').slice(1).find((c) => c.includes(">日志采样策略<")) || "";
-  assert.ok(plainTopicCard.includes('class="th-pop-preview"') && plainTopicCard.includes("普通话题应保留正文摘要与跨天日期"), label + ": regular non-task topic retains preview line");
+  assert.equal(plainTopicCard.includes('class="th-pop-preview"'), false, label + ": calm non-urgent topic omits 2nd-line preview");
   assert.ok(plainTopicCard.includes('class="th-pop-date"'), label + ": regular cross-day topic retains subtle date");
 
-  // - Trailing badge de-cluttering & zero date sandwiching:
+  // - Leading indicator unification & read-only trailing progress badge:
   const activeCard = cardHtmlOf("tk-active");
   const activeMainBtn = (activeCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
-  const activeToggleBtn = (activeCard.match(/<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/) || [""])[0];
   assert.ok(
     activeCard.includes('<span class="th-pop-dot np-task-compact-dot" aria-hidden="true"></span><svg class="np-ring np-task-ring"'),
-    label + ": active task emits uniform compact dot alongside expanded progress ring",
+    label + ": calm active task topic emits uniform compact dot alongside expanded monochrome progress ring",
   );
   assert.ok(
     cardHtmlOf("tk-done").includes('<span class="th-pop-dot np-task-compact-dot is-idle" aria-hidden="true"></span><svg class="np-ring np-task-ring is-idle"'),
-    label + ": idle/done task emits matching hollow idle compact dot alongside idle progress ring",
+    label + ": idle/done task topic emits matching hollow idle compact dot alongside idle progress ring",
   );
-  assert.ok(
-    cardHtmlOf("tk-entry-solo").includes('<span class="th-pop-dot np-task-compact-dot is-attn" aria-hidden="true"></span><svg class="np-ring np-task-ring is-attn"') &&
-      cardHtmlOf("tk-entry-solo").includes("is-pending is-pending-opt"),
-    label + ": decision-pending task emits matching attn compact dot + is-pending-opt title weight class alongside attn ring",
-  );
-  assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": collapsed main area never leaks completed historical phases");
-  assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task with progress omits visual .th-pop-date to reclaim title width");
-  assert.ok(activeToggleBtn.includes(">2/4<") && activeToggleBtn.includes("th-task-chev") && !activeToggleBtn.includes("th-pop-date"), label + ": .th-task-toggle pairs only progress stat + chevron");
+  assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": fused topic never leaks phase checklist text inline");
+  assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task topic with progress omits visual .th-pop-date to reclaim title width");
+  assert.ok(activeMainBtn.includes('<span class="th-pop-cue is-stat" aria-hidden="true">2/4</span>'), label + ": fused task topic renders pure read-only 2/4 progress badge without chevron");
 
-  // - Non-fused cross-day task with progress wraps progress + chevron in .th-task-inline-trig with zero date sandwiched
-  const soloNoChatCard = cardHtmlOf("tk-solo-no-chat");
-  assert.equal(soloNoChatCard.includes('class="th-pop-date"'), false, label + ": non-fused cross-day progress task omits visual date");
-  assert.ok(soloNoChatCard.includes('<span class="th-task-inline-trig"><span class="th-pop-cue is-stat" aria-hidden="true">1/2</span><svg class="th-task-chev"'), label + ": non-fused task binds progress + chevron tightly with zero date sandwiched");
-
-  // - Expanded doing step uses monochrome hairline SVG arrow instead of solid circle dot
-  assert.ok(activeCard.includes('<svg class="np-phase-ico is-doing"'), label + ": doing phase uses monochrome hairline SVG arrow");
-  assert.equal(activeCard.includes("np-phase-dot is-doing"), false, label + ": eliminates solid doing circle dot that collided with unread dots");
-
-  // - Footer deduplication: zero redundant 续聊 / primary jump links; retains 详情 & 任务
-  assert.equal(activeCard.includes("data-th-continue"), false, label + ": fused task omits redundant data-th-continue");
-  assert.equal(activeCard.includes(">续聊<"), false, label + ": fused task omits redundant 续聊 label");
-  assert.ok(activeCard.includes('data-np-task-worker="wk-cache"') && activeCard.includes('data-np-task-doc="~/.collie/router/memory/tasks/tk-active.md"'), label + ": fused task retains 详情 and 任务 actions");
-  const entrySoloCard = cardHtmlOf("tk-entry-solo");
-  assert.equal(entrySoloCard.includes("data-np-task-jump"), false, label + ": entry-linked standalone task omits redundant primary footer jump");
-  assert.ok(entrySoloCard.includes('data-np-task-doc="~/.collie/router/memory/tasks/tk-entry-solo.md"'), label + ": entry-linked standalone task retains 任务 doc button");
-
-  // B) Click target separation:
-  // 1) Fused task title -> opens thread drawer e1 directly without toggling steps
+  // B) Whole-row single click opens topic drawer directly (desktop & mobile)
   clickBtnFromCard("tk-active", /<button[^>]*class="th-pop-item[\s\S]*?<\/button>/, "[data-th-pick]");
-  assert.equal(T.getActiveThreadRoot(), "e1", label + ": clicking fused task title opens thread drawer directly");
-  assert.equal(T.isTaskOpen("tk-active"), false, label + ": clicking fused task title does not toggle steps");
+  assert.equal(T.getActiveThreadRoot(), "e1", label + ": clicking fused task topic row opens thread drawer directly");
   T.closeThreadDrawer({ immediate: true });
 
-  // 2) Fused task right-side .th-task-toggle -> expands steps in-place without opening drawer or rebuilding DOM
-  const setsBefore = thListSetCount;
-  clickBtnFromCard("tk-active", /<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/, "[data-np-task-toggle]");
-  assert.equal(T.getActiveThreadRoot(), null, label + ": clicking toggle never opens thread drawer");
-  assert.equal(T.isTaskOpen("tk-active"), true, label + ": clicking toggle opens steps");
-  assert.equal(thListSetCount, setsBefore, label + ": toggling steps performs zero innerHTML rebuild");
-  assert.equal(liveCards.get("tk-active").classList.contains("is-open"), true);
-  assert.equal(liveCards.get("tk-active")._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "true");
-  assert.equal(liveCards.get("tk-active")._qs[".np-task-exp"].inert, false);
-
-  // C) Session memory in expanded mode: survives renderNotebook, renderCollieThreadsMenu, tab switch, and thread drawer roundtrip
-  T.renderNotebook({ forceTasksRender: true });
-  T.renderCollieThreadsMenu();
-  assert.equal(T.isTaskOpen("tk-active"), true, label + ": manually expanded card remembered across re-render");
-  assert.equal(T.isTaskOpen("tk-done"), false, label + ": untouched completed card stays collapsed across re-render");
-  T.switchNotebookTab("pins");
-  T.switchNotebookTab("threads");
-  assert.equal(T.isTaskOpen("tk-active"), true, label + ": manually expanded card remembered across tab switch");
   clickBtnFromCard("tk-done", /<button[^>]*class="th-pop-item[\s\S]*?<\/button>/, "[data-th-pick]");
-  assert.equal(T.getActiveThreadRoot(), "e10", label + ": clicking completed task title opens thread drawer e10");
+  assert.equal(T.getActiveThreadRoot(), "e10", label + ": clicking completed task topic row opens thread drawer e10");
   T.closeThreadDrawer({ immediate: true });
-  assert.equal(T.isTaskOpen("tk-active"), true, label + ": manually expanded card remembered after thread drawer roundtrip");
 
-  // D) Desktop shrink resets open task cards back to compact; expanding from compact preserves any card opened in compact
-  T.setNotesExpanded(false);
-  assert.equal(T.isTaskOpen("tk-active"), false, label + ": desktop shrink collapses open task cards back to compact");
-  clickBtnFromCard("tk-long", /<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/, "[data-np-task-toggle]");
-  assert.equal(T.isTaskOpen("tk-long"), true, label + ": compact single-card expand works");
-  T.setNotesExpanded(true);
-  assert.equal(T.isTaskOpen("tk-long"), true, label + ": compact->expanded preserves manually opened card");
-  assert.equal(T.isTaskOpen("tk-active"), false, label + ": compact->expanded keeps other cards collapsed");
-  T.setNotesExpanded(false);
-
-  // E) Drawer / mobile mode (390px + touch): defaults collapsed, entry-linked standalone task title jumps straight to main chat, toggle stays in drawer, and open state persists across drawer reopen
+  // C) Mobile drawer mode (390px + touch): pending standalone entry e30 stays a direct jump with unified orange dot & 1-line preview
   coarseTouch = true;
   ctx.innerWidth = 390;
   T.setSidePaneOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
   assert.equal(T.isNotesDrawerMode(), true);
   assert.equal(T.isNotebookExpanded(), true);
-  for (const tid of ["tk-active", "tk-done", "tk-long", "tk-entry-solo"]) {
-    assert.equal(T.isTaskOpen(tid), false, label + ": mobile drawer keeps " + tid + " collapsed by default");
-  }
-
-  // Tap toggle on tk-entry-solo -> expands in drawer without closing sheet or jumping
-  clickBtnFromCard("tk-entry-solo", /<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/, "[data-np-task-toggle]");
-  assert.equal(T.isTaskOpen("tk-entry-solo"), true, label + ": mobile drawer toggle expands tk-entry-solo");
-  assert.equal(T.getNotesOpen(), true, label + ": toggling steps keeps mobile drawer open");
-  assert.equal(jumpedEntries.length, 0, label + ": toggling steps does not jump to main chat");
-
-  // Close & reopen mobile drawer -> session remembers tk-entry-solo open state
-  T.setSidePaneOverlay("");
-  T.syncNotebookVisibility({ immediate: true });
-  T.setSidePaneOverlay("threads");
-  T.syncNotebookVisibility({ immediate: true });
-  assert.equal(T.isTaskOpen("tk-entry-solo"), true, label + ": mobile drawer remembers manually expanded task in current session");
-
-  // Tap title on tk-entry-solo -> closes mobile drawer & jumps directly to main-chat entry e30!
-  clickBtnFromCard("tk-entry-solo", /<button[^>]*class="th-pop-item[\s\S]*?<\/button>/, "[data-th-pick]");
-  assert.equal(T.getActiveThreadRoot(), null, label + ": entry-linked standalone task does not open empty thread drawer");
-  assert.equal(T.getNotesOpen(), false, label + ": tapping entry-linked task title closes mobile drawer");
-  assert.equal(jumpedEntries.length, 1, label + ": tapping entry-linked task title jumps directly to main-chat entry");
+  const e30Card = thListEl.innerHTML.split('<div class="th-card').slice(1).find((c) => c.includes('data-th-pick="e30"')) || "";
+  assert.ok(e30Card.includes('class="th-pop-dot is-attn"') && e30Card.includes("is-pending is-pending-opt"), label + ": pending entry e30 uses unified orange dot + bold urgent weight");
+  const fakeE30 = makeEl("btn:e30", "BUTTON");
+  const e30BtnHtml = (e30Card.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
+  fakeE30.dataset = parseBtnAttrs(e30BtnHtml);
+  fakeE30.closest = (sel) => (sel === "[data-th-pick]" ? fakeE30 : null);
+  thListEl.dispatch("click", { target: fakeE30 });
+  assert.equal(T.getActiveThreadRoot(), null, label + ": standalone untagged pending entry does not open empty thread drawer");
+  assert.equal(T.getNotesOpen(), false, label + ": tapping pending entry closes mobile drawer");
+  assert.equal(jumpedEntries.length, 1, label + ": tapping pending entry jumps directly to main-chat entry");
   assert.equal(jumpedEntries[0].id, "e30");
   assert.equal(jumpedEntries[0].tone, "attn");
 }

@@ -61,27 +61,26 @@ for (const [label, html] of [["web/index.html", htmlSrc], ["docs/demo/index.html
 }
 
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  // P0-1: desktop .th-pin-btn anchored to line-1 dot center (top: 12px) with transparent bg,
-  // and desktop hover/focus-within fades out underlying dot/ring & trailing .th-pin-mark (zero clipping / zero double pin)
+  // P0-1: desktop .th-pin-btn anchored to line-1 right edge (top: 12px; right: 4px),
+  // NEVER hiding or replacing the leading status dot/ring or .th-pin-mark on hover/focus,
+  // and pinned rows stay background-free at rest (not mistakable for active selection).
   const pinBtnMatch = css.match(/^\.th-pin-btn\s*\{[^}]*\}/m);
   assert.ok(pinBtnMatch, label + ": base .th-pin-btn rule exists");
-  assert.ok(pinBtnMatch[0].includes("top: 12px;"), label + ": P0-1 anchors desktop .th-pin-btn to line-1 center (top: 12px)");
+  assert.ok(pinBtnMatch[0].includes("top: 12px;") && pinBtnMatch[0].includes("right: 4px;"), label + ": P0-1 anchors desktop .th-pin-btn to line-1 trailing right (top: 12px; right: 4px)");
   assert.ok(!pinBtnMatch[0].includes("top: 50%"), label + ": P0-1 removes two-line vertical midpoint top: 50%");
-  assert.ok(pinBtnMatch[0].includes("background: transparent;"), label + ": P0-1 removes opaque bg slab that sliced status dot");
+  assert.ok(!pinBtnMatch[0].includes("left: 2px;"), label + ": P0-1 removes left-overlay pin position so leading dot/ring is never covered");
   assert.ok(
-    css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot") &&
-      css.includes(".th-row-wrap:not(.no-pin):focus-within .th-pop-main > .np-task-ring { opacity: 0; visibility: hidden; animation: none; }") &&
-      css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot.is-worker::after") &&
-      css.includes(".th-row-wrap:not(.no-pin):focus-within .th-pop-main > .th-pop-dot.is-worker::after { opacity: 0; visibility: hidden; animation: none; }") &&
-      css.includes(".th-row-wrap:not(.no-pin):hover .th-pin-mark") &&
-      css.includes(".th-row-wrap:not(.no-pin):focus-within .th-pin-mark { opacity: 0; }"),
-    label + ": P0-1 hides underlying dot/ring (stopping breathe/spin animations) and duplicate .th-pin-mark on desktop hover/focus",
+    !css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot") &&
+      !css.includes(".th-row-wrap:not(.no-pin):focus-within .th-pop-main > .np-task-ring") &&
+      css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > :is(.th-tail, .th-pop-cue, .th-pop-date)") &&
+      css.includes(".th-row-wrap.is-pinned:not(.is-active) { background: transparent; }"),
+    label + ": P0-1 preserves leading dot/ring & title-trailing .th-pin-mark on hover/focus and keeps pinned rows transparent at rest",
   );
   const fcPinIdx = css.indexOf(".th-pin-btn.is-pinned, .th-pin-mark { color: Highlight; }");
   assert.ok(fcPinIdx >= 0, label + ": forced-colors highlights pinned icon & mark");
   assert.ok(
     !css.slice(fcPinIdx, fcPinIdx + 120).includes(".th-pin-btn.is-pinned { opacity: 1; }"),
-    label + ": forced-colors must not force .th-pin-btn.is-pinned opaque over desktop leading dot/ring when unhovered",
+    label + ": forced-colors must not force .th-pin-btn.is-pinned opaque when unhovered",
   );
 
   // P0-2: wide desktop .notepane cursor: pointer + default cursor on non-toggle text zones
@@ -90,8 +89,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
     label + ": P0-2 enables cursor: pointer on wide desktop .notepane",
   );
   assert.ok(
-    css.includes(".notepane .np-task-exp,\n  .notepane .np-pin-grp { cursor: default; }"),
-    label + ": P0-2 keeps cursor: default on non-toggle task-exp and bookmark group headers",
+    css.includes(".notepane .np-pin-grp { cursor: default; }"),
+    label + ": P0-2 keeps cursor: default on non-toggle bookmark group headers",
   );
 
   // P0-3: drawer (<1280px / touch) line-1 alignment, >=32px hit target, dark/light contrast, flush left rail
@@ -120,24 +119,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
     label + ": P0-3 upgrades coarse mobile pin hit target to 36x36",
   );
 
-  // P2: task footer stays left-aligned and compact right beneath step text in both desktop and drawer/mobile (no empty stretched gap)
-  assert.ok(
-    css.includes("display: flex; align-items: center; justify-content: flex-start; flex-wrap: nowrap; gap: 6px;")
-      && !css.includes("max-width: 190px;")
-      && !css.includes(':root[lang^="en"] .np-task-foot { max-width: 210px; }'),
-    label + ": P2 left-aligns desktop .np-task-foot compactly without artificial max-width caps",
-  );
-  assert.ok(
-    drawerBlock.includes(".notepane .np-task-foot { gap: 10px; margin: 2px 0 0 -6px; }")
-      && !drawerBlock.includes("max-width: 212px")
-      && !drawerBlock.includes("max-width: 238px"),
-    label + ": P2 keeps drawer/mobile .np-task-foot left-aligned with compact 10px gap",
-  );
-  assert.ok(
-    css.includes(".np-task-foot-btn.np-task-doc { flex: none; color: var(--fg-3); }")
-      && !css.includes(".np-task-foot-btn.np-task-doc { flex: none; margin-inline-start: auto;"),
-    label + ": P2 omits margin-inline-start: auto on .np-task-doc so Details and Task stay grouped at left edge",
-  );
+  // KISS convergence: inline task accordion footer styles are removed completely
+  assert.ok(!css.includes(".np-task-foot") && !css.includes(".np-task-exp"), label + ": removes dead inline task accordion CSS");
   assert.ok(
     !css.includes(":not(:first-child).np-task-doc"),
     label + ": P2 removes broken :not(:first-child) guard on .np-task-doc",
@@ -431,11 +414,8 @@ async function runSuite(label, src) {
     assert.ok(itemPos >= 0 && pinBtnPos > itemPos, label + ": P0-3 places .th-pin-btn after .th-pop-item for trailing right drawer alignment & Tab order");
     assert.ok(pinMarkPos > itemPos && pinMarkPos < pinBtnPos, label + ": P0-1 retains .th-pin-mark inside .th-pop-item while .th-pin-btn sits as sibling");
 
-    // P2: sole Task File footer button has no leading separator and carries .np-task-doc
-    const footM = html.match(/<div class="np-task-foot">([\s\S]*?)<\/div>/);
-    assert.ok(footM, label + ": P2 renders .np-task-foot for standalone task");
-    assert.ok(footM[1].includes('class="np-task-foot-btn np-task-doc"'), label + ": P2 renders .np-task-doc button");
-    assert.ok(!footM[1].includes("np-task-foot-sep"), label + ": P2 omits stray separator when Task File is the sole footer button");
+    // Unlinked standalone task files stay out of Topics list (zero accordion footers)
+    assert.ok(!html.includes("np-task-foot") && !html.includes("np-task-exp"), label + ": Topics list renders zero inline task accordion/footer markup");
   }
 
   // ── B. P0-2 Wide-desktop blank-area / header click expand-collapse + non-interception ──
@@ -470,8 +450,6 @@ async function runSuite(label, src) {
       "[data-np-tab]",
       "[data-th-pin]",
       "[data-th-pick]",
-      "[data-np-task-toggle]",
-      ".np-task-exp",
       "[data-np-fold]",
       "#np-close",
       "#np-exp-btn",

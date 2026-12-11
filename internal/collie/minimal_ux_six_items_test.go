@@ -478,6 +478,9 @@ T.setSup({
     { name: "wk-read", label: "已完成已读", pane_id: "w3:p1", status: "done", ended: false, created_at: tNow, reported_at: "2026-12-05T08:05:00Z" },
   ],
   entries: [],
+  topics: [
+    { root_id: "e-mem1", latest_id: "e-mem1", latest_at: tNow, latest_role: "user", topic: "长期语料清洗主线", title: "长期语料清洗主线", total_count: 1 },
+  ],
 });
 // Opening and closing wk-read marks it seen -> read-done Collie worker retires immediately on close
 T.renderSide();
@@ -493,15 +496,19 @@ assert.ok(!liveHtml.includes("item-close-btn") && !liveHtml.includes("item-th-bt
 assert.equal(getEl("#recent-group").hidden, false, "Item 6: empty Strays group keeps heading visible for manual +");
 assert.equal(getEl("#shell-group").hidden, false, "Item 6: empty Terminals group keeps heading visible for manual +");
 
-// Item 3 critical human override: Notebook memory/tasks still renders task cards untouched inside 话题
+// Item 3 critical human override: linked memory/tasks attach cleanly onto their owning topic inside 话题 (while unlinked orphan files stay out)
 T.setNotebookData({
   date: "2026-12-05",
-  tasks: [{ id: "mem-t1", title: "长期语料清洗主线", note: "等待阶段三校验", tone: "live" }],
+  tasks: [
+    { id: "mem-t1", title: "长期语料清洗主线", topic: "长期语料清洗主线", progress_done: 1, progress_total: 3, note: "等待阶段三校验", tone: "live" },
+    { id: "mem-orphan", title: "无话题离线草稿", note: "不应塞进话题列表", tone: "idle" },
+  ],
   artifacts: [],
   timers: [],
 });
 T.syncNotebookVisibility({ immediate: true });
-assert.ok(getEl("#collie-threads-list").innerHTML.includes("长期语料清洗主线"), "Item 3: Notebook memory/tasks cards remain 100% intact inside 话题");
+assert.ok(getEl("#collie-threads-list").innerHTML.includes("长期语料清洗主线") && getEl("#collie-threads-list").innerHTML.includes(">1/3<"), "Item 3: linked memory/tasks card attaches cleanly onto its owning topic inside 话题");
+assert.equal(getEl("#collie-threads-list").innerHTML.includes("无话题离线草稿"), false, "Item 3: unlinked standalone task file stays out of conversation Topics list");
 
 // Item 4: Worker drawer renders 2-line minimal header; second line = 状态 · 引擎 · 模型
 T.openWorkerDrawer({ worker: "wk-run", immediate: true });

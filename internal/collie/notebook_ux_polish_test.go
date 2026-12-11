@@ -59,10 +59,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   // Item 1: Quiet non-urgent states (zero --attn on check, OKR ready/confirm, HTML ext, timer focus)
   const checkDot = ruleBody(css, ".th-pop-item.is-pending-check .th-pop-dot.is-attn");
   assert.ok(checkDot.includes("var(--fg-2)") && checkDot.includes("box-shadow: none"), label + ": --check dot retreats to monochrome --fg-2 without halo");
-  const checkRing = ruleBody(css, ".th-pop-item.is-pending-check .np-task-ring .np-ring-fl");
-  assert.ok(checkRing.includes("var(--fg-2)") && !checkRing.includes("--attn"), label + ": --check task ring stays monochrome");
-  assert.ok(css.includes(".th-pop-item.is-pending-opt .np-task-ring .np-ring-fl"), label + ": amber task ring scopes strictly to --opt");
   assert.ok(!css.includes(".th-pop-item.is-pending .np-task-ring .np-ring-fl"), label + ": broad .is-pending amber ring removed");
+  assert.ok(css.includes(".th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg-2); opacity: .78;"), label + ": calm tracked task progress ring uses subtle monochrome stroke");
 
   const readyRing = ruleBody(css, ".np-plan-row.is-ready .np-ring .np-ring-fl");
   assert.ok(!readyRing.includes("--attn") && readyRing.includes("var(--fg)"), label + ": OKR ready ring uses monochrome ink");
@@ -80,7 +78,6 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(refSecPlus.includes("border-top: 0"), label + ": lower reference sections separate with whitespace instead of extra hairlines");
   const inactiveSec = ruleBody(css, ".np-th-sec-inactive");
   assert.ok(inactiveSec.includes("border-top: 0") && !inactiveSec.includes("dashed"), label + ": history threads section removes dashed border");
-  assert.ok(ruleBody(css, ".np-task-sub + .np-task-sub").includes("border-top: 0"), label + ": multi-task sub-blocks remove extra border");
   assert.ok(ruleBody(css, ".np-okr-group + .np-okr-group").includes("border-top: 0"), label + ": OKR objective groups remove extra border");
   assert.ok(ruleBody(css, ".np-plan-foot").includes("border-top: 0"), label + ": OKR footer removes extra border");
   assert.ok(css.includes('.np-slash-tab[aria-selected="true"] .np-tab-cnt { display: none; }'), label + ": active slash tab hides redundant count");
@@ -88,18 +85,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   const focusRule = ruleBody(css, ".th-pop-item:focus-visible");
   assert.ok(focusRule.includes("outline:") && focusRule.includes("box-shadow: none"), label + ": .th-pop-item:focus-visible uses outline instead of box-shadow");
 
-  // Item 3: Independent .th-task-toggle & monochrome chevron with WCAG target sizing & reduced motion
-  const toggleRule = ruleBody(css, ".th-task-toggle");
-  assert.ok(
-    toggleRule.includes("min-inline-size: 24px") && toggleRule.includes("min-block-size: 24px") && toggleRule.includes("border: 0"),
-    label + ": desktop .th-task-toggle is frameless and >=24x24px",
-  );
-  assert.ok(css.includes(".th-card.is-open .th-task-chev { transform: rotate(90deg); }"), label + ": open card rotates monochrome step chevron");
-  assert.ok(css.includes(".notepane .th-task-toggle { position: relative; min-inline-size: 36px; min-block-size: 36px;"), label + ": coarse pointer bumps .th-task-toggle to 36x36px");
-  assert.ok(
-    /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.th-task-toggle\s*\{\s*color:\s*ButtonText;\s*\}/.test(css),
-    label + ": forced-colors styles .th-task-toggle with ButtonText",
-  );
+  // Item 3: Single-action topic rows (zero inline task accordion, chevron, or dual hotzone)
+  assert.ok(!css.includes(".th-task-toggle") && !css.includes(".th-task-chev") && !css.includes(".np-task-exp"), label + ": removes inline task accordion & toggle CSS cleanly");
 }
 
 for (const key of ['"notes.taskStepsAria"', '"notes.taskStepsExpandTitle"', '"notes.taskStepsCollapseTitle"']) {
@@ -299,7 +286,6 @@ async function runSuite(label, src) {
     "    setNotebookData: (d) => { notebookData = d; },",
     "    syncNotebookVisibility, setNotesExpanded, renderNotebook, renderCollieThreadsMenu, renderNotebookPins, closeThreadDrawer,",
     "    getActiveThreadRoot: () => activeThreadRoot,",
-    "    isTaskOpen,",
     "  };",
     "})();",
   ].join("\n");
@@ -393,12 +379,13 @@ async function runSuite(label, src) {
     return ds;
   };
 
-  // A) Internal prefixes stripped cleanly across topics, fused tasks, standalone tasks/workers, worker sub-row, plans, bookmarks
+  // A) Internal prefixes stripped cleanly across topics, fused tasks, standalone workers, worker sub-row, plans, bookmarks; unlinked standalone task files stay out of Topics list
   assert.ok(!thHtml.includes(">t:"), label + ": rendered topic list contains zero t: prefix");
   assert.ok(!thHtml.includes(">topic:"), label + ": rendered topic list contains zero topic: prefix");
   assert.ok(!thHtml.includes(">task:"), label + ": rendered topic list contains zero task: prefix");
   assert.ok(!thHtml.includes(">w:wk-adhoc<"), label + ": standalone ad-hoc worker strips w: prefix");
-  assert.ok(thHtml.includes(">多端同步重构<") && thHtml.includes(">解析器回归<") && thHtml.includes(">独立离线迁移<"), label + ": clean titles rendered after prefix stripping");
+  assert.ok(thHtml.includes(">多端同步重构<") && thHtml.includes(">解析器回归<"), label + ": clean titles rendered after prefix stripping");
+  assert.ok(!thHtml.includes(">独立离线迁移<"), label + ": unlinked standalone task file omitted from Topics list");
   assert.ok(thHtml.includes('class="th-wk-sub-txt">跑边界回归<'), label + ": worker sub-row shows clean label without raw worker slug prefix");
   assert.ok(!getEl("#np-plans-list").innerHTML.includes(">t:") && getEl("#np-plans-list").innerHTML.includes(">完成小本本减法<"), label + ": plans strip internal prefix");
 
@@ -410,66 +397,26 @@ async function runSuite(label, src) {
   assert.ok(!pinsHtml.includes(">t:") && pinsHtml.includes(">阶段 2 核对要点<"), label + ": bookmark summary strips t: prefix");
   T.setNotesExpanded(false);
 
-  // B) Quiet non-urgent states: --check fused task uses monochrome ring (no is-attn), standalone running worker omits noisy 在跑 cue
-  const fusedCard = thHtml.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task-card="tk-sync"')) || "";
+  // B) Quiet non-urgent states: --check fused topic uses unified leading gray dot (not amber ring), standalone running worker omits noisy 在跑 cue
+  const fusedCard = thHtml.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task="tk-sync"')) || "";
   assert.ok(fusedCard.length > 0, label + ": t:多端同步重构 fused cleanly with task tk-sync");
-  assert.ok(fusedCard.includes('class="np-ring np-task-ring"') && !fusedCard.includes("np-task-ring is-attn"), label + ": --check fused task keeps monochrome ring (not amber is-attn)");
+  assert.ok(fusedCard.includes('class="th-pop-dot is-attn"') && fusedCard.includes("is-pending-check") && !fusedCard.includes("np-task-ring"), label + ": --check fused topic keeps unified monochrome dot on left");
   const adhocRow = (thHtml.match(/<button[^>]*data-th-standalone-worker="wk-adhoc"[\s\S]*?<\/button>/) || [""])[0];
   assert.ok(adhocRow.length > 0 && !adhocRow.includes(">在跑<"), label + ": normal running standalone worker omits noisy 在跑 cue");
 
-  // C) Fused topic splits title click (direct drawer open) from sibling .th-task-toggle (step expand/collapse)
+  // C) Single whole-row action = open topic + read-only 1/3 progress badge (zero accordion / toggle / chevron)
   const fusedMainBtn = (fusedCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
-  const fusedToggleBtn = (fusedCard.match(/<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/) || [""])[0];
   assert.ok(fusedMainBtn.includes('data-th-pick="e1"') && !fusedMainBtn.includes("data-np-task-toggle"), label + ": fused main button has data-th-pick and NO data-np-task-toggle");
-  assert.ok(
-    fusedToggleBtn.includes('data-np-task-toggle="tk-sync"') &&
-      fusedToggleBtn.includes('aria-expanded="false"') &&
-      fusedToggleBtn.includes('aria-label="多端同步重构 的任务步骤"') &&
-      fusedToggleBtn.includes(">1/3<") &&
-      fusedToggleBtn.includes('class="th-task-chev"'),
-    label + ": sibling .th-task-toggle exposes progress stat, monochrome chevron, and state-neutral aria-label",
-  );
-  assert.ok(fusedCard.includes("th-row-wrap") && fusedCard.includes("has-task-toggle"), label + ": fused row-wrap marks has-task-toggle");
+  assert.ok(fusedMainBtn.includes('class="th-pop-cue is-stat"') && fusedMainBtn.includes(">1/3<"), label + ": fused topic displays pure read-only 1/3 badge");
+  assert.ok(!fusedCard.includes("th-task-toggle") && !fusedCard.includes("th-task-chev") && !fusedCard.includes("np-task-exp"), label + ": fused topic renders zero accordion, toggle button, or chevron");
 
-  // Click fused topic title/main button -> directly opens right-side thread drawer on e1!
+  // Click fused topic row -> directly opens right-side thread drawer on e1!
   const fakeMain = makeEl("fused-main", "BUTTON");
   fakeMain.dataset = parseBtnAttrs(fusedMainBtn);
   fakeMain.closest = (sel) => (sel === "[data-th-pick]" ? fakeMain : null);
   thListEl.dispatch("click", { target: fakeMain });
-  assert.equal(T.getActiveThreadRoot(), "e1", label + ": clicking fused topic title/main button directly opens thread drawer e1");
-  assert.equal(T.isTaskOpen("tk-sync"), false, label + ": opening thread drawer does not unexpectedly toggle steps");
+  assert.equal(T.getActiveThreadRoot(), "e1", label + ": clicking fused topic row directly opens thread drawer e1");
   T.closeThreadDrawer({ immediate: true });
-
-  // Click independent .th-task-toggle -> expands/collapses steps in-place without opening drawer or rebuilding DOM!
-  const rendersBefore = thListSetCount;
-  const fakeToggle = makeEl("fused-toggle", "BUTTON");
-  fakeToggle.dataset = parseBtnAttrs(fusedToggleBtn);
-  fakeToggle.closest = (sel) => (sel === "[data-np-task-toggle]" ? fakeToggle : null);
-  thListEl.dispatch("click", { target: fakeToggle });
-  assert.equal(T.getActiveThreadRoot(), null, label + ": clicking .th-task-toggle does NOT open thread drawer");
-  assert.equal(openedWorkers.length, 0, label + ": clicking .th-task-toggle does NOT open worker drawer");
-  assert.equal(T.isTaskOpen("tk-sync"), true, label + ": clicking .th-task-toggle expands steps in-place");
-  assert.equal(thListSetCount, rendersBefore, label + ": toggling steps does NOT rebuild #collie-threads-list innerHTML");
-  const liveCard = liveCards.get("tk-sync");
-  assert.equal(liveCard.classList.contains("is-open"), true);
-  assert.equal(liveCard._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "true");
-  assert.equal(liveCard._qs["[data-np-task-toggle]"].title, "收起任务步骤");
-
-  // Click .th-task-toggle again -> collapses cleanly
-  thListEl.dispatch("click", { target: fakeToggle });
-  assert.equal(T.isTaskOpen("tk-sync"), false, label + ": second toggle collapses steps cleanly");
-  assert.equal(liveCard._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "false");
-  assert.equal(liveCard._qs["[data-np-task-toggle]"].title, "展开任务步骤");
-
-  // Standalone task without owning thread keeps toggle on main button with visual chevron
-  const soloCard = thHtml.split('<div class="th-card').slice(1).find((c) => c.includes('data-np-task-card="tk-solo"')) || "";
-  const soloMainBtn = (soloCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
-  assert.ok(
-    soloMainBtn.includes('data-np-task-toggle="tk-solo"') &&
-      soloMainBtn.includes('class="th-task-chev"') &&
-      !soloCard.includes('class="th-task-toggle"'),
-    label + ": standalone task keeps single toggle on main button with consistent visual chevron",
-  );
 }
 
 (async () => {

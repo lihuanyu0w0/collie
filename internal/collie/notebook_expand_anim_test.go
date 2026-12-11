@@ -114,12 +114,10 @@ for (const [label, src] of cssTargets) {
     !src.includes(".notepane.is-np-folding .np-sec-primary .np-fold")
       && src.includes(".notepane.is-np-swap :is(.np-fold > .np-fold-inner")
       && src.includes(".np-ref-sec:not(.is-folded).is-np-folding .np-fold")
-      && src.includes(".np-task-card.is-np-folding > .np-task-exp")
-      && src.includes(".th-card.is-np-folding > .np-task-exp")
       && src.includes(".np-th-sec-inactive.is-np-folding .np-th-inactive-body")
       && src.includes(".np-ref-sec.is-folded.is-np-folding .np-sec-body")
       && src.includes(".np-ref-sec + .np-ref-sec::before"),
-    label + ": forbids whole-card .is-np-folding while keeping .is-np-swap and single-section/card curtains",
+    label + ": forbids whole-card .is-np-folding while keeping .is-np-swap and single-section curtains",
   );
   assert.ok(
     !src.includes("#v-collie.has-notes #super-thread") && !src.includes("#v-collie.has-notes #super-composer"),
@@ -500,7 +498,7 @@ async function runSuite(label, src) {
     "    setNotebookData: (d) => { notebookData = d; },",
     "    setSidePaneOverlay: (v) => { sidePaneOverlay = v; },",
     "    setSidePanePref: (v) => { sidePanePref = v; },",
-    "    syncNotebookVisibility, setNotesExpanded, toggleNotebookRefFold, toggleNotebookTaskExpand, switchNotebookTab, computeCollieShiftPx, stopNotebookMorph,",
+    "    syncNotebookVisibility, setNotesExpanded, toggleNotebookRefFold, switchNotebookTab, computeCollieShiftPx, stopNotebookMorph,",
     "    syncCollieLeftShift, clearCollieShiftInline, renderNotebookPins, jumpToPinnedMessage, loadNotebook, renderNotebook, isNotebookColdLoading,",
     "    resetColdState: () => { notebookData = null; notebookFetching = false; _nbLoadSettled = false; _nbInitialLoadArmed = false; _nbFetchPromise = null; _lastNotebookRenderKey = ''; _lastNbDateSig = ''; _lastNbTasksKey = ''; _lastNbPlansSig = ''; _lastNbFilesSig = ''; _lastNbTimersSig = ''; _lastNbColdLoading = false; },",
     "    getMorph: () => _npMorph,",
@@ -932,31 +930,6 @@ async function runSuite(label, src) {
   assert.equal(npBodyPlans.classList.contains("is-np-reveal"), true, label + ": ref unfold uses pure-opacity is-np-reveal");
   assert.equal(npBodyPlans.classList.contains("is-gm-item-in"), false, label + ": ref unfold must not use vertical-slide is-gm-item-in");
   animLog.find((a) => a.el === npInner).finish();
-  advanceTimers(260);
-
-  // Task card expand/collapse
-  animLog = [];
-  const rafsBeforeTask = rafSeq;
-  T.toggleNotebookTaskExpand("t1");
-  assert.equal(taskCard.classList.contains("is-open"), true);
-  assert.equal(taskCard.classList.contains("is-np-target"), true, label + ": toggling card marks .is-np-target (z-index:0)");
-  assert.equal(rafSeq, rafsBeforeTask, label + ": task expand schedules 0 rAFs");
-  assert.ok(animLog.some((a) => a.el === npInner), label + ": task expand animates .np-inner clipPath");
-  assert.ok(animLog.some((a) => a.el === taskCard2 && a.keyframes[0].transform === "translate3d(0px, -72.00px, 0px)"), label + ": task expand FLIPs sibling card strictly below target downward");
-  assert.equal(animLog.some((a) => a.el === taskCard), false, label + ": task expand never FLIPs the target card itself");
-  assert.equal(taskExpInner.classList.contains("is-np-reveal"), true);
-  animLog.find((a) => a.el === npInner).finish();
-  assert.equal(taskCard.classList.contains("is-np-target"), false);
-  animLog = [];
-  T.toggleNotebookTaskExpand("t1");
-  assert.equal(taskCard.classList.contains("is-open"), false);
-  assert.equal(taskCard.classList.contains("is-np-folding"), true, label + ": task collapse holds .is-np-folding during shrink");
-  assert.equal(taskCard.classList.contains("is-np-target"), true);
-  assert.ok(animLog.some((a) => a.el === taskCard2 && a.keyframes[1].transform === "translate3d(0px, -72.00px, 0px)"), label + ": task collapse FLIPs sibling card upward");
-  assert.ok(animLog.some((a) => a.el === taskExpInner && a.keyframes[0].opacity === 1 && a.keyframes[1].opacity === 0 && a.timing.duration === 140 && a.timing.easing === "cubic-bezier(0.32, 0.72, 0.36, 1)"), label + ": task collapse fades inner out softly (140ms)");
-  animLog.find((a) => a.el === npInner).finish();
-  assert.equal(taskCard.classList.contains("is-np-folding"), false);
-  assert.equal(taskCard.classList.contains("is-np-target"), false);
   advanceTimers(260);
 
   // 2e) Tab switch & Bookmarks cache optimization (no rebuild on pin selection change or empty-state toggle)
