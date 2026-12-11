@@ -269,6 +269,25 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
 
   // Fix 5: subtle breathing divider between dynamic and quiet tracked rows
   assert.ok(css.includes(".np-th-calm-sep {"), label + ": Fix 5 styles subtle .np-th-calm-sep divider");
+
+  // 2-nits polish:
+  // (a) No stacked double spinner on running topics that already render .th-wk-sub below
+  assert.ok(
+    css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)") &&
+      css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after") &&
+      css.includes("animation: none;"),
+    label + ": 2-nits calms title-row spinner to static live beacon when .th-wk-sub already carries the spinner",
+  );
+  // (b) Wide floating card soft bottom edge fade + breathing padding + keyboard scroll-padding-bottom
+  assert.ok(
+    css.includes(".notepane > .np-inner::after") &&
+      css.includes("scroll-padding-bottom: 36px;") &&
+      css.includes("color-mix(in srgb, var(--np-bg) 0%, transparent)") &&
+      css.includes(".notepane.has-scroll-bottom:not(.is-hidden):not(.is-np-morph) > .np-inner::after"),
+    label + ": 2-nits defines wide-card bottom fade veil, breathing room, and scroll-boundary toggle",
+  );
+  const fadeBlock = (css.match(/\.notepane\s*>\s*\.np-inner::after\s*\{[^}]*\}/) || [""])[0];
+  assert.ok(fadeBlock && !fadeBlock.includes("backdrop-filter"), label + ": 2-nits bottom fade veil avoids backdrop-filter");
 }
 
 // ─── 2. Runtime VM checks for Fixes 2, 3, 4, and 5 across web/app.js & docs/demo/app.js ───
@@ -409,6 +428,7 @@ async function runSuite(label, src) {
     "    setNotebookData: (d) => { notebookData = d; },",
     "    setReadCursorId: (id) => { readCursorId = id; },",
     "    syncNotebookVisibility, setNotesExpanded, renderNotebook, renderCollieThreadsMenu, markTopicReadByEntryId,",
+    "    syncNotebookScrollEdge,",
     "    taskRingSVG,",
     "  };",
     "})();",
@@ -473,12 +493,14 @@ async function runSuite(label, src) {
     // Cross-topic worker: worker.topic = "独立隐身话题" (NO messages exist in entries!),
     // origin_entry points into TopicB ("e50")!
     { name: "wk-cross", label: "跨话题专属任务", status: "working", pane_id: "p4", topic: "独立隐身话题", origin_entry: "e50", created_at: isoAgo(12), report_at: isoAgo(8) },
+    { name: "wk-solo", label: "独立无子行任务", status: "working", pane_id: "p5", topic: "", created_at: isoAgo(18), report_at: isoAgo(14) },
   ];
   const agents = [
     { pane_id: "p1", name: "wk-t-old", status: "working", is_agent: true },
     { pane_id: "p2", name: "wk-t-new", status: "working", is_agent: true },
     { pane_id: "p3", name: "wk-plain", status: "working", is_agent: true },
     { pane_id: "p4", name: "wk-cross", status: "working", is_agent: true },
+    { pane_id: "p5", name: "wk-solo", status: "working", is_agent: true },
   ];
   const pending = [
     { id: "e21", at: isoAgo(85), summary: "两种方案已整理，请拍板。", options: ["方案A", "方案B"], topic: "主链路拍板" },
@@ -538,6 +560,16 @@ async function runSuite(label, src) {
         workers: [{ name: "wk-cross", label: "跨话题专属任务", status: "working" }],
         updated_at: isoAgo(8),
       },
+      {
+        id: "w:wk-solo",
+        kind: "ad_hoc",
+        ad_hoc: true,
+        title: "独立无子行任务",
+        tone: "active",
+        worker: "wk-solo",
+        workers: [{ name: "wk-solo", label: "独立无子行任务", status: "working" }],
+        updated_at: isoAgo(14),
+      },
     ],
     plans: [], artifacts: [], timers: [],
   });
@@ -583,22 +615,57 @@ async function runSuite(label, src) {
   assert.ok(cTaskRun.includes('data-th-worker="wk-t-new"') && cTaskRun.includes('class="th-wk-sub-txt">新分片抽检<'), label + ": Fix 2 surfaces newest active worker on task-card topic");
   assert.ok(cTaskRun.includes('<span class="th-wk-sub-more" aria-hidden="true">+1</span>'), label + ": Fix 2 appends +1 when 2 workers run in same topic");
 
-  // Fix 3: Non-task running topic uses lively spinner (not bare static dot), 3/3 quiet task uses .is-done checkmark
+  // Fix 3 + 2-nits: Topics with .th-wk-sub mark .has-worker-sub on .th-card (so title-row shows
+  // static live beacon while .th-wk-sub carries the sole spinner); standalone worker keeps spinning title dot.
   const cPlainRun = cardByTitle("纯在跑话题");
-  assert.ok(cPlainRun.includes('class="th-pop-dot is-worker"'), label + ": Fix 3 non-task running topic uses lively .is-worker spinner");
+  assert.ok(cPlainRun.includes('class="th-pop-dot is-worker"'), label + ": Fix 3 non-task running topic keeps lively .is-worker spinner in .th-wk-sub");
+  assert.ok(cPlainRun.startsWith('<div class="th-card has-worker-sub"'), label + ": 2-nits non-task running topic marks .has-worker-sub to eliminate double spinners");
+  assert.ok(cSynth.startsWith('<div class="th-card has-worker-sub"'), label + ": 2-nits synthesized worker-topic marks .has-worker-sub to eliminate double spinners");
+  assert.ok(cTaskRun.startsWith('<div class="th-card has-task has-worker-sub"'), label + ": 2-nits running task-card topic marks .has-worker-sub (prevents compact double spinners)");
+  const cSolo = cardByTitle("独立无子行任务");
+  assert.ok(cSolo.includes("is-standalone-worker") && !cSolo.includes("has-worker-sub") && !cSolo.includes("th-wk-sub"), label + ": 2-nits standalone running worker keeps original title-row spinner without .has-worker-sub");
+  assert.ok(cSolo.includes('class="th-pop-dot is-worker"'), label + ": 2-nits standalone running worker keeps spinning .is-worker dot");
   const cDone33 = cardByTitle("静态已完成3/3");
   assert.ok(cDone33.includes("np-task-ring is-idle is-done") && cDone33.includes("np-ring-chk"), label + ": Fix 3 completed 3/3 task shows checkmark completion ring");
 
   // Fix 5: Strict priority order + breathing divider strictly between dynamic/attention and quiet tracked rows
   assert.deepEqual(
     titles,
-    ["置顶主题", "主链路拍板", "任务带在跑", "独立隐身话题", "纯在跑话题", "错挂目标话题B", "静态未完2/4", "静态已完成3/3"],
+    ["置顶主题", "主链路拍板", "任务带在跑", "独立隐身话题", "独立无子行任务", "纯在跑话题", "错挂目标话题B", "静态未完2/4", "静态已完成3/3"],
     label + ": Fix 5 enforces pinned > pending > running workers > unread > quiet incomplete tasks > 100% done tasks; got " + JSON.stringify(titles),
   );
   const sepIdx = html.indexOf('class="np-th-calm-sep"');
   const unreadIdx = html.indexOf(">错挂目标话题B<");
   const calmIdx = html.indexOf(">静态未完2/4<");
   assert.ok(sepIdx > unreadIdx && sepIdx < calmIdx, label + ": Fix 5 places subtle .np-th-calm-sep divider strictly between dynamic/attention zone and quiet tracked tasks");
+
+  // ── C. 2-nits: Wide floating card bottom scroll edge state (.has-scroll-bottom) ──
+  const notesPaneEl = getEl("#notes-pane");
+  const npBodyEl = getEl("#np-body");
+  npBodyEl.scrollHeight = 820;
+  npBodyEl.clientHeight = 400;
+  npBodyEl.scrollTop = 0;
+  npBodyEl.dispatch("scroll");
+  assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), true, label + ": overflowing wide card enables .has-scroll-bottom fade");
+
+  npBodyEl.scrollTop = 419; // within 2px sub-pixel tolerance of bottom
+  npBodyEl.dispatch("scroll");
+  assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), false, label + ": scrolled-to-bottom wide card clears .has-scroll-bottom so last row stays sharp");
+
+  npBodyEl.scrollTop = 120;
+  npBodyEl.dispatch("scroll");
+  assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), true, label + ": scrolling back up re-enables .has-scroll-bottom fade");
+
+  npBodyEl.scrollHeight = 360;
+  npBodyEl.scrollTop = 0;
+  T.syncNotebookScrollEdge();
+  assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), false, label + ": non-overflowing wide card never shows bottom fade");
+
+  npBodyEl.scrollHeight = 820;
+  ctx.innerWidth = 1200; // narrow drawer mode (< 1280px)
+  T.syncNotebookScrollEdge();
+  assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), false, label + ": narrow drawer mode clears .has-scroll-bottom");
+  ctx.innerWidth = 1440;
 }
 
 (async () => {

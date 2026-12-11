@@ -60989,6 +60989,7 @@
   var notesExpanded = false, _npHasExtraPins = false, _lastNotesDrawerMode = null, _nbTaskStuckCount = 0;
   let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
+  var _npScrollEdgeRAF = 0;
   function isNotebookColdLoading() {
     return !notebookData && (notebookFetching || _nbInitialLoadArmed);
   }
@@ -61476,6 +61477,26 @@
     const b = notesOpen && gmSnap([npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
+  function syncNotebookScrollEdge() {
+    if (!notesPane || !npBodyEl || (typeof _inNotebookMorph !== "undefined" && _inNotebookMorph)) return;
+    const moreBottom = isWideNotesViewport()
+      && notesOpen
+      && !notesPane.classList.contains("is-hidden")
+      && (npBodyEl.scrollHeight - npBodyEl.scrollTop - npBodyEl.clientHeight) > 2;
+    notesPane.classList.toggle("has-scroll-bottom", moreBottom);
+  }
+  function scheduleNotebookScrollEdge() {
+    if (_npScrollEdgeRAF) return;
+    if (typeof requestAnimationFrame === "function") {
+      let ran = false;
+      const id = requestAnimationFrame(() => {
+        ran = true;
+        _npScrollEdgeRAF = 0;
+        syncNotebookScrollEdge();
+      });
+      if (!ran) _npScrollEdgeRAF = id;
+    } else syncNotebookScrollEdge();
+  }
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded();
     for (const [key, sec, moreBtn, total, titleKey, titleDef] of [
@@ -61513,6 +61534,7 @@
         el.setAttribute?.("aria-hidden", inertVal ? "true" : "false");
       }
     }
+    syncNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
     if (!notesPane) return;
@@ -62045,6 +62067,7 @@
       }
     } else if (drawerChanged && typeof renderNotebookPins === "function") renderNotebookPins();
     syncNotebookExpanded();
+    syncNotebookScrollEdge();
     if (!wantOpen && !wasHidden) flushPendingUnreadAnchor();
     if (suppressAnim) {
       if (typeof requestAnimationFrame === "function") {
@@ -62320,12 +62343,21 @@
     if (!isWideNotesViewport()) { sidePaneOverlay = ""; syncNotebookVisibility(); }
     else if (notesExpanded) setNotesExpanded(false);
   });
+  npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
     const collieTopEl = $("#v-collie .collie-top");
     if (collieTopEl) new ResizeObserver((entries) => {
       if (isLayoutGliding()) return;
       syncCollieTopHeight(entries?.[0]?.borderBoxSize?.[0]?.blockSize || entries?.[0]?.contentRect?.height || 0);
     }).observe(collieTopEl);
+    if (npBodyEl) {
+      const npScrollRO = new ResizeObserver(() => {
+        if (!isLayoutGliding()) scheduleNotebookScrollEdge();
+      });
+      npScrollRO.observe(npBodyEl);
+      if (npSecTasksEl) npScrollRO.observe(npSecTasksEl);
+      if (npRefEl) npScrollRO.observe(npRefEl);
+    }
   }
   let lastLayoutResizeW = innerWidth;
   window.addEventListener("resize", () => {
@@ -62496,6 +62528,7 @@
       notesPane.classList?.remove("is-np-morph", "is-np-flip", "is-np-swap", "is-np-shadow-exp");
       if (notesPane.style) notesPane.style.height = notesPane.style.maxHeight = "";
     }
+    if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
   }
   function markNotebookReveal(els) {
     if (!gmLive()) return;
@@ -62518,6 +62551,7 @@
       stopNotebookMorph();
       mutateFn();
       if (opts.resetScrollTop && npBodyEl) npBodyEl.scrollTop = 0;
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
     const canWAAPI = typeof notesPane.animate === "function";
@@ -62629,7 +62663,10 @@
       for (const [el] of rowBefore) { const y = snapY(el); if (y !== null) rowAfter.set(el, y); }
     }
     if (opts.revealEl) gmIn(opts.revealEl, opts.revealCls === "is-gm-swap" ? "is-gm-swap" : "is-np-reveal");
-    if (!canWAAPI) return;
+    if (!canWAAPI) {
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
+      return;
+    }
 
     const morphCard = wide && Math.abs(deltaH) >= 1, boxH = morphCard ? Math.max(fromH, toH) : 0;
     const holdEl = (!swapBody && !wasScrolled && !scrollClamped && opts.collapseHold) ? opts.collapseHold : null;
@@ -62750,6 +62787,7 @@
     }
     if (!morphCard && !items.length && !fadeOutEl && !fadeInPlans.length) {
       holdEl?.classList?.remove("is-np-folding", "is-np-folding-open");
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
 
@@ -62863,6 +62901,7 @@
       clearNotebookShadowStyles(msTop, msMid, msMidBox, msBtm);
       notesPane.classList.remove("is-np-morph", "is-np-flip", "is-np-swap", "is-np-shadow-exp");
       notesPane.style.height = notesPane.style.maxHeight = "";
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
     const stObj = { anims, cardAnim, capEl, shadowEl, shadowOpAnim, shadowExp, fromShadowOp, toShadowOp, msTop, msMid, msMidBox, msBtm, holdEl, targetEl: activeTarget, morphCard, fromH, toH, boxH, dur, t0: performance.now(), timer: 0 };
@@ -64082,7 +64121,7 @@
         : dispFullTitle;
       const rowTitleTip = crossDayDate && fullDateTip ? `${baseRowTitleTip} · ${fullDateTip}` : baseRowTitleTip;
 
-      return `<div class="th-card${hasTask ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${standaloneWorker ? " is-standalone-worker" : ""}" role="listitem">
+      return `<div class="th-card${hasTask ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${standaloneWorker ? " is-standalone-worker" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem">
         <div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}">
           <button type="button" class="${cls}" ${rowAttrs}${rowMetaAttrs} title="${esc(rowTitleTip)}">
             <div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>

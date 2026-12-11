@@ -3525,6 +3525,19 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent);
 }
 .th-pop-dot.is-worker.is-stuck::after { display: none; }
+/* When a running topic renders its live .th-wk-sub spinner below, keep the title-row
+   indicator a calm static live beacon so two spinning rings never stack vertically. */
+.th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--fg) 20%, transparent);
+}
+.th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after {
+  inset: 3px;
+  border: 0;
+  background: var(--fg);
+  opacity: .78;
+  animation: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   .th-pop-dot.is-collie-busy {
     animation: auto-queue-breathe 2.4s ease-in-out infinite;
@@ -3687,6 +3700,8 @@ html.is-idle .th-pop-dot.is-worker::after {
   .th-pop-dot.is-unread, .th-pop-dot.is-collie-busy, .th-pop-item.is-pending-check .th-pop-dot.is-attn, .th-head-dot.is-unread-only, .np-tab-dot.is-unread-only { background: CanvasText; opacity: 1; box-shadow: none; forced-color-adjust: none; }
   .th-pop-dot.is-worker:not(.is-stuck) { background: transparent; border: 1.35px solid GrayText; box-shadow: none; forced-color-adjust: none; }
   .th-pop-dot.is-worker:not(.is-stuck)::after { border-top-color: CanvasText; border-right-color: CanvasText; }
+  .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
+  .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after { background: CanvasText; border: 0; opacity: 1; }
   .th-pop-dot.is-waiting { background: transparent; border: 1.25px solid CanvasText; box-shadow: none; forced-color-adjust: none; }
   .th-pop-dot.is-idle, .np-dot.is-idle { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
   .np-task-ring .np-ring-tr { stroke: GrayText; opacity: .45; forced-color-adjust: none; }

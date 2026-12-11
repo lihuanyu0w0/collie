@@ -23,6 +23,7 @@
   var notesExpanded = false, _npHasExtraPins = false, _lastNotesDrawerMode = null, _nbTaskStuckCount = 0;
   let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
+  var _npScrollEdgeRAF = 0;
   function isNotebookColdLoading() {
     return !notebookData && (notebookFetching || _nbInitialLoadArmed);
   }
@@ -510,6 +511,26 @@
     const b = notesOpen && gmSnap([npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
+  function syncNotebookScrollEdge() {
+    if (!notesPane || !npBodyEl || (typeof _inNotebookMorph !== "undefined" && _inNotebookMorph)) return;
+    const moreBottom = isWideNotesViewport()
+      && notesOpen
+      && !notesPane.classList.contains("is-hidden")
+      && (npBodyEl.scrollHeight - npBodyEl.scrollTop - npBodyEl.clientHeight) > 2;
+    notesPane.classList.toggle("has-scroll-bottom", moreBottom);
+  }
+  function scheduleNotebookScrollEdge() {
+    if (_npScrollEdgeRAF) return;
+    if (typeof requestAnimationFrame === "function") {
+      let ran = false;
+      const id = requestAnimationFrame(() => {
+        ran = true;
+        _npScrollEdgeRAF = 0;
+        syncNotebookScrollEdge();
+      });
+      if (!ran) _npScrollEdgeRAF = id;
+    } else syncNotebookScrollEdge();
+  }
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded();
     for (const [key, sec, moreBtn, total, titleKey, titleDef] of [
@@ -547,6 +568,7 @@
         el.setAttribute?.("aria-hidden", inertVal ? "true" : "false");
       }
     }
+    syncNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
     if (!notesPane) return;
@@ -1079,6 +1101,7 @@
       }
     } else if (drawerChanged && typeof renderNotebookPins === "function") renderNotebookPins();
     syncNotebookExpanded();
+    syncNotebookScrollEdge();
     if (!wantOpen && !wasHidden) flushPendingUnreadAnchor();
     if (suppressAnim) {
       if (typeof requestAnimationFrame === "function") {
@@ -1354,12 +1377,21 @@
     if (!isWideNotesViewport()) { sidePaneOverlay = ""; syncNotebookVisibility(); }
     else if (notesExpanded) setNotesExpanded(false);
   });
+  npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
     const collieTopEl = $("#v-collie .collie-top");
     if (collieTopEl) new ResizeObserver((entries) => {
       if (isLayoutGliding()) return;
       syncCollieTopHeight(entries?.[0]?.borderBoxSize?.[0]?.blockSize || entries?.[0]?.contentRect?.height || 0);
     }).observe(collieTopEl);
+    if (npBodyEl) {
+      const npScrollRO = new ResizeObserver(() => {
+        if (!isLayoutGliding()) scheduleNotebookScrollEdge();
+      });
+      npScrollRO.observe(npBodyEl);
+      if (npSecTasksEl) npScrollRO.observe(npSecTasksEl);
+      if (npRefEl) npScrollRO.observe(npRefEl);
+    }
   }
   let lastLayoutResizeW = innerWidth;
   window.addEventListener("resize", () => {

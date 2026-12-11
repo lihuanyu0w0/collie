@@ -1209,7 +1209,7 @@
         : dispFullTitle;
       const rowTitleTip = crossDayDate && fullDateTip ? `${baseRowTitleTip} · ${fullDateTip}` : baseRowTitleTip;
 
-      return `<div class="th-card${hasTask ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${standaloneWorker ? " is-standalone-worker" : ""}" role="listitem">
+      return `<div class="th-card${hasTask ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${standaloneWorker ? " is-standalone-worker" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem">
         <div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}">
           <button type="button" class="${cls}" ${rowAttrs}${rowMetaAttrs} title="${esc(rowTitleTip)}">
             <div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>

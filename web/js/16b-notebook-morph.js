@@ -37,6 +37,7 @@
       notesPane.classList?.remove("is-np-morph", "is-np-flip", "is-np-swap", "is-np-shadow-exp");
       if (notesPane.style) notesPane.style.height = notesPane.style.maxHeight = "";
     }
+    if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
   }
   function markNotebookReveal(els) {
     if (!gmLive()) return;
@@ -59,6 +60,7 @@
       stopNotebookMorph();
       mutateFn();
       if (opts.resetScrollTop && npBodyEl) npBodyEl.scrollTop = 0;
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
     const canWAAPI = typeof notesPane.animate === "function";
@@ -170,7 +172,10 @@
       for (const [el] of rowBefore) { const y = snapY(el); if (y !== null) rowAfter.set(el, y); }
     }
     if (opts.revealEl) gmIn(opts.revealEl, opts.revealCls === "is-gm-swap" ? "is-gm-swap" : "is-np-reveal");
-    if (!canWAAPI) return;
+    if (!canWAAPI) {
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
+      return;
+    }
 
     const morphCard = wide && Math.abs(deltaH) >= 1, boxH = morphCard ? Math.max(fromH, toH) : 0;
     const holdEl = (!swapBody && !wasScrolled && !scrollClamped && opts.collapseHold) ? opts.collapseHold : null;
@@ -291,6 +296,7 @@
     }
     if (!morphCard && !items.length && !fadeOutEl && !fadeInPlans.length) {
       holdEl?.classList?.remove("is-np-folding", "is-np-folding-open");
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
 
@@ -404,6 +410,7 @@
       clearNotebookShadowStyles(msTop, msMid, msMidBox, msBtm);
       notesPane.classList.remove("is-np-morph", "is-np-flip", "is-np-swap", "is-np-shadow-exp");
       notesPane.style.height = notesPane.style.maxHeight = "";
+      if (typeof syncNotebookScrollEdge === "function") syncNotebookScrollEdge();
       return;
     }
     const stObj = { anims, cardAnim, capEl, shadowEl, shadowOpAnim, shadowExp, fromShadowOp, toShadowOp, msTop, msMid, msMidBox, msBtm, holdEl, targetEl: activeTarget, morphCard, fromH, toH, boxH, dur, t0: performance.now(), timer: 0 };

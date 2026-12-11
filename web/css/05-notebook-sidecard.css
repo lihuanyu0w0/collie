@@ -760,6 +760,39 @@ html.is-idle .np-skel-bar { animation: none; }
   #v-collie.has-notes:not(.is-collie-gliding) .composer {
     transform: translateX(var(--notes-shift));
   }
+  /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
+     clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */
+  .notepane > .np-inner {
+    position: relative;
+  }
+  .notepane .np-body {
+    padding-bottom: 18px;
+    scroll-padding-bottom: 36px;
+  }
+  .notepane > .np-inner::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 36px;
+    border-radius: 0 0 13px 13px;
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--np-bg) 0%, transparent) 0%,
+      color-mix(in srgb, var(--np-bg) 48%, transparent) 46%,
+      color-mix(in srgb, var(--np-bg) 88%, transparent) 78%,
+      var(--np-bg) 100%
+    );
+    pointer-events: none;
+    z-index: 4;
+    opacity: 0;
+    transition: opacity 160ms var(--np-ease-fade);
+  }
+  .notepane.has-scroll-bottom:not(.is-hidden):not(.is-np-morph) > .np-inner::after {
+    opacity: 1;
+  }
+  .notepane.is-np-morph > .np-inner::after {
+    transition: none;
+  }
   /* Native WAAPI card-height clip on .np-inner + synced 3-slice floating shadow + 1px rounded bottom cap during wide-card expand/collapse */
   .notepane.is-np-morph {
     contain: layout style;
@@ -854,6 +887,7 @@ html.is-idle .np-skel-bar { animation: none; }
 /* Instant steady-state snap when returning to #/collie from another route (zero replay flicker) */
 #v-collie.no-notes-anim .notes-scrim,
 #v-collie.no-notes-anim .notepane,
+#v-collie.no-notes-anim .notepane > .np-inner::after,
 #v-collie.no-notes-anim .notepane .np-body,
 #v-collie.no-notes-anim .notepane:not(.is-hidden) .np-body,
 #v-collie.no-notes-anim .notepane .np-sec-panel,
@@ -1160,7 +1194,7 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .np-morph-cap { display: none !important; }
   .np-morph-shadow { display: none !important; }
-  .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
+  .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
   .np-handle-pill, .np-sec-panel.is-mode-entering, .is-np-reveal, .np-skel-bar, .np-slash-tab,
   #v-collie .thread, #v-collie .working-row, #v-collie .composer,
   .np-fold, .np-fold > .np-fold-inner,
