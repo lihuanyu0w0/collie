@@ -430,6 +430,74 @@ func TestRouterDocDispatchSizingScopeDecouplingAndLightWorkContract(t *testing.T
 	}
 }
 
+func TestRouterDocAsyncContextLeadGuidance(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	sp.bin = "collie"
+	if err := sp.writeRouterFiles(); err != nil {
+		t.Fatalf("writeRouterFiles: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
+	if err != nil {
+		t.Fatalf("read ROUTER.md: %v", err)
+	}
+	if len(b) > 4300 {
+		t.Fatalf("ROUTER.md exceeded 4300 byte budget: %d", len(b))
+	}
+	doc := string(b)
+
+	turnStart := strings.Index(doc, "## Turn & Reply\n")
+	turnEnd := strings.Index(doc, "\n## Memory ")
+	if turnStart < 0 || turnEnd <= turnStart {
+		t.Fatalf("ROUTER.md missing ## Turn & Reply section boundaries:\n%s", doc)
+	}
+	turnSec := strings.TrimSpace(doc[turnStart:turnEnd])
+	if len(turnSec) > 750 {
+		t.Fatalf("ROUTER.md Turn & Reply exceeded 750 byte budget: %d\n%s", len(turnSec), turnSec)
+	}
+	for _, want := range []string{
+		"External/forwarded intake acks",
+		"async/delayed/topic-switch/timer updates",
+		"anchor who/where/why in sentence 1",
+		"weave worker names into the body",
+	} {
+		if !strings.Contains(turnSec, want) {
+			t.Fatalf("ROUTER.md Turn & Reply missing async context-lead rule %q:\n%s", want, turnSec)
+		}
+	}
+	// Keep Turn & Reply strictly positive (no prohibition stacking or "not ..." framing) and open-source clean.
+	turnLower := strings.ToLower(turnSec)
+	for _, neg := range []string{"never", "don't", "do not", "avoid", "instead of"} {
+		if strings.Contains(turnLower, neg) {
+			t.Fatalf("ROUTER.md Turn & Reply should stay strictly positive (found %q):\n%s", neg, turnSec)
+		}
+	}
+	for _, line := range strings.Split(turnSec, "\n") {
+		if strings.Contains(line, "anchor who/where/why in sentence 1") && strings.Contains(strings.ToLower(line), "not ") {
+			t.Fatalf("context-lead rule should stay strictly positive without 'not ...':\n%s", line)
+		}
+	}
+	docLower := strings.ToLower(doc)
+	for _, bad := range []string{
+		"byte" + "dance",
+		"byte" + "dcli",
+		"byte" + "cloud",
+		"lark" + "office.com",
+	} {
+		if strings.Contains(docLower, bad) {
+			t.Fatalf("ROUTER.md must stay open-source clean (found %q)", bad)
+		}
+	}
+	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
+	mb, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
+	if err != nil {
+		t.Fatalf("read %s: %v", activeMirror, err)
+	}
+	if string(mb) != doc {
+		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
+	}
+}
+
 func TestWorkerBriefDefaultScopeFooterPositiveAndPreserved(t *testing.T) {
 	t.Parallel()
 
