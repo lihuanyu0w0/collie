@@ -553,13 +553,13 @@ async function runSuite(label, appSrc) {
     label + ": unread topics float above settled recent-active Topic C (newest unread first)"
   );
 
-  // ── 4) 4-tier sort: Tier 0 pending > Tier 1 unread > Tier 2 running worker > Tier 3 history ──
+  // ── 4) 4-tier sort: Tier 0 pending > Tier 1 running worker > Tier 2 unread > Tier 3 history ──
   const tierEntries = [
     ...burstEntries,
     // Older Tier 0 pending (--opt)
     { id: "e10", role: "user", text: "准备灰度", at: atSec(70), topic: "灰度拍板" },
     { id: "e11", role: "collie", text: "选方案 1 还是方案 2？", at: atSec(75), re: { entry: "e10" }, topic: "灰度拍板", options: ["方案 1", "方案 2"] },
-    // Running worker topic (user spoke last -> read, Tier 2)
+    // Running worker topic (user spoke last -> read, Tier 1 above unread)
     { id: "e12", role: "user", text: "跑压测回归", at: atSec(140), topic: "在跑压测" },
   ];
   const tierWorkers = [
@@ -576,8 +576,8 @@ async function runSuite(label, appSrc) {
   T.renderSuper({ force: true });
   assert.deepEqual(
     rowOrder(),
-    ["e10", "e3", "e1", "e12", "e5"],
-    label + ": 4-tier sort must place Tier 0 pending (e10) > Tier 1 unread (e3, e1) > Tier 2 running (e12) > Tier 3 history (e5); got " + JSON.stringify(rowOrder())
+    ["e10", "e12", "e3", "e1", "e5"],
+    label + ": 4-tier sort must place pending (e10) > running (e12) > unread (e3, e1) > history (e5); got " + JSON.stringify(rowOrder())
   );
   assert.ok(
     rowOf("e10").includes('class="th-pop-cue is-opt"') && !rowOf("e10").includes("th-pop-cue is-unread"),

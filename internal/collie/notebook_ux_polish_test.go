@@ -60,7 +60,7 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   const checkDot = ruleBody(css, ".th-pop-item.is-pending-check .th-pop-dot.is-attn");
   assert.ok(checkDot.includes("var(--fg-2)") && checkDot.includes("box-shadow: none"), label + ": --check dot retreats to monochrome --fg-2 without halo");
   assert.ok(!css.includes(".th-pop-item.is-pending .np-task-ring .np-ring-fl"), label + ": broad .is-pending amber ring removed");
-  assert.ok(css.includes(".th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg-2); opacity: .78;"), label + ": calm tracked task progress ring uses subtle monochrome stroke");
+  assert.ok(css.includes(".th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg); opacity: .94;"), label + ": tracked task progress ring uses crisp high-contrast monochrome stroke");
 
   const readyRing = ruleBody(css, ".np-plan-row.is-ready .np-ring .np-ring-fl");
   assert.ok(!readyRing.includes("--attn") && readyRing.includes("var(--fg)"), label + ": OKR ready ring uses monochrome ink");

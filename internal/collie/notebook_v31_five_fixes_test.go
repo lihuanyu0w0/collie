@@ -93,7 +93,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
     label + ": P0-2 keeps cursor: default on non-toggle bookmark group headers",
   );
 
-  // P0-3: drawer (<1280px / touch) line-1 alignment, >=32px hit target, dark/light contrast, flush left rail
+  // P0-3: drawer (<1280px / touch) line-1 alignment, zero resting unpinned pin fence on hover & touch,
+  // hover-capable drawer reveals pin button on hover/focus-within, touch shows ONLY pinned solid pin with >=32px / 36px coarse target.
   const drawerIdx = css.indexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
   assert.ok(drawerIdx >= 0, label + ": drawer media query exists");
   const drawerEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", drawerIdx);
@@ -101,22 +102,23 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   const drawerPinRule = (drawerBlock.match(/\.notepane \.th-pin-btn\s*\{[^}]*\}/) || [""])[0];
   assert.ok(drawerBlock.includes(".notepane .th-row-wrap { align-items: flex-start; }"), label + ": P0-3 aligns drawer .th-row-wrap to line 1");
   assert.ok(
-    drawerPinRule.includes("align-self: flex-start;") &&
-      drawerPinRule.includes("min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;") &&
-      drawerPinRule.includes("color: var(--fg-2); opacity: .72;"),
-    label + ": P0-3 sizes drawer .th-pin-btn to >=32px with readable light-mode contrast",
+    drawerPinRule.includes("top: 15px; right: 6px;") &&
+      drawerPinRule.includes("width: 24px; height: 24px;") &&
+      !drawerPinRule.includes("opacity: .72") &&
+      !drawerPinRule.includes("position: static"),
+    label + ": drawer .th-pin-btn stays hidden overlay at rest (zero unpinned pin fence)",
   );
-  assert.ok(!drawerPinRule.includes("opacity: .34"), label + ": P0-3 eliminates near-invisible 0.34 pin opacity");
+  assert.ok(!drawerBlock.includes("opacity: .34") && !drawerBlock.includes("opacity: .78"), label + ": eliminates resting unpinned pin fence opacity rules");
   assert.ok(!drawerBlock.includes("padding-left: 28px"), label + ": P0-3 removes 28px left gutter hack on .no-pin rows");
   assert.ok(
-    drawerBlock.includes(':root[data-theme="dark"] .notepane .th-pin-btn:not(.is-pinned)') &&
-      drawerBlock.includes(':root:not([data-theme="light"]) .notepane .th-pin-btn:not(.is-pinned)') &&
-      drawerBlock.includes("opacity: .78;"),
-    label + ": P0-3 boosts dark-theme drawer pin contrast for both explicit dark and system dark",
+    drawerBlock.includes("@media (hover: none), (pointer: coarse)") &&
+      drawerBlock.includes(".notepane .th-pin-btn.is-pinned {") &&
+      drawerBlock.includes("min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;"),
+    label + ": touch devices keep unpinned rows clean and size ONLY pinned solid pin to >=32px",
   );
   assert.ok(
-    drawerBlock.includes(".notepane .th-pin-btn { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px;"),
-    label + ": P0-3 upgrades coarse mobile pin hit target to 36x36",
+    drawerBlock.includes(".notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px;"),
+    label + ": upgrades coarse mobile pinned pin hit target to 36x36 without adding unpinned fence",
   );
 
   // KISS convergence: inline task accordion footer styles are removed completely

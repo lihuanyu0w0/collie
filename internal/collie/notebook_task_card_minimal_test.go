@@ -448,12 +448,17 @@ async function runSuite(label, src) {
   const activeCard = cardHtmlOf("tk-active");
   const activeMainBtn = (activeCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
   assert.ok(
-    activeCard.includes('<span class="th-pop-dot np-task-compact-dot" aria-hidden="true"></span><svg class="np-ring np-task-ring"'),
-    label + ": calm active task topic emits uniform compact dot alongside expanded monochrome progress ring",
+    activeCard.includes('<span class="th-pop-dot np-task-compact-dot is-worker" aria-hidden="true"></span><svg class="np-ring np-task-ring"'),
+    label + ": running active task topic emits lively worker compact dot alongside high-contrast monochrome progress ring",
   );
   assert.ok(
-    cardHtmlOf("tk-done").includes('<span class="th-pop-dot np-task-compact-dot is-idle" aria-hidden="true"></span><svg class="np-ring np-task-ring is-idle"'),
-    label + ": idle/done task topic emits matching hollow idle compact dot alongside idle progress ring",
+    activeCard.includes('class="th-wk-sub"') && activeCard.includes('data-th-worker="wk-cache"'),
+    label + ": running task topic also displays live worker quick sub-row (.th-wk-sub)",
+  );
+  assert.ok(
+    cardHtmlOf("tk-done").includes('<span class="th-pop-dot np-task-compact-dot is-idle" aria-hidden="true"></span><svg class="np-ring np-task-ring is-idle is-done"') &&
+      cardHtmlOf("tk-done").includes('class="np-ring-chk"'),
+    label + ": completed 3/3 task topic renders full-ring checkmark completion state (.is-done + .np-ring-chk)",
   );
   assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": fused topic never leaks phase checklist text inline");
   assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task topic with progress omits visual .th-pop-date to reclaim title width");

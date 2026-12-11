@@ -650,6 +650,9 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		var taskWorkerObjs []notebookTaskWorker
 		for _, wk := range activeWorkers {
 			if textMentionsToken(rf.text, wk.Name) || textMentionsToken(stem, wk.Name) {
+				if wkTp := cleanTopic(wk.Topic); wkTp != "" && parsed.TopicHint != "" && topicsConflict(wkTp, parsed.TopicHint) {
+					continue
+				}
 				coveredWorkers[wk.Name] = true
 				taskWorkers = append(taskWorkers, wk.Name)
 				taskWorkerObjs = append(taskWorkerObjs, notebookTaskWorker{
@@ -687,6 +690,10 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 			entryRefSet[eid] = true
 		}
 		pendingTopic := ""
+		taskGuardTopic := activeTopic
+		if taskGuardTopic == "" {
+			taskGuardTopic = parsed.TopicHint
+		}
 		for _, p := range pending {
 			hitWorker := false
 			for _, wn := range taskWorkers {
@@ -696,14 +703,18 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if hitWorker || entryRefSet[p.ID] || (title != "" && len([]rune(title)) >= 3 && strings.Contains(p.Summary, title)) {
-				tone = "attn"
-				matchedEntry = p.ID
-				pendingTopic = cleanTopic(p.Topic)
-				if pendingTopic == "" {
+				candPendingTopic := cleanTopic(p.Topic)
+				if candPendingTopic == "" {
 					if pe := history.entry(p.ID); isMainEntry(pe) {
-						pendingTopic = history.topic(pe)
+						candPendingTopic = history.topic(pe)
 					}
 				}
+				if taskGuardTopic != "" && topicsConflict(candPendingTopic, taskGuardTopic) {
+					continue
+				}
+				tone = "attn"
+				matchedEntry = p.ID
+				pendingTopic = candPendingTopic
 				break
 			}
 		}
@@ -714,6 +725,9 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		var histWkAt time.Time
 		for _, wk := range inactiveWorkers {
 			if !textMentionsToken(rf.text, wk.Name) && !textMentionsToken(stem, wk.Name) {
+				continue
+			}
+			if wkTp := cleanTopic(wk.Topic); wkTp != "" && parsed.TopicHint != "" && topicsConflict(wkTp, parsed.TopicHint) {
 				continue
 			}
 			tp, orig := resolveWorkerTopic(wk)
@@ -868,15 +882,29 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		case "idle", "waiting", "done":
 			tone = "idle"
 		}
+		adHocTopic, _ := resolveWorkerTopic(wk)
+		wkExplicitTopic := cleanTopic(wk.Topic)
 		matchedEntry := ""
 		for _, p := range pending {
 			if strings.Contains(p.Summary, wk.Name) {
+				pTopic := cleanTopic(p.Topic)
+				if pTopic == "" {
+					if pe := history.entry(p.ID); isMainEntry(pe) {
+						pTopic = history.topic(pe)
+					}
+				}
+				guardTopic := wkExplicitTopic
+				if guardTopic == "" {
+					guardTopic = adHocTopic
+				}
+				if guardTopic != "" && topicsConflict(pTopic, guardTopic) {
+					continue
+				}
 				tone = "attn"
 				matchedEntry = p.ID
 				break
 			}
 		}
-		adHocTopic, _ := resolveWorkerTopic(wk)
 		adHocUpdated := wk.CreatedAt
 		if wk.ReportAt.After(adHocUpdated) {
 			adHocUpdated = wk.ReportAt

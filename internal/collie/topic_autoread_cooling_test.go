@@ -679,8 +679,8 @@ async function runSuite(label, appSrc) {
 
     assert.deepEqual(
       H.rowOrder(),
-      ["e1", "e10", "e70", "e20", "e30", "e40", "e50", "e60"],
-      label + " [4]: priority order must be stuck(e1) > pending(e10) > unread(e70) > running(e20) > waiting(e30) > recent-5m(e40) > history-35m(e50) > stub-2m(e60); got " + JSON.stringify(H.rowOrder())
+      ["e1", "e10", "e20", "e70", "e30", "e40", "e50", "e60"],
+      label + " [4]: priority order must be stuck(e1) > pending(e10) > running(e20) > unread(e70) > waiting(e30) > recent-5m(e40) > history-35m(e50) > stub-2m(e60); got " + JSON.stringify(H.rowOrder())
     );
     const sec = H.splitSections();
     assert.ok(sec.activeHtml.includes('data-th-pick="e40"'), label + " [4]: 5m formed topic stays in active section");

@@ -543,8 +543,8 @@ async function runSuite(label, appSrc) {
     label + ": standalone untagged pending item e40 has no owning topic: " + thRowOf("e40"),
   );
   assert.ok(
-    thRowOf("e50").includes('class="th-pop-dot"') && !thRowOf("e50").includes("th-pop-cue"),
-    label + ": running topic stays colorless without colored dot or cue: " + thRowOf("e50"),
+    thRowOf("e50").includes('class="th-pop-dot is-worker"') && !thRowOf("e50").includes("th-pop-cue"),
+    label + ": running topic uses lively monochrome worker spinner without colored dot or cue: " + thRowOf("e50"),
   );
   assert.ok(
     thRowOf("e60").includes('class="th-pop-dot is-idle"') && !thRowOf("e60").includes("th-pop-cue"),
@@ -624,8 +624,8 @@ async function runSuite(label, appSrc) {
     label + ": pending fused task binds amber dot + owning topic e30/e31: " + tkRowOf("tk-opt-topic"),
   );
   assert.ok(
-    tkRowOf("tk-run").includes('class="th-pop-dot"') && !tkRowOf("tk-run").includes("th-pop-cue"),
-    label + ": active fused task stays colorless with zero cue: " + tkRowOf("tk-run"),
+    tkRowOf("tk-run").includes('class="th-pop-dot is-worker"') && !tkRowOf("tk-run").includes("th-pop-cue"),
+    label + ": active fused task renders lively monochrome worker spinner with zero cue: " + tkRowOf("tk-run"),
   );
   assert.equal(tkRowOf("tk-idle"), "", label + ": unlinked standalone idle task file is omitted from Topics");
   assert.equal(tkRowOf("tk-stuck-solo"), "", label + ": unlinked standalone task file without topic is omitted from Topics");

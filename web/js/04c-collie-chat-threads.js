@@ -885,19 +885,23 @@
       resolvedRootCache.set(id, curId);
       return curId;
     };
-    const recordOrigin = (rawName, rootId) => {
+    const recordOrigin = (rawName, rootId, entryTopicKey = "") => {
       const name = typeof rawName === "string" ? rawName.trim() : "";
       if (!name || !rootId || !knownWorkers.has(name) || originRootByWorker.has(name)) return;
+      if (entryTopicKey) {
+        const wTk = normalizeTopicKey(workerTopicByName.get(name));
+        if (wTk && wTk !== entryTopicKey) return;
+      }
       originRootByWorker.set(name, rootId);
     };
-    const recordActionOrigin = (act, rootId) => {
+    const recordActionOrigin = (act, rootId, entryTopicKey = "") => {
       if (!act || typeof act !== "object") return;
-      if (Array.isArray(act)) { for (const x of act) recordActionOrigin(x, rootId); return; }
-      recordOrigin(act.worker, rootId);
-      recordOrigin(act.ref, rootId);
-      recordOrigin(act.target, rootId);
+      if (Array.isArray(act)) { for (const x of act) recordActionOrigin(x, rootId, entryTopicKey); return; }
+      recordOrigin(act.worker, rootId, entryTopicKey);
+      recordOrigin(act.ref, rootId, entryTopicKey);
+      recordOrigin(act.target, rootId, entryTopicKey);
       if (act.name && (!act.type || /spawn|worker|send|agent|report/i.test(String(act.type)))) {
-        recordOrigin(act.name, rootId);
+        recordOrigin(act.name, rootId, entryTopicKey);
       }
     };
     const baseGroups = new Map();
@@ -916,8 +920,12 @@
           const origId = workerOriginByName.get(repW);
           const origEntry = origId ? byId.get(origId) : null;
           if (origEntry && (origEntry.role === "user" || origEntry.role === "collie")) {
-            existingOrigin = resolveRoot(entryKey(origEntry));
-            originRootByWorker.set(repW, existingOrigin);
+            const wTk = normalizeTopicKey(workerTopicByName.get(repW));
+            const origTk = normalizeTopicKey(origEntry.topic);
+            if (!wTk || !origTk || wTk === origTk) {
+              existingOrigin = resolveRoot(entryKey(origEntry));
+              originRootByWorker.set(repW, existingOrigin);
+            }
           }
         }
         if (existingOrigin) {
@@ -944,19 +952,25 @@
           originRootByPeerThread.set(peerTh, r);
         }
       }
-      recordOrigin(m.worker, r);
-      recordOrigin(m.from, r);
-      recordOrigin(m.ref, r);
-      recordOrigin(m.re?.worker, r);
-      recordActionOrigin(m.action, r);
-      recordActionOrigin(m.actions, r);
+      const mTopicKey = normalizeTopicKey(m.topic);
+      recordOrigin(m.worker, r, mTopicKey);
+      recordOrigin(m.from, r, mTopicKey);
+      recordOrigin(m.ref, r, mTopicKey);
+      recordOrigin(m.re?.worker, r, mTopicKey);
+      recordActionOrigin(m.action, r, mTopicKey);
+      recordActionOrigin(m.actions, r, mTopicKey);
       if (knownWorkerNames.length && originRootByWorker.size < knownWorkerNames.length && m.text) {
         const cleaned = cleanTextForWorkerMatch(m.text, m.role);
         if (cleaned) {
           const hits = matchWorkerNamesInText(cleaned, knownWorkerNames, knownNamesKey);
           for (let hi = 0; hi < hits.length; hi++) {
             const wName = hits[hi];
-            if (!originRootByWorker.has(wName)) originRootByWorker.set(wName, r);
+            if (originRootByWorker.has(wName)) continue;
+            if (mTopicKey) {
+              const wTk = normalizeTopicKey(workerTopicByName.get(wName));
+              if (wTk && wTk !== mTopicKey) continue;
+            }
+            originRootByWorker.set(wName, r);
           }
         }
       }

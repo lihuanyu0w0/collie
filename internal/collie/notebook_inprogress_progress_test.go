@@ -841,7 +841,7 @@ async function runSuite(label, appSrc) {
   assert.equal(bZeroIdle.includes('stroke-dasharray="0.00 ') && bZeroIdle.includes('stroke-opacity="0"'), true, label + ": 0/3 idle unstarted task ring stays clean empty circle");
 
   const bWorkers = mainBtnOf("t-workers-only");
-  assert.equal(bWorkers.includes('class="th-pop-dot"'), true, label + ": task without checklist degrades to .th-pop-dot");
+  assert.equal(bWorkers.includes('class="th-pop-dot is-worker"'), true, label + ": running task without checklist renders lively worker indicator .th-pop-dot.is-worker");
   assert.equal(bWorkers.includes('class="th-pop-cue is-stat"') && bWorkers.includes(">3 在跑<"), true, label + ": non-checklist multi-worker topic shows 3 在跑");
 
   // Zero inline accordion / phase list / archive / timer duplication inside topic list

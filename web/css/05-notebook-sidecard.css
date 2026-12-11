@@ -81,11 +81,6 @@
   grid-template-columns: 10px minmax(0, 1fr);
   gap: 7px;
 }
-.notepane:not(.is-expanded) .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) {
-  width: 5px; height: 5px;
-  background: var(--fg-2); opacity: .72; box-shadow: none;
-}
-.notepane:not(.is-expanded) .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after { display: none; }
 .np-morph-shadow {
   display: none;
   position: absolute;
@@ -579,7 +574,21 @@ html.is-idle .np-skel-bar { animation: none; }
 .np-ring .np-ring-tr { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
 .np-ring .np-ring-fl {
   fill: none; stroke: var(--fg-2); stroke-width: 1.5; stroke-linecap: round;
-  transform: rotate(-90deg); transform-origin: center;
+  transform: rotate(-90deg); transform-origin: center; transform-box: view-box;
+}
+.np-ring.np-task-ring .np-ring-tr {
+  stroke: color-mix(in srgb, var(--fg) 16%, transparent);
+  stroke-width: 1.7;
+}
+.np-ring.np-task-ring .np-ring-fl {
+  stroke: var(--fg);
+  stroke-width: 1.85;
+}
+.np-ring.np-task-ring.is-done .np-ring-fl {
+  fill: color-mix(in srgb, var(--fg) 6%, transparent);
+  stroke: var(--fg-2);
+  stroke-width: 1.35;
+  transform: none;
 }
 .np-plan-row.is-ready .np-ring .np-ring-fl { stroke: var(--fg); }
 .np-plan-title {
@@ -902,10 +911,6 @@ html.is-idle .np-skel-bar { animation: none; }
     border-color: var(--line);
     box-shadow: var(--shadow-lg);
   }
-  :root[data-theme="dark"] .notepane .th-pin-btn:not(.is-pinned) {
-    color: var(--fg-2);
-    opacity: .78;
-  }
   .notepane.is-hidden {
     opacity: 1; visibility: hidden;
     transform: translate3d(100%, 0, 0);
@@ -940,24 +945,18 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-sec-head { gap: 8px; }
   .notepane .th-row-wrap { align-items: flex-start; }
   .notepane .th-pop-item { padding: 6px 8px; }
-  .notepane .th-row-wrap > .th-pop-item { padding: 6px 6px 6px 8px; }
-  .notepane .th-row-wrap.no-pin > .th-pop-item { padding: 6px 8px; }
+  .notepane .th-row-wrap > .th-pop-item { padding: 6px 8px; }
   .notepane .th-pin-btn {
-    position: static; top: auto; left: auto; right: auto; transform: none; flex: none;
-    align-self: flex-start;
-    min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;
-    margin: 0 2px 0 0; border-radius: 7px;
-    background: transparent; color: var(--fg-2); opacity: .72; pointer-events: auto;
+    top: 15px; right: 6px;
+    width: 24px; height: 24px; border-radius: 6px;
   }
-  .notepane .th-pin-btn svg { width: 13px; height: 13px; stroke-width: 1.75; }
-  .notepane .th-pin-btn:hover,
-  .notepane .th-pin-btn:active { background: var(--bg-3); color: var(--fg); opacity: 1; }
-  .notepane .th-pin-btn.is-pinned { opacity: 1; color: var(--fg); }
-  .notepane .th-pin-mark { display: none; }
+  .notepane .th-pin-btn svg { width: 12px; height: 12px; stroke-width: 1.75; }
   .notepane .th-wk-sub { padding-left: 25px; font-size: 12px; }
+  .notepane .th-wk-sub-more { font-size: 10.5px; }
+  .notepane .np-th-calm-sep { margin: 8px 4px; }
   .notepane .th-pop-main { align-items: start; }
   .notepane .th-pop-dot { margin-top: 7px; }
-  .notepane .th-pop-dot.is-worker { margin-top: 5px; }
+  .notepane .th-pop-dot.is-worker { margin-top: 4.5px; }
   .notepane .th-pop-main > .np-task-ring { margin-top: 3.5px; }
   .notepane .th-pop-cue { margin-top: 2px; font-size: 10.5px; }
   .notepane .th-pop-date { margin-top: 2px; font-size: 10.5px; }
@@ -1019,6 +1018,21 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-fold > .np-fold-inner,
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
 }
+@media (hover: none), (pointer: coarse) {
+  /* Touch / non-hover devices: never line up hollow pin icons on unpinned rows;
+     keep only pinned rows' solid pin interactive at trailing right. */
+  .notepane .th-row-wrap.is-pinned > .th-pop-item { padding: 6px 4px 6px 8px; }
+  .notepane .th-pin-btn.is-pinned {
+    position: static; top: auto; left: auto; right: auto; transform: none; flex: none;
+    align-self: flex-start;
+    min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;
+    margin: 0 2px 0 0; border-radius: 7px;
+    background: transparent; color: var(--fg); opacity: 1; pointer-events: auto;
+  }
+  .notepane .th-pin-btn.is-pinned svg { width: 13px; height: 13px; stroke-width: 1.75; }
+  .notepane .th-pin-btn.is-pinned:active { background: var(--bg-3); }
+  .notepane .th-row-wrap.is-pinned .th-pin-mark { display: none; }
+}
 @media (max-width: 1279px) and (prefers-color-scheme: dark), (hover: none) and (prefers-color-scheme: dark), (pointer: coarse) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .notepane,
   :root:not([data-theme="light"]) .notepane.is-expanded {
@@ -1028,10 +1042,6 @@ html.is-idle .np-skel-bar { animation: none; }
     background: var(--bg);
     border-color: var(--line);
     box-shadow: var(--shadow-lg);
-  }
-  :root:not([data-theme="light"]) .notepane .th-pin-btn:not(.is-pinned) {
-    color: var(--fg-2);
-    opacity: .78;
   }
 }
 
@@ -1142,8 +1152,8 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (pointer: coarse) {
   .notepane .np-act-btn { position: relative; min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; }
   .notepane .np-act-btn::after { content: ""; position: absolute; inset: -4px; }
-  .notepane .th-pin-btn { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; margin: -2px 0 0 0; position: relative; }
-  .notepane .th-pin-btn::after { content: ""; position: absolute; inset: -4px; }
+  .notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; margin: -2px 0 0 0; position: relative; }
+  .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -4px; }
   .notepane .np-plan-src-link,
   .notepane .np-adhoc-link { min-block-size: 32px; }
 }

@@ -1567,10 +1567,15 @@ func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pen
 		return curID
 	}
 
-	recordOrigin := func(rawName, rootID string) {
+	recordOrigin := func(rawName, rootID, entryTopicKey string) {
 		name := strings.TrimSpace(rawName)
 		if name == "" || rootID == "" || !knownWorkers[name] {
 			return
+		}
+		if entryTopicKey != "" {
+			if wTk := normalizeTopicKey(workerTopicByName[name]); wTk != "" && wTk != entryTopicKey {
+				return
+			}
 		}
 		if _, exists := originRootByWorker[name]; !exists {
 			originRootByWorker[name] = rootID
@@ -1606,8 +1611,12 @@ func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pen
 			if existingOrigin == "" {
 				if origID := workerOriginByName[repW]; origID != "" {
 					if origEntry := byID[origID]; origEntry != nil && (origEntry.Role == "user" || origEntry.Role == "collie") {
-						existingOrigin = resolveRoot(origEntry.ID)
-						originRootByWorker[repW] = existingOrigin
+						wTk := normalizeTopicKey(workerTopicByName[repW])
+						origTk := normalizeTopicKey(origEntry.Topic)
+						if wTk == "" || origTk == "" || wTk == origTk {
+							existingOrigin = resolveRoot(origEntry.ID)
+							originRootByWorker[repW] = existingOrigin
+						}
 					}
 				}
 			}
@@ -1636,9 +1645,10 @@ func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pen
 				}
 			}
 		}
-		recordOrigin(m.Ref, r)
+		mTopicKey := normalizeTopicKey(m.Topic)
+		recordOrigin(m.Ref, r, mTopicKey)
 		if m.Re != nil {
-			recordOrigin(m.Re.Worker, r)
+			recordOrigin(m.Re.Worker, r, mTopicKey)
 		}
 		grp, ok := baseGroups[r]
 		if !ok {
@@ -1893,7 +1903,7 @@ func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pen
 		for nid := range nodeIDs {
 			for _, wn := range workersByOrigin[nid] {
 				wTk := normalizeTopicKey(workerTopicByName[wn])
-				if wTk != "" && g.topicKey != "" && wTk != g.topicKey {
+				if wTk != "" && wTk != g.topicKey {
 					continue
 				}
 				addW(wn)
@@ -1908,7 +1918,11 @@ func (sp *Super) superTopicsForState(st *State, now time.Time, cutStart int, pen
 		for wn := range wSet {
 			workers = append(workers, wn)
 			if activeWorkers[wn] {
-				hasActiveWorker = true
+				// Iron law: a worker with explicit Topic only makes its OWN topic active,
+				// never promoting another topic where it was merely mentioned.
+				if wTk := normalizeTopicKey(workerTopicByName[wn]); wTk == "" || wTk == g.topicKey {
+					hasActiveWorker = true
+				}
 			}
 		}
 		sort.Strings(workers)

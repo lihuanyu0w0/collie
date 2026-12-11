@@ -73,9 +73,13 @@
     return state === "stuck" ? 0.25 : 0;
   }
   function taskRingSVG(done, doing, total, state, hasRunning = false) {
+    const isDone = total > 0 && done >= total;
+    const cls = (state === "stuck" ? " is-stuck" : state === "attn" ? " is-attn" : state === "idle" ? " is-idle" : "") + (isDone ? " is-done" : "");
+    if (isDone) {
+      return `<svg class="np-ring np-task-ring${cls}" viewBox="0 0 12 12" aria-hidden="true"><circle class="np-ring-fl" cx="6" cy="6" r="4.85"/><path class="np-ring-chk" d="M3.7 6.15l1.55 1.55 3.1-3.25"/></svg>`;
+    }
     const r = 4.75, c = 2 * Math.PI * r;
     const pct = taskProgressRatio(done, doing, total, state, hasRunning);
-    const cls = state === "stuck" ? " is-stuck" : state === "attn" ? " is-attn" : state === "idle" ? " is-idle" : "";
     const arcStyle = pct <= 0 ? ' stroke-opacity="0"' : "";
     return `<svg class="np-ring np-task-ring${cls}" viewBox="0 0 12 12" aria-hidden="true"><circle class="np-ring-tr" cx="6" cy="6" r="${r}"/><circle class="np-ring-fl" cx="6" cy="6" r="${r}" stroke-dasharray="${(c * pct).toFixed(2)} ${c.toFixed(2)}"${arcStyle}/></svg>`;
   }
@@ -143,22 +147,29 @@
       }
       return null;
     };
-    const findThreadRootByEntryId = (eid, expectedTopicKey = "") => {
+    const findThreadRootByEntryId = (eid, expectedTopicKey = "", strictTopic = false) => {
       if (!eid) return "";
       const r = (tInfo?.allMsgToRoot || tInfo?.msgToRoot)?.get(eid) || "";
       const th = r ? resolveThread(tInfo, r, eid) : null;
       if (isTopicHasOwningThread(th)) {
         const thTopicKey = normalizeTopicKey(cleanNotebookTitle(th.topic)) || th.topicKey;
-        if (!expectedTopicKey || !thTopicKey || thTopicKey === expectedTopicKey) return th.rootId;
+        if (!expectedTopicKey || (thTopicKey ? thTopicKey === expectedTopicKey : !strictTopic)) return th.rootId;
       }
       const st = srvTopics.find((x) => x?.root_id === eid || x?.latest_id === eid || (Array.isArray(x?.pending_ids) && x.pending_ids.includes(eid)));
       if (st && (st.topic || Number(st.total_count) >= 2)) {
         const stTopicKey = normalizeTopicKey(cleanNotebookTitle(st.topic));
-        if (!expectedTopicKey || !stTopicKey || stTopicKey === expectedTopicKey) return st.root_id;
+        if (!expectedTopicKey || (stTopicKey ? stTopicKey === expectedTopicKey : !strictTopic)) return st.root_id;
       }
       return "";
     };
+    const workerExplicitTkOf = (name) => {
+      const w = wl.byName.get(name) || abn.get(name);
+      if (!w || typeof w.topic !== "string" || !w.topic.trim()) return "";
+      return normalizeTopicKey(cleanNotebookTitle(w.topic)) || normalizeTopicKey(w.topic);
+    };
     const items = rawTasks.map((tk, origIdx) => {
+      const adHoc = isAdHocNotebookTask(tk);
+      const explicitTaskTk = normalizeTopicKey(cleanNotebookTitle(tk?.topic));
       const rawWorkers = Array.isArray(tk?.workers) && tk.workers.length ? tk.workers : (tk?.worker ? [{ name: tk.worker }] : []);
       const seenWk = new Set(), workers = [], linkWorkerNames = [];
       const addLinkWorker = (nm) => {
@@ -169,6 +180,8 @@
         const name = String(rw?.name || "").trim();
         if (!name || seenWk.has(name)) continue;
         seenWk.add(name);
+        const wTk = workerExplicitTkOf(name);
+        if (!adHoc && explicitTaskTk && wTk && wTk !== explicitTaskTk) continue;
         addLinkWorker(name);
         const w = wl.byName.get(name), live = abn.get(name);
         if (w && (w.ended || w.stopped) && !live) continue;
@@ -180,16 +193,28 @@
         const label = String(w?.label || rw?.label || "").trim();
         workers.push({ name, label, displayName: label || name, status: st, isStuck: isStuckWk, isRunning: isRunningWk, origIdx: workers.length });
       }
-      addLinkWorker(tk?.worker);
+      if (tk?.worker) {
+        const tw = String(tk.worker).trim();
+        const twTk = workerExplicitTkOf(tw);
+        if (adHoc || !explicitTaskTk || !twTk || twTk === explicitTaskTk) addLinkWorker(tw);
+      }
       workers.sort((a, b) => ((a.isStuck ? 0 : a.isRunning ? 1 : 2) - (b.isStuck ? 0 : b.isRunning ? 1 : 2)) || (a.origIdx - b.origIdx));
       const workerNames = workers.map((x) => x.name);
       const wName = workers[0]?.name || "";
       const stuckWorkers = workers.filter((x) => x.isStuck);
       const runningCount = workers.filter((x) => x.isRunning).length;
       const rawEntry = String(tk?.entry_id || "").trim(), titleStr = cleanNotebookTitle(tk?.title) || String(tk?.title || "").trim();
-      let topicKey = normalizeTopicKey(cleanNotebookTitle(tk?.topic));
-      const pendItem = (rawEntry ? pendById.get(rawEntry) : null)
-        || pendList.find((p) => (workerNames.some((n) => p.summary?.includes(n) || p.topic?.includes(n))) || (titleStr.length >= 3 && (p.topic === titleStr || p.summary?.includes(titleStr))))
+      let topicKey = explicitTaskTk;
+      const primaryExplicitWkTk = adHoc && wName ? workerExplicitTkOf(wName) : "";
+      if (primaryExplicitWkTk) topicKey = primaryExplicitWkTk;
+      const pendCompatible = (p) => {
+        if (!p || !topicKey) return true;
+        const pTk = normalizeTopicKey(cleanNotebookTitle(p.topic));
+        return !pTk || pTk === topicKey;
+      };
+      const rawPend = rawEntry ? pendById.get(rawEntry) : null;
+      const pendItem = (rawPend && pendCompatible(rawPend) ? rawPend : null)
+        || pendList.find((p) => pendCompatible(p) && ((workerNames.some((n) => p.summary?.includes(n) || p.topic?.includes(n))) || (titleStr.length >= 3 && (p.topic === titleStr || p.summary?.includes(titleStr)))))
         || null;
       const rawTone = String(tk?.tone || "").toLowerCase();
       const isStuck = stuckWorkers.length > 0 || /^(?:blocked|stuck|error|danger)$/.test(rawTone);
@@ -199,8 +224,9 @@
       const tier = isStuck ? 0 : isAttn ? 1 : isActive ? 2 : 3;
       const pendingKind = isAttn ? (pendItem ? pendingKindOf(pendItem) : (tk?.pending_kind === "check" ? "check" : "opt")) : "";
       let threadRootId = "", targetEntryId = pendItem?.id || rawEntry || "";
+      const strictTopic = !!primaryExplicitWkTk;
       if (pendItem?.id) {
-        threadRootId = findThreadRootByEntryId(pendItem.id);
+        threadRootId = findThreadRootByEntryId(pendItem.id, topicKey, strictTopic);
       }
       if (!threadRootId && topicKey) {
         const hit = findThreadByTopicKey(topicKey, false);
@@ -210,7 +236,7 @@
         }
       }
       if (!threadRootId && rawEntry) {
-        threadRootId = findThreadRootByEntryId(rawEntry, topicKey);
+        threadRootId = findThreadRootByEntryId(rawEntry, topicKey, strictTopic);
       }
       const matchWorkerNames = [];
       for (const n of [...stuckWorkers.map((x) => x.name), ...workerNames, ...linkWorkerNames]) {
@@ -218,37 +244,44 @@
       }
       if (!threadRootId && matchWorkerNames.length) {
         for (const wn of matchWorkerNames) {
+          const wRec = wl.byName.get(wn) || abn.get(wn);
+          const wTk = workerExplicitTkOf(wn);
+          if (wTk) {
+            // Iron law: a worker with explicit worker.topic can ONLY bind to topic == worker.topic.
+            if (!topicKey) topicKey = wTk;
+            if (wTk !== topicKey) continue;
+            const hit = findThreadByTopicKey(wTk, false);
+            if (hit) {
+              threadRootId = hit.rootId;
+              if (!targetEntryId || isStuck) targetEntryId = hit.targetEntryId;
+              break;
+            }
+            continue;
+          }
           const wm = wThMap.get(wn), th = wm?.rootId && tInfo ? resolveThread(tInfo, wm.rootId, wm.focusId) : null;
           if (isTopicHasOwningThread(th)) {
-            threadRootId = th.rootId;
-            if (!targetEntryId || isStuck) targetEntryId = findWorkerMsgInThread(th, stuckWorkers.length ? stuckWorkers.map((x) => x.name) : [wn], wl.byName) || wm.focusId || th.rootId;
-            break;
+            const thTk = normalizeTopicKey(cleanNotebookTitle(th.topic)) || th.topicKey;
+            if (!topicKey || !thTk || thTk === topicKey) {
+              threadRootId = th.rootId;
+              if (!targetEntryId || isStuck) targetEntryId = findWorkerMsgInThread(th, stuckWorkers.length ? stuckWorkers.map((x) => x.name) : [wn], wl.byName) || wm.focusId || th.rootId;
+              break;
+            }
           }
           const st = srvTopics.find((x) => Array.isArray(x?.workers) && x.workers.includes(wn));
           if (st && (st.topic || Number(st.total_count) >= 2)) {
-            threadRootId = st.root_id;
-            if (!targetEntryId || isStuck) targetEntryId = st.latest_id || st.root_id;
-            break;
-          }
-          const wRec = wl.byName.get(wn);
-          if (wRec) {
-            const wTk = normalizeTopicKey(cleanNotebookTitle(wRec.topic));
-            if (wTk) {
-              if (!topicKey) topicKey = wTk;
-              const hit = findThreadByTopicKey(wTk, false);
-              if (hit) {
-                threadRootId = hit.rootId;
-                if (!targetEntryId || isStuck) targetEntryId = hit.targetEntryId;
-                break;
-              }
+            const stTk = normalizeTopicKey(cleanNotebookTitle(st.topic));
+            if (!topicKey || !stTk || stTk === topicKey) {
+              threadRootId = st.root_id;
+              if (!targetEntryId || isStuck) targetEntryId = st.latest_id || st.root_id;
+              break;
             }
-            if (!threadRootId && wRec.origin_entry) {
-              const origRoot = findThreadRootByEntryId(String(wRec.origin_entry).trim(), topicKey);
-              if (origRoot) {
-                threadRootId = origRoot;
-                if (!targetEntryId || isStuck) targetEntryId = String(wRec.origin_entry).trim();
-                break;
-              }
+          }
+          if (wRec && wRec.origin_entry) {
+            const origRoot = findThreadRootByEntryId(String(wRec.origin_entry).trim(), topicKey, strictTopic);
+            if (origRoot) {
+              threadRootId = origRoot;
+              if (!targetEntryId || isStuck) targetEntryId = String(wRec.origin_entry).trim();
+              break;
             }
           }
         }
@@ -267,14 +300,14 @@
           }
         }
       }
-      if (!topicKey && matchWorkerNames.length) {
+      if (!topicKey && !threadRootId && matchWorkerNames.length) {
         for (const wn of matchWorkerNames) {
-          const wTk = normalizeTopicKey(cleanNotebookTitle(wl.byName.get(wn)?.topic));
+          const wTk = workerExplicitTkOf(wn);
           if (wTk) { topicKey = wTk; break; }
         }
       }
       const titleKey = titleStr ? normalizeTopicKey(titleStr) : "";
-      if (!threadRootId && titleKey) {
+      if (!threadRootId && titleKey && !strictTopic) {
         const hit = findThreadByTopicKey(titleKey, true);
         if (hit) {
           threadRootId = hit.rootId;
@@ -285,7 +318,6 @@
       const progressDone = Math.max(0, Math.min(progressTotal, Number(tk?.progress_done) || 0));
       const progressInProgress = Math.max(0, Math.min(progressTotal - progressDone, Number(tk?.progress_in_progress) || 0));
       const filePath = tk?.file_path || (/^(?:~\/|\/)/.test(String(tk?.path || "")) ? tk.path : "");
-      const adHoc = isAdHocNotebookTask(tk);
       return { tk, origIdx, state, tier, pendingKind, threadRootId, targetEntryId, workers, linkWorkerNames, primaryWorker: wName, runningCount, stuckCount: stuckWorkers.length, progressDone, progressInProgress, progressTotal, filePath, titleKey, topicKey, adHoc };
     });
     return items.sort((a, b) => (a.tier - b.tier) || (a.origIdx - b.origIdx));

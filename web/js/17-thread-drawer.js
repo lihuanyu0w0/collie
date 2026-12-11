@@ -342,17 +342,53 @@
         if (!tk || !nr) continue;
         waitingByTopicKey.set(tk, pickEarlierTime(waitingByTopicKey.get(tk), nr));
       }
-      const rowTierOf = (hasBlockedWorker, pending, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive, hasActiveTask = false, standaloneWorker = false, hasIdleTask = false) => (
+      const rowTaskAllDone = (row) => {
+        const list = Array.isArray(row?.tasks) && row.tasks.length ? row.tasks : (row?.hasTask && row?.task ? [row.task] : []);
+        if (!list.length) return false;
+        let total = 0, done = 0;
+        for (let i = 0; i < list.length; i++) {
+          total += list[i].progressTotal || 0;
+          done += list[i].progressDone || 0;
+        }
+        return total > 0 && done >= total;
+      };
+      const rowTierOf = (hasBlockedWorker, pending, pendingKind, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive, hasTask = false, isTaskAllDone = false, standaloneWorker = false) => (
         hasBlockedWorker ? 0
           : pending ? 1
-            : (unread && !isStub) ? 2
-              : (hasActiveWorker || hasCollieBusy || hasActiveTask) ? 3
-                : hasWaitingTimer ? 4
-                  : standaloneWorker ? 5
-                    : hasIdleTask ? 5.5
-                      : isRecentlyActive ? 6
+            : (hasActiveWorker || hasCollieBusy || standaloneWorker) ? 2
+              : (unread && !isStub) ? 3
+                : hasWaitingTimer ? 3.5
+                  : (hasTask && !isTaskAllDone) ? 5
+                    : isRecentlyActive ? 5.5
+                      : (hasTask && isTaskAllDone) ? 6
                         : !isStub ? 7 : 8
       );
+      const rowTopicKeySet = (row) => {
+        const s = new Set();
+        if (row?.th?.topicKey) s.add(row.th.topicKey);
+        const rawTk = normalizeTopicKey(row?.th?.topic);
+        if (rawTk) s.add(rawTk);
+        const cleanTk = normalizeTopicKey(cleanNotebookTitle(row?.th?.topic));
+        if (cleanTk) s.add(cleanTk);
+        return s;
+      };
+      const workerLastActiveTs = (w) => {
+        if (!w) return 0;
+        const rec = wCtx.workerByName.get(w.name) || null;
+        return Math.max(Number(w.lastActive) || 0, toValidTs(rec?.report_at), toValidTs(rec?.created_at));
+      };
+      const sortRowActiveWorkers = (list) => {
+        if (!Array.isArray(list) || list.length <= 1) return list || [];
+        return list.slice().sort((a, b) => {
+          const sa = isWorkerStuckStatus(a) ? 0 : 1;
+          const sb = isWorkerStuckStatus(b) ? 0 : 1;
+          if (sa !== sb) return sa - sb;
+          const ta = workerLastActiveTs(a);
+          const tb = workerLastActiveTs(b);
+          if (tb !== ta) return tb - ta;
+          return String(a?.name || "").localeCompare(String(b?.name || ""));
+        });
+      };
       allRows = [];
       let anyCursorUnread = false;
       for (const th of (info?.allThreads || info?.threads)?.values() || []) {
@@ -377,7 +413,7 @@
         if (th.totalCount < 3 && !inProgress && !unread && !th.topic && !isPinned) continue;
         const latestAt = toValidTs(th.latest?.at);
         const isRecentlyActive = !isStub && latestAt > 0 && (now - latestAt) <= TOPIC_RECENT_ACTIVE_MS;
-        const tier = rowTierOf(hasBlockedWorker, pending, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive);
+        const tier = rowTierOf(hasBlockedWorker, pending, pendingKind, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive);
         const urgentTargetId = hasBlockedWorker
           ? (findWorkerMsgInThread(th, stuckWorkers.map((w) => w.name), wCtx.workerByName) || pendInfo.id || entryKey(th.latest) || th.rootId)
           : (pendInfo.id || entryKey(th.latest) || th.rootId);
@@ -425,6 +461,7 @@
         const collectActiveTopicWorkers = (st, tk) => {
           const seen = new Set();
           const out = [];
+          const allowedTks = new Set([tk, normalizeTopicKey(st?.topic)].filter(Boolean));
           const checkName = (rawName) => {
             const name = typeof rawName === "string" ? rawName.trim() : "";
             if (!name || seen.has(name)) return;
@@ -432,10 +469,13 @@
             const w = wCtx.workerByName.get(name) || null;
             const live = wCtx.liveAgentByName.get(name) || null;
             if (!w && !live) return;
+            const wTk = workerExplicitTopicKey(w || live);
+            if (wTk && !allowedTks.has(wTk)) return;
             const ended = w ? !!w.ended : !live;
             if (ended) return;
             const status = resolveEffectiveWorkerStatus(w, live);
-            const obj = { name, label: String(w?.label || live?.label || "").trim(), ended, status };
+            const lastActive = Math.max(toValidTs(w?.report_at), toValidTs(w?.created_at));
+            const obj = { name, label: String(w?.label || live?.label || "").trim(), ended, status, lastActive };
             if (isWorkerActiveStatus(obj) || status === "error") out.push(obj);
           };
           if (Array.isArray(st.workers)) for (const wn of st.workers) checkName(wn);
@@ -483,7 +523,13 @@
             }
             if (Array.isArray(st.workers) && st.workers.length) {
               if (!Array.isArray(existing.linkedWorkerNames)) existing.linkedWorkerNames = [];
-              for (const wn of st.workers) if (wn && !existing.linkedWorkerNames.includes(wn)) existing.linkedWorkerNames.push(wn);
+              const exTks = rowTopicKeySet(existing);
+              for (const wn of st.workers) {
+                if (!wn || existing.linkedWorkerNames.includes(wn)) continue;
+                const wTk = workerExplicitTopicKey(wCtx.workerByName.get(wn) || wCtx.liveAgentByName.get(wn));
+                if (wTk && !exTks.has(wTk)) continue;
+                existing.linkedWorkerNames.push(wn);
+              }
             }
             if (stActiveWorkers.length) {
               const haveW = new Set(existing.activeWorkers.map((w) => w.name));
@@ -503,7 +549,7 @@
             const stLatestAt = toValidTs(st.latest_at);
             if (stLatestAt > (existing.latestAt || 0)) existing.latestAt = stLatestAt;
             existing.isRecentlyActive = !existing.isStub && existing.latestAt > 0 && (now - existing.latestAt) <= TOPIC_RECENT_ACTIVE_MS;
-            existing.tier = rowTierOf(existing.hasBlockedWorker, existing.pending, existing.unread, existing.isStub, existing.hasActiveWorker, existing.hasCollieBusy, existing.hasWaitingTimer, existing.isRecentlyActive);
+            existing.tier = rowTierOf(existing.hasBlockedWorker, existing.pending, existing.pendingKind, existing.unread, existing.isStub, existing.hasActiveWorker, existing.hasCollieBusy, existing.hasWaitingTimer, existing.isRecentlyActive, existing.hasTask, rowTaskAllDone(existing), existing.standaloneWorker);
             if (existing.hasBlockedWorker) {
               const stNames = existing.activeWorkers.filter(isWorkerStuckStatus).map((w) => w.name);
               existing.urgentTargetId = findWorkerMsgInThread(existing.th, stNames, wCtx.workerByName) || existing.pendingTargetId || entryKey(existing.th.latest) || existing.th.rootId;
@@ -551,7 +597,15 @@
           if (totalCount < 3 && !inProgress && !unread && !topicStr && !isPinned) continue;
           const latestAt = toValidTs(latestEnt.at);
           const isRecentlyActive = !isStub && latestAt > 0 && (now - latestAt) <= TOPIC_RECENT_ACTIVE_MS;
-          const tier = rowTierOf(hasBlockedWorker, pending, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive);
+          const tier = rowTierOf(hasBlockedWorker, pending, stPendingKind, unread, isStub, hasActiveWorker, hasCollieBusy, hasWaitingTimer, isRecentlyActive);
+          const stAllowedTks = new Set([stTk, normalizeTopicKey(st.topic)].filter(Boolean));
+          const stLinkedWorkers = Array.isArray(st.workers)
+            ? st.workers.filter((wn) => {
+                if (!wn) return false;
+                const wTk = workerExplicitTopicKey(wCtx.workerByName.get(wn) || wCtx.liveAgentByName.get(wn));
+                return !wTk || stAllowedTks.has(wTk);
+              })
+            : [];
           const row = {
             th,
             tier,
@@ -564,7 +618,7 @@
             urgentTargetId: stPendingId || entryKey(latestEnt) || th.rootId,
             unread,
             activeWorkers: stActiveWorkers,
-            linkedWorkerNames: Array.isArray(st.workers) ? st.workers.filter(Boolean) : [],
+            linkedWorkerNames: stLinkedWorkers,
             hasActiveWorker,
             hasBlockedWorker,
             hasCollieBusy,
@@ -583,6 +637,101 @@
           indexRow(row);
         }
       }
+      // Iron law: every active worker with an explicit non-empty worker.topic MUST belong
+      // exclusively to topic == worker.topic; if no visible thread row exists for that topic
+      // yet, synthesize an active topic row for worker.topic so the worker is never dropped
+      // or misattributed to another topic.
+      const seenExplicitTopicWorkers = new Set();
+      const ensureExplicitTopicWorker = (name, wRec, liveRec) => {
+        if (!name || seenExplicitTopicWorkers.has(name)) return;
+        seenExplicitTopicWorkers.add(name);
+        const src = wRec || liveRec;
+        const wTk = workerExplicitTopicKey(src);
+        if (!wTk) return;
+        const ended = wRec ? !!wRec.ended : !liveRec;
+        if (ended) return;
+        const status = resolveEffectiveWorkerStatus(wRec, liveRec);
+        const lastActive = Math.max(toValidTs(wRec?.report_at), toValidTs(wRec?.created_at));
+        const wObj = {
+          name,
+          label: String(wRec?.label || liveRec?.label || "").trim(),
+          ended: false,
+          status,
+          lastActive,
+        };
+        if (!isWorkerActiveStatus(wObj) && !isWorkerStuckStatus(wObj)) return;
+        const rawTopic = cleanNotebookTitle(src?.topic) || cleanTopicText(src?.topic);
+        if (!rawTopic) return;
+        let targetRow = rowByTopicKey.get(wTk) || null;
+        if (targetRow) {
+          if (!targetRow.activeWorkers.some((x) => x.name === name)) {
+            targetRow.activeWorkers.push(wObj);
+          }
+          if (!Array.isArray(targetRow.linkedWorkerNames)) targetRow.linkedWorkerNames = [];
+          if (!targetRow.linkedWorkerNames.includes(name)) targetRow.linkedWorkerNames.push(name);
+          targetRow.hasActiveWorker = targetRow.activeWorkers.length > 0;
+          targetRow.hasBlockedWorker = targetRow.activeWorkers.some(isWorkerStuckStatus);
+          targetRow.inProgress = true;
+          targetRow.isStub = false;
+          if (lastActive > (targetRow.latestAt || 0)) targetRow.latestAt = lastActive;
+          return;
+        }
+        const isStuck = isWorkerStuckStatus(wObj);
+        const waitingTimerNextRun = waitingByTopicKey.get(wTk) || "";
+        const hasWaitingTimer = !!waitingTimerNextRun;
+        const wAtIso = wRec?.report_at || wRec?.created_at || "";
+        const th = {
+          rootId: "",
+          root: null,
+          missingRoot: null,
+          list: [],
+          latest: { id: "", at: wAtIso },
+          replyCount: 0,
+          totalCount: 0,
+          branchCount: 0,
+          hasInPlace: false,
+          topic: rawTopic,
+          topicKey: wTk,
+          title: rawTopic,
+          fullTitle: rawTopic,
+          preview: "",
+          _pinKey: wTk,
+          _workerTopicRow: true,
+        };
+        const isPinned = isTopicRowPinned(th, null, srvPinSet);
+        const row = {
+          th,
+          tier: rowTierOf(isStuck, false, "", false, false, true, false, hasWaitingTimer, false),
+          isPinned,
+          isStub: false,
+          hasTopic: true,
+          pending: false,
+          pendingKind: "",
+          pendingTargetId: "",
+          urgentTargetId: "",
+          unread: false,
+          activeWorkers: [wObj],
+          linkedWorkerNames: [name],
+          hasActiveWorker: true,
+          hasBlockedWorker: isStuck,
+          hasCollieBusy: false,
+          hasWaitingTimer,
+          waitingTimerNextRun,
+          latestAt: lastActive,
+          isRecentlyActive: false,
+          inProgress: true,
+          task: null,
+          tasks: [],
+          hasTask: false,
+          standaloneWorker: false,
+          pinnedFallback: false,
+        };
+        allRows.push(row);
+        indexRow(row);
+      };
+      for (const [name, wRec] of wCtx.workerByName.entries()) {
+        ensureExplicitTopicWorker(name, wRec, wCtx.liveAgentByName.get(name) || null);
+      }
       // Fuse cross-day task cards (memory/tasks/*.md) into matching topic rows, and surface
       // unowned ad-hoc running workers alongside active topics; unlinked task files stay out of
       // the conversation Topics list.
@@ -591,44 +740,62 @@
         : [];
       if (resolvedNbTasks.length) {
         const rowByWorker = new Map();
+        const canBindWorkerToRow = (wn, r) => {
+          if (!wn || !r) return false;
+          const wTk = workerExplicitTopicKey(wCtx.workerByName.get(wn) || wCtx.liveAgentByName.get(wn));
+          if (!wTk) return true;
+          return rowTopicKeySet(r).has(wTk);
+        };
         for (let i = 0; i < allRows.length; i++) {
           const r = allRows[i];
           for (const w of r.activeWorkers || []) {
-            if (w?.name && !rowByWorker.has(w.name)) rowByWorker.set(w.name, r);
+            if (w?.name && !rowByWorker.has(w.name) && canBindWorkerToRow(w.name, r)) rowByWorker.set(w.name, r);
           }
           for (const wn of r.linkedWorkerNames || []) {
-            if (wn && !rowByWorker.has(wn)) rowByWorker.set(wn, r);
+            if (wn && !rowByWorker.has(wn) && canBindWorkerToRow(wn, r)) rowByWorker.set(wn, r);
           }
           if (r.th.rootId) {
             for (const [wn] of (wCtx.workersByOriginEntry.get(r.th.rootId) || [])) {
-              if (wn && !rowByWorker.has(wn)) rowByWorker.set(wn, r);
+              if (wn && !rowByWorker.has(wn) && canBindWorkerToRow(wn, r)) rowByWorker.set(wn, r);
             }
           }
           const tKeys = [r.th.topicKey, normalizeTopicKey(cleanNotebookTitle(r.th.topic))].filter(Boolean);
           for (const tk of tKeys) {
             for (const [wn] of (wCtx.workersByTopic.get(tk) || [])) {
-              if (wn && !rowByWorker.has(wn)) rowByWorker.set(wn, r);
+              if (wn && !rowByWorker.has(wn) && canBindWorkerToRow(wn, r)) rowByWorker.set(wn, r);
             }
           }
         }
+        const rowTopicCompatible = (r, expectedTk) => {
+          if (!r) return false;
+          if (!expectedTk) return true;
+          const rTks = rowTopicKeySet(r);
+          return rTks.size === 0 ? false : rTks.has(expectedTk);
+        };
         const findMatchingTopicRow = (nt) => {
-          if (nt.threadRootId) {
-            const hit = rowByRoot.get(nt.threadRootId);
-            if (hit) return hit;
-          }
           if (nt.topicKey) {
             const byTopic = rowByTopicKey.get(nt.topicKey);
             if (byTopic) return byTopic;
           }
+          if (nt.threadRootId) {
+            const hit = rowByRoot.get(nt.threadRootId);
+            if (hit && rowTopicCompatible(hit, nt.topicKey)) return hit;
+          }
           for (const w of nt.workers || []) {
-            if (w?.name && rowByWorker.has(w.name)) return rowByWorker.get(w.name);
+            if (w?.name && rowByWorker.has(w.name)) {
+              const hit = rowByWorker.get(w.name);
+              if (rowTopicCompatible(hit, nt.topicKey)) return hit;
+            }
           }
           for (const wn of nt.linkWorkerNames || []) {
-            if (wn && rowByWorker.has(wn)) return rowByWorker.get(wn);
+            if (wn && rowByWorker.has(wn)) {
+              const hit = rowByWorker.get(wn);
+              if (rowTopicCompatible(hit, nt.topicKey)) return hit;
+            }
           }
           if (nt.titleKey) {
             const byTk = rowByTopicKey.get(nt.titleKey) || rowByNormTitle.get(nt.titleKey);
-            if (byTk) return byTk;
+            if (byTk && rowTopicCompatible(byTk, nt.topicKey)) return byTk;
           }
           return null;
         };
@@ -662,21 +829,35 @@
           }
           if (nt.workers?.length) {
             const haveW = new Set(row.activeWorkers.map((w) => w.name));
+            const rowTks = rowTopicKeySet(row);
             for (const w of nt.workers) {
-              if (w?.name && !haveW.has(w.name)) {
+              if (!w?.name) continue;
+              const wRec = wCtx.workerByName.get(w.name) || wCtx.liveAgentByName.get(w.name) || null;
+              const wTk = workerExplicitTopicKey(wRec);
+              if (wTk && !rowTks.has(wTk)) continue;
+              const wObj = {
+                name: w.name,
+                label: w.label || "",
+                ended: false,
+                status: w.status || "",
+                lastActive: Math.max(toValidTs(wRec?.report_at), toValidTs(wRec?.created_at)),
+              };
+              const isLive = w.isStuck || w.isRunning || isWorkerActiveStatus(wObj) || isWorkerStuckStatus(wObj);
+              if (isLive && !haveW.has(w.name)) {
                 haveW.add(w.name);
-                row.activeWorkers.push({ name: w.name, label: w.label || "", ended: false, status: w.status || "" });
+                row.activeWorkers.push(wObj);
               }
-              if (w?.name && !rowByWorker.has(w.name)) rowByWorker.set(w.name, row);
+              if (!rowByWorker.has(w.name)) rowByWorker.set(w.name, row);
             }
-            if (nt.runningCount > 0 || nt.stuckCount > 0) row.hasActiveWorker = true;
+            if (row.activeWorkers.length > 0) row.hasActiveWorker = true;
+            if (row.activeWorkers.some(isWorkerStuckStatus)) row.hasBlockedWorker = true;
           }
           const anyTaskActive = row.tasks.some((t) => t.state === "active" || t.state === "stuck" || t.state === "attn" || (t.runningCount || 0) > 0);
-          if (anyTaskActive) row.inProgress = true;
+          if (anyTaskActive || row.hasActiveWorker) row.inProgress = true;
           row.isStub = false;
           const tkAt = toValidTs(nt.tk.updated_at);
           if (tkAt > (row.latestAt || 0)) row.latestAt = tkAt;
-          row.tier = rowTierOf(row.hasBlockedWorker, row.pending, row.unread, row.isStub, row.hasActiveWorker, row.hasCollieBusy, row.hasWaitingTimer, row.isRecentlyActive, anyTaskActive, false, !anyTaskActive);
+          row.tier = rowTierOf(row.hasBlockedWorker, row.pending, row.pendingKind, row.unread, row.isStub, row.hasActiveWorker, row.hasCollieBusy, row.hasWaitingTimer, row.isRecentlyActive, row.hasTask, rowTaskAllDone(row), row.standaloneWorker);
         };
         for (const nt of resolvedNbTasks) {
           if (!nt || !nt.tk) continue;
@@ -712,7 +893,7 @@
             };
             const row = {
               th,
-              tier: rowTierOf(isStuck, false, false, false, false, false, false, false, false, true),
+              tier: rowTierOf(isStuck, false, "", false, false, true, false, false, false, false, false, true),
               isPinned: false,
               isStub: false,
               hasTopic: false,
@@ -721,7 +902,7 @@
               pendingTargetId: "",
               urgentTargetId: nt.targetEntryId || nt.tk.entry_id || "",
               unread: false,
-              activeWorkers: [{ name: wName, label: nt.workers?.[0]?.label || "", ended: false, status: nt.workers?.[0]?.status || (isStuck ? "blocked" : "working") }],
+              activeWorkers: [{ name: wName, label: nt.workers?.[0]?.label || "", ended: false, status: nt.workers?.[0]?.status || (isStuck ? "blocked" : "working"), lastActive: adHocAt }],
               hasActiveWorker: true,
               hasBlockedWorker: isStuck,
               hasCollieBusy: false,
@@ -807,6 +988,12 @@
       let nextRecentExpireAt = 0;
       for (let i = 0; i < allRows.length; i++) {
         const r = allRows[i];
+        if (Array.isArray(r.activeWorkers) && r.activeWorkers.length > 1) {
+          r.activeWorkers = sortRowActiveWorkers(r.activeWorkers);
+        }
+        r.hasActiveWorker = Array.isArray(r.activeWorkers) && r.activeWorkers.length > 0;
+        r.hasBlockedWorker = r.hasBlockedWorker || (r.hasActiveWorker && r.activeWorkers.some(isWorkerStuckStatus));
+        r.tier = rowTierOf(r.hasBlockedWorker, r.pending, r.pendingKind, r.unread, r.isStub, r.hasActiveWorker, r.hasCollieBusy, r.hasWaitingTimer, r.isRecentlyActive, r.hasTask, rowTaskAllDone(r), r.standaloneWorker);
         if (!r.isRecentlyActive || !(r.latestAt > 0)) continue;
         const exp = r.latestAt + TOPIC_RECENT_ACTIVE_MS;
         if (nextRecentExpireAt === 0 || exp < nextRecentExpireAt) nextRecentExpireAt = exp;
@@ -903,7 +1090,7 @@
       const isAct = !!th.rootId && activeThreadRoot === th.rootId, stuck = !!hasBlockedWorker;
       const waitingNextText = hasWaitingTimer && waitingTimerNextRun ? when(waitingTimerNextRun) : "";
       const waitingCueActive = !!hasWaitingTimer && !stuck && !pending && !hasCollieBusy && !hasActiveWorker;
-      const dotCls = stuck ? "is-stuck" : pending ? "is-attn" : hasCollieBusy ? "is-collie-busy" : unread ? "is-unread" : hasActiveWorker ? "" : hasWaitingTimer ? "is-waiting" : inProgress ? "" : "is-idle";
+      const dotCls = stuck ? "is-stuck" : pending ? "is-attn" : hasCollieBusy ? "is-collie-busy" : hasActiveWorker ? "is-worker" : unread ? "is-unread" : hasWaitingTimer ? "is-waiting" : inProgress ? "" : "is-idle";
       const urgentCue = notebookUrgentCue(stuck, pendingKind);
       const unreadCueActive = !!(unread && !inProgress && !pending && !stuck && !hasCollieBusy);
       const cue = urgentCue || (unreadCueActive
@@ -978,18 +1165,22 @@
         cueHtml = dateHtml;
       }
 
-      // Non-task topic live worker quick sub-row (1-click read-only worker peek)
+      // Live worker quick sub-row for ALL topics (including task-card topics):
+      // prioritize stuck or newest worker and append subtle +N when multiple workers run.
       let workerSubHtml = "";
-      if (!hasTask && !standaloneWorker && activeWorkers && activeWorkers.length > 0) {
-        const pw = activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0];
-        if (pw?.name) {
-          const wkLabel = cleanNotebookTitle(pw.label);
-          const wkDisp = wkLabel || stripNotebookInternalPrefix(pw.name) || pw.name;
-          const wkTitle = wkLabel && wkLabel !== pw.name
-            ? `${wkLabel} (${pw.name}) · ${tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")}`
-            : tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情");
-          workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(wkTitle)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span></button>`;
-        }
+      const primaryActiveWorker = (!standaloneWorker && activeWorkers && activeWorkers.length > 0)
+        ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0])
+        : null;
+      if (primaryActiveWorker?.name) {
+        const pw = primaryActiveWorker;
+        const extraWorkers = Math.max(0, activeWorkers.length - 1);
+        const wkLabel = cleanNotebookTitle(pw.label);
+        const wkDisp = wkLabel || stripNotebookInternalPrefix(pw.name) || pw.name;
+        const wkBase = wkLabel && wkLabel !== pw.name ? `${wkLabel} (${pw.name})` : wkDisp;
+        const wkExtraTip = extraWorkers > 0 ? ` (+${extraWorkers})` : "";
+        const wkTitle = `${wkBase}${wkExtraTip} · ${tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")}`;
+        const moreWkHtml = extraWorkers > 0 ? `<span class="th-wk-sub-more" aria-hidden="true">+${extraWorkers}</span>` : "";
+        workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(wkTitle)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span>${moreWkHtml}</button>`;
       }
 
       // Reserve 2nd-line preview strictly for urgent/actionable topics (待拍板 / 待处理 / 卡住);
@@ -1011,7 +1202,7 @@
       const cls = `th-pop-item${isAct ? " active" : ""}${stuck ? " is-stuck" : ""}${pending ? ` is-pending is-pending-${pendingKind}` : ""}${hasCollieBusy && !pending && !stuck ? " is-collie-busy" : ""}${unread && !pending && !stuck ? " is-unread" : ""}${waitingCueActive && !unread ? " is-waiting" : ""}${(isPinned || inProgress || hasTask || standaloneWorker || (unread && !isStub)) ? " is-active" : " is-inactive"}${hasTask ? " has-task" : ""}`;
       const rowAttrs = standaloneWorker && activeWorkers[0]?.name
         ? `data-th-standalone-worker="${esc(activeWorkers[0].name)}" data-np-title="${esc(dispTitle)}" data-np-note="${esc(primaryTask?.tk?.note || "")}" data-np-entry="${esc(primaryTask?.tk?.entry_id || "")}"`
-        : `data-th-pick="${esc(th.rootId)}"${hasTask && taskId ? ` data-np-task="${esc(taskId)}"` : ""}`;
+        : `data-th-pick="${esc(th.rootId)}"${hasTask && taskId ? ` data-np-task="${esc(taskId)}"` : ""}${!th.rootId && primaryActiveWorker?.name ? ` data-th-worker-fallback="${esc(primaryActiveWorker.name)}"` : ""}`;
       const rowMetaAttrs = `${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${hasTopic ? ' data-th-has-topic="1"' : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""}`;
       const baseRowTitleTip = (pinnedFallback && !th.rootId)
         ? tx("notes.pinnedFallbackTip", "{title} · 点击查找历史对话", { title: dispTitle })
@@ -1049,10 +1240,22 @@
       npThreadsMoreEl.textContent = moreLabel;
       npThreadsMoreEl.title = moreTitle;
     }
+    const isQuietActiveRow = (r) => !r.isPinned && r.tier >= 5;
+    const calmSplitIdx = shownActive.findIndex(isQuietActiveRow);
+    const hasCalmSplit = calmSplitIdx > 0;
+    const calmSepHtml = '<div class="np-th-calm-sep" role="separator" aria-hidden="true"></div>';
+    const renderActiveSlice = (slice, startOffset) => {
+      let html = "";
+      for (let i = 0; i < slice.length; i++) {
+        if (hasCalmSplit && startOffset + i === calmSplitIdx) html += calmSepHtml;
+        html += renderRow(slice[i], true);
+      }
+      return html;
+    };
     const activeRowsHtml = shownActive.length
-      ? primaryActive.map((r) => renderRow(r, true)).join("") +
+      ? renderActiveSlice(primaryActive, 0) +
         (extraActive.length
-          ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${extraActive.map((r) => renderRow(r, true)).join("")}</div></div></div>`
+          ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>`
           : "")
       : `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
     const histLabel = curLang() === "zh" ? "历史话题" : tx("notes.historyThreads", "历史话题");
@@ -1070,7 +1273,7 @@
     renderSuper(keep ? { restore: { ...keep, atBottom: false }, once: true, noEnterAnim: true } : { noEnterAnim: true });
   }
   let _pinnedFallbackOpenSeq = 0;
-  async function openPinnedFallbackTopic(rawTopic) {
+  async function openPinnedFallbackTopic(rawTopic, fallbackWorker = "") {
     const cleanRaw = typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(rawTopic) : rawTopic;
     const topic = cleanTopicText(cleanRaw);
     if (!topic) return;
@@ -1161,9 +1364,14 @@
         return;
       }
     }
-    // 4) No exact historical conversation found: close any already-open search
-    //    overlay (never auto-open global search) and give clear restrained feedback.
+    // 4) No exact historical conversation found: if this row carries an active worker
+    //    for worker.topic, open that worker's read-only detail drawer directly; otherwise
+    //    close any open search overlay and give restrained feedback.
     if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false);
+    if (fallbackWorker) {
+      openFromNotebook((r) => openWorkerDrawer({ worker: fallbackWorker, title: topic, ...(r ? { returnTo: r } : {}) }));
+      return;
+    }
     if (typeof toast === "function") {
       toast(tx("notes.pinnedTopicNotFound", "未找到「{topic}」的历史对话，可点击图钉取消置顶", { topic }), "attn");
     }
@@ -1238,9 +1446,11 @@
     const rawRowTopic = item.dataset.thTopic || "";
     const rowTopic = cleanTopicText(typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(rawRowTopic) : rawRowTopic);
     if (!rootId) {
+      const fallbackWorker = item.dataset.thWorkerFallback || "";
       const rawFallback = rawRowTopic || item.querySelector?.(".th-pop-title")?.textContent || "";
       const fallbackTopic = rowTopic || cleanTopicText(typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(rawFallback) : rawFallback);
-      if (fallbackTopic) openPinnedFallbackTopic(fallbackTopic);
+      if (fallbackTopic) openPinnedFallbackTopic(fallbackTopic, fallbackWorker);
+      else if (fallbackWorker) openFromNotebook((ret) => openWorkerDrawer({ worker: fallbackWorker, title: rawFallback, ...(ret ? { returnTo: ret } : {}) }));
       return;
     }
     const focusId = item.dataset.thFocus || item.dataset.thLatest || rootId || "";
@@ -1366,6 +1576,11 @@
     _cleanTextCache.set(ck, out);
     return out;
   }
+  function workerExplicitTopicKey(w) {
+    if (!w || typeof w.topic !== "string" || !w.topic.trim()) return "";
+    const cleaned = typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(w.topic) : w.topic;
+    return normalizeTopicKey(cleaned) || normalizeTopicKey(w.topic);
+  }
   let _workerExtractCtxCache = { key: "", ctx: null };
   let _workerThreadMapCache = { key: "", val: null };
   function makeWorkerExtractCtx(allEntries) {
@@ -1398,8 +1613,9 @@
         if (!list) { list = []; workersByThread.set(w.thread, list); }
         list.push([name, w]);
       }
-      const tk = normalizeTopicKey(w.topic);
-      if (tk) {
+      const rawTk = normalizeTopicKey(w.topic);
+      const cleanTk = workerExplicitTopicKey(w);
+      for (const tk of (cleanTk && cleanTk !== rawTk ? [rawTk, cleanTk] : (rawTk ? [rawTk] : []))) {
         let list = workersByTopic.get(tk);
         if (!list) { list = []; workersByTopic.set(tk, list); }
         list.push([name, w]);
@@ -1443,14 +1659,17 @@
       entries, workerByName, workersByThread, workersByTopic, workersByOriginEntry, liveAgentByName, histNames, histByName: histIdx.byName,
       latestEventAtByName, eventsByReEntry, eventsByThread, workerNames, workerNamesKey,
       threadWorkersWeak: new WeakMap(),
+      threadWorkersMentionWeak: new WeakMap(),
     };
     _workerExtractCtxCache = { key, ctx };
     return ctx;
   }
-  function extractThreadWorkers(th, info, allEntries, ctx = null) {
+  function extractThreadWorkers(th, info, allEntries, ctx = null, opts = null) {
     if (!th) return [];
     const c = ctx || makeWorkerExtractCtx(allEntries);
-    const cachedList = c.threadWorkersWeak.get(th);
+    const includeCrossTopic = !!(opts && opts.includeCrossTopicMentions);
+    const cacheMap = includeCrossTopic ? c.threadWorkersMentionWeak : c.threadWorkersWeak;
+    const cachedList = cacheMap.get(th);
     if (cachedList) return cachedList;
     const {
       entries, workerByName, workersByThread, workersByTopic, workersByOriginEntry, liveAgentByName, histNames, histByName,
@@ -1458,10 +1677,24 @@
     } = c;
     const byId = info?.byId || new Map(entries.map((e) => [entryKey(e), e]).filter(([k]) => !!k));
 
+    const thTopicKey = th.topicKey || normalizeTopicKey(th.topic);
+    const cleanThTopicKey = normalizeTopicKey(typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(th.topic) : th.topic);
+    const topicKeysToCheck = cleanThTopicKey && cleanThTopicKey !== thTopicKey
+      ? [thTopicKey, cleanThTopicKey].filter(Boolean)
+      : (thTopicKey ? [thTopicKey] : []);
+    const thTopicKeySet = new Set(topicKeysToCheck);
+
     const found = new Map(); // name -> { lastMentionAt, structured }
     const record = (rawName, atMs, viaStructured) => {
       const name = typeof rawName === "string" ? rawName.trim() : "";
       if (!name || THREAD_IGNORED_WORKERS.has(name) || name.startsWith("h:") || isPeerRef(name)) return;
+      // Iron law: once a worker specifies its own non-empty worker.topic, it may ONLY
+      // belong to a topic row whose topic matches worker.topic (never cross-topic).
+      if (!includeCrossTopic) {
+        const wRec = workerByName.get(name) || liveAgentByName.get(name);
+        const wTk = workerExplicitTopicKey(wRec);
+        if (wTk && !thTopicKeySet.has(wTk)) return;
+      }
       if (viaStructured) {
         const known = workerByName.has(name) || liveAgentByName.has(name) || histNames.has(name);
         if (!known) return;
@@ -1526,11 +1759,6 @@
       record(ev.worker, at, true);
       record(ev.from, at, true);
     };
-    const thTopicKey = th.topicKey || normalizeTopicKey(th.topic);
-    const cleanThTopicKey = normalizeTopicKey(typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(th.topic) : th.topic);
-    const topicKeysToCheck = cleanThTopicKey && cleanThTopicKey !== thTopicKey
-      ? [thTopicKey, cleanThTopicKey].filter(Boolean)
-      : (thTopicKey ? [thTopicKey] : []);
     for (let tki = 0; tki < topicKeysToCheck.length; tki++) {
       const topicWs = workersByTopic.get(topicKeysToCheck[tki]);
       if (topicWs) {
@@ -1547,8 +1775,8 @@
       if (ows) {
         for (let i = 0; i < ows.length; i++) {
           const [name, w] = ows[i];
-          const wTk = normalizeTopicKey(w.topic);
-          if (wTk && thTopicKey && wTk !== thTopicKey) continue;
+          const wTk = workerExplicitTopicKey(w);
+          if (wTk && thTopicKeySet.size && !thTopicKeySet.has(wTk)) continue;
           record(name, +new Date(w.report_at || w.created_at) || 0, true);
         }
       }
@@ -1614,7 +1842,7 @@
       if (b.lastActive !== a.lastActive) return b.lastActive - a.lastActive;
       return a.name.localeCompare(b.name);
     });
-    c.threadWorkersWeak.set(th, out);
+    cacheMap.set(th, out);
     return out;
   }
   function compareWorkerThreadCand(a, b) {
@@ -1658,7 +1886,7 @@
       s.add(tk);
     };
     for (const th of (info.allThreads || info.threads).values()) {
-      const workers = extractThreadWorkers(th, info, entries, wCtx);
+      const workers = extractThreadWorkers(th, info, entries, wCtx, { includeCrossTopicMentions: true });
       if (!workers.length) continue;
       const latestAt = +new Date(th.latest?.at || 0) || 0;
       const focusId = entryKey(th.latest) || th.rootId;
@@ -1698,13 +1926,14 @@
       if (Array.isArray(st.workers)) for (const wn of st.workers) if (wn && wn !== ROUTER) names.add(wn);
       if (stTk) for (const [wn] of (wCtx.workersByTopic.get(stTk) || [])) names.add(wn);
       if (st.root_id) for (const [wn] of (wCtx.workersByOriginEntry.get(st.root_id) || [])) names.add(wn);
+      const stAllowedTks = new Set([stTk, normalizeTopicKey(typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(st.topic) : st.topic)].filter(Boolean));
       for (const wn of names) {
         if (!wCtx.workerByName.has(wn) && !wCtx.liveAgentByName.has(wn)) continue;
         if (byWorker.get(wn)?.has(rootId)) continue;
         if (stTk && seenTopicKeysByWorker.get(wn)?.has(stTk)) continue;
-        const wRec = wCtx.workerByName.get(wn);
-        const wTopicKey = normalizeTopicKey(wRec?.topic);
-        const topicMatch = !!(wTopicKey && stTk === wTopicKey);
+        const wRec = wCtx.workerByName.get(wn) || wCtx.liveAgentByName.get(wn);
+        const wTopicKey = workerExplicitTopicKey(wRec);
+        const topicMatch = !!(wTopicKey && stAllowedTks.has(wTopicKey));
         addCand(wn, {
           rootId,
           focusId: st.latest_id || rootId,
