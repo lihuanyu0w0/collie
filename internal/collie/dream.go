@@ -454,6 +454,12 @@ func (sp *Super) loadActiveDream() (activeDreamMarker, bool) {
 // hub restarted mid-dream, clears the SQLite active_dream marker, and advances
 // the nightly watermark so a crashed nightly run cannot spin in a loop.
 func (sp *Super) recoverActiveDream(ctx context.Context) {
+	if sp.WorkerRecoveryBlocked() {
+		sp.mu.Lock()
+		sp.activeDreamPending = false
+		sp.mu.Unlock()
+		return
+	}
 	marker, ok := sp.loadActiveDream()
 	if !ok {
 		sp.mu.Lock()
@@ -567,6 +573,10 @@ func (sp *Super) nightlyDreamWindowEndLocked(now time.Time) time.Time {
 // checkDream runs every tick: drives a dream in progress, or starts the nightly one.
 func (sp *Super) checkDream(ctx context.Context, live map[string]liveAgent, queued, routerStale bool) {
 	sp.mu.Lock()
+	if sp.workerRecoveryBlocked {
+		sp.mu.Unlock()
+		return
+	}
 	d := sp.dream
 	pendingRecovery := sp.activeDreamPending
 	sp.mu.Unlock()

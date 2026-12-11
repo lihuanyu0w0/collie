@@ -344,7 +344,7 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 
 	for _, n := range slices.Sorted(maps.Keys(sp.st.Workers)) {
 		w := sp.st.Workers[n]
-		if !isManagedWorker(w) || w.Hibernating || sp.gc.closing[w.Name] != nil {
+		if !isManagedWorker(w) || w.Hibernating || sp.gc.closing[w.Name] != nil || sp.isQuarantinedWorkerLocked(w) {
 			continue
 		}
 		m := workerMachineID(w)

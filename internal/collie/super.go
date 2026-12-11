@@ -38,20 +38,25 @@ type Super struct {
 	bin string
 	dir string // ~/.config/collie
 
-	mu            sync.Mutex
-	flushMu       sync.Mutex // orders SQLite state commits
-	st            *State
-	saved         *flushCache
-	topicsMu      sync.Mutex
-	topicsCache   superTopicsCache // guarded by topicsMu
-	dirty         bool
-	dirtyGen      uint64
-	sseGen        atomic.Uint64
-	deletedTimers []string
-	subs          map[chan struct{}]bool
-	nowFn         func() time.Time                                                                                  // optional deterministic test clock (defaults to time.Now)
-	flushSaveFn   func(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) // optional test hook; defaults to saveStateCachedWithSearchDelta
-	herdrWasDown  bool                                                                                              // local herdr was unreachable on a prior tick
+	mu                        sync.Mutex
+	flushMu                   sync.Mutex // orders SQLite state commits
+	st                        *State
+	saved                     *flushCache
+	topicsMu                  sync.Mutex
+	topicsCache               superTopicsCache // guarded by topicsMu
+	dirty                     bool
+	dirtyGen                  uint64
+	sseGen                    atomic.Uint64
+	deletedTimers             []string
+	subs                      map[chan struct{}]bool
+	nowFn                     func() time.Time                                                                                  // optional deterministic test clock (defaults to time.Now)
+	flushSaveFn               func(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) // optional test hook; defaults to saveStateCachedWithSearchDelta
+	herdrWasDown              bool                                                                                              // local herdr was unreachable on a prior tick
+	hubBinding                hubDBBinding
+	workerRecoveryBlocked     bool
+	workerRecoveryBlockReason string
+	quarantinedWorkers        map[string]*Worker // historical workers from a binding-mismatched DB (pointer identity)
+	quarantinedTriggers       map[string]bool    // historical queued triggers from a binding-mismatched DB
 
 	routerRuntime
 	workerRuntime
@@ -689,16 +694,39 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	if sp.st, err = initState(db, s.home, func(home string) Settings { return detectInitialSettingsFn(s, home) }); err != nil {
 		return nil, err
 	}
+	var bindSock string
+	var isolated, adopt bool
+	if s != nil {
+		if s.herdr != nil {
+			bindSock = s.herdr.LocalSocket()
+		}
+		isolated = s.isolated
+		adopt = s.adoptDB
+	}
+	if !adopt {
+		adopt = envTruthy(os.Getenv(collieAdoptDBEnv))
+	}
+	if !isolated {
+		isolated = envTruthy(os.Getenv(collieIsolatedEnv))
+	}
+	bindDec, err := evaluateHubDBBinding(db, dir, bindSock, isolated, adopt, sp.st)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	sp.applyHubBindingDecision(bindDec)
 	sp.loadLastDBMaint()
-	_, sp.activeDreamPending = sp.loadActiveDream()
-	if hm, ok := sp.loadActiveHandover(); ok {
-		sp.handover = &handover{
-			at:      hm.At,
-			kind:    hm.Kind,
-			session: hm.Session,
-			pane:    hm.Pane,
-			pct:     hm.Pct,
-			worked:  hm.Worked,
+	if !sp.workerRecoveryBlocked {
+		_, sp.activeDreamPending = sp.loadActiveDream()
+		if hm, ok := sp.loadActiveHandover(); ok {
+			sp.handover = &handover{
+				at:      hm.At,
+				kind:    hm.Kind,
+				session: hm.Session,
+				pane:    hm.Pane,
+				pct:     hm.Pct,
+				worked:  hm.Worked,
+			}
 		}
 	}
 	sec, err := openSecretStore(dir)
@@ -725,8 +753,10 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	// state (stacks accumulated before this feature or cards written through
 	// direct entry paths) so the first snapshot after upgrade is clean.
 	dirtyGen := sp.dirtyGen
-	if !sp.loadHubRestartCheckpointLocked() {
-		sp.loadActiveTurnCheckpointLocked()
+	if !sp.workerRecoveryBlocked {
+		if !sp.loadHubRestartCheckpointLocked() {
+			sp.loadActiveTurnCheckpointLocked()
+		}
 	}
 	reconciledIDs := sp.reconcileDuplicateOptionsLocked(time.Now())
 	startupDirty := sp.dirtyGen != dirtyGen

@@ -251,6 +251,7 @@ func (sp *Super) SpawnWithTopic(kind, cwd, task, thread, name, label, by, machin
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}
 	sp.clearWorkerEndedRuntimeLocked(name)
+	sp.clearQuarantinedWorkerLocked(name)
 	delete(sp.workerTurnAt, name)
 	delete(sp.workerLastPrompts, name)
 	sp.st.Workers[name] = w
@@ -887,7 +888,7 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, name, oldPane, ca
 	now := sp.now()
 	sp.mu.Lock()
 	w := sp.st.Workers[name]
-	if w == nil || w.Ended || w.Hibernating || w.Stopped || w.PaneID != oldPane {
+	if w == nil || w.Ended || w.Hibernating || w.Stopped || w.PaneID != oldPane || sp.isQuarantinedWorkerLocked(w) {
 		sp.mu.Unlock()
 		return false
 	}

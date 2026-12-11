@@ -40,7 +40,7 @@ var (
 	herdrRecoveredGuard                 = int64(5)
 	herdrSystemdProbeTimeout            = 2 * time.Second
 	herdrSystemdFallbackWindow          = 2 * time.Second
-	startHerdrServerFn                  = startHerdrServer
+	startHerdrServerFn                  = startHerdrServerWithReq
 	herdrGOOS                           = runtime.GOOS
 	herdrLookPath                       = exec.LookPath
 	herdrSystemdUserReachable           = probeHerdrSystemdUserSession
@@ -72,9 +72,13 @@ const (
 )
 
 func unixDialer(socket string) func(ctx context.Context) (net.Conn, error) {
+	return unixDialerWithConfig(herdrDialConfig{Socket: socket})
+}
+
+func unixDialerWithConfig(cfg herdrDialConfig) func(ctx context.Context) (net.Conn, error) {
 	var everConnected atomic.Bool
 	return func(ctx context.Context) (net.Conn, error) {
-		c, err := dialHerdrWithState(ctx, socket, &everConnected)
+		c, err := dialHerdrWithConfig(ctx, cfg, &everConnected)
 		if err != nil {
 			return nil, fmt.Errorf("herdr socket unavailable (is `herdr server` running?): %w", err)
 		}
@@ -90,6 +94,11 @@ func dialHerdr(ctx context.Context, socket string) (net.Conn, error) {
 }
 
 func dialHerdrWithState(ctx context.Context, socket string, everConnected *atomic.Bool) (net.Conn, error) {
+	return dialHerdrWithConfig(ctx, herdrDialConfig{Socket: socket}, everConnected)
+}
+
+func dialHerdrWithConfig(ctx context.Context, cfg herdrDialConfig, everConnected *atomic.Bool) (net.Conn, error) {
+	socket := cfg.Socket
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", socket)
 	if err == nil {
@@ -100,6 +109,7 @@ func dialHerdrWithState(ctx context.Context, socket string, everConnected *atomi
 			// A fresh boot succeeded; allow a future crash restart after a brief
 			// anti-thrash guard instead of waiting out the full 30s failure cooldown.
 			relaxHerdrStartCooldown()
+			cfg.Tracker.relaxCooldown(herdrStartCooldown, herdrRecoveredGuard)
 		}
 		return c, nil
 	}
@@ -109,7 +119,14 @@ func dialHerdrWithState(ctx context.Context, socket string, everConnected *atomi
 
 	now := time.Now()
 	var waitUntil time.Time
-	launched := startHerdrServerFn()
+	mode := resolveHerdrLifecycleMode(socket, cfg.CollieHome, cfg.UserHome, cfg.Isolated)
+	launched := startHerdrServerFn(herdrStartRequest{
+		Socket:     socket,
+		CollieHome: cfg.CollieHome,
+		UserHome:   cfg.UserHome,
+		Mode:       mode,
+		Tracker:    cfg.Tracker,
+	})
 	if launched {
 		waitUntil = now.Add(herdrBootWait)
 		setHerdrBootWait(socket, waitUntil)
@@ -142,6 +159,7 @@ func dialHerdrWithState(ctx context.Context, socket string, everConnected *atomi
 			clearHerdrBootWait(socket)
 			if launched {
 				relaxHerdrStartCooldown()
+				cfg.Tracker.relaxCooldown(herdrStartCooldown, herdrRecoveredGuard)
 			}
 			return c, nil
 		} else {
@@ -750,21 +768,45 @@ func cmdPid(cmd *exec.Cmd) int {
 // On Linux with a reachable user systemd session, it launches inside a transient user scope
 // so restarting collie-hub.service cannot cgroup-kill herdr or its running workers.
 func startHerdrServer() bool {
+	return startHerdrServerWithReq(herdrStartRequest{Mode: herdrLifecyclePersistent})
+}
+
+func startHerdrServerWithReq(req herdrStartRequest) bool {
+	if req.Mode == herdrLifecycleIsolated {
+		return startIsolatedHerdrServer(req)
+	}
 	now := time.Now().Unix()
 	last := herdrStarted.Load()
 	if now-last < herdrStartCooldown || !herdrStarted.CompareAndSwap(last, now) {
 		return false
 	}
-	home, _ := herdrUserHomeDir()
+	home := req.UserHome
+	if strings.TrimSpace(home) == "" {
+		home, _ = herdrUserHomeDir()
+	}
 	bin := herdrFindBin("herdr", home)
 	if bin == "" {
 		return false
+	}
+	attachCustomSocket := func(cmd *exec.Cmd) {
+		if cmd == nil || strings.TrimSpace(req.Socket) == "" {
+			return
+		}
+		if sameBindingPath(req.Socket, defaultHerdrSocket(home)) && strings.TrimSpace(herdrGetenv("HERDR_SOCKET_PATH")) == "" {
+			return
+		}
+		baseEnv := cmd.Env
+		if baseEnv == nil {
+			baseEnv = os.Environ()
+		}
+		cmd.Env = withEnvOverrides(baseEnv, map[string]string{"HERDR_SOCKET_PATH": req.Socket})
 	}
 	startFn := herdrStartCmd
 	waitFn := herdrWaitCmd
 	fbWindow := herdrSystemdFallbackWindow
 	if sr := herdrSystemdRunPath(); sr != "" {
 		cmd := buildHerdrServerCmd(bin, home, sr)
+		attachCustomSocket(cmd)
 		err := startFn(cmd)
 		if err == nil {
 			startedAt := time.Now()
@@ -777,6 +819,7 @@ func startHerdrServer() bool {
 				if werr := waitFn(cmd); werr != nil && time.Since(startedAt) < fbWindow {
 					log.Printf("systemd-run herdr server exited early (%v); falling back to setsid", werr)
 					fb := buildHerdrServerCmd(bin, home, "")
+					attachCustomSocket(fb)
 					if ferr := startFn(fb); ferr != nil {
 						log.Printf("start herdr server fallback: %v", ferr)
 						return
@@ -790,12 +833,46 @@ func startHerdrServer() bool {
 		log.Printf("start herdr server via systemd-run: %v; falling back to setsid", err)
 	}
 	cmd := buildHerdrServerCmd(bin, home, "")
+	attachCustomSocket(cmd)
 	if err := startFn(cmd); err != nil {
 		log.Printf("start herdr server: %v", err)
 		return false
 	}
 	log.Printf("herdr was not running: started `herdr server` (pid %d)", cmdPid(cmd))
 	go func() { _ = waitFn(cmd) }()
+	return true
+}
+
+func startIsolatedHerdrServer(req herdrStartRequest) bool {
+	now := time.Now().Unix()
+	if req.Tracker != nil {
+		if !req.Tracker.allowStart(now, herdrStartCooldown) {
+			return false
+		}
+	} else {
+		last := herdrStarted.Load()
+		if now-last < herdrStartCooldown || !herdrStarted.CompareAndSwap(last, now) {
+			return false
+		}
+	}
+	home := req.UserHome
+	if strings.TrimSpace(home) == "" {
+		home, _ = herdrUserHomeDir()
+	}
+	bin := herdrFindBin("herdr", home)
+	if bin == "" {
+		return false
+	}
+	g, err := startManagedIsolatedHerdr(bin, home, req.Socket, nil, req.Tracker)
+	if err != nil {
+		log.Printf("start isolated herdr server: %v", err)
+		return false
+	}
+	if g.viaGuard {
+		log.Printf("herdr was not running: started isolated `herdr server` via parent-death guard (guard pid %d, socket %s)", g.PID(), req.Socket)
+	} else {
+		log.Printf("herdr was not running: started isolated `herdr server` in owned process group (pid %d, socket %s)", g.PID(), req.Socket)
+	}
 	return true
 }
 

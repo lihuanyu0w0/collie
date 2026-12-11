@@ -31,14 +31,16 @@ import (
 )
 
 type Server struct {
-	seen  seenPanes // panes you have opened here since they finished
-	herdr *Herdr
-	token string
-	home  string
-	web   fs.FS
-	sup   *Super
-	auths *Auth // hub only: paired devices and computers
-	node  bool  // serving the node API inside a tunnel (no auth, no super)
+	seen     seenPanes // panes you have opened here since they finished
+	herdr    *Herdr
+	token    string
+	home     string
+	web      fs.FS
+	sup      *Super
+	auths    *Auth // hub only: paired devices and computers
+	node     bool  // serving the node API inside a tunnel (no auth, no super)
+	isolated bool  // isolated/ephemeral mode (--isolated / COLLIE_ISOLATED)
+	adoptDB  bool  // adopt herd.db from a different COLLIE_HOME or HERDR_SOCKET_PATH (--adopt / COLLIE_ADOPT_DB)
 
 	port       int               // hub only: listening port, for addresses
 	listenIP   net.IP            // hub only: bound socket IP (nil or :: = dual-stack wildcard; 0.0.0.0 = IPv4-only wildcard; specific IP = bound-only)

@@ -47,7 +47,7 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 	stall := time.Duration(sp.st.Settings.StallMinutes) * time.Minute
 	var watch []watchCandidate
 	for _, w := range sp.st.Workers {
-		if w != nil && !w.Ended && !w.Stopped && w.Status == "working" {
+		if w != nil && !w.Ended && !w.Stopped && w.Status == "working" && !sp.isQuarantinedWorkerLocked(w) {
 			watch = append(watch, watchCandidate{
 				w:         w,
 				name:      w.Name,
@@ -177,7 +177,7 @@ func (sp *Super) recoverStartingWorkers(ctx context.Context) {
 	claimedPane := map[string]string{}
 	claimedWS := map[string]string{}
 	for _, w := range sp.st.Workers {
-		if w == nil || w.Ended || w.Stopped {
+		if w == nil || w.Ended || w.Stopped || sp.isQuarantinedWorkerLocked(w) {
 			continue
 		}
 		if w.PaneID != "" {
@@ -576,7 +576,7 @@ func (sp *Super) watchStartingWorkersAt(ctx context.Context, live map[string]liv
 	sp.mu.Lock()
 	var starting []*Worker
 	for _, w := range sp.st.Workers {
-		if w != nil && !w.Ended && !w.Stopped && w.Status == "starting" {
+		if w != nil && !w.Ended && !w.Stopped && w.Status == "starting" && !sp.isQuarantinedWorkerLocked(w) {
 			starting = append(starting, w)
 		}
 	}

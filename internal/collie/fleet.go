@@ -78,23 +78,67 @@ type Herdr struct {
 	runs     map[string][2]string
 	saveRuns func(map[string][2]string)
 
-	asks       map[string]askCheck // pane → recent look at an "idle" screen
-	lastListOK map[string]bool     // machine id → whether its herdr answered the latest list call
-	customCmd  map[string]bool     // pane → started via shell custom command / TUI plugin
+	asks         map[string]askCheck // pane → recent look at an "idle" screen
+	lastListOK   map[string]bool     // machine id → whether its herdr answered the latest list call
+	customCmd    map[string]bool     // pane → started via shell custom command / TUI plugin
+	localSocket  string
+	guardTracker *herdrGuardTracker
 }
 
 func newHerdr(socket, hostname, home string) *Herdr {
-	return &Herdr{
-		local:      &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialer(socket)}},
-		remote:     map[string]*Machine{},
-		names:      map[string]string{},
-		named:      map[string]string{},
-		aliases:    map[string]string{},
-		runs:       map[string][2]string{},
-		asks:       map[string]askCheck{},
-		lastListOK: map[string]bool{},
-		customCmd:  map[string]bool{},
+	return newHerdrWithOptions(socket, hostname, home, herdrOptions{})
+}
+
+func newHerdrWithOptions(socket, hostname, home string, opts herdrOptions) *Herdr {
+	tracker := newHerdrGuardTracker()
+	dialCfg := herdrDialConfig{
+		Socket:     socket,
+		CollieHome: opts.CollieHome,
+		UserHome:   home,
+		Isolated:   opts.Isolated,
+		Tracker:    tracker,
 	}
+	return &Herdr{
+		local:        &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialerWithConfig(dialCfg)}},
+		remote:       map[string]*Machine{},
+		names:        map[string]string{},
+		named:        map[string]string{},
+		aliases:      map[string]string{},
+		runs:         map[string][2]string{},
+		asks:         map[string]askCheck{},
+		lastListOK:   map[string]bool{},
+		customCmd:    map[string]bool{},
+		localSocket:  socket,
+		guardTracker: tracker,
+	}
+}
+
+// LocalSocket returns the configured local herdr Unix socket path.
+func (h *Herdr) LocalSocket() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.localSocket
+}
+
+// DialLocal opens one connection to this computer's herdr socket using the
+// Herdr instance's configured lifecycle policy and guard tracker.
+func (h *Herdr) DialLocal(ctx context.Context) (net.Conn, error) {
+	if h == nil || h.local == nil || h.local.conn == nil || h.local.conn.dial == nil {
+		return nil, errors.New("herdr local dialer unavailable")
+	}
+	return h.local.conn.dial(ctx)
+}
+
+// Close stops any isolated `herdr server` guard launched by this Herdr
+// instance. For production persistent daemons it is a complete no-op.
+func (h *Herdr) Close() error {
+	if h == nil || h.guardTracker == nil {
+		return nil
+	}
+	return h.guardTracker.Close()
 }
 
 // MarkCustomCommand records that pane was launched via a custom shell command

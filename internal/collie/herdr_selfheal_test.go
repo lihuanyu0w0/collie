@@ -110,7 +110,7 @@ func TestHerdrDialSelfHealAndReadRetry(t *testing.T) {
 	// 1) Concurrent callers during a herdr boot share the boot wait window and both succeed.
 	var launched atomic.Int32
 	stopCh1 := make(chan func(), 1)
-	startHerdrServerFn = func() bool {
+	startHerdrServerFn = func(req herdrStartRequest) bool {
 		if !launched.CompareAndSwap(0, 1) {
 			return false
 		}
@@ -151,7 +151,7 @@ func TestHerdrDialSelfHealAndReadRetry(t *testing.T) {
 	//    even when startHerdrServerFn declines to spawn a second process.
 	stopFake1 := <-stopCh1
 	stopFake1()
-	startHerdrServerFn = func() bool { return false }
+	startHerdrServerFn = func(herdrStartRequest) bool { return false }
 	var dropFirstRead atomic.Bool
 	dropFirstRead.Store(true)
 	var sendTextCount atomic.Int32

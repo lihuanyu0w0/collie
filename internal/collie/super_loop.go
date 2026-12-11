@@ -364,7 +364,7 @@ func (sp *Super) partitionRouterCandidates(candidates []liveAgent) (winner liveA
 // cleans up obsolete handover markers across Hub restarts, and keeps persisted
 // canonical router state aligned with the active healthy router.
 func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live map[string]liveAgent, routerCandidates []liveAgent, localOK bool, now time.Time) {
-	if sp == nil || !localOK {
+	if sp == nil || !localOK || sp.WorkerRecoveryBlocked() {
 		return
 	}
 	if len(routerCandidates) > 1 {
@@ -642,6 +642,9 @@ func (sp *Super) snapshotTickState(live, liveByPane map[string]liveAgent, answer
 }
 
 func (sp *Super) fireDueTimersLocked(now time.Time) {
+	if sp.workerRecoveryBlocked {
+		return
+	}
 	for _, t := range sp.st.Timers {
 		if t.Enabled && !t.NextRun.After(now) {
 			at := now
@@ -696,6 +699,9 @@ func (sp *Super) reconcileWorkersTickLocked(live, liveByPane map[string]liveAgen
 }
 
 func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[string]liveAgent, answered map[string]bool, snapAt, now time.Time, plan *tickPlan) {
+	if sp.isQuarantinedWorkerLocked(w) {
+		return
+	}
 	wMachine := w.Machine
 	if wMachine == "" && w.PaneID != "" {
 		wMachine = machineOf(w.PaneID)
@@ -1134,11 +1140,17 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 		if t.Status != "queued" {
 			continue
 		}
+		if sp.isQuarantinedTriggerLocked(t) {
+			continue
+		}
 		if sp.isChatDeleteHeldLocked(t, now) {
 			continue
 		}
 		if t.Source == "timer" && len(t.Targets) == 1 {
 			if w := sp.st.Workers[t.Targets[0]]; w != nil {
+				if sp.isQuarantinedWorkerLocked(w) {
+					continue
+				}
 				switch {
 				case w.Stopped:
 					sp.ignoreWorkerTriggerLocked(t, timerRunStatusSkipped, "目标任务已停止："+w.Name, now)
@@ -1153,7 +1165,7 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 			if t.Source != "worker" && t.Source != "chat" {
 				if th := sp.st.Threads[t.Thread]; th != nil {
 					for _, sub := range th.Subscribers {
-						if w := sp.st.Workers[sub]; w != nil && !w.Ended && sub != t.From {
+						if w := sp.st.Workers[sub]; w != nil && !w.Ended && !sp.isQuarantinedWorkerLocked(w) && sub != t.From {
 							t.Targets = append(t.Targets, sub)
 						}
 					}
@@ -1164,6 +1176,9 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 			}
 		}
 		for _, target := range t.Targets {
+			if target != routerName && sp.isQuarantinedWorkerLocked(sp.st.Workers[target]) {
+				continue
+			}
 			plan.deliveries[target] = append(plan.deliveries[target], t)
 		}
 	}
@@ -1187,7 +1202,7 @@ func (sp *Super) captureRouterPresenceLocked(live map[string]liveAgent, localOK,
 		}
 	} else {
 		sp.routerIdleSince = time.Time{}
-		if localOK && herdrRecovered && sp.routerWasAlive {
+		if localOK && herdrRecovered && sp.routerWasAlive && !sp.workerRecoveryBlocked {
 			plan.wakeRouterAfterHerdr = true
 		}
 	}
@@ -1582,7 +1597,7 @@ func (sp *Super) reconcileLiveBypassFlags(ctx context.Context, live map[string]l
 		sp.mu.Unlock()
 		return false
 	}
-	if ra, ok := live[routerName]; ok && localOK && ra.Pane != "" && !sp.routerLaunching && !ra.LaunchPending {
+	if ra, ok := live[routerName]; ok && localOK && !sp.workerRecoveryBlocked && ra.Pane != "" && !sp.routerLaunching && !ra.LaunchPending {
 		if sp.routerNeedsBypassRelaunch && sp.routerBypassPane != "" && sp.routerBypassPane != ra.Pane {
 			// A newer router pane already replaced the pane that needed bypass self-heal.
 			sp.routerNeedsBypassRelaunch = false
@@ -1616,7 +1631,7 @@ func (sp *Super) reconcileLiveBypassFlags(ctx context.Context, live map[string]l
 		}
 	}
 	for _, w := range sp.st.Workers {
-		if w == nil || w.Ended || w.Hibernating || w.Stopped || w.PaneID == "" || sp.bypassRelaunching[w.Name] {
+		if w == nil || w.Ended || w.Hibernating || w.Stopped || w.PaneID == "" || sp.bypassRelaunching[w.Name] || sp.isQuarantinedWorkerLocked(w) {
 			continue
 		}
 		a, alive := live[w.Name]
