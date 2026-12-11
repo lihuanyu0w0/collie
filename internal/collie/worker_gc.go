@@ -48,11 +48,11 @@ type gcReconcile struct {
 }
 
 type workerGCCandidate struct {
-	worker                                                    *Worker
-	name, paneID, workspaceID, machine, session, rule, reason string
-	fault, emergency                                          bool
-	idleLimit                                                 time.Duration
-	lastAct, createdAt                                        time.Time
+	worker                                                          *Worker
+	name, paneID, workspaceID, machine, kind, session, rule, reason string
+	fault, emergency                                                bool
+	idleLimit                                                       time.Duration
+	lastAct, createdAt                                              time.Time
 }
 
 type workerGCOpts struct {
@@ -380,6 +380,7 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 			if now.Sub(ref) >= faultLimit {
 				tierFault = append(tierFault, workerGCCandidate{
 					worker: w, name: w.Name, paneID: w.PaneID, workspaceID: w.WorkspaceID, machine: m,
+					kind: w.Kind,
 					rule: "fault", reason: "未能正常启动", fault: true, emergency: opts.emergency, idleLimit: faultLimit,
 					lastAct: ref, createdAt: w.CreatedAt,
 				})
@@ -403,6 +404,7 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 		}
 		cand := workerGCCandidate{
 			worker: w, name: w.Name, paneID: w.PaneID, workspaceID: w.WorkspaceID, machine: m,
+			kind:    w.Kind,
 			session: sess, emergency: opts.emergency, idleLimit: idleLimit, lastAct: lastAct, createdAt: w.CreatedAt,
 		}
 		if idleDur >= idleLimit {
@@ -471,7 +473,7 @@ func (sp *Super) maybeRunWorkerGC(parent context.Context, live map[string]liveAg
 // maybeRunEmergencyWorkerGC triggers an immediate lossless hibernation pass for
 // one pressured machine, skipping the 2m sweep/activity cooldown and per-cycle
 // cap of 2 while keeping every safety veto intact (managed only, idle/done,
-// resumable session, no queued triggers, no background screen tasks, 1-pane ws).
+// resumable session, no queued triggers, no background work, 1-pane ws).
 func (sp *Super) maybeRunEmergencyWorkerGC(parent context.Context, live map[string]liveAgent, answered map[string]bool, machine string, idleLimit time.Duration, reason string, now time.Time) int {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil {
 		return 0
@@ -635,14 +637,6 @@ func (sp *Super) hibernateWorker(ctx context.Context, cand workerGCCandidate, no
 		}
 		sp.mu.Unlock()
 	}()
-	if rr, err := sp.s.herdr.Read(ctx, cand.paneID, "recent", "text", 20); err != nil {
-		if !(cand.fault && isHerdrNotFoundErr(err)) {
-			log.Printf("worker gc: screen read failed for %s (%s): %v", cand.name, cand.paneID, err)
-			return false
-		}
-	} else if screenHasActiveWork(rr.Text) {
-		return false
-	}
 	panes, err := sp.s.herdr.PanesOnMachine(ctx, cand.machine)
 	if err != nil {
 		sp.abortWorkerHibernation(cand.name, cand.worker, cand.createdAt, false, now)
@@ -661,7 +655,11 @@ func (sp *Super) hibernateWorker(ctx context.Context, cand workerGCCandidate, no
 	if cand.fault && target == nil {
 		return sp.finalizeHibernatedWorker(cand.name, cand.worker, cand.createdAt, cand.reason, true, now)
 	}
-	if wsCount != 1 || target == nil || (cand.fault && target.AgentStatus == "working") || (!cand.fault && target.AgentStatus != "idle" && target.AgentStatus != "done") {
+	if wsCount != 1 || target == nil || target.AgentStatus == "working" || target.AgentStatus == "waiting" ||
+		(!cand.fault && target.AgentStatus != "idle" && target.AgentStatus != "done") {
+		return false
+	}
+	if !sp.workerGCQuiet(ctx, cand) {
 		return false
 	}
 
@@ -680,13 +678,20 @@ func (sp *Super) hibernateWorker(ctx context.Context, cand workerGCCandidate, no
 		sp.flush()
 	}
 
-	// Re-check generation after flush and BEFORE closing workspace so a worker
-	// stopped/respawned during flush is never touched.
+	// The pane can change while the DB write is in flight. Refresh the
+	// activity checks before close, while the GC reservation is still held.
+	if !sp.workerGCQuiet(ctx, cand) {
+		sp.abortWorkerHibernation(cand.name, cand.worker, cand.createdAt, true, now)
+		return false
+	}
 	sp.mu.Lock()
 	cur, sameGen := sp.workerMatchesGenerationLocked(cand.name, cand.worker, cand.createdAt)
-	stillClosing := sameGen && cur.Hibernating && !cur.Stopped && (cand.fault || !cur.Ended)
+	stillClosing := sameGen && cur.Hibernating && !cur.Stopped && (cand.fault || !cur.Ended) &&
+		cur.PaneID == cand.paneID && cur.WorkspaceID == cand.workspaceID &&
+		!sp.workerVetoedWithOptsLocked(cand.name, now, cand.emergency)
 	sp.mu.Unlock()
 	if !stillClosing {
+		sp.abortWorkerHibernation(cand.name, cand.worker, cand.createdAt, true, now)
 		return false
 	}
 
@@ -697,6 +702,24 @@ func (sp *Super) hibernateWorker(ctx context.Context, cand workerGCCandidate, no
 		return false
 	}
 	return sp.finalizeHibernatedWorker(cand.name, cand.worker, cand.createdAt, cand.reason, cand.fault, now)
+}
+
+func (sp *Super) workerGCQuiet(ctx context.Context, cand workerGCCandidate) bool {
+	h := sp.s.herdr
+	rr, err := h.Read(ctx, cand.paneID, "detection", "text", 0)
+	if err != nil {
+		log.Printf("worker gc: screen read failed for %s (%s): %v", cand.name, cand.paneID, err)
+		return false
+	}
+	if screenHasActiveWork(rr.Text) {
+		log.Printf("worker gc: keeping %s awake (active terminal footer)", cand.name)
+		return false
+	}
+	if cand.machine == "" && h.paneHasLocalWork(ctx, cand.paneID, cand.kind) {
+		log.Printf("worker gc: keeping %s awake (active child process)", cand.name)
+		return false
+	}
+	return ctx.Err() == nil
 }
 
 func (sp *Super) hasActiveWorkerWithSession(kind, session, machine string) bool {

@@ -53,6 +53,7 @@ type Message struct {
 	DurationMs int64         `json:"duration_ms,omitempty"` // elapsed ms
 	Truncated  bool          `json:"truncated,omitempty"`   // thought body clipped at maxThought
 	at         int64         // where in the log its line starts
+	background bool          // Claude task-notification response, for worker settlement
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -70,7 +71,11 @@ type transcript struct {
 	dropped            int      // messages trimmed off the front, so positions stay stable
 	userCount          int      // monotonic total user messages parsed in this transcript
 	rawAssistantCount  int      // monotonic count of raw assistant/reasoning/tool records parsed
-	lastRawAssistantAt int64    // latest Unix ms timestamp of any raw assistant record
+	lastForegroundRaw  int      // ordinal of the last raw assistant record outside a task notification
+	lastRawAssistantAt int64    // timestamp of lastForegroundRaw
+	lastBackgroundRaw  int      // ordinal of the last raw assistant record in a task notification
+	lastBackgroundAt   int64    // timestamp of lastBackgroundRaw
+	backgroundTurn     bool     // current Claude input came from a background task notification
 	partial            bool     // offset may be mid-line: skip to the next line first
 	began              int64    // where reading started (0: the top of the log)
 	lineAt             int64    // where the line being parsed starts
@@ -79,8 +84,12 @@ type transcript struct {
 
 func (t *transcript) noteRawAssistant(tsMs int64) {
 	t.rawAssistantCount++
-	if tsMs > t.lastRawAssistantAt {
-		t.lastRawAssistantAt = tsMs
+	if t.backgroundTurn {
+		t.lastBackgroundRaw = t.rawAssistantCount
+		t.lastBackgroundAt = max(t.lastBackgroundAt, tsMs)
+	} else {
+		t.lastForegroundRaw = t.rawAssistantCount
+		t.lastRawAssistantAt = max(t.lastRawAssistantAt, tsMs)
 	}
 }
 
@@ -931,6 +940,10 @@ func (t *transcript) add(m *Message) {
 		m.Kind = "retry"
 		m.Text = strings.TrimSpace(m.Text)
 	}
+	if m.Kind == "user" || m.Kind == "retry" {
+		t.backgroundTurn = false
+	}
+	m.background = t.backgroundTurn
 	if m.Kind == "user" {
 		t.turnID = fmt.Sprintf("turn-%d", t.lineAt)
 		t.userCount++

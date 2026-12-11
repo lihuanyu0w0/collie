@@ -3,6 +3,7 @@ package collie
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,212 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWorkerMonitorNotificationSettlesSilently(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
+	const name, pane, session = "worker", "w1:p1", "monitor-session"
+	for _, remote := range []bool{false, true} {
+		label := "local"
+		if remote {
+			label = "remote"
+		}
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			paneID := pane
+			hub, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+				{name: name, paneID: pane, wsID: "w1", kind: "claude", status: "working", cwd: "/tmp/project", session: session},
+			})
+			if remote {
+				paneID = join(pane, "node")
+				node := &Server{home: hub.home, herdr: newHerdr("", "node", hub.home)}
+				node.herdr.local.conn = mock.conn()
+				hub.herdr.local.conn = (&workerErrMockHerdr{}).conn()
+				hub.herdr.remote["node"] = &Machine{ID: "node", Online: true, conn: mock.conn(), client: &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						rec := httptest.NewRecorder()
+						req.SetPathValue("id", pane)
+						node.lastMessage(rec, req)
+						return rec.Result(), nil
+					}),
+				}}
+			}
+			sp.workerFlushGrace = -1
+			logPath := filepath.Join(sp.s.home, ".claude", "projects", "-tmp-project", session+".jsonl")
+			lines := []string{
+				claudeUserTextLine(t0.Add(-2*time.Second), "start monitoring"),
+				claudeAssistantTextLine(t0.Add(-time.Second), "prior", "Monitor started"),
+			}
+			writeJSONLLines(t, logPath, lines)
+			w := &Worker{
+				Name: name, PaneID: paneID, WorkspaceID: join("w1", machineOf(paneID)), Cwd: "/tmp/project",
+				Kind: "claude", Status: workerStatusWorking, Session: session, Thread: mainThread, CreatedAt: t0,
+			}
+			sp.st.Workers[name] = w
+			sp.initWorkerRetryMapsLocked()
+			sp.workerBaseline[name] = workerTurnBaseline{
+				deliveredAt: t0, lastTurnID: "turn-0", lastAssistantAt: t0.Add(-time.Second).UnixMilli(),
+				msgCount: 2, rawAssistantCount: 1, userCount: 1,
+			}
+			sp.workerTurnAt[name] = t0
+
+			for i, origin := range []string{"task-notification", "monitor-event", "task-notification"} {
+				at := t0.Add(time.Duration(3*i+1) * time.Second)
+				lines = append(lines, claudeMonitorNotificationLine(at, origin), claudeEmptyAssistantLine(at.Add(time.Second)))
+				if i == 1 {
+					lines = append(lines, claudeToolUseLine(at.Add(2*time.Second), "check", "monitor-check", "Bash", map[string]any{"command": "cat job.log"}))
+				}
+				writeJSONLLines(t, logPath, lines)
+				// The idle frame lacks the footer, as can happen during a redraw or
+				// after the final monitor event. Transcript provenance must suffice.
+				mock.setPane(name, "working", "Working...")
+				sp.tick(ctx)
+				mock.setPane(name, "done", "❯ ")
+				sp.tick(ctx)
+				sp.mu.Lock()
+				if len(sp.st.Triggers) != 0 || w.Status != workerStatusDone {
+					sp.mu.Unlock()
+					t.Fatalf("background event %d settled with status=%q triggers=%+v", i, w.Status, sp.st.Triggers)
+				}
+				sp.mu.Unlock()
+			}
+
+			at := t0.Add(12 * time.Second)
+			lines = append(lines, claudeUserTextLine(at, "check the current status"), claudeEmptyAssistantLine(at.Add(time.Second)))
+			writeJSONLLines(t, logPath, lines)
+			mock.setPane(name, "working", "Working...")
+			sp.tick(ctx)
+			mock.setPane(name, "done", "❯ ")
+			sp.tick(ctx)
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if len(sp.st.Triggers) != 1 || !strings.Contains(sp.st.Triggers[0].Text, "assistant response with no visible text") {
+				t.Fatalf("foreground empty reply did not alert: %+v", sp.st.Triggers)
+			}
+		})
+	}
+}
+
+func TestWorkerMonitorVisibleCompletionAfterLongTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
+	const name, pane, session = "worker", "w1:p1", "monitor-session"
+	_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+		{name: name, paneID: pane, wsID: "w1", kind: "claude", status: "working", cwd: "/tmp/project", session: session},
+	})
+	sp.workerFlushGrace = -1
+	w := &Worker{
+		Name: name, PaneID: pane, WorkspaceID: "w1", Cwd: "/tmp/project",
+		Kind: "claude", Status: workerStatusWorking, Session: session, Thread: mainThread, CreatedAt: t0,
+	}
+	sp.st.Workers[name] = w
+	path := filepath.Join(sp.s.home, ".claude", "projects", "-tmp-project", session+".jsonl")
+	lines := []string{claudeUserTextLine(t0, "start monitoring")}
+	for i := 1; i <= maxMessages; i++ {
+		at := t0.Add(time.Duration(i) * time.Second)
+		lines = append(lines, claudeMonitorNotificationLine(at, "monitor-event"), claudeAssistantTextLine(at.Add(time.Millisecond), "status", "Still running"))
+	}
+	writeJSONLLines(t, path, lines)
+	sp.initWorkerRetryMapsLocked()
+	sp.workerBaseline[name] = sp.captureLocalWorkerBaseline(ctx, w)
+	sp.workerTurnAt[name] = t0
+	completeAt := t0.Add(time.Duration(maxMessages+1) * time.Second)
+	lines = append(lines,
+		claudeMonitorNotificationLine(completeAt, "task-notification"),
+		claudeAssistantTextLine(completeAt.Add(time.Millisecond), "final", "Job finished successfully"),
+	)
+	writeJSONLLines(t, path, lines)
+
+	mock.setPane(name, "done", "❯ ")
+	sp.tick(ctx)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if len(sp.st.Triggers) != 1 || !strings.Contains(sp.st.Triggers[0].Text, "Job finished successfully") {
+		t.Fatalf("latest visible monitor reply was lost behind a full tail window: %+v", sp.st.Triggers)
+	}
+}
+
+func TestClaudeMonitorProvenanceLeavesHumanAndRetryTurnsIntact(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC()
+	for _, notification := range []string{
+		claudeMonitorNotificationLine(at, "task-notification"),
+		`{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"Job update"}}`,
+		`{"type":"user","isMeta":true,"message":{"content":[{"type":"text","text":"<system-reminder>\n<monitor-event>Job update</monitor-event>\n</system-reminder>"}]}}`,
+	} {
+		tr := newTranscript("", "claude")
+		tr.claudeLine([]byte(notification))
+		tr.claudeLine([]byte(claudeEmptyAssistantLine(at)))
+		if activity := selectTurnActivityAfterBaseline(tr.view(), tr, workerTurnBaseline{}); !activity.hasBackground || activity.hasActivity || tr.userCount != 0 {
+			t.Fatalf("background record was classified as user work: %+v", activity)
+		}
+		tr.claudeLine([]byte(claudeUserTextLine(at.Add(time.Second), "retrying after a temporary model interruption — please continue your previous task from where you left off.")))
+		tr.claudeLine([]byte(claudeEmptyAssistantLine(at.Add(2 * time.Second))))
+		if !selectTurnActivityAfterBaseline(tr.view(), tr, workerTurnBaseline{}).rawAssistant || tr.userCount != 0 {
+			t.Fatal("retry input did not begin a foreground turn")
+		}
+	}
+}
+
+func TestWorkerSettleDiscardsBackgroundProbeFromReboundPane(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+		{name: "worker", paneID: "w1:p1", wsID: "w1", kind: "claude", status: "done", screen: "❯ \n  2 shells, 1 monitor"},
+	})
+	now := time.Now()
+	w := &Worker{Name: "worker", PaneID: "w1:p1", Session: "old", Kind: "claude", Status: workerStatusWorking, CreatedAt: now}
+	sp.st.Workers[w.Name] = w
+	conn := mock.conn()
+	probing, release := make(chan struct{}), make(chan struct{})
+	first := true
+	sp.s.herdr.local.conn = &herdrConn{dial: func(ctx context.Context) (net.Conn, error) {
+		if first {
+			first = false
+			close(probing)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return conn.dial(ctx)
+	}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sp.workerSettled(ctx, w, false, workerStatusDone, now, false, false)
+	}()
+	select {
+	case <-probing:
+	case <-ctx.Done():
+		t.Fatal("settlement did not start its activity probe")
+	}
+	sp.mu.Lock()
+	w.PaneID, w.Session = "w2:p1", "new"
+	sp.mu.Unlock()
+	close(release)
+	<-done
+
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if w.Status != workerStatusWorking || w.PaneID != "w2:p1" || len(sp.st.Triggers) != 0 {
+		t.Fatalf("stale probe changed the rebound worker: %+v, triggers=%+v", w, sp.st.Triggers)
+	}
+}
+
+func claudeMonitorNotificationLine(at time.Time, origin string) string {
+	return `{"type":"attachment","timestamp":"` + at.Format(time.RFC3339Nano) +
+		`","attachment":{"type":"queued_command","prompt":"Job update","origin":{"kind":"` + origin + `"}}}`
+}
+
+func claudeEmptyAssistantLine(at time.Time) string {
+	return `{"type":"assistant","timestamp":"` + at.Format(time.RFC3339Nano) +
+		`","message":{"id":"empty","role":"assistant","content":[{"type":"redacted_thinking","data":"opaque"}]}}`
+}
 
 // TestSilentWorkerGuardP0AbnormalZeroTextSettle verifies that when a worker
 // runs a substantive turn (thinking, tool calls, redacted/empty assistant, or

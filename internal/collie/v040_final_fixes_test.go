@@ -444,6 +444,13 @@ func TestClaudeBackgroundShellKeepsWorkingStatus(t *testing.T) {
 		{"footer manage 1 monitor", "────\n❯ \n────\n  ⏵⏵ bypass permissions on · 1 monitor · ↓ to manage\n", true},
 		{"done footer 1 monitor still running", "✻ Churned for 4s · done 5:41 PM · 1 monitor still running\n", true},
 		{"2 monitors still running", "────\n❯ \n────\n  2 monitors still running\n", true},
+		{"mixed counts still running", "❯ \n  1 shell, 1 monitor still running\n", true},
+		{"mixed counts without a hint", "❯ \n  2 shells, 1 monitor\n", true},
+		{"mixed counts with manage hint", "❯ \n  ⏵⏵ bypass permissions on · 2 shells, 1 monitor · ↓ to manage\n", true},
+		{"one nonzero count", "❯ \n  0 shells, 1 monitor\n", true},
+		{"zero mixed counts", "❯ \n  0 shells, 0 monitors still running\n", false},
+		{"quoted mixed counts above footer", "● The footer used to say 2 shells, 1 monitor.\n❯ \n  ? for shortcuts", false},
+		{"bare counts in scrollback", "2 shells, 1 monitor\n❯ ", false},
 		{"zero monitors still running", "────\n❯ \n────\n  0 monitors still running\n", false},
 		{"zero monitors manage footer", "────\n❯ \n────\n  ⏵⏵ bypass permissions on · 0 monitors · ↓ to manage\n", false},
 		{"prose mentioning 1 monitor still running above footer", "● Fixed handling for 1 monitor still running in status bar.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n", false},
@@ -471,6 +478,7 @@ func TestClaudeBackgroundShellKeepsWorkingStatus(t *testing.T) {
 		{"done + footer 1 shell manage", "done", "● Watching task.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage\n"},
 		{"done + footer 1 monitor manage", "done", "● Watching task.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on · 1 monitor · ↓ to manage\n"},
 		{"done + 1 monitor still running", "done", "✻ Churned for 4s · done 5:41 PM · 1 monitor still running\n"},
+		{"idle + mixed counts", "idle", "❯ \n  2 shells, 1 monitor\n"},
 	} {
 		t.Run("e2e/"+tc.name, func(t *testing.T) {
 			t.Parallel()

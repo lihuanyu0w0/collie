@@ -92,6 +92,25 @@ func isSystemRetryPrompt(s string) bool {
 		systemRetryWatchdogRe.MatchString(norm)
 }
 
+func isClaudeBackgroundOrigin(kind string) bool {
+	switch kind {
+	case "task-notification", "monitor-event":
+		return true
+	}
+	return false
+}
+
+func isClaudeBackgroundEnvelope(text string) bool {
+	text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "<system-reminder>"))
+	return strings.HasPrefix(text, "<task-notification>") || strings.HasPrefix(text, "<monitor-event>")
+}
+
+func (t *transcript) startClaudeBackgroundTurn(tsMs int64) {
+	t.finishRunningThoughts(tsMs)
+	t.lastID = ""
+	t.backgroundTurn = true
+}
+
 func (t *transcript) claudeLine(line []byte) bool {
 	var e struct {
 		Type              string `json:"type"`
@@ -110,9 +129,10 @@ func (t *transcript) claudeLine(line []byte) bool {
 			Body string `json:"body"`
 		} `json:"origin"`
 		Attachment *struct {
-			Type   string          `json:"type"`
-			Prompt json.RawMessage `json:"prompt"`
-			Origin *struct {
+			Type        string          `json:"type"`
+			Prompt      json.RawMessage `json:"prompt"`
+			CommandMode string          `json:"commandMode"`
+			Origin      *struct {
 				Kind string `json:"kind"`
 				Name string `json:"name"`
 			} `json:"origin"`
@@ -129,10 +149,16 @@ func (t *transcript) claudeLine(line []byte) bool {
 		if a.Origin != nil {
 			kind = a.Origin.Kind
 		}
+		text := promptText(a.Prompt)
+		if isClaudeBackgroundOrigin(kind) || isClaudeBackgroundOrigin(a.CommandMode) ||
+			(kind == "" && isClaudeBackgroundEnvelope(text)) {
+			t.startClaudeBackgroundTurn(tsMs)
+			return false
+		}
 		// Bracketed-paste delivery (Collie briefs and collie send follow-ups)
 		// is logged wrapped in <pasted_content>; unwrap before collieBody/noise
 		// or noise() drops the whole message as an XML tag.
-		text := unwrapPastedContent(promptText(a.Prompt))
+		text = unwrapPastedContent(text)
 		if body, ok := collieBody(text); ok {
 			text, kind = body, "human"
 		}
@@ -143,6 +169,11 @@ func (t *transcript) claudeLine(line []byte) bool {
 		t.add(&Message{Kind: "user", Text: strings.TrimSpace(text), StartedAt: tsMs})
 		t.lastID = ""
 		return true
+	}
+	if e.Type == "user" && ((e.Origin != nil && isClaudeBackgroundOrigin(e.Origin.Kind)) ||
+		(e.IsMeta && isClaudeBackgroundEnvelope(textOf(e.Message.Content)))) {
+		t.startClaudeBackgroundTurn(tsMs)
+		return false
 	}
 	if len(e.Message.Content) == 0 {
 		if e.Type == "assistant" {
