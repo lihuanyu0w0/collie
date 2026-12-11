@@ -8,21 +8,22 @@ import (
 
 // TestWebNotebookTaskCardMinimalContracts verifies the minimalist task-card UX
 // contracts across both web/ and docs/demo/:
-//  1. Default-collapsed full phase history in compact, desktop expanded, and
-//     drawer (narrow / touch / mobile) modes; completed tasks stay quiet 1-line;
-//     in-progress tasks surface only a single-line muted active/next summary
-//     (auto-hidden when expanded), including >4-step tasks whose leading phases
-//     are all done.
-//  2. Session memory: manually expanded task cards survive live refreshes, tab
-//     switches, drawer open/close roundtrips, and compact->expanded promotion,
-//     while desktop shrink cleanly resets back to compact without DOM rebuilds.
-//  3. Strict click-target separation on both fused topic+task rows and
-//     entry-linked standalone task rows: clicking the title/main body enters
-//     the topic drawer or main-chat entry directly; clicking the sibling
-//     .th-task-toggle button toggles step details in-place with zero cross-talk.
-//  4. Footer deduplication: omits redundant "续聊" / primary jump buttons now
-//     that the title enters the conversation directly, retaining distinct
-//     "详情" (worker drawer) and "任务" (task file) actions.
+//  1. Default-collapsed pure single-line task cards in compact, desktop
+//     expanded, and drawer (narrow / touch / mobile) modes: zero second-line
+//     task summary clutter (.th-task-summary removed), while non-task regular
+//     topics keep their existing preview behavior untouched.
+//  2. Trailing badge de-cluttering: .th-task-toggle houses only the tightly
+//     paired progress ratio + monochrome SVG chevron; task rows with urgent
+//     cue or progress omit visual .th-pop-date (retaining full local datetime
+//     in title tooltip) so dates never sandwich between progress and chevron
+//     or crowd out readable titles.
+//  3. Restrained expanded hierarchy: box-free .th-task-toggle (transparent even
+//     when aria-expanded="true", touch hover guarded behind @media (hover: hover)),
+//     steps indented flush with title text start, monochrome hairline SVG doing
+//     arrow (.np-phase-ico.is-doing, never colliding with topic unread dots),
+//     softened subordinate step ink, and compact left-aligned footer actions.
+//  4. Session memory, strict click-target separation (title enters conversation,
+//     toggle expands steps), and footer deduplication (no redundant "续聊").
 func TestWebNotebookTaskCardMinimalContracts(t *testing.T) {
 	t.Parallel()
 	requireNode(t)
@@ -49,18 +50,32 @@ assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay synced wit
 
 // ─── 1. Static CSS, JS & Redline Contracts ───
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  assert.ok(css.includes(".th-row-wrap.has-task-toggle { align-items: flex-start; }"), label + ": aligns toggle rows to line 1");
-  assert.ok(css.includes("align-self: flex-start;") && css.includes("min-inline-size: 24px; min-block-size: 24px;"), label + ": .th-task-toggle stays line-1 aligned with >=24px target");
-  assert.ok(css.includes(".th-pop-preview.th-task-summary {") && css.includes(".th-task-summary-txt {"), label + ": defines single-line muted task summary");
+  assert.equal(css.includes("th-task-summary"), false, label + ": removes second-line .th-task-summary rules for pure 1-line collapsed tasks");
+  assert.ok(css.includes("min-inline-size: 24px; min-block-size: 24px;"), label + ": .th-task-toggle preserves >=24px desktop target");
   assert.ok(
-    css.includes(".th-task-summary-fold > .np-fold-inner { visibility: hidden; }") &&
-      css.includes(".notepane.is-expanded .np-sec-primary .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold") &&
-      css.includes(".notepane .th-card:is(.is-open, .is-np-folding) .th-task-summary-fold { display: none; }"),
-    label + ": hides task summary visually and from AT when task details are open or folding in desktop and drawer modes",
+    css.includes(".th-task-toggle[aria-expanded=\"true\"],\n.th-card.is-open .th-task-toggle { background: transparent; color: var(--fg-2); }"),
+    label + ": expanded .th-task-toggle stays box-free (transparent background, ink/chevron emphasis only)",
+  );
+  assert.ok(
+    css.includes("@media (hover: hover) {\n  .th-row-wrap:hover { background: var(--bg-2); }") &&
+      css.includes("@media (hover: hover) {\n  .th-task-toggle:hover { background: transparent; color: var(--fg); }\n}"),
+    label + ": guards row/toggle hover behind @media (hover: hover) to prevent sticky touch gray boxes",
+  );
+  assert.ok(css.includes(".th-task-inline-trig {"), label + ": pairs inline progress + chevron cleanly on non-fused tasks");
+  assert.ok(css.includes(".np-phase-ico.is-doing {") && !css.includes(".np-phase-dot.is-doing"), label + ": replaces solid doing dot with monochrome hairline SVG icon");
+  assert.ok(css.includes(".np-phase.is-doing .np-phase-txt { color: var(--fg-2); font-weight: 450; }"), label + ": keeps expanded doing step text subordinate to topic titles");
+  assert.ok(css.includes("padding: 2px 0 3px 17px;") && css.includes(".notepane .th-card .np-task-detail { padding-left: 19px; }"), label + ": indents expanded steps flush with title text start across desktop and drawer");
+  assert.ok(
+    css.includes("justify-content: flex-start; flex-wrap: nowrap; gap: 6px;") &&
+      css.includes(".np-task-foot-btn.np-task-doc { flex: none; color: var(--fg-3); }") &&
+      !css.includes(".np-task-foot-btn.np-task-doc { flex: none; margin-inline-start: auto;"),
+    label + ": left-aligns task footer actions compactly beneath step text",
   );
 }
 for (const [label, src] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
   assert.equal(src.includes("notesCollapsedTasks"), false, label + ": removes inverted notesCollapsedTasks set in favor of single notesExpandedTasks source of truth");
+  assert.equal(src.includes("pickTaskCollapsedSummary"), false, label + ": removes collapsed task summary picker");
+  assert.equal(src.includes("th-task-summary"), false, label + ": never emits .th-task-summary markup");
 }
 const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 for (const rel of [
@@ -275,14 +290,17 @@ async function runSuite(label, src) {
   T.setView("collie");
 
   const isoAgo = (min) => new Date(nowMs - min * 60000).toISOString();
+  const isoDaysAgo = (days) => new Date(nowMs - days * 86400000).toISOString();
   const entries = [
-    { id: "e1", role: "user", text: "推进缓存层重构", at: isoAgo(25), topic: "缓存层重构" },
-    { id: "e2", role: "collie", text: "正在执行第 3 步索引切换", at: isoAgo(15), re: { entry: "e1" }, topic: "缓存层重构" },
+    { id: "e1", role: "user", text: "推进缓存层重构", at: isoDaysAgo(2), topic: "缓存层重构" },
+    { id: "e2", role: "collie", text: "正在执行第 3 步索引切换", at: isoDaysAgo(2), re: { entry: "e1" }, topic: "缓存层重构" },
     { id: "e10", role: "user", text: "整理发布清单", at: isoAgo(40), topic: "发布清单归档" },
     { id: "e11", role: "collie", text: "全部步骤已完成", at: isoAgo(20), re: { entry: "e10" }, topic: "发布清单归档" },
     { id: "e20", role: "user", text: "执行全量迁移", at: isoAgo(18), topic: "全量数据迁移" },
     { id: "e21", role: "collie", text: "前 4 步已完成，正在做第 5 步校验", at: isoAgo(6), re: { entry: "e20" }, topic: "全量数据迁移" },
     { id: "e30", role: "collie", text: "请确认是否清理旧索引分片？", at: isoAgo(10), options: ["清理", "暂留"] },
+    { id: "e40", role: "user", text: "普通非任务话题讨论一下日志采样率", at: isoDaysAgo(2), topic: "日志采样策略" },
+    { id: "e41", role: "collie", text: "普通话题应保留正文摘要与跨天日期", at: isoDaysAgo(2), re: { entry: "e40" }, topic: "日志采样策略" },
   ];
   const workers = [
     { name: "wk-cache", label: "切换索引", status: "working", pane_id: "p1", topic: "缓存层重构", created_at: isoAgo(20) },
@@ -312,7 +330,20 @@ async function runSuite(label, src) {
           { text: "清理旧快照", status: "todo" },
         ],
         progress_done: 2, progress_in_progress: 1, progress_total: 4,
+        updated_at: isoDaysAgo(2),
         file_path: "~/.collie/router/memory/tasks/tk-active.md",
+      },
+      {
+        id: "tk-solo-no-chat",
+        title: "离线归档巡检",
+        tone: "active",
+        phases: [
+          { text: "扫描冷存目录", status: "done" },
+          { text: "校验压缩完整性", status: "doing" },
+        ],
+        progress_done: 1, progress_in_progress: 1, progress_total: 2,
+        updated_at: isoDaysAgo(2),
+        file_path: "~/.collie/router/memory/tasks/tk-solo-no-chat.md",
       },
       {
         id: "tk-done",
@@ -381,32 +412,43 @@ async function runSuite(label, src) {
   T.renderNotebook();
   T.renderCollieThreadsMenu();
 
-  // A) Desktop expanded mode: ALL task cards default collapsed; active tasks show 1-line summary; completed task omits summary
+  // A) Desktop expanded mode: ALL task cards default collapsed & pure 1-line (ZERO .th-task-summary),
+  //    regular non-task topics keep preview & cross-day date intact, and task tails never sandwich date between progress and chevron
   T.setNotesExpanded(true);
   assert.equal(T.isNotebookExpanded(), true);
-  for (const tid of ["tk-active", "tk-done", "tk-long", "tk-entry-solo"]) {
+  for (const tid of ["tk-active", "tk-done", "tk-long", "tk-entry-solo", "tk-solo-no-chat"]) {
     assert.equal(T.isTaskOpen(tid), false, label + ": desktop expanded keeps " + tid + " collapsed by default");
     const c = liveCards.get(tid);
     assert.equal(c.classList.contains("is-open"), false, label + ": " + tid + " has no .is-open by default");
     assert.equal(c._qs["[data-np-task-toggle]"].getAttribute("aria-expanded"), "false");
     assert.equal(c._qs[".np-task-exp"].inert, true);
     assert.equal(c._qs[".np-task-exp"].getAttribute("aria-hidden"), "true");
+    const html = cardHtmlOf(tid);
+    assert.equal(html.includes("th-task-summary"), false, label + ": " + tid + " emits zero 2nd-line .th-task-summary");
+    assert.equal(html.includes("th-pop-preview"), false, label + ": " + tid + " stays strictly single-line when collapsed");
   }
 
-  // Summary checks:
-  // - tk-active shows single-line doing phase "切换主读索引", not completed steps in summary
+  // - Regular non-task topic preserves preview & subtle cross-day date
+  const plainTopicCard = thListEl.innerHTML.split('<div class="th-card').slice(1).find((c) => c.includes(">日志采样策略<")) || "";
+  assert.ok(plainTopicCard.includes('class="th-pop-preview"') && plainTopicCard.includes("普通话题应保留正文摘要与跨天日期"), label + ": regular non-task topic retains preview line");
+  assert.ok(plainTopicCard.includes('class="th-pop-date"'), label + ": regular cross-day topic retains subtle date");
+
+  // - Trailing badge de-cluttering & zero date sandwiching:
   const activeCard = cardHtmlOf("tk-active");
-  assert.ok(activeCard.includes("th-task-summary-fold") && activeCard.includes('class="th-pop-preview th-task-summary is-doing"') && activeCard.includes(">切换主读索引<"), label + ": active task shows single-line doing summary");
   const activeMainBtn = (activeCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
+  const activeToggleBtn = (activeCard.match(/<button[^>]*class="th-task-toggle[\s\S]*?<\/button>/) || [""])[0];
   assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": collapsed main area never leaks completed historical phases");
+  assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task with progress omits visual .th-pop-date to reclaim title width");
+  assert.ok(activeToggleBtn.includes(">2/4<") && activeToggleBtn.includes("th-task-chev") && !activeToggleBtn.includes("th-pop-date"), label + ": .th-task-toggle pairs only progress stat + chevron");
 
-  // - tk-done (all 3/3 done) emits ZERO summary line
-  const doneCard = cardHtmlOf("tk-done");
-  assert.equal(doneCard.includes("th-task-summary"), false, label + ": completed 3/3 task omits summary sub-line");
+  // - Non-fused cross-day task with progress wraps progress + chevron in .th-task-inline-trig with zero date sandwiched
+  const soloNoChatCard = cardHtmlOf("tk-solo-no-chat");
+  assert.equal(soloNoChatCard.includes('class="th-pop-date"'), false, label + ": non-fused cross-day progress task omits visual date");
+  assert.ok(soloNoChatCard.includes('<span class="th-task-inline-trig"><span class="th-pop-cue is-stat" aria-hidden="true">1/2</span><svg class="th-task-chev"'), label + ": non-fused task binds progress + chevron tightly with zero date sandwiched");
 
-  // - tk-long (4/6 done, 1 doing, phases capped to first 4 done) surfaces note as doing summary
-  const longCard = cardHtmlOf("tk-long");
-  assert.ok(longCard.includes('class="th-pop-preview th-task-summary is-doing"') && longCard.includes(">抽样校验第 5 批数据<"), label + ": >4-step task with 4 leading done phases still shows active note summary");
+  // - Expanded doing step uses monochrome hairline SVG arrow instead of solid circle dot
+  assert.ok(activeCard.includes('<svg class="np-phase-ico is-doing"'), label + ": doing phase uses monochrome hairline SVG arrow");
+  assert.equal(activeCard.includes("np-phase-dot is-doing"), false, label + ": eliminates solid doing circle dot that collided with unread dots");
 
   // - Footer deduplication: zero redundant 续聊 / primary jump links; retains 详情 & 任务
   assert.equal(activeCard.includes("data-th-continue"), false, label + ": fused task omits redundant data-th-continue");

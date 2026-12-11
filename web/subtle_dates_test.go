@@ -346,10 +346,12 @@ const yrTopicCard = cardByTitle("年度归档");
 assert.ok(yrTopicCard.includes(">2025-12-08</time>"), "cross-year topic renders 2025-12-08");
 
 const yestTaskCard = cardByTitle("跨天任务");
-assert.ok(yestTaskCard.includes(">2/4<") && yestTaskCard.includes(">昨天</time>"), "cross-day checklist task shows both progress stat and subtle 昨天");
+assert.ok(yestTaskCard.includes(">2/4<"), "cross-day checklist task keeps concise progress stat");
+assert.equal(yestTaskCard.includes("th-pop-date"), false, "cross-day checklist task suppresses visual .th-pop-date so title stays readable and date never crowds progress");
+assert.ok(yestTaskCard.includes(T.fullTime(tsYesterdayLate)), "cross-day checklist task still preserves full local datetime in title tooltip");
 
 const crossYrTaskCard = cardByTitle("去年遗留任务");
-assert.ok(crossYrTaskCard.includes(">2025-12-08</time>"), "cross-year task shows 2025-12-08");
+assert.ok(crossYrTaskCard.includes(">2025-12-08</time>"), "cross-year task without progress or cue keeps subtle 2025-12-08");
 
 // EN locale renders Yesterday
 I.setLang("en", { notify: false, persist: false });
@@ -357,12 +359,14 @@ T.renderCollieThreadsMenu();
 assert.ok(getEl("collie-threads-list").innerHTML.includes(">Yesterday</time>"), "EN notebook renders Yesterday");
 I.setLang("zh", { notify: false, persist: false });
 
-// Midnight rollover flips today's topic/task to 昨天 automatically
+// Midnight rollover flips today's topic to 昨天 automatically, while progress task updates tooltip without cluttering row tail
 nowMs = new Date(2026, 11, 11, 0, 1, 0).getTime();
 T.renderCollieThreadsMenu();
 const afterMidnightHtml = getEl("collie-threads-list").innerHTML;
-const todayFlippedCard = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('<div class="th-pop-title">当天任务</div>'));
-assert.ok(todayFlippedCard && todayFlippedCard.includes(">昨天</time>"), "midnight rollover updates previous-day task to 昨天");
+const todayTopicFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('<div class="th-pop-title">当天话题</div>'));
+assert.ok(todayTopicFlipped && todayTopicFlipped.includes(">昨天</time>"), "midnight rollover updates previous-day topic to 昨天");
+const todayTaskFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('<div class="th-pop-title">当天任务</div>'));
+assert.ok(todayTaskFlipped && !todayTaskFlipped.includes("th-pop-date") && todayTaskFlipped.includes(T.fullTime(tsTodayNow)), "midnight rollover keeps visual date quiet on progress task while adding full datetime tooltip");
 nowMs = savedNow;
 
 // ── 5) Layer 2a: Sidebar running workers (#live-list) elapsed duration & in-place patch ──

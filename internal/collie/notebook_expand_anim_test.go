@@ -387,17 +387,10 @@ async function runSuite(label, src) {
   taskCard.dataset.npHasExp = "1";
   const taskExp = makeEl("task-exp-1");
   const taskExpInner = makeEl("task-exp-inner-1");
-  const taskSummaryFold = makeEl("task-summary-fold-1");
-  taskSummaryFold.classList.add("np-fold", "th-task-summary-fold");
-  taskSummaryFold.parentElement = taskCard;
-  const taskSummaryInner = makeEl("task-summary-inner-1");
-  taskSummaryInner.classList.add("np-fold-inner");
-  taskSummaryInner.parentElement = taskSummaryFold;
-  taskSummaryFold.children = [taskSummaryInner];
   taskCard._qs[".np-task-exp"] = taskExp;
   taskCard._qs[".np-task-exp-inner"] = taskExpInner;
   taskCard._qs["[data-np-task-toggle]"] = makeEl("task-toggle-1");
-  taskCard._qsa[".np-fold > .np-fold-inner"] = [taskSummaryInner];
+  taskCard._qsa[".np-fold > .np-fold-inner"] = [];
   const taskCard2 = makeEl("task-card-2");
   taskCard2.classList.add("th-card");
   const foldMore = makeEl("fold-more-1");
@@ -581,7 +574,6 @@ async function runSuite(label, src) {
   const expandRow1Anim = animLog.find((a) => a.el === taskCard);
   const expandRow2Anim = animLog.find((a) => a.el === taskCard2);
   const expandTaskInnerAnim = animLog.find((a) => a.el === taskExpInner);
-  const expandTaskSummaryAnim = animLog.find((a) => a.el === taskSummaryInner);
   const expandExtraAnim = animLog.find((a) => a.el === foldMoreInner);
   const expandPlansTreeAnim = animLog.find((a) => a.el === npPlansTree);
   const expandRefAnim = animLog.find((a) => a.el === npRef);
@@ -614,17 +606,13 @@ async function runSuite(label, src) {
   assert.equal(expandRow2Anim, undefined, label + ": already-visible top row 2 must stay opacity:1 with ZERO blank flash on expand");
   assert.equal(taskCard.classList.contains("is-open"), false, label + ": global expand keeps task phases collapsed by default");
   assert.equal(expandTaskInnerAnim, undefined, label + ": closed task phase drawer must NOT auto-open or animate on global expand");
-  assert.ok(expandTaskSummaryAnim && expandExtraAnim && expandPlansTreeAnim, label + ": ONLY newly revealed folded items (1-line task summary, extra fold, plans tree) fade 0->1 on expand");
-  eqKF(expandTaskSummaryAnim.keyframes, [{ opacity: 0 }, { opacity: 1 }]);
+  assert.ok(expandExtraAnim && expandPlansTreeAnim, label + ": ONLY newly revealed folded items (extra fold, plans tree) fade 0->1 on expand");
   eqKF(expandExtraAnim.keyframes, [{ opacity: 0 }, { opacity: 1 }]);
   eqKF(expandPlansTreeAnim.keyframes, [{ opacity: 0 }, { opacity: 1 }]);
-  assert.equal(expandTaskSummaryAnim.timing.duration, 210);
-  assert.equal(expandTaskSummaryAnim.timing.delay, 36);
-  assert.equal(expandExtraAnim.timing.delay, 48);
-  assert.equal(expandPlansTreeAnim.timing.delay, 60);
-  assert.equal(expandTaskSummaryAnim.timing.easing, "cubic-bezier(0.22, 0.61, 0.36, 1)");
+  assert.equal(expandExtraAnim.timing.duration, 210);
+  assert.equal(expandExtraAnim.timing.delay, 36);
+  assert.equal(expandPlansTreeAnim.timing.delay, 48);
   assert.equal(expandExtraAnim.timing.easing, "cubic-bezier(0.22, 0.61, 0.36, 1)");
-  assert.equal(expandTaskSummaryAnim.timing.fill, "both");
   assert.equal(expandExtraAnim.timing.fill, "both");
   assert.ok(expandRefAnim, label + ": #np-ref glides smoothly via transform FLIP during expand");
   eqKF(expandRefAnim.keyframes, [
@@ -647,7 +635,6 @@ async function runSuite(label, src) {
   assert.equal(notesPane.classList.contains("is-np-shadow-exp"), false, label + ": onfinish clears .is-np-shadow-exp");
   assert.equal(expandCardAnim.cancelled, true, label + ": onfinish cancels WAAPI handles cleanly");
   assert.equal(expandCapAnim.cancelled, true);
-  assert.equal(expandTaskSummaryAnim.cancelled, true);
   assert.equal(expandExtraAnim.cancelled, true);
   assert.equal(expandPlansTreeAnim.cancelled, true);
   assert.equal(expandRefAnim.cancelled, true);

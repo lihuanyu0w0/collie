@@ -62689,9 +62689,7 @@
             const folds = ch.querySelectorAll?.(".np-fold > .np-fold-inner");
             if (folds?.length) {
               for (const inner of folds) {
-                if (isNestedInFoldMore(inner)) continue;
-                if (ch.classList?.contains("is-open") && inner.parentElement?.classList?.contains("th-task-summary-fold")) continue;
-                push(inner);
+                if (!isNestedInFoldMore(inner)) push(inner);
               }
             } else {
               for (const c of ch.children || []) {
@@ -63814,41 +63812,10 @@
       if (st === "done") {
         return '<svg class="np-phase-ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 5.2l1.9 1.9 3.7-4"/></svg>';
       }
-      return `<span class="np-phase-dot is-${st}" aria-hidden="true"></span>`;
-    };
-    const pickTaskCollapsedSummary = (rowTasks, dispTitle) => {
-      let firstDoing = "", firstTodo = "", firstNote = "";
-      let hasIncomplete = false, anyInProgress = false;
-      for (let i = 0; i < rowTasks.length; i++) {
-        const t = rowTasks[i];
-        if (!t) continue;
-        const total = t.progressTotal || 0, done = t.progressDone || 0, doingCnt = t.progressInProgress || 0;
-        const phases = Array.isArray(t.phases) ? t.phases : [];
-        const taskAllDone = total > 0
-          ? (done >= total && doingCnt === 0 && !phases.some((p) => p.status !== "done"))
-          : (phases.length > 0 && phases.every((p) => p.status === "done"));
-        if (!taskAllDone) hasIncomplete = true;
-        if (doingCnt > 0) anyInProgress = true;
-        for (let pi = 0; pi < phases.length; pi++) {
-          const ph = phases[pi];
-          if (ph.status === "doing" && !firstDoing) firstDoing = ph.text;
-          else if (ph.status === "todo" && !firstTodo) firstTodo = ph.text;
-        }
-        if (!taskAllDone && !firstNote && t.tk?.note) {
-          firstNote = String(t.tk.note).trim();
-        }
+      if (st === "doing") {
+        return '<svg class="np-phase-ico is-doing" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h5.5M5.3 2.8L7.7 5 5.3 7.2"/></svg>';
       }
-      if (!hasIncomplete) return null;
-      const picked = firstDoing
-        ? { kind: "doing", text: firstDoing }
-        : firstTodo
-          ? { kind: "todo", text: firstTodo }
-          : (firstNote ? { kind: anyInProgress ? "doing" : "note", text: firstNote } : null);
-      if (!picked || !picked.text) return null;
-      const sumKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(picked.text) : picked.text.toLowerCase();
-      const titleKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(dispTitle) : String(dispTitle || "").toLowerCase();
-      if (sumKey && titleKey && sumKey === titleKey) return null;
-      return picked;
+      return `<span class="np-phase-dot is-${st}" aria-hidden="true"></span>`;
     };
     const renderRow = (r, foldPreview) => {
       const { th, isPinned, isStub, hasTopic, pending, pendingKind, urgentTargetId, unread, activeWorkers, hasActiveWorker, hasBlockedWorker, hasCollieBusy, hasWaitingTimer, waitingTimerNextRun, inProgress, hasTask, standaloneTask, standaloneWorker, pinnedFallback, task, tasks } = r;
@@ -63964,21 +63931,23 @@
       const dateHtml = crossDayDate
         ? `<time class="th-pop-date" datetime="${esc(new Date(rowAt).toISOString())}" title="${esc(fullDateTip)}">${esc(crossDayDate)}</time>`
         : "";
+      // Task rows preserve title readability: prioritize urgent cue and tight progress+chevron
+      // trigger, omitting visual cross-day date when cue/progress already occupies the tail
+      // (full local datetime stays in title tooltip; date is never sandwiched between progress & chevron).
+      const showTaskDate = !cue && !stepStatText && !!dateHtml;
       let cueHtml = "";
       if (isFusedExpandable) {
-        const tailParts = [];
-        if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
-        if (dateHtml) tailParts.push(dateHtml);
-        if (tailParts.length > 1) cueHtml = `<span class="th-tail">${tailParts.join("")}</span>`;
-        else if (tailParts.length === 1) cueHtml = tailParts[0];
+        if (cue) cueHtml = `<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`;
+        else if (showTaskDate) cueHtml = dateHtml;
       } else if (hasTask && rowTasks.length) {
         const tailParts = [];
         if (cue) tailParts.push(`<span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>`);
-        if (stepStatText) tailParts.push(`<span class="th-pop-cue is-stat" aria-hidden="true">${esc(stepStatText)}</span>`);
-        const concise = tailParts.slice(0, 2);
-        if (dateHtml) concise.push(dateHtml);
-        if (taskHasExp) concise.push(ICON_TH_TASK_CHEV);
-        if (concise.length) cueHtml = `<span class="th-tail">${concise.join("")}</span>`;
+        else if (showTaskDate) tailParts.push(dateHtml);
+        if (stepStatText || taskHasExp) {
+          const trigInner = `${stepStatText ? `<span class="th-pop-cue is-stat" aria-hidden="true">${esc(stepStatText)}</span>` : ""}${taskHasExp ? ICON_TH_TASK_CHEV : ""}`;
+          tailParts.push(taskHasExp ? `<span class="th-task-inline-trig">${trigInner}</span>` : trigInner);
+        }
+        if (tailParts.length) cueHtml = `<span class="th-tail">${tailParts.join("")}</span>`;
       } else if (cue && dateHtml) {
         cueHtml = `<span class="th-tail"><span class="th-pop-cue is-${cue.kind}" aria-hidden="true">${esc(cue.label)}</span>${dateHtml}</span>`;
       } else if (cue) {
@@ -64005,17 +63974,8 @@
         }
       }
 
-      const taskSummary = (hasTask && rowTasks.length) ? pickTaskCollapsedSummary(rowTasks, dispTitle) : null;
-      const previewInner = (!hasTask && !standaloneWorker && th.preview)
-        ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>`
-        : (taskSummary
-          ? `<div class="th-pop-preview th-task-summary is-${taskSummary.kind}" title="${esc(taskSummary.text)}">${taskSummary.kind === "note" ? "" : `<span class="np-phase-dot is-${taskSummary.kind}" aria-hidden="true"></span>`}<span class="th-task-summary-txt">${esc(taskSummary.text)}</span></div>`
-          : "");
-      const previewHtml = previewInner
-        ? (taskSummary
-          ? `<div class="np-fold th-task-summary-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>`
-          : (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner))
-        : "";
+      const previewInner = (!hasTask && !standaloneWorker && th.preview) ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>` : "";
+      const previewHtml = previewInner ? (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";
 
       const canPin = !standaloneWorker && !!cleanRowTopic && !!cleanRowTitle;
       const pinKey = canPin ? normalizePinnedTopicKey(cleanRowTopic) : "";

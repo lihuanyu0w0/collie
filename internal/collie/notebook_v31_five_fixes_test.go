@@ -120,20 +120,23 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
     label + ": P0-3 upgrades coarse mobile pin hit target to 36x36",
   );
 
-  // P2: desktop task footer stays on a consistent tightened column while drawer/mobile spans full row width (zh & en)
+  // P2: task footer stays left-aligned and compact right beneath step text in both desktop and drawer/mobile (no empty stretched gap)
   assert.ok(
-    css.includes("max-width: 190px;") && css.includes(':root[lang^="en"] .np-task-foot { max-width: 210px; }'),
-    label + ": P2 keeps desktop .np-task-foot max-width (190px zh / 210px en) so Task stays on one tightened column",
+    css.includes("display: flex; align-items: center; justify-content: flex-start; flex-wrap: nowrap; gap: 6px;")
+      && !css.includes("max-width: 190px;")
+      && !css.includes(':root[lang^="en"] .np-task-foot { max-width: 210px; }'),
+    label + ": P2 left-aligns desktop .np-task-foot compactly without artificial max-width caps",
   );
   assert.ok(
-    drawerBlock.includes('.notepane .np-task-foot,\n  :root[lang^="en"] .notepane .np-task-foot { gap: 6px; width: calc(100% + 8px); max-width: none; margin: 2px 0 0 -6px; }')
+    drawerBlock.includes(".notepane .np-task-foot { gap: 10px; margin: 2px 0 0 -6px; }")
       && !drawerBlock.includes("max-width: 212px")
       && !drawerBlock.includes("max-width: 238px"),
-    label + ": P2 removes narrow 212px/238px cap in drawer/mobile (zh & en) so Task aligns flush with row right edge without overflow or clipping",
+    label + ": P2 keeps drawer/mobile .np-task-foot left-aligned with compact 10px gap",
   );
   assert.ok(
-    css.includes(".np-task-foot-btn.np-task-doc { flex: none; margin-inline-start: auto;"),
-    label + ": P2 applies margin-inline-start: auto unconditionally to .np-task-doc",
+    css.includes(".np-task-foot-btn.np-task-doc { flex: none; color: var(--fg-3); }")
+      && !css.includes(".np-task-foot-btn.np-task-doc { flex: none; margin-inline-start: auto;"),
+    label + ": P2 omits margin-inline-start: auto on .np-task-doc so Details and Task stay grouped at left edge",
   );
   assert.ok(
     !css.includes(":not(:first-child).np-task-doc"),

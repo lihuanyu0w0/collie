@@ -249,9 +249,7 @@
             const folds = ch.querySelectorAll?.(".np-fold > .np-fold-inner");
             if (folds?.length) {
               for (const inner of folds) {
-                if (isNestedInFoldMore(inner)) continue;
-                if (ch.classList?.contains("is-open") && inner.parentElement?.classList?.contains("th-task-summary-fold")) continue;
-                push(inner);
+                if (!isNestedInFoldMore(inner)) push(inner);
               }
             } else {
               for (const c of ch.children || []) {
