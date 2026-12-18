@@ -24,6 +24,9 @@ const (
 // dreams without overwriting the user's primary Settings.RouterKind/RouterModel
 // and without bouncing back into an exhausted model loop.
 type routerFallbackState struct {
+	Reason         string    `json:"reason,omitempty"` // Empty means quota (including legacy rows).
+	CooldownUntil  time.Time `json:"cooldown_until,omitzero"`
+	TaintSince     time.Time `json:"taint_since,omitzero"`
 	Active         bool      `json:"active"`
 	FromKind       string    `json:"from_kind,omitempty"`
 	FromModel      string    `json:"from_model,omitempty"`
@@ -34,6 +37,8 @@ type routerFallbackState struct {
 	AutoSwitchUsed bool      `json:"auto_switch_used,omitempty"`
 	ExhaustedKeys  []string  `json:"exhausted_keys,omitempty"`
 }
+
+func (f *routerFallbackState) effectiveReason() string { return firstNonEmpty(f.Reason, "quota") }
 
 func (f *routerFallbackState) clone() *routerFallbackState {
 	if f == nil {
@@ -1373,4 +1378,94 @@ func (sp *Super) quickModelsForKind(ctx context.Context, webKind string) *ModelI
 		modelCache.Unlock()
 	}
 	return info
+}
+
+// Never ask a tainted session to write memory, even if a later error trips the circuit.
+func (sp *Super) activateTemporaryFallback(ctx context.Context, id guardTarget, reason string, now time.Time) bool {
+	sp.mu.Lock()
+	prev := sp.routerFallbackLocked()
+	kind, model := sp.st.Settings.RouterFallbackKind, sp.st.Settings.RouterFallbackModel
+	fb := &routerFallbackState{Active: true, AutoSwitchUsed: true, FromKind: id.Kind, FromModel: id.Model,
+		ToKind: kind, ToModel: model, Reason: reason, ActivatedAt: now, CooldownUntil: now.Add(5 * time.Minute)}
+	if prev != nil {
+		fb.ExhaustedKeys = slices.Clone(prev.ExhaustedKeys)
+	}
+	sp.mu.Unlock()
+	excluded := map[string]bool{routerTargetKey(id.Kind, id.Model): true}
+	for _, key := range fb.ExhaustedKeys {
+		excluded[key] = true
+	}
+	healthy := !excluded[routerTargetKey(kind, model)] && sp.guardHealthy(kind, model, excluded, now)
+
+	sp.mu.Lock()
+	g := sp.guardianLocked()
+	valid := func() bool {
+		c := sp.st.Settings
+		return c.RouterGuard != nil && c.RouterGuard.Enabled && c.RouterGuard.AutoSwitch && !c.Paused && !sp.hubUpdating &&
+			c.RouterFallbackKind == kind && c.RouterFallbackModel == model && sameRouterTarget(c.RouterKind, c.RouterModel, id.Kind, id.Model) &&
+			sp.st.guardian == g && g.Target == id && sp.guardTargetLocked() == id && sp.routerFallbackLocked() == prev && !g.AutoSwitchPaused &&
+			g.Reason == reason && g.canSwitch(now) && sp.now().Sub(g.SignalAt) <= 120*time.Second
+	}
+	if g == nil || !valid() || (prev != nil && prev.Active) || sp.routerDeliveryBlockedLocked() ||
+		sp.routerLaunching || len(sp.routerPendingAck) > 0 || (sp.routerRetrying && sp.routerRetryTimer == nil) {
+		sp.mu.Unlock()
+		return false
+	}
+	if !healthy {
+		if !g.ChainExhausted {
+			g.ChainExhausted = true
+			sp.addEntryLocked("event", mainThread, "没有可用的备用模型，请检查路由设置或等额度重置后重试。", routerName, "error")
+			sp.saveGuardianLocked()
+		}
+		sp.mu.Unlock()
+		return false
+	}
+	// A scheduled retry blocks handover preflight. Restore it if the turn is still ours.
+	retry, chat := sp.routerRetryNextAt, sp.routerRetryWasChat
+	if sp.routerRetrying {
+		sp.cancelRouterRetryLocked()
+	}
+	restart := !g.TaintSince.IsZero() || fb.effectiveReason() == "model_mismatch"
+	sp.mu.Unlock()
+	var err error
+	if !restart {
+		_, err = sp.requestHandover(ctx, valid)
+		restart = errors.Is(err, ErrHandoverRouterDown)
+	}
+	if restart {
+		sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切至备用前的会话")
+	}
+	sp.mu.Lock()
+	if !valid() || (restart && sp.routerHandoverBlockedLocked()) || (!restart && (err != nil || sp.handover == nil)) {
+		if !retry.IsZero() && sp.guardTargetLocked() == id && !sp.routerRetrying && sp.routerAskedAt.IsZero() && len(sp.routerTurnTriggers) > 0 {
+			sp.scheduleRouterRetryLocked(time.Until(retry), chat)
+		}
+		sp.mu.Unlock()
+		return false
+	}
+	if restart {
+		sp.requeueTriggersForRouterLocked(sp.routerTurnTriggers)
+		sp.clearRouterActiveTurnLocked()
+		sp.clearActiveTurnCheckpointLocked()
+	}
+	if !g.TaintSince.IsZero() {
+		fb.TaintSince = g.TaintSince
+		sp.addEntryLocked("event", mainThread, "检测到模型变为 "+g.ObservedModel+"，请复核 "+g.TaintSince.Local().Format("01-02 15:04")+" 起的回复。已跳过记忆交接。", "", "error")
+	}
+	elapsed := now.Sub(g.ReturnedAt)
+	g.DwellUntil = now.Add(guardMinDwell * g.backoff(now, !g.ReturnedAt.IsZero() && elapsed >= 0 && elapsed < guardMinDwell))
+	g.StableCount, g.LastProbeAt, g.ProbeBackoff = 0, time.Time{}, false
+	g.SwitchTimes = append(g.SwitchTimes, now)
+	g.Reason, g.ChainExhausted = "", false
+	sp.setRouterFallbackLocked(fb)
+	sp.saveGuardianLocked()
+	sp.routerRetries, sp.routerErr = 0, nil
+	sp.mu.Unlock()
+	sp.flush()
+	if restart {
+		if err := sp.RestartRouter(ctx); err != nil {
+			log.Printf("router fallback restart: %v", err)
+		}
+	}
+	return true
 }
