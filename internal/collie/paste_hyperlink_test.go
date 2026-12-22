@@ -24,9 +24,7 @@ const vm = require("node:vm");
 const repoRoot = process.argv[1];
 const webBundle = require(path.resolve(repoRoot, "scripts/web-bundle.cjs"));
 const webAppSrc = webBundle.readWebAppJS(repoRoot);
-const webThreadSrc = webBundle.readWebAppThreadJS(repoRoot);
 const demoAppSrc = fs.readFileSync(path.join(repoRoot, "docs", "demo", "app.js"), "utf8");
-const demoThreadSrc = fs.readFileSync(path.join(repoRoot, "docs", "demo", "app-thread.js"), "utf8");
 
 function decodeHtmlEntities(s) {
   return String(s || "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|#39|apos|nbsp);/gi, (m, ent) => {
@@ -394,10 +392,8 @@ function runSuite(label, appSrc) {
 
   const marker = "  boot();\n})();";
   assert.ok(appSrc.includes(marker), label + ": missing boot marker");
-  const probe = "  globalThis.__T = { extractPastedRichLinks, insertPastedText, linkUserFiles, parseUserParts, esc, estimateUserMsgLines, shouldFoldUserMessage, renderUserMsgBubbleHtml, getInlineDraft, getInlineFiles, mountAppThreadIfRegistered };\n})();";
+  const probe = "  globalThis.__T = { extractPastedRichLinks, insertPastedText, linkUserFiles, parseUserParts, esc, estimateUserMsgLines, shouldFoldUserMessage, renderUserMsgBubbleHtml, getInlineDraft, getInlineFiles };\n})();";
   vm.runInNewContext(appSrc.replace(marker, probe), ctx, { filename: label });
-  vm.runInNewContext(label.startsWith("docs/demo") ? demoThreadSrc : webThreadSrc, ctx, { filename: label + ":thread" });
-  ctx.__T.mountAppThreadIfRegistered();
 
   const T = ctx.__T;
   const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -652,21 +648,6 @@ function runSuite(label, appSrc) {
     assert.equal(evDis.defaultPrevented, false, label + ": disabled textarea must not intercept paste");
     assert.equal(superInput.value, "locked");
     superInput.disabled = false;
-
-    // 7d) Thread drawer composer (#td-input) also inherits bindFiles rich-link paste
-    const tdInput = getEl("#td-input");
-    tdInput.value = "";
-    tdInput.selectionStart = 0;
-    tdInput.selectionEnd = 0;
-    const tdEv = tdInput.dispatch("paste", {
-      clipboardData: {
-        items: [],
-        files: [],
-        getData: (t) => (t === "text/html" ? '<a href="https://docs.example.com/td">抽屉链接</a>' : "抽屉链接"),
-      },
-    });
-    assert.equal(tdEv.defaultPrevented, true, label + ": #td-input converts rich link paste");
-    assert.equal(tdInput.value, "[抽屉链接](https://docs.example.com/td)");
   }
 
   // 8) Image paste priority unchanged even when wrapped in <a>

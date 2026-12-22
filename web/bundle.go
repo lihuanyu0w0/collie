@@ -21,8 +21,6 @@ const (
 	AppJSFooter       = "})();\n"
 	AppPanelsJSHeader = "/* Collie — lazy automation/peers/memory/settings panels. No build step, no framework. */\nwindow.__collieRegisterPanels = function(__H) {\n  \"use strict\";\n"
 	AppPanelsJSFooter = "  return __panelsExport;\n};\n"
-	AppThreadJSHeader = "/* Collie — lazy reply-chain thread drawer. No build step, no framework. */\nwindow.__collieRegisterThread = function(__H) {\n  \"use strict\";\n"
-	AppThreadJSFooter = "  return __threadExport;\n};\n"
 	AppWorkerJSHeader = "/* Collie — lazy worker live task drawer. No build step, no framework. */\nwindow.__collieRegisterWorker = function(__H) {\n  \"use strict\";\n"
 	AppWorkerJSFooter = "  return __workerExport;\n};\n"
 	AppViewerJSHeader = "/* Collie — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__collieRegisterViewer = function(__H) {\n  \"use strict\";\n"
@@ -86,15 +84,6 @@ var AppPanelsJSFiles = []string{
 	"js/11p-prefs-panel.js",
 	"js/11p-devices-panel.js",
 	"js/10p-panels-export.js",
-}
-
-// AppThreadJSFiles is the deterministic load order for the on-demand lazy
-// thread-drawer bundle assembled into /app-thread.js (reply-chain topic drawer
-// and inline topic rename/merge). Excluded from first-screen /app.js.
-var AppThreadJSFiles = []string{
-	"js/17p-thread-bridge.js",
-	"js/17-thread-drawer.js",
-	"js/17p-thread-export.js",
 }
 
 // AppWorkerJSFiles is the deterministic load order for the on-demand lazy
@@ -191,38 +180,6 @@ func AssembleServedAppPanelsJS(fsys fs.FS) ([]byte, error) {
 		buf.Write(stripJSCommentLines(part))
 	}
 	buf.WriteString(AppPanelsJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleAppThreadJS concatenates AppThreadJSFiles from fsys verbatim inside
-// AppThreadJSHeader/AppThreadJSFooter for source checks, tests, and demo builds.
-func AssembleAppThreadJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppThreadJSHeader)
-	for _, name := range AppThreadJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppThreadJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleServedAppThreadJS concatenates AppThreadJSFiles while stripping
-// comments and redundant whitespace for HTTP serving at /app-thread.js.
-func AssembleServedAppThreadJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppThreadJSHeader)))
-	for _, name := range AppThreadJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
-	}
-	buf.WriteString(AppThreadJSFooter)
 	return buf.Bytes(), nil
 }
 
@@ -1451,15 +1408,6 @@ func AppPanelsJS() []byte {
 	return b
 }
 
-// AppThreadJS returns the assembled embedded /app-thread.js bytes.
-func AppThreadJS() []byte {
-	b, err := AssembleAppThreadJS(rawFS)
-	if err != nil {
-		panic("web: assemble embedded app-thread.js: " + err.Error())
-	}
-	return b
-}
-
 // AppWorkerJS returns the assembled embedded /app-worker.js bytes.
 func AppWorkerJS() []byte {
 	b, err := AssembleAppWorkerJS(rawFS)
@@ -1502,7 +1450,6 @@ var versionedIndexAssets = []string{
 	"quota.js",
 	"share-card.js",
 	"app-panels.js",
-	"app-thread.js",
 	"app-worker.js",
 	"app-viewer.js",
 	"app.js",
@@ -1557,10 +1504,6 @@ type BundleFS struct {
 	panelsOnce  sync.Once
 	panelsBytes []byte
 	panelsErr   error
-
-	threadOnce  sync.Once
-	threadBytes []byte
-	threadErr   error
 
 	workerOnce  sync.Once
 	workerBytes []byte
@@ -1641,11 +1584,6 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 			b.panelsBytes, b.panelsErr = AssembleServedAppPanelsJS(b.raw)
 		})
 		return b.panelsBytes, true, b.panelsErr
-	case "app-thread.js":
-		b.threadOnce.Do(func() {
-			b.threadBytes, b.threadErr = AssembleServedAppThreadJS(b.raw)
-		})
-		return b.threadBytes, true, b.threadErr
 	case "app-worker.js":
 		b.workerOnce.Do(func() {
 			b.workerBytes, b.workerErr = AssembleServedAppWorkerJS(b.raw)
@@ -1764,7 +1702,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js"} {
 		if has[virt] {
 			continue
 		}

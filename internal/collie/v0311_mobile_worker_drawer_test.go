@@ -21,7 +21,6 @@ const _workerSrc = bundle.readWebAppWorkerJS();
 const _viewerSrc = bundle.readWebAppViewerJS();
 const _allAppSrc = bundle.readWebAllAppJS();
 const panelsSrc = bundle.readWebAppPanelsJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static HTML / CSS / JS Contracts ───
 // 1a) No <=1000px or >1000px gate blocking worker drawer on mobile/tablet entry points
@@ -40,11 +39,11 @@ assert.ok(cssSrc.includes("#v-collie.no-notes-anim .notes-scrim,"), "notebook ov
 
 // 1c) Mobile safe-area, right-aligned composer controls, and coarse touch targets
 assert.ok(cssSrc.includes(".wd-cbar .wd-collapse-btn { margin-left: auto; }"), "mobile worker composer must keep 收起 + 发送 right-aligned when hint hides");
-assert.ok(cssSrc.includes("#td-locate-root, #td-close, #wd-close, #wd-popout, #wd-thread-btn, #wd-interrupt"), "all worker drawer header actions must share coarse touch target sizing");
+assert.ok(cssSrc.includes("#wd-close, #wd-popout, #wd-thread-btn, #wd-interrupt"), "all worker drawer header actions must share coarse touch target sizing");
 assert.ok(htmlSrc.includes('id="wd-mp-popout"') && htmlSrc.includes('id="wd-more-btn"') && htmlSrc.includes('id="wd-handle"'), "worker drawer retains #wd-mp-popout full-screen button in More menu and mobile #wd-handle");
 
 // 1d) Mobile keyboard resize pins #wd-thread / #wd-log and refits wdTerm
-assert.ok(_allAppSrc.includes('".viewer, #log, #td-body, #wd-thread, #wd-log"'), "setVH must keep #wd-thread and #wd-log anchored when mobile keyboard opens");
+assert.ok(_allAppSrc.includes('".viewer, #log, #wd-thread, #wd-log"'), "setVH must keep #wd-thread and #wd-log anchored when mobile keyboard opens");
 assert.ok(_allAppSrc.includes("wdScreenPinned") && _allAppSrc.includes("fitWdTerm()"), "setVH must refit worker drawer terminal when mobile keyboard resizes viewport");
 
 // ─── 2. Runtime VM Tests across Mobile (390x844) & Tablet (768x1024) ───
@@ -216,7 +215,6 @@ topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/app.js" });
 vm.runInNewContext(_workerSrc, ctx, { filename: "web/app-worker.js" });
 vm.runInNewContext(_viewerSrc, ctx, { filename: "web/app-viewer.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { renderMemCrewHTML });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
 ctx.__test.mountAppPanelsIfRegistered();
 const T = ctx.__test;

@@ -28,8 +28,8 @@ const codeLinkSection = cssSrc.slice(
 assert.ok(codeLinkSection.length > 200, "inline prose link CSS section must exist");
 assert.ok(!codeLinkSection.includes("var(--hl-ty)"), "code.code-link must NOT use syntax-highlight blue (--hl-ty)");
 assert.ok(
-  /:is\(\.msg,\s*\.td-text,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
-  "code.code-link must cover all 5 prose containers with border:0, box-decoration-break:clone, and text-decoration:none",
+  /:is\(\.msg,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
+  "code.code-link must cover all 4 prose containers with border:0, box-decoration-break:clone, and text-decoration:none",
 );
 
 // 1b) Light (classic B&W) and Dark (Linear deep graphite) tokens + user bubble contrast overrides
@@ -64,7 +64,7 @@ assert.ok(codeLinkSection.includes("a.url > code.code-link::after") && codeLinkS
 // 1e) Plain-text external links: offset 3px + restrained arrow excluding buttons/cards/images/code-link wrappers
 assert.ok(codeLinkSection.includes("text-underline-offset: 3px;"), "plain-text links must use 3px underline offset");
 assert.ok(
-  codeLinkSection.includes(':not(.btn, .re, .fpath, .worker-link, .td-worker, .snap-head, .snap-chip):not(:has(> code.code-link)):not(:has(img, svg, button, picture, video, canvas))::after'),
+  codeLinkSection.includes(':not(.btn, .re, .fpath, .worker-link, .snap-head, .snap-chip):not(:has(> code.code-link)):not(:has(img, svg, button, picture, video, canvas))::after'),
   "plain-text external arrow must strictly exclude buttons, cards, images, and code-link wrappers",
 );
 

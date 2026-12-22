@@ -26,7 +26,6 @@ const appSrc = bundle.readWebAppJS();
 const _workerSrc = bundle.readWebAppWorkerJS();
 const _viewerSrc = bundle.readWebAppViewerJS();
 const _allAppSrc = bundle.readWebAllAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const demoCssSrc = fs.readFileSync("docs/demo/app.css", "utf8");
 const demoAppSrc = bundle.readDemoAllAppJS();
@@ -54,7 +53,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   );
   assert.ok(
     src.includes(":is(.sd-head-acts, #wd-interject-btn)")
-      && /\.app\.drawer-wide \.sd-head,[\s\S]{0,80}padding-right:\s*12px;/.test(src),
+      && /\.app\.drawer-wide \.sd-head[\s\S]{0,80}padding-right:\s*12px;/.test(src),
     name + " must keep right-edge drawer controls stationary at padding-right: 12px across widen & narrow",
   );
   assert.ok(
@@ -298,7 +297,7 @@ function createEnv({ width = 1440, height = 900, sideW = 300, reducedMotion = fa
     "    drawerAvail, drawerDefaultW, drawerWideW, drawerGripWideCut, unifiedDrawerW, setUnifiedDrawerWide,",
     "    openWorkerDrawer, closeWorkerDrawer, showFilePane, closeFilePane, openThreadDrawer, closeThreadDrawer,",
     "    renderStartupPlaceholder, renderPlainShellFallback, drawThread, isLayoutGliding, finishDrawerGlide,",
-    "    setThreadWide, notifyTransitions, renderSuper, store,",
+    "    notifyTransitions, renderSuper, store,",
     "  };",
     "  toast = (msg, kind) => { globalThis.__toasts.push({ msg, kind: kind || '' }); };",
     "})();",
@@ -307,7 +306,6 @@ function createEnv({ width = 1440, height = 900, sideW = 300, reducedMotion = fa
   vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
   vm.runInNewContext(_workerSrc, ctx, { filename: "web/app-worker.js" });
   vm.runInNewContext(_viewerSrc, ctx, { filename: "web/app-viewer.js" });
-  vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
   function stepRaf(dtMs) {
     mockNow += dtMs;
@@ -547,23 +545,6 @@ for (const [vw, defW, wideW, expectChatFrom, expectMineDelta, expectCompScale] o
   E.drainGlide();
   assert.equal(E.getEl("#app").classList.contains("is-drawer-narrowing"), false);
   assert.equal(E.getEl("#file-view").style.width, "");
-
-  // Thread drawer widen & narrow use right-pinned live-width glide cleanly (#t24517/#t24695)
-  E.T.openThreadDrawer("e1", "", "e1", { immediate: true });
-  E.getEl("#td-widen").dispatch("click", { detail: 1 });
-  assert.equal(E.getEl("#app").classList.contains("is-drawer-widening"), true, "thread drawer widen uses is-drawer-widening");
-  assert.equal(E.getEl("#thread-drawer").style.transform, "", "thread drawer widen keeps outer drawer right-pinned");
-  assert.equal(E.parseWidth(E.getEl("#thread-drawer").style.width), 490, "thread drawer widen starts at exact 490px");
-  E.drainGlide();
-  assert.equal(E.getEl("#app").classList.contains("is-drawer-widening"), false);
-  assert.equal(E.getEl("#thread-drawer").style.width, "");
-  E.getEl("#td-widen").dispatch("click", { detail: 1 });
-  assert.equal(E.getEl("#app").classList.contains("is-drawer-narrowing"), true, "thread drawer narrow uses is-drawer-narrowing");
-  assert.equal(E.getEl("#thread-drawer").style.transform, "", "thread drawer narrow keeps outer drawer right-pinned");
-  assert.equal(E.parseWidth(E.getEl("#thread-drawer").style.width), 570, "thread drawer narrow starts at exact 570px");
-  E.drainGlide();
-  assert.equal(E.getEl("#app").classList.contains("is-drawer-narrowing"), false);
-  assert.equal(E.getEl("#thread-drawer").style.width, "");
 }
 {
   const E = createEnv({ width: 1440, sideW: 300, reducedMotion: true });

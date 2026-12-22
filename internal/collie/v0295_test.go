@@ -286,7 +286,7 @@ assert.ok(cssSrc.includes(".viewer.chatbg") && !/\.viewer\.chatbg[^{]*\{[^}]*wil
     ".viewer.chatbg.is-scrolling must freeze .msg-acts transitions with transition: none !important",
   );
 }
-assert.ok(!cssSrc.includes(".crew.is-overflow") && cssSrc.includes(".td-workers.is-overflow"), "ScrollTimeline strip-fade mask must remain gated behind .td-workers.is-overflow (deprecated .crew removed)");
+assert.ok(!cssSrc.includes(".crew.is-overflow") && cssSrc.includes(".screen.is-overflow"), "ScrollTimeline strip-fade mask must remain gated behind .screen.is-overflow (deprecated .crew removed)");
 assert.ok(cssSrc.includes("html.is-bg .dot::after") && cssSrc.includes("html.is-idle .dot::after"), "idle/background animation power-saving gates must exist");
 assert.ok(!cssSrc.includes("is-scroll-paused") && !appSrc.includes("is-scroll-paused"), "main-chat scroll must NOT freeze sidebar/crew working spinners (#t13213)");
 assert.ok(!/\.dot\.idle\s*\{[^}]*animation:/.test(cssSrc), ".dot.idle must be calm static with zero infinite animation");
@@ -313,7 +313,6 @@ assert.ok(cssSrc.includes(".pm-qr-plate") && cssSrc.includes("width: 124px") && 
 assert.ok(cssSrc.includes('dialog.int-sheet[data-modal-kind="peers"]') && cssSrc.includes("height: min(544px, calc(var(--vh, 100dvh) - 40px))") && cssSrc.includes("max-height: min(544px, calc(var(--vh, 100dvh) - 40px))") && !cssSrc.includes("min-height: min(620px, calc(var(--vh) - 180px))"), "peer modal must enforce steady 544px height and flex scroll without jitter or clipping");
 assert.ok(!allAppSrc.includes("窄权令牌存 secrets.json"), "peer modal must never expose secrets.json engineering jargon");
 assert.ok(allAppSrc.includes("只读协查与知会") && allAppSrc.includes("只留便签，不唤醒 Collie") && allAppSrc.includes("协查并可提议执行"), "peer reception modes must use plain human language");
-assert.ok(cssSrc.includes(".app.has-thread #v-collie .viewer") && cssSrc.includes(".is-main-focused"), "desktop side-by-side thread drawer must gently dim left main stream and restore on hover/focus/click");
 assert.ok(cssSrc.includes(".mine-media") && cssSrc.includes(".msg.user.is-media-only"), "user image messages must render detached rounded media cards above compact text bubble or standalone without dark box");
 assert.ok(allAppSrc.includes("function syncPeerModalTabs") && allAppSrc.includes("function patchPeerQRCard") && allAppSrc.includes("invitesByMode"), "peer modal must mount once, cache invites, and patch in-place");
 assert.ok(appSrc.includes("async function smartScrollCollie") && appSrc.includes("function syncSideActive") && appSrc.includes("function setCollieParked"), "smartScrollCollie, O(1) syncSideActive, and parked #v-collie must exist");

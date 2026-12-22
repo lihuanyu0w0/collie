@@ -55,7 +55,7 @@ const demoCssSrc = fs.readFileSync(path.join(root, "docs/demo/app.css"), "utf8")
   assert.ok(richCss.includes("code.code-link.is-fref .fref-line"), "file:line pill must style muted tabular line suffix");
 
   // Task list: broad container scope + custom SVG checkbox + readable reduced opacity without harsh strikethrough
-  assert.ok(cssSrc.includes(":is(.msg, .td-text, .mem-body, .fv-md, .rv-md) ul.md-task-list"), "task list CSS must apply across main chat, thread drawer, notes, file viewer, and reader view");
+  assert.ok(cssSrc.includes(":is(.msg, .mem-body, .fv-md, .rv-md) ul.md-task-list"), "task list CSS must apply across main chat, notes, file viewer, and reader view");
   assert.ok(cssSrc.includes(".md-task-box .md-task-svg") && cssSrc.includes(".md-task-item.is-done .md-task-text { color: var(--fg); opacity: .62; text-decoration: none; }"), "completed task items must gently dim opacity without harsh strikethrough");
 
   // Keycap <kbd>, 4-tier semantic status badges, and soft <mark> highlight in light, system-dark, explicit-dark, user bubble, and forced-colors
@@ -65,8 +65,8 @@ const demoCssSrc = fs.readFileSync(path.join(root, "docs/demo/app.css"), "utf8")
   assert.ok(richCss.includes(".md-status.is-ok") && richCss.includes(".md-status.is-warn") && richCss.includes(".md-status.is-danger") && richCss.includes(".md-status.is-info"), "CSS must style all 4 semantic status micro-badge tiers");
   assert.ok(cssSrc.includes(".md-table-card.has-status-stack { container-type: inline-size; }") && cssSrc.includes("@container (max-width: 430px)"), "status-bearing tables must stack cleanly on narrow viewports/containers without horizontal overflow");
   assert.ok(richCss.includes("kbd.md-kbd") && richCss.includes("mark.md-mark"), "CSS must style kbd.md-kbd and mark.md-mark");
-  assert.ok(richCss.includes(':root[data-theme="dark"] :is(.msg, .td-text, .mem-body, .fv-md, .rv-md) kbd.md-kbd'), "kbd must support explicit dark theme");
-  assert.ok(richCss.includes(':root[data-theme="dark"] :is(.msg, .td-text, .mem-body, .fv-md, .rv-md) mark.md-mark'), "mark must support explicit dark theme");
+  assert.ok(richCss.includes(':root[data-theme="dark"] :is(.msg, .mem-body, .fv-md, .rv-md) kbd.md-kbd'), "kbd must support explicit dark theme");
+  assert.ok(richCss.includes(':root[data-theme="dark"] :is(.msg, .mem-body, .fv-md, .rv-md) mark.md-mark'), "mark must support explicit dark theme");
   assert.ok(richCss.includes(".msg.user kbd.md-kbd") && richCss.includes(".msg.user mark.md-mark") && richCss.includes(".msg.user .md-status"), "kbd, mark, and status badge must adapt inside dark user bubbles");
   assert.ok(richCss.includes("@media (forced-colors: active)") && richCss.includes("background-color: Mark; color: MarkText;") && richCss.includes(".md-metric[data-tone]::before { background: Highlight; }"), "rich blocks must support forced-colors mode");
 

@@ -45,9 +45,7 @@ const demoHtmlSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "index.ht
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const demoCssSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.css"), "utf8");
 const appSrc = bundle.readWebAppJS(rootDir);
-const threadSrc = bundle.readWebAppThreadJS(rootDir);
 const demoAppSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.js"), "utf8");
-const demoThreadSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app-thread.js"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 const demoScriptSrc = fs.readFileSync(path.join(rootDir, "scripts", "demo", "demo.js"), "utf8");
 const builtDemoScriptSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "demo.js"), "utf8");
@@ -368,7 +366,6 @@ function createHarness(label, src) {
   ctx.__openedFiles = openedFiles;
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(src.replace(marker, hook)), ctx, { filename: label });
-  vm.runInContext(label.startsWith("docs/demo") ? demoThreadSrc : threadSrc, ctx, { filename: label + ":thread" });
   ctx.window.CollieI18n.setLang("zh");
   ctx.__T.setView("collie");
 
@@ -558,7 +555,8 @@ async function runSuite(label, src) {
     const topic = { root_id: "e10", latest_id: "e12", topic: "超窗旧话题", total_count: 3,
       entry_ids: ["e10", "e11", "e12"], parent_ids: { e11: "e10", e12: "e11" } };
     H.setFetchHandler(async ({ url }) => {
-      if (url === "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic)) return makeJSONResponse({ topic, entries });
+      const baseTopicUrl = "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic);
+      if (url === baseTopicUrl || url === baseTopicUrl + "&tail=1") return makeJSONResponse({ topic, entries });
       return makeJSONResponse({ error: "topic not found" }, 404);
     });
 
@@ -567,7 +565,8 @@ async function runSuite(label, src) {
       T.clearTdCache();
       clickFallback(key);
       await flushMicrotasks(12);
-      assert.ok(H.fetchCalls.some((c) => c.url === "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic)), label + ": resolves the normalized pin with one topic lookup");
+      const baseTopicUrl = "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic);
+      assert.ok(H.fetchCalls.some((c) => c.url === baseTopicUrl || c.url === baseTopicUrl + "&tail=1"), label + ": resolves the normalized pin with one topic lookup");
       assert.equal(H.fetchCalls.some((c) => c.url.startsWith("/api/super/search") || c.url.startsWith("/api/super/earlier")), false, label + ": historical topic requires no browser search or anchor window");
       assert.equal(T.getActiveThreadRoot(), "e10", label + ": opens the server's historical topic root");
       T.closeThreadDrawer({ immediate: true });

@@ -1,10 +1,9 @@
-  // ───────────────────────────── Unified Three-in-One Right Drawer Shell (File / Thread / Dispatched Worker)
+  // ───────────────────────────── Unified Right Drawer Shell (File / Dispatched Worker)
   const pane = $("#file-view");
   const fileScrim = $("#file-scrim");
   const fvWidenBtn = $("#fv-widen");
   let drawerWide = !!store.get("drawerWide", store.get("threadWide", false));
   let fileWide = drawerWide;
-  let threadWide = drawerWide;
   let sidePaneOverlay = "";
   let notesOpen = false;
   const normalizeDrawerLeftSlot = (v) => (v === "sidebar" ? "sidebar" : "notes");
@@ -78,10 +77,9 @@
   const isAnyRightDrawerOpen = () => {
     const appEl = $("#app");
     return !!(
-      activeThreadRoot || activeWorkerKey ||
+      activeWorkerKey ||
       appEl?.classList?.contains("has-drawer") ||
       appEl?.classList?.contains("has-file") ||
-      appEl?.classList?.contains("has-thread") ||
       appEl?.classList?.contains("has-worker")
     );
   };
@@ -119,14 +117,12 @@
   const setUnifiedDrawerWide = (next, opts = null) => {
     drawerWide = !!next;
     fileWide = drawerWide;
-    threadWide = drawerWide;
     workerWide = drawerWide;
     if (!drawerWide && opts?.fromToggle) {
       const saved = Number(store.get("drawerW", 0)) || 0;
       if (saved > drawerDefaultW() + 60) store.del("drawerW");
     }
     store.set("drawerWide", drawerWide);
-    store.set("threadWide", drawerWide);
   };
   const setAppDrawerW = (px) => {
     const w = Math.round(px);
@@ -138,12 +134,9 @@
     const appEl = $("#app");
     if (!appEl) return;
     const hasF = appEl.classList.contains("has-file");
-    const hasT = appEl.classList.contains("has-thread");
     const hasW = appEl.classList.contains("has-worker");
-    appEl.classList.toggle("has-drawer", hasF || hasT || hasW);
-    const wide = isDesktopDrawerViewport() && (
-      (hasT && threadWide) || (hasF && fileWide) || (hasW && workerWide)
-    );
+    appEl.classList.toggle("has-drawer", hasF || hasW);
+    const wide = isDesktopDrawerViewport() && ((hasF && fileWide) || (hasW && workerWide));
     appEl.classList.toggle("drawer-wide", wide);
   };
   let _drawerGlideRAF = 0;
@@ -644,12 +637,7 @@
     const sideW = currentSideW();
     const sc = view === "collie" ? viewScroller("collie") : null;
     const gutter = scrollerGutterW(sc);
-    const pinSnap = (sc && drawerEl === tdDrawer && _threadMainPin?.entryId)
-      ? captureEntryAnchor(sc, _threadMainPin.entryId)
-      : null;
-    const lockSnap = (pinSnap && pinSnap.anchorOffset >= -8)
-      ? pinSnap
-      : (sc ? (collieLayoutLock?.snap || captureColliePos(sc)) : null);
+    const lockSnap = sc ? (collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const mineEls = captureVisibleSuperMineEls(sc);
     if (sc && view === "collie") parkOffscreenSuperRows(sc);
     let drawerScroller = null;
@@ -657,12 +645,6 @@
     if (drawerEl === wdDrawer && wdThreadEl && curWdMode() === "chat") {
       drawerScroller = wdThreadEl;
       drawerAtBottom = (wdThreadEl.scrollHeight - wdThreadEl.scrollTop - wdThreadEl.clientHeight) <= 24;
-    } else if (drawerEl === tdDrawer) {
-      const tb = $("#td-body");
-      if (tb) {
-        drawerScroller = tb;
-        drawerAtBottom = (tb.scrollHeight - tb.scrollTop - tb.clientHeight) <= 24;
-      }
     }
     return { sideW, gutter, lockSnap, mineEls, drawerScroller, drawerAtBottom };
   }
@@ -914,8 +896,9 @@
     const lockSnap = sc ? (passedSnap || collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const superThreadEl = view === "collie" ? $("#super-thread") : null;
     const superWorkingEl = view === "collie" ? $("#super-working") : null;
+    const tsbInnerEl = (view === "collie" && $("#topic-stage-bar") && !$("#topic-stage-bar").hidden) ? $("#topic-stage-bar .topic-stage-inner") : null;
     const threadEls = view === "collie"
-      ? [superThreadEl, superWorkingEl].filter((e) => e?.style)
+      ? [superThreadEl, superWorkingEl, tsbInnerEl].filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
@@ -1272,10 +1255,9 @@
   const isDrawerHistorySyncEnabled = () => innerWidth <= DRAWER_HISTORY_MAX_W;
   const DRAWER_RETURN_LABELS = {
     notes: "小本本",
-    thread: "话题",
     worker: "任务",
   };
-  const DRAWER_KIND_RANK = { notes: 0, thread: 1, worker: 2 };
+  const DRAWER_KIND_RANK = { notes: 0, worker: 1 };
   let drawerReturnStack = [];
   let drawerHistoryGen = 0;
   let drawerHistorySyncActive = isDrawerHistorySyncEnabled();
@@ -1283,38 +1265,11 @@
   let _pendingDrawerUnwindTimer = 0;
   let _notesReturnAnimTimer = 0;
 
-  function isGenericThreadTitle(raw) {
-    const s = cleanTopicText(raw);
-    return !s || s === "话题线" || s === "Thread" || s === tx("drawer.threadTitle", "话题线");
-  }
-  function resolveReturnThreadTitle(entry) {
-    if (!entry || entry.kind !== "thread") return "";
-    const explicit = cleanTopicText(entry.title);
-    if (explicit && !isGenericThreadTitle(explicit)) return explicit;
-    const eid = String(entry.entryId || "").trim();
-    const aid = String(entry.anchorId || eid).trim();
-    if (!eid && !aid) return "";
-    const entries = allKnownEntries();
-    const info = entries.length ? computeReplyThreads(entries) : null;
-    const th = info ? resolveThread(info, eid, aid) : null;
-    if (th) {
-      const liveTitle = cleanTopicText(th.title) || cleanTopicText(th.topic);
-      if (liveTitle && !isGenericThreadTitle(liveTitle)) return liveTitle;
-    }
-    const srvHit = Array.isArray(sup?.topics)
-      ? sup.topics.find((x) => x && (x.root_id === eid || x.latest_id === eid || (aid && (x.root_id === aid || x.latest_id === aid))))
-      : null;
-    const srvTitle = cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title);
-    if (srvTitle && !isGenericThreadTitle(srvTitle)) return srvTitle;
-    return "";
-  }
   function drawerReturnMeta(entry) {
     const kind = DRAWER_KIND_RANK[entry?.kind] !== undefined ? entry.kind : "notes";
-    const label = kind === "thread"
-      ? (resolveReturnThreadTitle(entry) || tx("drawer.returnThread", DRAWER_RETURN_LABELS.thread))
-      : kind === "worker"
-        ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
-        : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
+    const label = kind === "worker"
+      ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
+      : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
     const ariaLabel = tx("drawer.returnTo", "返回{label}", { label });
     return { kind, label, ariaLabel, title: ariaLabel };
   }
@@ -1327,24 +1282,6 @@
       kind: "notes",
       tab: normalizeNotesTab(sidePaneActiveMode),
       scrollTop: npBodyEl ? Math.max(0, Math.round(npBodyEl.scrollTop || 0)) : 0,
-    };
-  }
-  function captureThreadReturnTo() {
-    if (!activeThreadRoot) return null;
-    const anchorId = activeThreadAnchor || activeThreadRoot;
-    const page = captureThreadPage();
-    let title = resolveReturnThreadTitle({ kind: "thread", entryId: activeThreadRoot, anchorId });
-    if (!title) {
-      const domTitle = cleanTopicText($("#td-title")?.textContent);
-      if (domTitle && !isGenericThreadTitle(domTitle)) title = domTitle;
-    }
-    return {
-      kind: "thread",
-      entryId: activeThreadRoot,
-      anchorId,
-      ...(page ? { page } : {}),
-      scrollTop: tdBodyEl ? Math.max(0, Math.round(tdBodyEl.scrollTop || 0)) : 0,
-      ...(title ? { title } : {}),
     };
   }
   function captureWorkerReturnTo() {
@@ -1393,12 +1330,10 @@
   function syncDrawerBackButtons() {
     const top = peekDrawerReturn();
     const meta = top ? drawerReturnMeta(top) : null;
-    const activeKind = activeThreadRoot ? "thread"
-      : activeWorkerKey ? "worker"
+    const activeKind = activeWorkerKey ? "worker"
       : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     for (const [kind, btnId, lblId] of [
       ["file", "#fv-return", "#fv-return-label"],
-      ["thread", "#td-return", "#td-return-label"],
       ["worker", "#wd-return", "#wd-return-label"],
     ]) {
       const btn = $(btnId);
@@ -1565,14 +1500,6 @@
       syncDrawerBackButtons();
       return true;
     }
-    if (entry.kind === "thread" && entry.entryId) {
-      openThreadDrawer(entry.entryId, "", entry.anchorId || entry.entryId, {
-        restoring: true,
-        restorePage: entry.page,
-        restoreScrollTop: Math.max(0, Number(entry.scrollTop) || 0),
-      });
-      return !!activeThreadRoot;
-    }
     if (entry.kind === "worker") {
       openWorkerDrawer({
         worker: entry.worker || "",
@@ -1609,11 +1536,9 @@
         renderCollieThreadsMenu(computeReplyThreads(entries), entries);
       }
       const hadFile = !!appEl?.classList?.contains("has-file");
-      const hadThread = !!activeThreadRoot;
       const hadWorker = !!activeWorkerKey;
       if (!fromHistory && isDrawerHistorySyncEnabled()) unwindDrawerHistoryTo(drawerReturnStack.length);
       if (hadWorker) closeWorkerDrawer({ skipReturnPop: true });
-      else if (hadThread) closeThreadDrawer({ skipReturnPop: true });
       else if (hadFile) closeFilePane({ skipReturnPop: true });
       else syncNotebookVisibility({ immediate: false });
       const targetScrollTop = Math.max(0, Number(entry.scrollTop) || 0);
@@ -1671,7 +1596,7 @@
     }
     return false;
   }
-  for (const id of ["#fv-return", "#td-return", "#wd-return"]) {
+  for (const id of ["#fv-return", "#wd-return"]) {
     $(id)?.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -2061,7 +1986,7 @@
     }
     setAppDrawerW(px);
   };
-  // The widest the panel may be: unified with #thread-drawer and #worker-drawer (#t12811).
+  // The widest the panel may be: unified with #worker-drawer (#t12811).
   const fileMax = () => drawerDragMaxW();
   let paneTimer = 0;
   function syncFileWidenUI() {
@@ -2091,7 +2016,6 @@
       parkOffscreenSuperRows(sc);
     }
     applyDrawerReturnOnOpen(opts);
-    if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     if (closingNotesOverlay) {
       DrawerShell.clearNotesOverlay({ force: true, sync: true, immediate: true });
@@ -3283,7 +3207,7 @@
     const crossed760 = _lastScrimNarrow !== null && _lastScrimNarrow !== isNowNarrow;
     _lastScrimNarrow = isNowNarrow;
     if (crossed760) {
-      for (const el of [pane, $("#thread-drawer"), $("#worker-drawer"), $("#notes-pane")]) {
+      for (const el of [pane, $("#worker-drawer"), $("#notes-pane")]) {
         if (el && typeof el._cancelSheetDrag === "function") el._cancelSheetDrag();
       }
     }
@@ -3291,7 +3215,6 @@
     const forceHeal = !!opts.force;
     const pairs = [
       [fileScrim, pane, "has-file", false],
-      [$("#thread-scrim"), $("#thread-drawer"), "has-thread", !!activeThreadRoot],
       [$("#worker-scrim"), $("#worker-drawer"), "has-worker", !!activeWorkerKey],
     ];
     for (const [sc, dr, cls, isActive] of pairs) {
@@ -3350,7 +3273,7 @@
       }
     }
     const wdDr = $("#worker-drawer");
-    const stalePops = [...(wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu")] : []), ...($("#thread-drawer")?.hidden ? [$("#td-topic-switch-pop")] : [])];
+    const stalePops = wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu")] : [];
     for (const wdPop of stalePops) {
       if (wdPop && (wdPop.matches?.(":popover-open") || wdPop.classList?.contains("is-open"))) {
         try {
@@ -3480,7 +3403,6 @@
         _onSideCollapseRecallNotebook({ immediate: true, skipScrollAnchor: true });
       }
       if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-      if (activeThreadRoot) applyThreadWidth();
       if (activeWorkerKey) applyWorkerWidth();
       if (view === "collie") {
         if (skipDrawerImmediateMeasure) {
@@ -3524,7 +3446,7 @@
     const stageCollieClose = want && view === "collie" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "collie" && !!sc?.style;
     const threadEls = view === "collie"
-      ? ((stageCollieClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")].filter((e) => e?.style))
+      ? ((stageCollieClose || planAExpand) ? [sc, $("#topic-stage-bar")] : [$("#topic-stage-bar"), $("#super-thread"), $("#super-working")]).filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;
@@ -3556,7 +3478,6 @@
     }
     if (!want && rightDrawerOpen && Math.abs(toDrawerW - fromDrawerW) >= 1) {
       if (pane && !pane.hidden) setFileW(toDrawerW);
-      if (activeThreadRoot) setThreadW(toDrawerW);
       if (activeWorkerKey) setWorkerW(toDrawerW);
     }
 
@@ -3663,7 +3584,6 @@
           flushPostGlideRichSync();
         }
         if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-        if (activeThreadRoot) applyThreadWidth();
         if (activeWorkerKey) { applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
       };
       if (typeof requestAnimationFrame === "function") {
@@ -3714,8 +3634,7 @@
     isGliding() { return isLayoutGliding(); },
     isAnyRightOpen() { return isAnyRightDrawerOpen(); },
     activeRightKind() {
-      return activeThreadRoot ? "thread"
-        : activeWorkerKey ? "worker"
+      return activeWorkerKey ? "worker"
         : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     },
     get sidebarOverlayOpen() { return sideOverlayOpen; },
@@ -3806,19 +3725,19 @@
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
         || (typeof document.hasFocus === "function" && !document.hasFocus())
-        || (!allowSide && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+        || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
       if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
         closeWorkerDrawer({ immediate: true });
       }
-      if (activeThreadRoot && !isDesktopDrawerViewport() && typeof closeThreadDrawer === "function") {
-        closeThreadDrawer({ dismissAll: true, immediate: true });
+      if (activeThreadRoot && typeof closeThreadDrawer === "function") {
+        closeThreadDrawer({ rerender: false });
       }
       if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
         closeFilePane({ immediate: true });
@@ -3830,14 +3749,11 @@
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
       if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
-      cancelPendingLazyThreadOpen();
-      if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
-      cancelPendingLazyThreadOpen();
-      if (activeThreadRoot) closeThreadDrawer({ rerender: false, immediate: true });
+      if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },
     syncBackButtons() { syncDrawerBackButtons(); },
@@ -3856,7 +3772,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#td-topic-switch-pop")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
+      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       DrawerShell.setSidebarOverlay(false, { restoreFocus: true });

@@ -31,7 +31,7 @@
 
       const restore = ScrollController.activeRestore();
       const focus = viewportChanged && !restore && getActiveInlineFocus();
-      if (focus && !focus.inDrawer && focus.scroller === sc) {
+      if (focus && focus.scroller === sc) {
         ensureInlineCardVisible(sc, focus.entryId, { instant: true });
         ScrollController.rememberReadingPosition(sc);
         updateSuperJump();
@@ -272,6 +272,12 @@
       if (view !== "collie" || activeJump || !sc || performance.now() < programmaticScrollUntil) return;
       const st = typeof opts?.st === "number" ? opts.st : sc.scrollTop;
       if (st < 0) return;
+      if (activeThreadRoot) {
+        if (typeof maybeAutoLoadTopicPage === "function") {
+          maybeAutoLoadTopicPage({ direction: "before", st, sh: opts?.sh, ch: opts?.ch });
+        }
+        return;
+      }
       if (pendingOlderCommit) return;
       if (olderBusy) {
         if (!olderShowRow && !olderBgFetch && !collieTouchActive && !(collieTouchMomentum && collieScrolling) && st <= 60) {
@@ -293,7 +299,14 @@
       if (maxRange > 100 && st < edgePx) loadOlder();
     };
     const maybePrefetchNewer = (opts = null) => {
-      if (view !== "collie" || activeJump || !sc || !anchorWin || performance.now() < programmaticScrollUntil) return;
+      if (view !== "collie" || activeJump || !sc || performance.now() < programmaticScrollUntil) return;
+      if (activeThreadRoot) {
+        if (typeof maybeAutoLoadTopicPage === "function") {
+          maybeAutoLoadTopicPage({ direction: "after", st: opts?.st, sh: opts?.sh, ch: opts?.ch });
+        }
+        return;
+      }
+      if (!anchorWin) return;
       const sh = typeof opts?.sh === "number" ? opts.sh : sc.scrollHeight;
       const ch = typeof opts?.ch === "number" ? opts.ch : sc.clientHeight;
       const st = typeof opts?.st === "number" ? opts.st : sc.scrollTop;
@@ -318,7 +331,6 @@
       const nearBottom = !isProg && !anchorWin && (curCH <= 0 || distNow <= AT_BOTTOM_PX);
       if (!isProg) {
         collieResizeGraceUntil = 0;
-        _threadMainPin = null;
         ScrollController.readingPosition = null;
         abortJumpOnUserScroll();
         ScrollController.setBottomStick(nearBottom && !lockActive);
@@ -420,53 +432,6 @@
     if (typeof ResizeObserver !== "function") {
       addEventListener("resize", () => updateSuperJump(), { passive: true });
     }
-
-    const supportsScrollFade = typeof CSS !== "undefined"
-      && CSS.supports?.("animation-timeline", "scroll(self inline)")
-      && CSS.supports?.("mask-composite", "subtract")
-      && CSS.supports?.("mask-clip", "no-clip");
-    const bindHorizontalStrip = (el) => {
-      if (!el || el._hStripBound) return;
-      el._hStripBound = true;
-      el.addEventListener("wheel", (e) => {
-        if (e.ctrlKey) return;
-        const maxScroll = el.scrollWidth - el.clientWidth;
-        if (maxScroll <= 1) return;
-        if (!e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-        let delta = e.deltaY;
-        if (e.deltaMode === 1) delta *= 24;
-        else if (e.deltaMode === 2) delta *= Math.max(120, el.clientWidth * 0.8);
-        e.preventDefault();
-        el.scrollLeft += delta;
-      }, { passive: false });
-      const syncFade = () => {
-        const maxScroll = (el.scrollWidth || 0) - (el.clientWidth || 0);
-        const overflow = maxScroll > 1;
-        el.classList.toggle("is-overflow", overflow);
-        if (supportsScrollFade) return;
-        el.classList.toggle("more-start", overflow && el.scrollLeft > 1);
-        el.classList.toggle("more-end", overflow && el.scrollLeft < maxScroll - 1);
-      };
-      el._syncScrollFade = syncFade;
-      {
-        let raf = 0;
-        const schedule = () => {
-          if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
-          if (raf) return;
-          raf = requestAnimationFrame(() => {
-            raf = 0;
-            if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
-            syncFade();
-          });
-        };
-        if (!supportsScrollFade) el.addEventListener("scroll", schedule, { passive: true });
-        if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(el);
-        else addEventListener("resize", schedule, { passive: true });
-        syncFade();
-      }
-    };
-    bindHorizontalStrip($("#td-workers"));
-    bindHorizontalStrip($("#td-artifacts"));
     const resumePassiveReadOnUserInteract = () => {
       if (document.hidden || cachePreAuth || isLoginVisible() || isMainChatObscuredForRead(true)) return;
       if (flushPendingUnreadAnchor()) return;

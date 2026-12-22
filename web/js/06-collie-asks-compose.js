@@ -77,10 +77,8 @@
     if (!opts.allowAnyView && view !== "collie") return false;
     const target = extractWorkerTargetFromEl(a);
     if (!target) return false;
-    const ret = (fromThreadRoot || a.closest?.("#thread-drawer")) && activeThreadRoot ? captureThreadReturnTo() : null;
-    const retOpt = ret ? { returnTo: ret } : {};
     ev.preventDefault();
-    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot, ...retOpt });
+    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot });
     return true;
   }
 
@@ -722,7 +720,7 @@
       ? box.querySelectorAll("form.reply-inline[data-inline-box]")
       : (typeof box.querySelector === "function" ? [box.querySelector("form.reply-inline[data-inline-box]")].filter(Boolean) : []);
     for (const form of forms) {
-      if (form && !form.hidden && form.isConnected !== false && !form.closest?.("#thread-drawer")) {
+      if (form && !form.hidden && form.isConnected !== false) {
         return form;
       }
     }
@@ -760,20 +758,17 @@
   function getCollieScrollLock(box = $("#super-thread")) {
     const af = getActiveInlineFocus();
     if (af) {
-      if (!af.inDrawer) {
-        return { reason: "inline", entryId: af.entryId || openInlineDecisionId || "", boxEl: af.inp?.closest?.("[data-inline-box]") || null };
-      }
+      return { reason: "inline", entryId: af.entryId || openInlineDecisionId || "", boxEl: af.inp?.closest?.("[data-inline-box]") || null };
     } else {
       const focusedBox = findVisibleMainInlineBox(document.activeElement);
       if (focusedBox) {
         return { reason: "inline", entryId: focusedBox.dataset?.inlineBox || openInlineDecisionId || "", boxEl: focusedBox };
       }
       const openBox = findOpenMainInlineBox(box);
-      if (openBox && !(activeThreadRoot && lastInlineFocusMeta?.inDrawer)) {
+      if (openBox) {
         return { reason: "inline", entryId: openBox.dataset?.inlineBox || openInlineDecisionId || "", boxEl: openBox };
       }
-      if (openInlineDecisionId && !(activeThreadRoot && lastInlineFocusMeta?.inDrawer)
-        && chatEntries().some((e) => e?.id === openInlineDecisionId)) {
+      if (openInlineDecisionId && chatEntries().some((e) => e?.id === openInlineDecisionId)) {
         return { reason: "inline", entryId: openInlineDecisionId, boxEl: null };
       }
       if (replyTo?.mode === "supplement" && replyTo.entry) {
@@ -982,7 +977,6 @@
   }
   function rerenderMsgStateViews() {
     if (view === "collie") renderSuper({ noEnterAnim: true });
-    if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer();
   }
   async function handleResendEntry(entryId) {
     const id = String(entryId || "").trim();
@@ -1169,7 +1163,7 @@
   document.addEventListener("pointerover", (ev) => {
     const btn = ev.target?.closest?.("button.silent-ack");
     if (!btn) return;
-    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-td-inline.has-ask-reply, .silent-ack-slot.is-td-inline.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
+    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
     if (!slot) return;
     if (!ev.relatedTarget || typeof btn.contains !== "function" || !btn.contains(ev.relatedTarget)) {
       slot.classList?.remove?.("is-dismissed-hover");
@@ -1187,7 +1181,7 @@
   document.addEventListener("focusin", (ev) => {
     const btn = ev.target?.closest?.("button.silent-ack, .ack-ask-btn");
     if (!btn) return;
-    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-td-inline.has-ask-reply, .silent-ack-slot.is-td-inline.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
+    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
     if (!slot) return;
     slot.classList?.remove?.("is-dismissed-focus");
     alignMineAckPop(slot);
@@ -1202,10 +1196,10 @@
     if (ev.key !== "Escape" || ev.isComposing || ev.keyCode === 229) return;
     const openAcks = document.querySelectorAll?.("button.silent-ack.is-revealed") || [];
     if (openAcks.length) collapseOpenSilentAcks();
-    for (const hovered of document.querySelectorAll?.(".silent-ack-slot.is-corner-paw:hover, .silent-ack-slot.is-td-inline:hover, .silent-ack-slot.is-receipt-react:hover") || []) {
+    for (const hovered of document.querySelectorAll?.(".silent-ack-slot.is-corner-paw:hover, .silent-ack-slot.is-receipt-react:hover") || []) {
       hovered.classList?.add?.("is-dismissed-hover");
     }
-    const focusedSlot = document.activeElement?.closest?.(".silent-ack-slot.is-corner-paw, .silent-ack-slot.is-td-inline, .silent-ack-slot.is-receipt-react");
+    const focusedSlot = document.activeElement?.closest?.(".silent-ack-slot.is-corner-paw, .silent-ack-slot.is-receipt-react");
     if (focusedSlot) focusedSlot.classList?.add?.("is-dismissed-focus");
   });
 
@@ -1219,9 +1213,8 @@
   let superTypingIdleTimer = 0;
   let superTypingUploadTimer = 0;
   function hasActiveSuperUpload() {
-    for (const f of [$("#super-composer"), $("#td-composer")]) {
-      if ((f?._files || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
-    }
+    const f = $("#super-composer");
+    if ((f?._files || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
     for (const list of inlineDecisionFiles.values()) {
       if ((list || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
     }
@@ -1269,7 +1262,7 @@
     if (uploading) {
       superTypingUploadTimer = setTimeout(() => {
         superTypingUploadTimer = 0;
-        pulseSuperTyping({ hasDraft: !!($("#super-input")?.value?.trim() || $("#td-input")?.value?.trim()), uploading: hasActiveSuperUpload() });
+        pulseSuperTyping({ hasDraft: !!($("#super-input")?.value?.trim()), uploading: hasActiveSuperUpload() });
       }, 1150);
     } else {
       superTypingIdleTimer = setTimeout(() => {
@@ -1361,7 +1354,6 @@
     const localSendTok = beginSuperLocalSend({ isPick });
     if (scrollBottom) {
       clearCollieDeferredNew();
-      if (isDesktopThreadSideBySide()) $("#v-collie")?.classList?.add("is-main-focused");
       if (anchorWin) exitAnchorWindowToTail();
       if (isKbFlipActive()) clearKbFlip({ flushVH: true });
       pendingUnreadAnchorOnVisible = false;
@@ -1500,12 +1492,12 @@
     } else if (r?.entry && shouldCommitRead) {
       commitChatRead(r.entry, { immediate: true });
     }
-    if (!sup.router?.alive && (view !== "collie" || anchorWin || isDesktopThreadSideBySide() || activeThreadRoot)) {
+    if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
     }
   }
 
-  function resolveVisibleScrollerBounds(sc, inDrawer = false) {
+  function resolveVisibleScrollerBounds(sc) {
     const sr = sc.getBoundingClientRect();
     let visTop = sr.top, visBottom = sr.bottom;
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -1514,7 +1506,7 @@
       const vvBottom = vvTop + vv.height;
       if (vvTop > visTop) visTop = vvTop;
       if (vvBottom < visBottom) {
-        const foot = inDrawer ? $("#td-composer") : $("#super-composer");
+        const foot = $("#super-composer");
         const footH = (foot && !foot.hidden && typeof foot.getBoundingClientRect === "function")
           ? Math.max(0, foot.getBoundingClientRect().height || 0) : 0;
         visBottom = Math.max(visTop + 40, vvBottom - footH);
@@ -1556,24 +1548,21 @@
   }
   function ensureInlineCardVisible(sc, entryId, opts = {}) {
     if (!sc || !entryId || sc.clientHeight <= 0) return;
-    const inDrawer = !!opts.inDrawer;
     const escId = CSS.escape(entryId);
-    const scope = inlineScope(inDrawer);
+    const scope = inlineScope();
     const boxes = [...(scope?.querySelectorAll?.(`[data-inline-box="${escId}"]`) || [])];
     const card = boxes.find((b) => b && !b.hidden) || scope?.querySelector?.(`[data-inline-box="${escId}"]`);
     if (!card || card.hidden || typeof card.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return;
-    const { sr, visTop, visBottom } = resolveVisibleScrollerBounds(sc, inDrawer);
+    const { sr, visTop, visBottom } = resolveVisibleScrollerBounds(sc, false);
     const cr = card.getBoundingClientRect();
     if (sr.height <= 0 || visBottom <= visTop) return;
-    let bottomPad = (!inDrawer && narrow()) ? 24 : 18;
-    if (!inDrawer) {
-      const jump = $("#super-jump");
-      const jumpHiddenByInline = $("#v-collie")?.classList?.contains?.("is-inline-focus") && !jump?.classList?.contains?.("has-lock-new");
-      if (jump && !jump.hidden && !jumpHiddenByInline && typeof jump.getBoundingClientRect === "function") {
-        const jr = jump.getBoundingClientRect();
-        if (jr.height > 0 && jr.top >= visTop && jr.top < visBottom) {
-          bottomPad = Math.max(bottomPad, Math.min(Math.ceil(visBottom - jr.top) + 12, Math.max(24, Math.floor((visBottom - visTop) * 0.4))));
-        }
+    let bottomPad = narrow() ? 24 : 18;
+    const jump = $("#super-jump");
+    const jumpHiddenByInline = $("#v-collie")?.classList?.contains?.("is-inline-focus") && !jump?.classList?.contains?.("has-lock-new");
+    if (jump && !jump.hidden && !jumpHiddenByInline && typeof jump.getBoundingClientRect === "function") {
+      const jr = jump.getBoundingClientRect();
+      if (jr.height > 0 && jr.top >= visTop && jr.top < visBottom) {
+        bottomPad = Math.max(bottomPad, Math.min(Math.ceil(visBottom - jr.top) + 12, Math.max(24, Math.floor((visBottom - visTop) * 0.4))));
       }
     }
     const delta = cr.bottom > visBottom - bottomPad ? cr.bottom - (visBottom - bottomPad) : cr.top < visTop + 14 ? cr.top - (visTop + 14) : 0;
@@ -1581,18 +1570,15 @@
     const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
     const want = Math.max(0, Math.min(maxTop, sc.scrollTop + delta));
     if (Math.abs(want - sc.scrollTop) < 2) return;
-    if (!inDrawer) {
-      ScrollController.cancelSuperRAF();
-      ScrollController.releaseBottomStick();
-      if (opts.instant) { ScrollController.writeTop(sc, want, { markMs: 240 }); updateSuperJump(); }
-      else smartScrollCollie(sc, want, { markMs: 280 });
-    } else if (opts.instant || prefersReducedMotion() || typeof sc.scrollTo !== "function") sc.scrollTop = want;
-    else sc.scrollTo({ top: want, behavior: "smooth" });
+    ScrollController.cancelSuperRAF();
+    ScrollController.releaseBottomStick();
+    if (opts.instant) { ScrollController.writeTop(sc, want, { markMs: 240 }); updateSuperJump(); }
+    else smartScrollCollie(sc, want, { markMs: 280 });
   }
   function closeInlineDecision(id, opts = {}) {
     if (!id || openInlineDecisionId !== id) return;
-    const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
-    const isComment = !opts.inDrawer && !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const sc = view === "collie" ? viewScroller("collie") : null;
+    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const wasNearBottom = !!(sc && !anchorWin && isCollieNearBottom(sc));
     const keepSnap = sc && !wasNearBottom && (isComment || !isCollieNearBottom(sc))
       ? (captureEntryAnchor(sc, id) || captureColliePos(sc))
@@ -1604,16 +1590,13 @@
     lastInlineFocusMeta = null;
     if (isInlineInputEl(document.activeElement)) document.activeElement.blur?.();
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-    if (!opts.inDrawer) {
-      syncCollieInlineFocus({ forceClear: true });
-      if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
-        ScrollController.armBottomStick({ clearRestore: true });
-      }
-      updateSuperJump();
+    syncCollieInlineFocus({ forceClear: true });
+    if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
+      ScrollController.armBottomStick({ clearRestore: true });
     }
-    if (activeThreadRoot) syncThreadDrawer();
+    updateSuperJump();
     if (opts.restoreFocus) {
-      const scope = opts.inDrawer ? $("#td-list") : $("#super-thread");
+      const scope = $("#super-thread");
       (scope?.querySelector?.(`[data-toggle-inline="${CSS.escape(id)}"]`)
         || scope?.querySelector?.(`.re-btn[data-re="${CSS.escape(id)}"]`))?.focus?.({ preventScroll: true });
     }
@@ -1673,13 +1656,11 @@
     openInlineDecisionId = id;
     lastInlineFocusMeta = null;
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-    focusInlineDecisionInput(id, { inDrawer: false });
+    focusInlineDecisionInput(id);
     const post = () => {
       if (openInlineDecisionId !== id) return;
-      if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) {
-        focusInlineDecisionInput(id, { inDrawer: false });
-      }
-      if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false });
+      if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) focusInlineDecisionInput(id);
+      if (sc) ensureInlineCardVisible(sc, id);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
     else post();
@@ -1742,19 +1723,19 @@
       btn?.focus?.({ preventScroll: true });
       return;
     }
-    const focusedInp = focusInlineDecisionInput(id, { inDrawer: false });
+    const focusedInp = focusInlineDecisionInput(id);
     if (focusedInp && focusedInp.value) {
       syncInlineInputState(focusedInp, { saveDraft: false, skipTyping: true });
     }
     const post = () => {
       if (openInlineDecisionId !== id) return;
       if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) {
-        const focusedInp = focusInlineDecisionInput(id, { inDrawer: false });
+        const focusedInp = focusInlineDecisionInput(id);
     if (focusedInp && focusedInp.value) {
       syncInlineInputState(focusedInp, { saveDraft: false, skipTyping: true });
     }
       }
-      if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false });
+      if (sc) ensureInlineCardVisible(sc, id);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
     else post();
@@ -1804,7 +1785,7 @@
       return;
     }
     busyReplyOpts.add(id);
-    const isComment = !opts.inDrawer && !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
     let text = rawTrim;
@@ -1837,11 +1818,8 @@
     // An in-place comment always stays on its card (never dragged to the
     // bottom); the bottom .super-jump pill announces Collie's reply.
     const isInPlace = isComment || !nearBot;
-    const shouldCommitRead = nearBot || (!!opts.inDrawer && computeUnreadInfo().count === 0);
-    let keepSnap = null;
-    if (!opts.inDrawer && (isComment || !nearBot)) {
-      keepSnap = ScrollController.captureInPlaceSnap(sc, id);
-    }
+    const shouldCommitRead = nearBot;
+    const keepSnap = (isComment || !nearBot) ? ScrollController.captureInPlaceSnap(sc, id) : null;
     if (!isComment) {
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
       markDecisionJustSettled(id);
@@ -1859,7 +1837,7 @@
         undefined,
         {
           inPlace: isInPlace,
-          scrollBottom: !isComment && nearBot && !opts.inDrawer,
+          scrollBottom: !isComment && nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
           onRollback: () => {
@@ -1901,7 +1879,7 @@
       return true;
     }
     const openFileBtn = ev.target.closest("[data-open-file]");
-    const ipMore = !opts.inDrawer ? ev.target.closest("button.ip-more[data-ip-more]") : null;
+    const ipMore = ev.target.closest("button.ip-more[data-ip-more]");
     if (ipMore) {
       ev.preventDefault();
       toggleInPlaceFold(ipMore);
@@ -1909,9 +1887,7 @@
     }
     if (openFileBtn) {
       ev.preventDefault();
-      const fromThread = (opts.inDrawer || !!openFileBtn.closest?.("#thread-drawer")) && !!activeThreadRoot;
-      const ret = fromThread ? captureThreadReturnTo() : null;
-      openFile(openFileBtn.dataset.openFile, ret ? { returnTo: ret } : undefined);
+      openFile(openFileBtn.dataset.openFile);
       return true;
     }
     const dis = ev.target.closest("[data-dismiss]");
@@ -1922,18 +1898,18 @@
     if (tog) {
       ev.preventDefault();
       const id = tog.dataset.toggleInline;
-      const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
+      const sc = view === "collie" ? viewScroller("collie") : null;
       const openingInline = openInlineDecisionId !== id;
       const keepSnap = sc && (openingInline || !isCollieNearBottom(sc))
         ? (captureEntryAnchor(sc, id, { pinScreen: true }) || captureColliePos(sc))
         : null;
       if (keepSnap) keepSnap.atBottom = false;
-      if (!opts.inDrawer && openingInline) {
+      if (openingInline) {
         ScrollController.cancelInitialAnchor();
         ScrollController.releaseBottomStick({ cancelRAF: true });
       }
 
-      if (!opts.inDrawer && narrow()) {
+      if (narrow()) {
         const inp = $("#super-input");
         if (replyTo?.entry === id && replyTo?.mode === "supplement") {
           if (inp) {
@@ -1981,16 +1957,13 @@
       openInlineDecisionId = openInlineDecisionId === id ? null : id;
       if (!openInlineDecisionId) lastInlineFocusMeta = null;
       renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-      if (activeThreadRoot) syncThreadDrawer();
       if (openInlineDecisionId) {
-        const targetId = openInlineDecisionId, inDrawer = !!opts.inDrawer, targetSc = inlineScroller(inDrawer);
-        focusInlineDecisionInput(targetId, { inDrawer });
+        const targetId = openInlineDecisionId, targetSc = inlineScroller();
+        focusInlineDecisionInput(targetId);
         const post = () => {
           if (openInlineDecisionId !== targetId) return;
-          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, targetSc)) {
-            focusInlineDecisionInput(targetId, { inDrawer });
-          }
-          if (targetSc) ensureInlineCardVisible(targetSc, targetId, { inDrawer });
+          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, targetSc)) focusInlineDecisionInput(targetId);
+          if (targetSc) ensureInlineCardVisible(targetSc, targetId);
         };
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
         else post();
@@ -2005,13 +1978,13 @@
         clearInlineCommentQuote(entryId);
         const hasBody = !!(getInlineDraft(entryId).trim() || getInlineFiles(entryId).length);
         if (!hasBody) {
-          closeInlineDecision(entryId, { inDrawer: !!opts.inDrawer, restoreFocus: false });
+          closeInlineDecision(entryId, { restoreFocus: false });
         } else {
-          const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
+          const sc = view === "collie" ? viewScroller("collie") : null;
           const keepSnap = sc ? (captureEntryAnchor(sc, entryId) || captureColliePos(sc)) : null;
           if (keepSnap) keepSnap.atBottom = false;
           renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-          focusInlineDecisionInput(entryId, { inDrawer: !!opts.inDrawer });
+          focusInlineDecisionInput(entryId);
         }
       }
       return true;
@@ -2032,9 +2005,7 @@
         }
         if (!list.length) inlineDecisionFiles.delete(entryId);
         syncInlineFilesDom(entryId);
-        if (!opts.inDrawer && isCollieInlineFocusHeld() && !isMainInlineFocused()) {
-          focusInlineDecisionInput(entryId, { inDrawer: false });
-        }
+        if (isCollieInlineFocusHeld() && !isMainInlineFocused()) focusInlineDecisionInput(entryId);
         clearCollieInlineFocusHold();
         syncCollieInlineFocus();
       }
@@ -2053,11 +2024,8 @@
       const id = sendBtn.dataset.inlineSend;
       const box = sendBtn.closest("[data-inline-box]");
       const inp = box?.querySelector?.("[data-inline-input]");
-      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "", opts);
-      else if (!opts.inDrawer) {
-        clearCollieInlineFocusHold();
-        syncCollieInlineFocus();
-      }
+      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "");
+      else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
     const b = ev.target.closest(".reply-opt[data-opt]");
@@ -2082,12 +2050,9 @@
     }
     const e = findChatEntryById(id);
     const sc = viewScroller("collie");
-    const nearBot = !anchorWin && isCollieNearBottom(sc);
-    const shouldCommitRead = nearBot || (!!opts.inDrawer && computeUnreadInfo().count === 0);
-    let keepSnap = null;
-    if (!opts.inDrawer && !nearBot) {
-      keepSnap = ScrollController.captureInPlaceSnap(sc, id);
-    }
+    const nearBot = !activeThreadRoot && !anchorWin && isCollieNearBottom(sc);
+    const shouldCommitRead = nearBot;
+    const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
     markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
@@ -2145,7 +2110,7 @@
         undefined,
         {
           pick: true,
-          scrollBottom: nearBot && !opts.inDrawer,
+          scrollBottom: nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
           onRollback: () => {
@@ -2346,9 +2311,8 @@
       if (curH > 0) box._riLastH = curH;
       const grew = (prevH > 0 && curH > prevH + 1) || (prevH === 0 && isMulti);
       if ((isMulti && grew) || opts.scrollIntoView) {
-        const inDrawer = !!box.closest?.("#thread-drawer");
-        const sc = inDrawer ? $("#td-body") : (view === "collie" ? viewScroller("collie") : null);
-        if (sc) ensureInlineCardVisible(sc, id, { inDrawer, instant: true });
+        const sc = view === "collie" ? viewScroller("collie") : null;
+        if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false, instant: true });
       }
     }
     const btn = box?.querySelector?.("[data-inline-send]");
@@ -2399,7 +2363,7 @@
     ev.preventDefault();
     const id = form.dataset.inlineBox;
     const inp = form.querySelector?.("[data-inline-input]");
-    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "", { inDrawer: !!form.closest?.("#thread-drawer") });
+    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "");
   });
   document.addEventListener("input", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -2431,9 +2395,9 @@
       bindCompositionGuard(t);
       const box = t.closest?.("[data-inline-box]");
       if (box && !box._riLastH && typeof t.offsetHeight === "number" && t.offsetHeight > 0) box._riLastH = t.offsetHeight;
-      lastInlineFocusMeta = { id: t.dataset.inlineInput, inDrawer: !!t.closest?.("#thread-drawer"), at: performance.now() };
+      lastInlineFocusMeta = { id: t.dataset.inlineInput, at: performance.now() };
       clearCollieInlineFocusHold();
-    } else if (lastInlineFocusMeta && !isVoidInlineFocus(t, viewScroller("collie")) && t !== $("#td-body")) {
+    } else if (lastInlineFocusMeta && !isVoidInlineFocus(t, viewScroller("collie"))) {
       lastInlineFocusMeta = null;
     }
     if (!findVisibleMainInlineBox(t)) clearCollieInlineFocusHold();
@@ -2442,9 +2406,9 @@
   document.addEventListener("focusout", (ev) => {
     if (_inRenderSuper) return;
     const t = ev.target;
-    if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus") && !$("#thread-drawer")?.classList?.contains?.("is-inline-focus")) return;
+    if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus")) return;
     const next = ev.relatedTarget || null;
-    if (findVisibleMainInlineBox(next) || findVisibleDrawerInlineBox(next)) {
+    if (findVisibleMainInlineBox(next)) {
       syncCollieInlineFocus({ targetEl: next });
       return;
     }
@@ -2496,7 +2460,7 @@
     const inp = box.querySelector?.("[data-inline-input]");
     if (!inp) return;
     ev.preventDefault();
-    if (document.activeElement !== inp) focusInlineDecisionInput(inp.dataset.inlineInput, { inDrawer: !!box.closest?.("#thread-drawer") });
+    if (document.activeElement !== inp) focusInlineDecisionInput(inp.dataset.inlineInput);
   });
   document.addEventListener("keydown", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -2516,12 +2480,12 @@
         if (String(inp.value || "").trim() || getInlineFiles(id).length) {
           const form = inp.closest?.("form.reply-inline");
           if (form?.requestSubmit) form.requestSubmit();
-          else submitInlineDecision(id, inp.value, { inDrawer: !!inp.closest?.("#thread-drawer") });
+          else submitInlineDecision(id, inp.value);
         }
       }
     } else if (ev.key === "Escape" && !isIMEComposing(ev, ime)) {
       ev.preventDefault();
-      closeInlineDecision(id, { inDrawer: !!inp.closest?.("#thread-drawer"), restoreFocus: true });
+      closeInlineDecision(id, { restoreFocus: true });
     }
   });
   // Clicking outside an open inline comment or decision-card inline box collapses
@@ -2534,36 +2498,36 @@
     if (t?.closest?.("form.reply-inline[data-inline-box], [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
     const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
     const sel = `form.reply-inline[data-inline-box="${escId}"]`;
-    const boxes = [
-      ...($("#super-thread")?.querySelectorAll?.(sel) || []),
-      ...($("#td-list")?.querySelectorAll?.(sel) || []),
-    ];
+    const boxes = [...($("#super-thread")?.querySelectorAll?.(sel) || [])];
     const openBox = boxes.find((b) => b && !b.hidden);
     if (!openBox) return;
     const inp = openBox.querySelector?.("[data-inline-input]");
     if (inp && String(inp.value || "").trim()) setInlineDraft(openInlineDecisionId, inp.value);
-    closeInlineDecision(openInlineDecisionId, { inDrawer: !!openBox.closest?.("#thread-drawer"), restoreFocus: false });
+    closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
-    const isInPlace = !!(re?.entry && !ctx?.nearBot);
-    const targetEntry = re?.entry ? findChatEntryById(re.entry) : null;
+    const explicitRe = ctx?.explicitRe || null;
+    const effTopic = ctx?.topic || re?.topic || "";
+    const isInPlace = !!(explicitRe?.entry && !ctx?.nearBot);
+    const targetEntry = explicitRe?.entry ? findChatEntryById(explicitRe.entry) : null;
     const canSettleOpt = !targetEntry?.pick || targetEntry.pick.state === "receded";
     const marksDecision = !!(targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
     if (marksDecision) {
       pickedReplyOpts.set(targetEntry.id, { state: "custom", text: String(text || "").trim(), at: new Date().toISOString(), sending: true, inPlace: isInPlace });
     }
     try {
-      await sendSuper(text, re, true, undefined, {
+      await sendSuper(text, re, !!explicitRe, undefined, {
         inPlace: isInPlace,
         scrollBottom: !isInPlace,
-        commitRead: !isInPlace,
-        ...(re?.topic ? { topic: re.topic } : {}),
+        commitRead: !isInPlace && !activeThreadRoot,
+        ...(effTopic ? { topic: effTopic } : {}),
+        ...(ctx?.topicReplyTo ? { replyTo: ctx.topicReplyTo } : {}),
         restore: isInPlace ? ctx?.restore : null,
         onRollback: () => {
           if (marksDecision) pickedReplyOpts.delete(targetEntry.id);
-          if (re?.mode === "supplement" && re.entry) setInlineDraft(re.entry, text);
+          if (explicitRe?.mode === "supplement" && explicitRe.entry) setInlineDraft(explicitRe.entry, text);
         },
       });
       if (marksDecision) {
@@ -2587,21 +2551,28 @@
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
-      const re = replyTo;
+      const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
-      const nearBot = !re?.entry || (!anchorWin && isCollieNearBottom(sc));
+      const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
+        ? getActiveTopicSendContext()
+        : null;
+      const re = explicitRe
+        ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
+        : (topicCtx?.re || null);
+      const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
+      const nearBot = !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
-      if (re?.entry) {
-        clearInlineDraft(re.entry);
+      if (explicitRe?.entry) {
+        clearInlineDraft(explicitRe.entry);
         if (!nearBot && sc) {
-          keepSnap = ScrollController.captureInPlaceSnap(sc, re.entry);
+          keepSnap = ScrollController.captureInPlaceSnap(sc, explicitRe.entry);
         }
       }
       setReply(null);
-      return { re, nearBot, restore: keepSnap };
+      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap };
     },
     onError: (ctx) => {
-      const re = ctx?.re;
+      const re = ctx?.explicitRe;
       if (re && !replyTo) {
         setReply(findChatEntryById(re.entry), {
           focus: false,

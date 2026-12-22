@@ -38,7 +38,6 @@ function cssBlock(selector) {
 // Neutral monochrome thread navigation, unread divider & active states (no --attn tint)
 for (const sel of [
   ".unread-sep",
-  ".th-head-btn.has-active",
   "#v-collie .re.active",
   "#v-collie .re.active :is(.re-topic, .re-who)",
   "#v-collie .re.active .re-tail",

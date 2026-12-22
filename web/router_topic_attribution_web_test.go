@@ -18,13 +18,8 @@ func TestLayer3RouterTopicAttributionAntiCrosstalkUI(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 	demoJSPath := filepath.Join("..", "docs", "demo", "app.js")
 	demoCSSPath := filepath.Join("..", "docs", "demo", "app.css")
-	demoThreadJSPath := filepath.Join("..", "docs", "demo", "app-thread.js")
 
 	script := `
 const assert = require("node:assert/strict");
@@ -36,8 +31,6 @@ const webAppSrc = fs.readFileSync(process.argv[1], "utf8");
 const webCssSrc = fs.readFileSync(process.argv[2], "utf8");
 const demoAppSrc = fs.readFileSync(process.argv[3], "utf8");
 const demoCssSrc = fs.readFileSync(process.argv[4], "utf8");
-const webThreadSrc = fs.readFileSync(process.argv[5], "utf8");
-const demoThreadSrc = fs.readFileSync(process.argv[6], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -63,7 +56,7 @@ for (const [label, js] of [["web/app.js", webAppSrc], ["docs/demo/app.js", demoA
   assert.ok(!js.includes("正处理 ") && !js.includes("wk-meta"), label + ": #super-working must NOT inject topic counters or elapsed timers");
 }
 
-function runSuite(bundleLabel, appSrc, threadSrc) {
+function runSuite(bundleLabel, appSrc) {
   function escAttr(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -393,7 +386,6 @@ function runSuite(bundleLabel, appSrc, threadSrc) {
     "})();",
   ].join("\n");
   vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: bundleLabel });
-  vm.runInContext(threadSrc, ctx, { filename: bundleLabel + ":thread" });
 
   const T = ctx.__T;
   T.setView("collie");
@@ -559,12 +551,12 @@ function runSuite(bundleLabel, appSrc, threadSrc) {
   assert.equal(row2.classList.contains("state-done"), true, bundleLabel + ": state updated to done");
 }
 
-runSuite("web/app.js", webAppSrc, webThreadSrc);
-runSuite("docs/demo/app.js", demoAppSrc, demoThreadSrc);
+runSuite("web/app.js", webAppSrc);
+runSuite("docs/demo/app.js", demoAppSrc);
 console.log("OK: Layer 3 cross-batch spawn attachment & unattached cross-topic prefix verified across web/ and docs/demo/");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, demoJSPath, demoCSSPath, threadJSPath, demoThreadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, demoJSPath, demoCSSPath)
 	if err != nil {
 		t.Fatalf("Layer 3 anti-crosstalk UI test failed: %v\n%s", err, string(out))
 	}

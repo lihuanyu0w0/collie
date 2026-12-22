@@ -568,7 +568,6 @@
       } else if (key === "font" || key === "text") {
         applyLook();
       }
-      if (key === "sendKey") syncThreadComposerHint();
     }
     renderPrefs();
   });

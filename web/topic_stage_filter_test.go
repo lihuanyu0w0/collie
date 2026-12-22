@@ -1,0 +1,734 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestTopicStageFilterContractsAndRuntime verifies the v0.5.0 flagship
+// in-place topic stage filter that replaces the retired right-hand topic
+// drawer (#thread-drawer / /app-thread.js), including the three aesthetic
+// tightenings, Notebook zero-displacement, 3-column Worker coexistence,
+// single-composer attribution, cold slice isolation, Esc priority order,
+// hash sync, and local plugin data-thread-root compatibility.
+func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
+	t.Parallel()
+
+	appJS := string(AppJS())
+	appCSS := string(AppCSS())
+	htmlBytes, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	htmlSrc := string(htmlBytes)
+	i18nBytes, err := os.ReadFile("i18n.js")
+	if err != nil {
+		t.Fatalf("read web/i18n.js: %v", err)
+	}
+	i18nSrc := string(i18nBytes)
+
+	demoDir := filepath.Join("..", "docs", "demo")
+	demoHTMLBytes, err := os.ReadFile(filepath.Join(demoDir, "index.html"))
+	if err != nil {
+		t.Fatalf("read docs/demo/index.html: %v", err)
+	}
+	demoCSSBytes, err := os.ReadFile(filepath.Join(demoDir, "app.css"))
+	if err != nil {
+		t.Fatalf("read docs/demo/app.css: %v", err)
+	}
+	demoJSBytes, err := os.ReadFile(filepath.Join(demoDir, "app.js"))
+	if err != nil {
+		t.Fatalf("read docs/demo/app.js: %v", err)
+	}
+
+	// 1. Retired /app-thread.js & #thread-drawer must be completely gone.
+	if _, err := FS.ReadFile("app-thread.js"); err == nil {
+		t.Fatalf("embedded web.FS must not serve retired app-thread.js")
+	}
+	if _, err := os.Stat(filepath.Join(demoDir, "app-thread.js")); err == nil {
+		t.Fatalf("docs/demo/app-thread.js must be deleted")
+	}
+	for _, pair := range [][2]string{
+		{"web/index.html", htmlSrc},
+		{"docs/demo/index.html", string(demoHTMLBytes)},
+		{"web/app.js", appJS},
+		{"docs/demo/app.js", string(demoJSBytes)},
+		{"web/app.css", appCSS},
+		{"docs/demo/app.css", string(demoCSSBytes)},
+	} {
+		label, src := pair[0], pair[1]
+		for _, forbidden := range []string{
+			"app-thread.js",
+			`id="thread-drawer"`,
+			`id="thread-scrim"`,
+			"#thread-drawer",
+			"#thread-scrim",
+			"has-thread",
+			"td-topic-switch-pop",
+		} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s must not retain retired topic-drawer token %q", label, forbidden)
+			}
+		}
+	}
+
+	// 2. Aesthetic Tightening 1: no instructional/repetitive copy anywhere.
+	for _, pair := range [][2]string{
+		{"web/index.html", htmlSrc},
+		{"web/i18n.js", i18nSrc},
+		{"web/app.js", appJS},
+	} {
+		label, src := pair[0], pair[1]
+		for _, banned := range []string{
+			"发送将自动归入此话题",
+			"当前话题：",
+			"Auto-assigned to this topic",
+			"Current topic:",
+		} {
+			if strings.Contains(src, banned) {
+				t.Fatalf("%s must not contain instructional copy %q", label, banned)
+			}
+		}
+	}
+
+	// 3. Aesthetic Tightening 2: #topic-stage-bar must never duplicate right-drawer worker status.
+	tsbStart := strings.Index(htmlSrc, `id="topic-stage-bar"`)
+	if tsbStart < 0 {
+		t.Fatalf("web/index.html missing #topic-stage-bar")
+	}
+	tsbEnd := strings.Index(htmlSrc[tsbStart:], "</header>")
+	if tsbEnd < 0 {
+		t.Fatalf("web/index.html #topic-stage-bar missing closing </header>")
+	}
+	tsbMarkup := htmlSrc[tsbStart : tsbStart+tsbEnd]
+	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip"} {
+		if strings.Contains(tsbMarkup, banned) {
+			t.Fatalf("#topic-stage-bar must not contain duplicate worker status marker %q", banned)
+		}
+	}
+
+	// 4. Aesthetic Tightening 3: low-frequency topic actions live inside #tsb-more-menu popover.
+	for _, required := range []string{
+		`id="tsb-more-btn"`,
+		`id="tsb-more-menu"`,
+		`popover="auto"`,
+		`data-tsb-act="pin"`,
+		`data-tsb-act="rename"`,
+		`data-tsb-act="close"`,
+	} {
+		if !strings.Contains(tsbMarkup, required) {
+			t.Fatalf("#topic-stage-bar missing low-frequency menu markup %q", required)
+		}
+	}
+
+	// 5. Runtime VM regression suite.
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const appSrc = fs.readFileSync(process.argv[1], "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
+
+function makeClassList(el) {
+  const set = new Set();
+  const sync = () => { el._className = [...set].join(" "); };
+  return {
+    _setFromString(s) { set.clear(); for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c); sync(); },
+    add: (...cs) => { for (const c of cs) if (c) set.add(c); sync(); },
+    remove: (...cs) => { for (const c of cs) if (c) set.delete(c); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); sync(); return on; },
+    contains: (c) => set.has(c),
+    toString: () => [...set].join(" "),
+  };
+}
+
+function makeEl(id = "", tag = "DIV") {
+  const listeners = new Map();
+  const subBySel = new Map();
+  const styleProps = new Map();
+  let popOpen = false;
+  const el = {
+    id, tagName: tag, hidden: false, _className: "", _html: "", textContent: "", value: "",
+    placeholder: "", checked: false, disabled: false, open: false, inert: false, tabIndex: 0,
+    scrollTop: 0, scrollHeight: 1600, clientHeight: 600, clientWidth: 680, offsetWidth: 680, offsetHeight: 48,
+    isConnected: true, dataset: {}, attrs: {}, children: [],
+    style: {
+      setProperty(k, v) { styleProps.set(k, String(v)); },
+      removeProperty(k) { styleProps.delete(k); },
+      getPropertyValue(k) { return styleProps.get(k) || ""; },
+      _map: styleProps,
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") this.classList._setFromString(v);
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[dk] = String(v);
+      }
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(t, fn) {
+      if (!listeners.has(t)) listeners.set(t, []);
+      listeners.get(t).push(fn);
+    },
+    removeEventListener(t, fn) {
+      const l = listeners.get(t);
+      if (!l) return;
+      const i = l.indexOf(fn);
+      if (i >= 0) l.splice(i, 1);
+    },
+    dispatchEvent(ev) {
+      const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: this, currentTarget: this, ...ev };
+      for (const fn of [...(listeners.get(e.type) || [])]) fn(e);
+      return e;
+    },
+    showPopover() {
+      if (popOpen) return;
+      popOpen = true;
+      this.dispatchEvent({ type: "toggle", newState: "open", oldState: "closed" });
+    },
+    hidePopover() {
+      if (!popOpen) return;
+      popOpen = false;
+      this.dispatchEvent({ type: "toggle", newState: "closed", oldState: "open" });
+    },
+    matches(sel) {
+      if (sel === ":popover-open") return popOpen;
+      if (sel === ".is-open") return this.classList.contains("is-open");
+      if (sel === ".tsb-more-item[data-tsb-act]") return this.classList.contains("tsb-more-item") && !!this.dataset.tsbAct;
+      if (sel === ".tsb-more-item:not([hidden]):not(:disabled)") return this.classList.contains("tsb-more-item") && !this.hidden && !this.disabled;
+      if (sel === "[data-topic-page]") return !!this.dataset.topicPage;
+      if (sel.startsWith(".") && this.classList.contains(sel.slice(1))) return true;
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    },
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      for (const c of this.children) if (c.contains && c.contains(node)) return true;
+      return false;
+    },
+    append(...cs) { for (const c of cs) this.appendChild(c); },
+    prepend(c) { if (c && typeof c === "object") { c.parentNode = this; this.children.unshift(c); } },
+    appendChild(c) { if (c && typeof c === "object") { c.parentNode = this; this.children.push(c); } return c; },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); if (c) c.parentNode = null; return c; },
+    insertBefore(c, ref) {
+      if (!c || typeof c !== "object") return c;
+      c.parentNode = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, c);
+      else this.children.push(c);
+      return c;
+    },
+    remove() { this.parentNode?.removeChild?.(this); },
+    replaceWith() {}, replaceChildren() { this.children = []; },
+    focus() { doc.activeElement = this; }, blur() {}, select() {},
+    scrollTo(opts) { if (opts && typeof opts.top === "number") this.scrollTop = opts.top; },
+    scrollIntoView() {},
+    querySelector(sel) {
+      const hit = this.querySelectorAll(sel)[0];
+      if (hit) return hit;
+      const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+      if (m) return getEl(m[1]);
+      if (sel === ".super-body" || sel === "#v-collie .super-body") return superBody;
+      if (this.id === "super-thread" || this.id === "topic-stage-bar" || this.id === "tsb-more-list") return null;
+      if (!subBySel.has(sel)) subBySel.set(sel, makeEl("", "DIV"));
+      return subBySel.get(sel);
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children || []) {
+          if (c.matches && c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    getBoundingClientRect() { return { top: 0, left: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight }; },
+    getAnimations() { return []; },
+    get parentElement() { return this.parentNode || null; },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
+  Object.defineProperty(el, Symbol.for("nodejs.util.inspect.custom"), { value: () => "<DomNode " + el.tagName + (el.id ? "#" + el.id : "") + ">", enumerable: false });
+  el.classList = makeClassList(el);
+  Object.defineProperty(el, "className", {
+    get() { return this._className; },
+    set(v) { this.classList._setFromString(v); },
+  });
+  Object.defineProperty(el, "innerHTML", {
+    get() { return this._html; },
+    set(v) { this._html = String(v || ""); },
+  });
+  Object.defineProperty(el, "firstElementChild", { get() { return this.children[0] || null; } });
+  Object.defineProperty(el, "firstChild", { get() { return this.children[0] || null; } });
+  Object.defineProperty(el, "lastElementChild", { get() { return this.children[this.children.length - 1] || null; } });
+  return el;
+}
+
+const byId = new Map();
+const getEl = (id, tag = "DIV") => {
+  if (!byId.has(id)) byId.set(id, makeEl(id, tag));
+  return byId.get(id);
+};
+
+// Build core DOM structure
+const appEl = getEl("app");
+const vCollie = getEl("v-collie", "SECTION");
+const superBody = makeEl("super-body", "DIV");
+superBody.className = "super-body";
+superBody.clientHeight = 600;
+superBody.scrollHeight = 1600;
+superBody.scrollTop = 420;
+const superThread = getEl("super-thread", "DIV");
+superBody.appendChild(superThread);
+vCollie.appendChild(superBody);
+
+const tsb = getEl("topic-stage-bar", "HEADER");
+tsb.hidden = true;
+const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
+const tsbTitle = getEl("tsb-title", "BUTTON");
+const tsbRenameForm = getEl("tsb-rename-form", "FORM");
+tsbRenameForm.hidden = true;
+const tsbTitleInput = getEl("tsb-title-input", "INPUT");
+tsbRenameForm.appendChild(tsbTitleInput);
+const tsbRenameErr = getEl("tsb-rename-err", "DIV");
+tsbRenameErr.hidden = true;
+const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
+const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
+const tsbMoreList = getEl("tsb-more-list", "DIV");
+const tsbActPin = getEl("tsb-act-pin", "BUTTON");
+tsbActPin.className = "tsb-more-item";
+tsbActPin.dataset.tsbAct = "pin";
+const tsbActRename = getEl("tsb-act-rename", "BUTTON");
+tsbActRename.className = "tsb-more-item";
+tsbActRename.dataset.tsbAct = "rename";
+const tsbActSep = getEl("tsb-act-sep", "DIV");
+const tsbActClose = getEl("tsb-act-close", "BUTTON");
+tsbActClose.className = "tsb-more-item";
+tsbActClose.dataset.tsbAct = "close";
+tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
+tsbMoreMenu.appendChild(tsbMoreList);
+const tsbExitBtn = getEl("tsb-exit-btn", "BUTTON");
+tsb.append(tsbMobBack, tsbTitle, tsbRenameForm, tsbRenameErr, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
+vCollie.appendChild(tsb);
+
+const cta = getEl("composer-topic-anchor", "DIV");
+cta.hidden = true;
+const ctaName = getEl("cta-name", "SPAN");
+const ctaExit = getEl("cta-exit", "BUTTON");
+cta.append(ctaName, ctaExit);
+const superInput = getEl("super-input", "TEXTAREA");
+const superSend = getEl("super-send", "BUTTON");
+const notesPane = getEl("notes-pane", "ASIDE");
+const thPopList = getEl("th-pop-list", "DIV");
+notesPane.appendChild(thPopList);
+vCollie.appendChild(notesPane);
+const workerDrawer = getEl("worker-drawer", "ASIDE");
+const fileView = getEl("file-view", "ASIDE");
+fileView.hidden = true;
+const navCollie = getEl("nav-collie", "BUTTON");
+appEl.append(vCollie, workerDrawer, fileView, navCollie);
+
+// Extra DOM nodes referenced on boot
+for (const id of [
+  "sidebar", "main", "side-list", "super-empty", "super-pending", "super-composer",
+  "super-re", "super-re-who", "super-re-txt", "super-re-x", "super-files",
+  "super-jump", "super-search", "super-search-in", "super-search-list",
+  "wd-title", "wd-sub", "wd-status", "wd-body", "wd-thread-btn", "wd-close",
+  "toasts", "open-notes-btn", "open-notes-dot", "np-threads-cnt", "np-threads-more",
+  "np-threads-sec", "np-notes-sec", "np-docs-sec",
+]) getEl(id);
+
+const docListeners = new Map();
+const docSubBySel = new Map();
+const doc = {
+  documentElement: makeEl("html", "HTML"),
+  body: makeEl("body", "BODY"),
+  hidden: false,
+  visibilityState: "visible",
+  activeElement: null,
+  createElement(tag) { return makeEl("", String(tag || "DIV").toUpperCase()); },
+  createTextNode(t) { return { nodeType: 3, textContent: String(t || "") }; },
+  createDocumentFragment() { return makeEl("", "#FRAGMENT"); },
+  getElementById(id) { return getEl(id); },
+  querySelector(sel) {
+    if (sel === "#v-collie .super-body" || sel === ".super-body") return superBody;
+    if (sel === 'dialog[open], [popover="auto"]:popover-open') {
+      return tsbMoreMenu.matches(":popover-open") ? tsbMoreMenu : null;
+    }
+    if (sel.includes(":focus") || sel.includes(".flash") || sel.includes("[data-id=")) return null;
+    const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+    if (m) return getEl(m[1]);
+    if (!docSubBySel.has(sel)) docSubBySel.set(sel, makeEl("", "DIV"));
+    return docSubBySel.get(sel);
+  },
+  querySelectorAll(sel) {
+    if (sel.includes(".view")) return [vCollie];
+    return [];
+  },
+  addEventListener(t, fn) {
+    if (!docListeners.has(t)) docListeners.set(t, []);
+    docListeners.get(t).push(fn);
+  },
+  removeEventListener(t, fn) {
+    const l = docListeners.get(t);
+    if (!l) return;
+    const i = l.indexOf(fn);
+    if (i >= 0) l.splice(i, 1);
+  },
+  dispatchEvent(ev) {
+    const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: doc.body, ...ev };
+    for (const fn of [...(docListeners.get(e.type) || [])]) fn(e);
+    return e;
+  },
+};
+
+const apiCalls = [];
+let nextOrganizeResponse = null;
+let nextCloseError = null;
+let mockWidth = 1440;
+let mockSuperPayload = null;
+
+const winListeners = new Map();
+const storeMap = new Map();
+const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
+const sandbox = {
+  console, Math, Date, JSON, Set, Map, WeakMap, WeakSet, RegExp, Error, TypeError, Promise, Number, String, Boolean, Array, Object, Symbol,
+  URL, URLSearchParams, encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN, isFinite,
+  queueMicrotask,
+  setTimeout: (fn) => { return 1; },
+  clearTimeout: () => {},
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: (fn) => { fn(performance.now()); return 1; },
+  cancelAnimationFrame: () => {},
+  performance: { now: () => Date.now() },
+  CSS: { escape: (s) => String(s), supports: () => false },
+  document: doc,
+  location: loc,
+  history: {
+    replaceState(_st, _t, url) {
+      const idx = String(url || "").indexOf("#");
+      loc.hash = idx >= 0 ? String(url).slice(idx) : "";
+    },
+    pushState(_st, _t, url) {
+      const idx = String(url || "").indexOf("#");
+      loc.hash = idx >= 0 ? String(url).slice(idx) : "";
+    },
+  },
+  navigator: { userAgent: "Mozilla/5.0", language: "zh-CN", languages: ["zh-CN"], clipboard: { writeText: async () => {} } },
+  localStorage: {
+    getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => { storeMap.set(k, String(v)); },
+    removeItem: (k) => { storeMap.delete(k); },
+  },
+  sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  matchMedia: (q) => ({
+    matches: q.includes("max-width: 760px") ? mockWidth <= 760 : false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }),
+  ResizeObserver: class { observe() {} disconnect() {} },
+  IntersectionObserver: class { observe() {} disconnect() {} },
+  MutationObserver: class { observe() {} disconnect() {} },
+  EventSource: class { addEventListener() {} close() {} },
+  HTMLElement: class {},
+  getComputedStyle: () => ({ getPropertyValue: () => "", paddingLeft: "0", paddingRight: "0" }),
+  Event: class { constructor(type, init = {}) { this.type = type; Object.assign(this, init); } },
+  CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init?.detail; } },
+  dispatchEvent: (ev) => { for (const fn of [...(winListeners.get(ev?.type) || [])]) fn(ev); return true; },
+  addEventListener(t, fn) {
+    if (!winListeners.has(t)) winListeners.set(t, []);
+    winListeners.get(t).push(fn);
+  },
+  removeEventListener() {},
+  fetch: async (url, init = {}) => {
+    const u = String(url || "");
+    const body = init.body ? JSON.parse(init.body) : null;
+    apiCalls.push({ url: u, method: init.method || (body ? "POST" : "GET"), body });
+
+    if (u.startsWith("/api/super/topics/view")) {
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          topic: {
+            root_id: "e5",
+            topic: "冷启动历史话题",
+            title: "冷启动历史话题",
+            latest_id: "e6",
+            latest_at: "2026-12-23T01:05:00Z",
+            total_count: 2,
+            entry_ids: ["e5", "e6"],
+            parent_ids: { e6: "e5" },
+          },
+          entries: [
+            { id: "e5", role: "user", text: "冷话题首条消息", topic: "冷启动历史话题", at: "2026-12-23T01:00:00Z" },
+            { id: "e6", role: "collie", text: "冷话题回复内容", topic: "冷启动历史话题", re: { entry: "e5" }, at: "2026-12-23T01:05:00Z" },
+          ],
+          has_older: false,
+          has_newer: false,
+        }),
+      };
+    }
+    if (u === "/api/super/topics/pin") {
+      const nextPins = body?.pinned ? [body.topic] : [];
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, pinned_topics: nextPins }) };
+    }
+    if (u === "/api/super/topics/organize") {
+      if (nextOrganizeResponse) {
+        const r = nextOrganizeResponse;
+        nextOrganizeResponse = null;
+        return r;
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, to: body.to, root_id: "e10" }) };
+    }
+    if (u === "/api/super/topics/close") {
+      if (nextCloseError) {
+        const r = nextCloseError;
+        nextCloseError = null;
+        return r;
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, topic: body.topic, closed: !!body.closed }) };
+    }
+    if (u === "/api/super/say") {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, id: "e99" }) };
+    }
+    if (u === "/api/super/seen" || u === "/api/chat/read") {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    }
+    if (u.startsWith("/api/super") && !u.includes("/topics/") && !u.includes("/say") && mockSuperPayload) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(mockSuperPayload) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, entries: [], topics: [], threads: [], agents: [], shells: [], machines: [], dirs: [], workers: [] }) };
+  },
+};
+Object.defineProperty(sandbox, "innerWidth", { get: () => mockWidth });
+Object.defineProperty(sandbox, "innerHeight", { get: () => 900 });
+sandbox.window = sandbox;
+sandbox.self = sandbox;
+sandbox.globalThis = sandbox;
+
+const ctx = vm.createContext(sandbox);
+vm.runInContext(i18nSrc, ctx);
+vm.runInContext(cacheSrc, ctx);
+
+// Expose internal hooks for direct verification right before the closing IIFE brace.
+const tailIdx = appSrc.lastIndexOf("})();");
+assert.ok(tailIdx > 0, "app.js must end with IIFE");
+const hookCode = [
+  "  globalThis.__T = {",
+  "    getState: () => ({",
+  "      view, activeThreadRoot, activeThreadAnchor, notesOpen, activeWorkerKey,",
+  "      savedMainPos: _topicFilterSavedMainPos, olderLen: older.length, tdEntriesLen: tdEntries.length,",
+  "      supEarlier: sup.earlier, tsbRenameState, topicMergePending, hash: location.hash,",
+  "    }),",
+  "    setMainData: (data) => {",
+  "      view = 'collie';",
+  "      sup.chat_revision = data.chat_revision || 1;",
+  "      sup.entries = data.entries || [];",
+  "      sup.topics = data.topics || [];",
+  "      sup.threads = data.threads || [];",
+  "      sup.workers = data.workers || [];",
+  "      sup.pinned_topics = data.pinned_topics || [];",
+  "      sup.earlier = !!data.earlier;",
+  "      older = data.older || [];",
+  "      _topicInfoCache = _topicRenderKeyCache = null;",
+  "      notesOpen = true;",
+  "      $('#v-collie').classList.add('has-notes');",
+  "    },",
+  "    setWorkerOpen: (open) => {",
+  "      activeWorkerKey = open ? 'wk-release' : '';",
+  "      $('#app').classList.toggle('has-worker', !!open);",
+  "      $('#app').classList.toggle('has-drawer', !!open);",
+  "      if (typeof syncNotebookPlacement === 'function') syncNotebookPlacement();",
+  "    },",
+  "    enterTopicFilter, exitTopicFilter, openTopicByTitle, getActiveTopicSendContext,",
+  "    toggleTopicPin, toggleTopicClosed, startStageTitleRename, submitTopicRename,",
+  "    openTsbMoreMenu, closeTsbMoreMenu, isTsbMoreOpen, renderSuper, route, sendSuper,",
+  "  };",
+  "})();",
+].join("\n");
+const instrumented = appSrc.slice(0, tailIdx) + hookCode;
+
+vm.runInContext(instrumented, ctx);
+const T = sandbox.__T;
+assert.ok(T, "test hooks must be exposed");
+
+(async () => {
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const initData = {
+    chat_revision: 7,
+    earlier: true,
+    older: [{ id: "e1", role: "user", text: "历史主总流条目", at: "2026-12-22T10:00:00Z" }],
+    entries: [
+      { id: "e10", role: "user", text: "准备 v0.5.0 发布清单", topic: "发版规划", at: "2026-12-23T02:00:00Z" },
+      { id: "e11", role: "collie", text: "已整理 3 项发版检查点", topic: "发版规划", re: { entry: "e10" }, at: "2026-12-23T02:01:00Z" },
+      { id: "e20", role: "user", text: "另一个独立话题消息", topic: "设计评审", at: "2026-12-23T02:02:00Z" },
+    ],
+    topics: [
+      { root_id: "e10", topic: "发版规划", title: "发版规划", latest_id: "e11", latest_at: "2026-12-23T02:01:00Z", total_count: 2, entry_ids: ["e10", "e11"], parent_ids: { e11: "e10" }, workers: ["wk-release"] },
+      { root_id: "e20", topic: "设计评审", title: "设计评审", latest_id: "e20", latest_at: "2026-12-23T02:02:00Z", total_count: 1, entry_ids: ["e20"] },
+    ],
+    workers: [{ name: "wk-release", label: "发布助手", status: "working", topic: "发版规划" }],
+  };
+  mockSuperPayload = initData;
+  T.setMainData(initData);
+
+  // ── A. Enter topic filter: Notebook stays right (zero displacement), scroll saved, UI tight ──
+  superBody.scrollTop = 420;
+  T.enterTopicFilter("e10", "", "e11", { defaultBottom: true });
+  let st = T.getState();
+  assert.equal(st.activeThreadRoot, "e10", "activeThreadRoot must switch to e10");
+  assert.equal(st.hash, "#/collie?topic=e10", "hash must sync to #/collie?topic=e10");
+  assert.ok(vCollie.classList.contains("is-topic-filtered"), "#v-collie must have is-topic-filtered class");
+  assert.ok(!vCollie.classList.contains("notes-left"), "Notebook must remain on right (no notes-left) when no right drawer is open");
+  assert.ok(!appEl.classList.contains("has-drawer"), "#app must not set has-drawer for topic filter");
+  assert.ok(!appEl.classList.contains("side-collapsed"), "sidebar must not auto-collapse for topic filter alone");
+  assert.equal(tsb.hidden, false, "#topic-stage-bar must be visible");
+  assert.equal(tsbTitle.textContent, "发版规划", "#tsb-title must show topic title");
+  assert.equal(cta.hidden, false, "#composer-topic-anchor must be visible");
+  assert.equal(ctaName.textContent, "发版规划", "#cta-name must show concise topic title");
+  assert.equal(superInput.placeholder, "在「发版规划」里说…", "placeholder must be restrained without instructional sentence");
+  assert.ok(st.savedMainPos && st.savedMainPos.scrollTop === 420, "main stream scroll position must be snapshotted before filtering");
+  assert.ok(superThread.innerHTML.includes("准备 v0.5.0 发布清单"), "filtered #super-thread must render topic entry e10");
+  assert.ok(superThread.innerHTML.includes("已整理 3 项发版检查点"), "filtered #super-thread must render topic entry e11");
+  assert.ok(!superThread.innerHTML.includes("另一个独立话题消息"), "filtered #super-thread must exclude other topic e20");
+  assert.ok(superThread.innerHTML.includes('data-thread-root="e10"'), "filtered #super-thread must preserve data-thread-root for local plugin message_actions");
+
+  // ── B. Single composer auto-attribution to active topic ──
+  const sendCtx = T.getActiveTopicSendContext();
+  assert.equal(sendCtx.rootId, "e10");
+  assert.equal(sendCtx.topic, "发版规划");
+  assert.equal(sendCtx.replyTo, "e11");
+  apiCalls.length = 0;
+  superInput.value = "补充一条回归验证";
+  getEl("super-composer").dispatchEvent({ type: "submit" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const sayCall = apiCalls.find((c) => c.url === "/api/super/say");
+  assert.ok(sayCall, "submitting #super-composer must POST /api/super/say");
+  assert.equal(sayCall.body.re, "e11", "message sent in topic filter must auto-attach re of active topic");
+  assert.equal(sayCall.body.reply_to, "e11", "message sent in topic filter must auto-attach reply_to of active topic");
+  assert.equal(sayCall.body.topic, "发版规划", "message sent in topic filter must auto-attach active topic");
+
+  // ── C. Tightening 3: Pin, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
+  apiCalls.length = 0;
+  await T.toggleTopicPin("发版规划", "e10", "发版规划", "发版规划");
+  const pinCall = apiCalls.find((c) => c.url === "/api/super/topics/pin");
+  assert.ok(pinCall && pinCall.body.pinned === true, "pin must POST /api/super/topics/pin");
+  assert.equal(tsbActPin.textContent, "取消置顶话题", "menu label must flip to unpin after pinning");
+
+  // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
+  T.startStageTitleRename();
+  assert.equal(tsbTitle.hidden, true, "#tsb-title must hide while inline rename form is open");
+  assert.equal(tsbRenameForm.hidden, false, "#tsb-rename-form must open inline");
+  nextOrganizeResponse = {
+    ok: false, status: 409,
+    text: async () => JSON.stringify({ error: "merge conflict", code: "merge_conflict", merge_target: "设计评审" }),
+  };
+  apiCalls.length = 0;
+  const okConflict = await T.submitTopicRename("stage", { rootId: "e10", fromTopic: "发版规划" }, "设计评审");
+  assert.equal(okConflict, false, "409 merge_conflict must pause for confirmation");
+  assert.equal(apiCalls[0].body.reject_merge, true, "first rename attempt must send reject_merge: true");
+  assert.ok(T.getState().topicMergePending, "409 merge_conflict must render inline merge confirmation bar");
+
+  // Esc while merge bar is open dismisses merge bar ONLY, keeping topic filter active
+  const escMerge = doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(escMerge.defaultPrevented, true, "Esc must dismiss active merge bar");
+  assert.equal(T.getState().topicMergePending, null, "merge bar must be dismissed");
+  assert.equal(T.getState().activeThreadRoot, "e10", "topic filter must remain active after dismissing merge bar");
+
+  // Actual clean rename
+  apiCalls.length = 0;
+  const okRename = await T.submitTopicRename("stage", { rootId: "e10", fromTopic: "发版规划" }, "v0.5.0 发版");
+  assert.equal(okRename, true, "clean rename must succeed");
+  assert.equal(tsbTitle.textContent, "v0.5.0 发版", "#tsb-title must update to renamed topic");
+  assert.equal(ctaName.textContent, "v0.5.0 发版", "#cta-name must update to renamed topic");
+
+  // Close topic blocked by 409 active_work, then succeed on retry
+  nextCloseError = {
+    ok: false, status: 409,
+    text: async () => JSON.stringify({ error: "active work", code: "active_work" }),
+  };
+  const closeBlocked = await T.toggleTopicClosed("v0.5.0 发版", true);
+  assert.equal(closeBlocked, false, "409 active_work must keep topic open");
+  assert.equal(tsbActClose.textContent, "结束话题", "close menu item must stay 结束话题 after 409");
+
+  const closeOk = await T.toggleTopicClosed("v0.5.0 发版", true);
+  assert.equal(closeOk, true, "close topic must succeed when idle");
+  assert.equal(tsbActClose.textContent, "重新打开话题", "menu item must flip to reopen after closing");
+
+  // ── D. Esc priority chain: menu -> Worker drawer -> topic filter ──
+  T.openTsbMoreMenu();
+  assert.equal(T.isTsbMoreOpen(), true, "#tsb-more-menu must open");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(T.isTsbMoreOpen(), false, "1st Esc must close #tsb-more-menu");
+  assert.equal(T.getState().activeThreadRoot, "e10", "topic filter must stay open after closing menu");
+
+  // Open Worker drawer -> 3-column coexistence, Esc must NOT exit topic filter while Worker is open
+  T.setWorkerOpen(true);
+  assert.equal(T.getState().activeThreadRoot, "e10", "opening Worker drawer must keep center topic filter active");
+  const escWhileWorker = doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(escWhileWorker.defaultPrevented, false, "topic-filter Esc handler must yield while Worker drawer is open");
+  assert.equal(T.getState().activeThreadRoot, "e10", "topic filter must stay open until Worker drawer closes first");
+
+  // Close Worker drawer -> next Esc exits topic filter & restores main stream
+  T.setWorkerOpen(false);
+  const escExit = doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(escExit.defaultPrevented, true, "Esc with no overlay/drawer must exit topic filter");
+  st = T.getState();
+  assert.equal(st.activeThreadRoot, null, "activeThreadRoot must clear on exit");
+  assert.equal(st.hash, "#/collie", "hash must return to #/collie");
+  assert.equal(tsb.hidden, true, "#topic-stage-bar must hide on exit");
+  assert.equal(cta.hidden, true, "#composer-topic-anchor must hide on exit");
+  assert.equal(superInput.placeholder, "告诉 Collie 你要做什么…", "placeholder must restore to default");
+  assert.equal(superBody.scrollTop, 420, "main stream scrollTop must restore to snapshotted 420px");
+
+  // ── E. Cold topic slice fetch isolation (does NOT pollute older[] or sup.earlier) ──
+  apiCalls.length = 0;
+  await T.openTopicByTitle("冷启动历史话题");
+  st = T.getState();
+  assert.equal(st.activeThreadRoot, "e5", "cold topic must open by fetched root_id e5");
+  assert.equal(st.olderLen, 1, "cold topic slice must NOT mutate main stream older[]");
+  assert.equal(st.supEarlier, true, "cold topic slice must NOT clobber sup.earlier");
+  assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold topic slice entries must render in #super-thread");
+  assert.ok(apiCalls.some((c) => c.url.startsWith("/api/super/topics/view?topic=")), "cold topic must fetch /api/super/topics/view");
+
+  // Clicking bare #/collie route exits topic filter cleanly
+  loc.hash = "#/collie";
+  T.route();
+  assert.equal(T.getState().activeThreadRoot, null, "routing to bare #/collie must exit topic filter");
+  assert.equal(T.getState().tdEntriesLen, 0, "exiting topic filter must clear cold tdEntries buffer");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	out, err := runNodeScript(t, ".", script, appJSPath)
+	if err != nil {
+		t.Fatalf("topic stage filter runtime test failed: %v\n%s", err, string(out))
+	}
+}

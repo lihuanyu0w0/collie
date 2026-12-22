@@ -1086,7 +1086,6 @@
     },
     canFollowContentBottom() {
       if (anchorWin || !this.isStickyBottom() || isMainOverlayBlocked()
-        || (isDesktopThreadSideBySide() && !isDesktopMainFocused())
         || flashEntry.until > Date.now()) return false;
       return !isCollieAutoScrollLocked();
     },
@@ -2007,6 +2006,7 @@
       dismissedLocal.size ? [...dismissedLocal].join(",") : "",
       pickedReplyOpts.size ? [...pickedReplyOpts.entries()].map(([k, v]) => `${k}:${v.sending ? 1 : 0}:${v.state || "picked"}:${v.text}`).join(",") : "",
       openInlineDecisionId || "",
+      activeThreadRoot || "",
       superAsksGen,
       dayBounds(),
     ].join("|");
@@ -2119,7 +2119,7 @@
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "";
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -2135,7 +2135,12 @@
     else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
     else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
-    else if (h === "#/collie") next = "collie";
+    else if (h === "#/collie" || h.startsWith("#/collie?")) {
+      next = "collie";
+      if (h.startsWith("#/collie?")) {
+        try { collieHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+      }
+    }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
     else if (h === "#/prefs" || h.startsWith("#/prefs?")) { next = "prefs"; prefsHashTab = typeof parsePrefsHashTab === "function" ? parsePrefsHashTab(h) : ""; }
@@ -2152,7 +2157,7 @@
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
     }
-    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : h);
+    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
@@ -2169,12 +2174,21 @@
         const wantThread = pendingOpenThread;
         pendingOpenThread = null;
         openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread.focusId ? undefined : { defaultBottom: true });
+      } else if (next === "collie" && pendingOpenThread?.topic) {
+        const wantTopic = pendingOpenThread.topic;
+        pendingOpenThread = null;
+        openTopicByTitle(wantTopic, { skipHash: false });
       } else if (next === "collie" && pendingJumpEntry) {
         const wantEntry = pendingJumpEntry;
         const wantOpts = pendingJumpOpts;
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
+        if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
+        else openTopicByTitle(collieHashTopic, { skipHash: true });
+      } else if (next === "collie" && !collieHashTopic && activeThreadRoot && _topicFilterHashSynced) {
+        exitTopicFilter({ skipHash: true });
       }
       resetWideKeyboardInsetsOnRoute();
       return;
@@ -2201,7 +2215,7 @@
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
-          scrollTop: $("#td-body")?.scrollTop || 0,
+          scrollTop: viewScroller("collie")?.scrollTop || 0,
         });
       } else {
         threadByIdx.delete(prevIdx);
@@ -2225,7 +2239,6 @@
       if (superSearchOpen) closeSuperSearchFn?.(false);
       else hideSearchPanel();
       closeCollieMenus();
-      closeCollieThreadsPop({ sync: false });
       stopRouterHealthTick();
       drawerShell().closeAllForRouteLeave();
     }
@@ -2342,11 +2355,21 @@
         openWorkerDrawer(wantWorker);
       } else if (wantThread?.rootId) {
         openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread.focusId ? undefined : { defaultBottom: true });
+      } else if (wantThread?.topic) {
+        openTopicByTitle(wantThread.topic);
       } else if (wantEntry) {
         if (typeof requestAnimationFrame === "function") {
           ScrollController.scheduleFrame(() => jumpToEntry(wantEntry, wantEntryOpts || undefined));
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
+        }
+      } else if (collieHashTopic) {
+        if (cachePreAuth) {
+          pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };
+        } else if (/^e\d+$/.test(collieHashTopic)) {
+          openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
+        } else {
+          openTopicByTitle(collieHashTopic, { skipHash: true });
         }
       } else if (savedThread?.rootId) {
         openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {

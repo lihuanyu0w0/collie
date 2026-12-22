@@ -21,7 +21,6 @@ const appSrc = bundle.readWebAppJS();
 const _workerSrc = bundle.readWebAppWorkerJS();
 const _viewerSrc = bundle.readWebAppViewerJS();
 const _allAppSrc = bundle.readWebAllAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static HTML / CSS Contracts ───
 
@@ -294,7 +293,6 @@ vm.runInNewContext(
   { filename: "web/app-worker.js" }
 );
 vm.runInNewContext(_viewerSrc, ctx, { filename: "web/app-viewer.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 ctx.__test.mountAppWorkerIfRegistered();
 ctx.__test.mountAppViewerIfRegistered();
 const T = ctx.__test;
@@ -484,21 +482,6 @@ assert.equal(getEl("#open-notes-btn").tabIndex, 0);
   assert.equal(openedWins[1]._iframe.srcdoc, "<!doctype html><h1>Hello</h1>");
   assert.equal(openedWins[1].opener, null);
   ctx.navigator.standalone = false;
-
-  // 2i) Thread drawer omits clap button even when Collie message has claps=6 (#t13166)
-  T.setSup({
-    router: { status: "idle", alive: true },
-    workers: [],
-    entries: [
-      { id: "c1", role: "user", text: "测试话题起点", at: "2026-11-28T02:11:00Z" },
-      { id: "c2", role: "collie", text: "简洁回复内容", at: "2026-11-28T02:12:00Z", claps: 6, re: { entry: "c1", who: "你", text: "测试话题起点" } },
-    ],
-  });
-  T.openThreadDrawer("c1", "c2", "", { immediate: true });
-  const tdHtml = getEl("#td-list").innerHTML;
-  assert.ok(tdHtml.includes("简洁回复内容"), "thread drawer renders reply content");
-  assert.ok(!tdHtml.includes("clap-btn") && !tdHtml.includes("data-clap") && !tdHtml.includes("has-claps"), "thread drawer omits clap button and has-claps class");
-  T.closeThreadDrawer({ immediate: true });
 
   // 2j) External links after Chinese punctuation & macOS Chrome PWA standalone click handling (#t13280)
   const extUrl = "https://git.example.com/org/repo/merge_requests/8";

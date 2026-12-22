@@ -19,7 +19,6 @@ const appSrc = bundle.readWebAppJS();
 const _workerSrc = bundle.readWebAppWorkerJS();
 const _viewerSrc = bundle.readWebAppViewerJS();
 const _allAppSrc = bundle.readWebAllAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 const quotaCssSrc = fs.readFileSync("web/quota.css", "utf8");
 const quotaJsSrc = fs.readFileSync("web/quota.js", "utf8");
 const demoCssSrc = fs.readFileSync("docs/demo/app.css", "utf8");
@@ -308,7 +307,6 @@ const instrumented = appSrc.replace(
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 vm.runInNewContext(_workerSrc, ctx, { filename: "web/app-worker.js" });
 vm.runInNewContext(_viewerSrc, ctx, { filename: "web/app-viewer.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 T.setState({
@@ -335,14 +333,6 @@ const drawers = [
     drawer: getEl("#notes-pane"),
     scrim: getEl("#notes-scrim"),
     handle: getEl("#np-handle"),
-  },
-  {
-    name: "thread",
-    open: () => T.openThreadDrawer("e1", "e2", ""),
-    isClosed: () => getEl("#thread-drawer").hidden && !getEl("#app").classList.contains("has-thread"),
-    drawer: getEl("#thread-drawer"),
-    scrim: getEl("#thread-scrim"),
-    handle: getEl("#td-handle"),
   },
   {
     name: "worker",

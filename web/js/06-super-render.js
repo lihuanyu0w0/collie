@@ -160,7 +160,7 @@
       if (wrapAfter) syncWorkingHealthExtra(wrapAfter);
       if (busyInfo.health === "slow" || busyInfo.health === "stuck") scheduleRouterHealthTick();
       if (!ctx.wasWorking) {
-        if (view === "collie" && !ctx.drawerSideBySide && !document.hidden && !prefersReducedMotion()) {
+        if (view === "collie" && !document.hidden && !prefersReducedMotion()) {
           const enterDelay = busyInfo.enterDelay || "";
           wk._enterDelayUntil = enterDelay === "pick" ? performance.now() + 140 : 0;
           if (wk.dataset) {
@@ -185,11 +185,11 @@
           }
         }
       }
-      if (busyInfo.rotating && !ctx.drawerSideBySide) scheduleSuperWorkingRotate();
+      if (busyInfo.rotating) scheduleSuperWorkingRotate();
       else stopSuperWorkingRotate();
     } else {
       stopSuperWorkingRotate();
-      if (!activeThreadRoot || $("#td-working")?.hidden) stopRouterHealthTick();
+      stopRouterHealthTick();
       syncWorkingHealthExtra(wk.querySelector?.(".wk-wrap"));
       if (wk._enterTimer) { clearTimeout(wk._enterTimer); wk._enterTimer = 0; }
       wk._enterDelayUntil = 0;
@@ -368,15 +368,8 @@
       if (activeThreadRoot && !knownThreadInfo.allThreads.has(activeThreadRoot) && activeThreadAnchor) {
         const migrated = knownThreadInfo.allMsgToRoot.get(activeThreadAnchor);
         if (migrated && knownThreadInfo.allThreads.has(migrated)) {
-          if (tdDraftRoot === activeThreadRoot) {
-            migrateThreadDraft(activeThreadRoot, migrated);
-            tdDraftRoot = migrated;
-          }
-          if (tdOpenFocus && tdOpenFocus.rootId === activeThreadRoot) {
-            tdOpenFocus.rootId = migrated;
-            tdOpenFocus.awaitingRootLoad = false;
-          }
           activeThreadRoot = migrated;
+          if (typeof syncTopicFilterHash === "function") syncTopicFilterHash(migrated);
         }
       }
     }
@@ -402,10 +395,11 @@
     return count ? `${count}:${h >>> 0}` : "0";
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey = "" }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
+      topicFilterKey,
       entriesFingerprint(allEntries),
       msgCtx.sig,
       sessionUnreadMarkerId
@@ -1804,7 +1798,13 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered = false, topicAfterItems = null }) {
+    if (topicFiltered) {
+      if (Array.isArray(topicAfterItems) && topicAfterItems.length) {
+        for (const it of topicAfterItems) items.push(it);
+      }
+      return;
+    }
     if (!anchorWin && !onbActiveNow && !isEmptyChat && shouldShowMobileNudge()) {
       let userTurns = 0, collieReplies = 0, lastRole = "";
       for (let i = 0; i < allEntries.length; i++) {
@@ -1837,13 +1837,23 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, topicFiltered = false, activeTopicTh = null } = ctx;
     const items = [];
-    if (olderShowRow) {
+    const topicPages = topicFiltered && typeof getTopicSlicePageItems === "function"
+      ? getTopicSlicePageItems(activeTopicTh)
+      : { beforeItems: [], afterItems: [] };
+    if (topicFiltered) {
+      for (const it of topicPages.beforeItems) items.push(it);
+    } else if (olderShowRow) {
       items.push({ key: "__earlier__", sig: "earlier|" + curLang(), render: () => earlierRowHTML("loading") });
     }
-    if (isEmptyChat) stickyRenderedQuotes.clear();
-    if (onbActiveNow || isEmptyChat) {
+    if (isEmptyChat && !topicFiltered) stickyRenderedQuotes.clear();
+    if (topicFiltered && !allEntries.length) {
+      if (!topicPages.beforeItems.length) {
+        const emptyLbl = tx("topic.emptySlice", "此话题暂无更多消息");
+        items.push({ key: "__topic_empty__", sig: `te|${curLang()}|${emptyLbl}`, render: () => `<div class="thread-empty">${esc(emptyLbl)}</div>` });
+      }
+    } else if (!topicFiltered && (onbActiveNow || isEmptyChat)) {
       if (onbActiveNow) {
         items.push({
           key: "__onboarding__",
@@ -1905,13 +1915,14 @@
 
       for (let ei = 0; ei < allEntries.length; ei++) {
         const e = allEntries[ei];
-        if (isHiddenSuperEntry(e) && !isAdjacentInPlaceEntry(e, adjacentInPlaceKeys)) continue;
+        const isOrphanInPlace = !!(topicFiltered && e && e.role === "user" && e.in_place && e.re?.entry && !entryById.has(e.re.entry));
+        if (isHiddenSuperEntry(e) && !isAdjacentInPlaceEntry(e, adjacentInPlaceKeys) && !isOrphanInPlace) continue;
         const eKey = entryKey(e) || ("__idx:" + ei);
         if (e.role === "event" && e.tone === "spawn") {
           const spRef = String(e.ref || "").trim();
           if (attachedSpawns.attachedSpawnKeys.has(eKey) || (spRef && latestSpawns.get(spRef) !== (entryKey(e) || e))) continue;
         }
-        if (sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
+        if (!topicFiltered && sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
           const uId = e.id;
           const uCnt = countEntriesFromMarker(allEntries, uId);
           const uRead = computeUnreadInfo(liveChatEntries(), readCursorId).count === 0;
@@ -1972,7 +1983,11 @@
         const curTopicId = explicitTopicKey
           ? ("t:" + explicitTopicKey)
           : (eRoot && curThObj && curThObj.totalCount >= 2 ? ("r:" + eRoot) : "");
-        const qi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        const rawQi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        // In topic-filtered stage, #topic-stage-bar already anchors the current topic; suppress redundant synthesized topic-only bars.
+        const qi = (topicFiltered && rawQi?.synthesizedTopic && !rawQi.isExcerpt && !rawQi.isExternalQuote && !rawQi.isWorkerQuote)
+          ? null
+          : rawQi;
         const qiTopicKey = qi ? normalizeTopicKey(qi.topicTitle || explicitTopic) : "";
         const shownTopicId = qiTopicKey ? ("t:" + qiTopicKey) : curTopicId;
         const isSameShownTopic = !!(shownTopicId && st.lastDayShownTopicId && st.lastDayShownTopicId === shownTopicId);
@@ -2048,7 +2063,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered, topicAfterItems: topicPages.afterItems });
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (!it || it.role !== "collie") continue;
@@ -2145,7 +2160,7 @@
           if (sub && !sub.classList.contains("flash")) sub.classList.add("flash");
         }
       }
-      if (activeThreadRoot) syncThreadDrawer();
+      if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -2155,7 +2170,7 @@
       syncActiveFileMarks(box, ctx.openFilePathNow);
       syncCitePillMarks(box);
       syncActiveThreadMarks(ctx.knownThreadInfo, { skipMenu: true });
-      if (activeThreadRoot) syncThreadDrawer();
+      if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       if (!needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -2470,6 +2485,26 @@
     return { ch, st, dist, nearBottom: !sc || ch <= 0 || dist <= AT_BOTTOM_PX };
   }
 
+  function resolveSuperEntriesForRender() {
+    const rawEntries = chatEntries();
+    const knownEntries = allKnownEntries();
+    const topicFiltered = !!activeThreadRoot;
+    const topicSlice = topicFiltered && typeof resolveFilteredSuperEntries === "function"
+      ? resolveFilteredSuperEntries(knownEntries, computeReplyThreads(knownEntries))
+      : null;
+    const allEntries = topicSlice ? topicSlice.entries : rawEntries;
+    const activeTopicTh = topicSlice ? topicSlice.th : null;
+    reconcileStaleReplyTo(allEntries);
+    for (const e of allEntries) {
+      if (e.id && e.pick && pickedReplyOpts.has(e.id) && !pickedReplyOpts.get(e.id)?.sending) {
+        pickedReplyOpts.delete(e.id);
+      }
+    }
+    const topicFilterKey = topicFiltered
+      ? `tf:${activeThreadRoot}:${tdLoadingRoot ? 1 : 0}:${tdPageBusy}:${tdPageError}:${activeTopicTh?.hasOlder ? 1 : 0}:${activeTopicTh?.hasNewer ? 1 : 0}`
+      : "";
+    return { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey };
+  }
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
     const force = opts === true || !!opts?.force;
@@ -2484,18 +2519,14 @@
     const restore = opts?.restore || null;
     const box = $("#super-thread"), wk = $("#super-working");
     const scroller = box.parentElement;
-    const drawerSideBySide = isDesktopThreadSideBySide();
-    const activeInlineMain = (() => {
-      const f = getActiveInlineFocus();
-      return f && !f.inDrawer ? f : null;
-    })();
+    const activeInlineMain = getActiveInlineFocus();
     const scrollLock = !forceBottom ? getCollieScrollLock(box) : null;
-    const drawerFreezeMain = !forceBottom && (isDesktopDrawerFreezingMain() || (!restore && (!!activeInlineMain || !!scrollLock)));
+    const drawerFreezeMain = !forceBottom && (!restore && (!!activeInlineMain || !!scrollLock));
     const holdRestore = !forceBottom && (restore || ScrollController.layoutLock?.snap || ScrollController.activeRestore());
     const scrolling = ScrollController.smoothScrolling || collieTouchActive || collieScrolling;
     const initialBottomLock = !forceBottom && !holdRestore && !activeThreadRoot && !anchorWin && !scrollLock
       && ScrollController.isBottomInitialAnchor();
-    const stickBottomLock = !forceBottom && !holdRestore && (!activeThreadRoot || isDesktopMainFocused()) && !anchorWin && !scrollLock
+    const stickBottomLock = !forceBottom && !holdRestore && !anchorWin && !scrollLock
       && ScrollController.isForceBottomActive();
     const activeJumping = !!activeJump;
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
@@ -2536,13 +2567,7 @@
     const wasSilentAck = !wk.hidden && !!wk.classList?.contains?.("is-ack-flash");
     const prevBusy = wasWorking ? (wk.querySelector?.(".wk-t")?.textContent ?? wk.textContent) : "";
     const r = sup.router || {};
-    const allEntries = chatEntries();
-    reconcileStaleReplyTo(allEntries);
-    for (const e of allEntries) {
-      if (e.id && e.pick && pickedReplyOpts.has(e.id) && !pickedReplyOpts.get(e.id)?.sending) {
-        pickedReplyOpts.delete(e.id);
-      }
-    }
+    const { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey } = resolveSuperEntriesForRender();
 
     const wasWkHidden = !!wk.hidden;
     const wasWkCollapsing = !wasWkHidden && (superSilentAckCollapsing || !!wk.classList?.contains?.("is-ack-collapsing"));
@@ -2566,14 +2591,13 @@
       : null;
 
     const { busy, busyChanged, topBarChanged } = syncSuperChrome(r, allEntries, wk, opts, {
-      drawerSideBySide, wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
+      wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
     });
     const wkMountedNow = (wasWkHidden || wasWkCollapsing) && !wk.hidden && !superSilentAckCollapsing;
     const wkHiddenNow = !wasWkHidden && !!wk.hidden;
-    const isEmptyChat = !allEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
-    const knownEntries = allKnownEntries();
-    const onbHistoryFreeNow = onbHistoryFree(allEntries);
-    const onbActiveNow = view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
+    const isEmptyChat = !rawEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
+    const onbHistoryFreeNow = onbHistoryFree(rawEntries);
+    const onbActiveNow = !topicFiltered && view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
     if (onbActiveNow && onb.loadState === "") loadOnboarding();
     applyOnbComposer(onbActiveNow ? onbPhase() : "inactive");
     const pendList = activePending();
@@ -2602,13 +2626,13 @@
     lastMsgNearBottom = mainAtBottomForMsg;
     const retryingInBanner = !!(busy && isSuperWorkingRetrying(r) && !anchorWin);
     const msgCtx = computeMsgStateContext(allEntries, {
-      inDrawer: false,
       atBottom: mainAtBottomForMsg,
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey,
     });
+    if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo);
 
     lastSuperFastSig = computeSuperFastSig(allEntries);
     if (view === "collie" && !cachePreAuth) {
@@ -2640,16 +2664,15 @@
         syncCitePillMarks(box);
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-          if (activeThreadRoot) syncThreadDrawer();
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-        if (activeThreadRoot) syncThreadDrawer();
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
           pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr,
+          topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();

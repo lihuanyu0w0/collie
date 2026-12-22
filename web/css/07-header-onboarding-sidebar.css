@@ -1778,10 +1778,8 @@ html.is-bg .side.is-plan-a .nav-auto-slim .auto-meta.is-queued::before {
 /* ── Custom assistant identity (#t17083) + Pals avatar sync (#t17085) ── */
 img.av-bitmap { object-fit: cover; }
 :root:not([data-theme="light"]) .avatar img.av-bitmap,
-:root:not([data-theme="light"]) .td-av img.av-bitmap,
 :root:not([data-theme="light"]) .nav-ico img.av-bitmap,
 :root[data-theme="dark"] .avatar img.av-bitmap,
-:root[data-theme="dark"] .td-av img.av-bitmap,
 :root[data-theme="dark"] .nav-ico img.av-bitmap { filter: none; }
 
 /* Settings → 个性化 card */
@@ -1823,7 +1821,7 @@ img.av-bitmap { object-fit: cover; }
 }
 
 @media (max-width: 760px), (pointer: coarse) {
-  .cbox, .td-cbox, .composer textarea, .td-ta { transition: none; }
+  .cbox, .composer textarea { transition: none; }
 }
 
 /* Cold-start sidebar hydration: keep .side-scroll invisible until initial state settles, then reveal via pure opacity (0 CLS). */

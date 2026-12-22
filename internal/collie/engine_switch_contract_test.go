@@ -137,11 +137,11 @@ assert.ok(app.includes("queueMicrotask(() => { if (chpOpen) renderCollieHeadPop(
 assert.ok(app.includes('e.target.closest("[data-engine-confirm]")') && app.includes("!engConfirm.disabled"), "confirm delegation must respect disabled state");
 assert.ok(app.includes('e.target.closest("[data-engine-cancel]")') && app.includes("!engCancel.disabled"), "cancel delegation must respect disabled state");
 // Focus/scroll preservation across wholesale re-renders covers every new control.
-assert.ok(app.includes('data-preview-model="${chpCssEsc(activeEl.dataset.previewModel)}"'), "focus restore must cover preview model rows");
-assert.ok(app.includes('data-preview-effort="${chpCssEsc(activeEl.dataset.previewEffort)}"'), "focus restore must cover preview effort pills");
+assert.ok(app.includes('["previewModel", "preview-model"]'), "focus restore must cover preview model rows");
+assert.ok(app.includes('["previewEffort", "preview-effort"]'), "focus restore must cover preview effort pills");
 assert.ok(app.includes('activeSel = "[data-engine-menu-toggle]"'), "focus restore must cover the engine trigger");
-assert.ok(app.includes('data-engine-opt="${chpCssEsc(activeEl.dataset.engineOpt)}"'), "focus restore must cover engine option rows");
-assert.ok(app.includes('activeSel = "[data-engine-confirm]"') && app.includes('activeSel = "[data-engine-cancel]"'), "focus restore must cover confirm/cancel");
+assert.ok(app.includes('["engineOpt", "engine-opt"]'), "focus restore must cover engine option rows");
+assert.ok(app.includes('"engine-confirm"') && app.includes('"engine-cancel"'), "focus restore must cover confirm/cancel");
 // Success path: bilingual toast + settings adoption + catalog cache invalidation.
 assert.ok(app.includes('tx("collie.head.engineSwitched"'), "success must show the bilingual engine-switched toast key");
 assert.ok(app.includes("chpModelsInfo = null;") && app.includes('ensureChpEngines(true)'), "after switch the model catalog cache and engine list must refresh");

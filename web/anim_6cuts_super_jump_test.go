@@ -33,15 +33,11 @@ func TestAnim6CutsAndSuperJumpContracts(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	appCSSPath := filepath.Join(tmpDir, "app.css")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -53,10 +49,8 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const cssSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const demoCssSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.css"), "utf8");
 const demoAppSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
-const demoThreadSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app-thread.js"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -64,11 +58,9 @@ const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
   // Cut 1: Subtree :has() bombs removed
   assert.equal(css.includes("#v-collie:is(.is-inline-focus, :has("), false, label + ": #v-collie must not use :has() fallback");
-  assert.equal(css.includes("#thread-drawer:has(#td-list form.reply-inline"), false, label + ": #thread-drawer must use .is-inline-focus class");
   assert.equal(css.includes(".viewer.chatbg:has(.reply-inline:not([hidden]))"), false, label + ": redundant .viewer.chatbg:has(.reply-inline) removed");
   assert.equal(css.includes(":not(:has(+ :is(.say.cont"), false, label + ": .say sibling :not(:has(+ ...)) replaced by static classes");
   assert.ok(css.includes("#v-collie.is-inline-focus #super-jump {"), label + ": #v-collie.is-inline-focus hides #super-jump");
-  assert.ok(css.includes("#thread-drawer.is-inline-focus #td-jump:not(.has-unread) {"), label + ": #thread-drawer.is-inline-focus hides #td-jump");
   assert.ok(css.includes(":not([data-tight-next], [data-sep-next]) .msg-acts"), label + ": desktop .say uses [data-tight-next] / [data-sep-next]");
   assert.ok(css.includes(":not([data-tight-next]) .msg-acts"), label + ": touch .say uses [data-tight-next]");
 
@@ -94,11 +86,6 @@ for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppS
   assert.ok(js.includes("function syncSuperJumpWorkingClearance("), label + ": Cut 7 syncs #super-working.is-jump-clear");
   const resizeBlock = js.slice(js.indexOf("const applyResizeFrame = (e) => {"), js.indexOf("_drawerGlideCleanup = (snap) => {"));
   assert.ok(resizeBlock.length > 0 && !resizeBlock.includes("drawerScroller.scrollHeight"), label + ": Cut 4 removes per-frame drawerScroller.scrollHeight forced reflow");
-}
-
-for (const [label, js] of [["web/app-thread.js", threadSrc], ["docs/demo/app-thread.js", demoThreadSrc]]) {
-  assert.ok(js.includes("if (!deferFade && !isLayoutGliding()) tdWorkersEl._syncScrollFade?.();"), label + ": Cut 3 defers tdWorkersEl._syncScrollFade during desktop glide");
-  assert.ok(js.includes('tdBodyEl.addEventListener("scroll", () => {\n        if (isLayoutGliding()) return;'), label + ": Cut 4 skips tdBodyEl scroll work while gliding");
 }
 
 // ── 2. Runtime Node VM Verification across Cuts 1, 2, 3, 5, 6, 7 ──
@@ -454,7 +441,6 @@ const expose = [
   "})();",
 ].join("\n");
 vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const T = ctx.__T;
 T.setView("collie");
@@ -497,24 +483,6 @@ T.setSup({
   assert.equal(m3.render().includes("data-tight-next") || m3.render().includes("data-sep-next"), false, "Cut 1: .say before .mine has neither attribute");
 }
 
-// ── Test B (Cut 1): #thread-drawer.is-inline-focus tracked cleanly without polluting #v-collie ──
-{
-  tdDrawer.hidden = false;
-  const tdForm = makeEl("td-ri", "FORM");
-  tdForm.classList.add("reply-inline");
-  tdForm.setAttribute("data-inline-box", "e1");
-  const tdTa = makeEl("td-ri-ta", "TEXTAREA");
-  tdTa.dataset.inlineInput = "e1";
-  tdForm.appendChild(tdTa);
-  tdList.appendChild(tdForm);
-  T.syncCollieInlineFocus({ targetEl: tdTa });
-  assert.equal(tdDrawer.classList.contains("is-inline-focus"), true, "Cut 1: drawer inline focus sets #thread-drawer.is-inline-focus");
-  assert.equal(colEl.classList.contains("is-inline-focus"), false, "Cut 1: drawer inline focus never sets #v-collie.is-inline-focus");
-  T.syncCollieInlineFocus({ targetEl: doc.body });
-  assert.equal(tdDrawer.classList.contains("is-inline-focus"), false, "Cut 1: blur clears #thread-drawer.is-inline-focus");
-  tdDrawer.hidden = true;
-}
-
 // ── Test C (Cut 2): programmatic scroll never arms .is-scrolling on #v-collie .viewer.chatbg ──
 {
   T.markProgrammaticScroll(400);
@@ -534,35 +502,16 @@ T.setSup({
   assert.equal(colClassMutations, 0, "Cut 6A: switching pins->threads causes 0 class mutations on #v-collie");
 }
 
-// ── Test E (Cut 3 + Cut 6B): 1440px drawer open/close keeps parked rows alive + 0px anchor jump + manual sidebar recall with stale lock ──
+// ── Test E (Cut 6B): manual sidebar expand/collapse with stale lock keeps 0px reading anchor shift ──
 {
   function pickAnchor() {
     const snap = T.captureColliePos(scroller, { pinScreen: true });
     assert.ok(snap && snap.anchorId, "captureColliePos returns anchor");
     return { id: snap.anchorId, top: msgById.get(snap.anchorId).getBoundingClientRect().top };
   }
-  scroller.scrollTop = 3200;
-  T.ScrollController.setBottomStick(false);
-  T.ScrollController.rememberReadingPosition(scroller);
-  const ancOpen = pickAnchor();
-
-  let workerFadeCallsDuringGlide = 0;
-  const origSyncFade = tdWorkers._syncScrollFade;
-  tdWorkers._syncScrollFade = () => {
-    if (T.isLayoutGliding()) workerFadeCallsDuringGlide++;
-    origSyncFade?.();
-  };
-
-  T.openThreadDrawer("e1", "e18", "e18");
-  assert.ok(T.getParkedCount() > 0, "Cut 3: openThreadDrawer preserves parked offscreen rows across autoCollapseSide");
-  assert.equal(workerFadeCallsDuringGlide, 0, "Cut 3: #td-workers syncFade skipped during open glide");
-  assert.equal(Math.abs(msgById.get(ancOpen.id).getBoundingClientRect().top - ancOpen.top), 0, "Cut 6B: 1440 fromDrawer open frame 0 has 0px anchor shift");
-  drainMotion(800);
-  assert.equal(Math.abs(msgById.get(ancOpen.id).getBoundingClientRect().top - ancOpen.top), 0, "Cut 6B: 1440 fromDrawer open settled has 0px anchor shift");
-  assert.equal(T.getParkedCount(), 0, "Cut 3: parked rows cleanly unparked after glide");
-
-  // Manual sidebar expand -> collapse with a STALE collieLayoutLock present -> still 0px anchor jump!
+  T.setSideCollapsed(true, { immediate: true });
   scroller.scrollTop = 4100;
+  T.ScrollController.setBottomStick(false);
   T.ScrollController.rememberReadingPosition(scroller);
   const ancSide = pickAnchor();
   T.beginCollieLayoutLock({ atBottom: false, anchorId: "e2", anchorOffset: 0, scrollTop: 200 }, { duration: 600, skipInitialApply: true });
@@ -576,13 +525,6 @@ T.setSup({
   assert.equal(Math.abs(msgById.get(ancSide.id).getBoundingClientRect().top - ancSide.top), 0, "Cut 6B: manual sidebar collapse recall ignores stale lock (frame 0 = 0px)");
   drainMotion(800);
   assert.equal(Math.abs(msgById.get(ancSide.id).getBoundingClientRect().top - ancSide.top), 0, "Cut 6B: manual sidebar collapse recall settled = 0px");
-
-  // Close drawer back to right slot -> 0px anchor jump + parked rows preserved during close
-  const ancClose = pickAnchor();
-  T.closeThreadDrawer();
-  assert.equal(Math.abs(msgById.get(ancClose.id).getBoundingClientRect().top - ancClose.top), 0, "Cut 6B: 1440 fromDrawer close frame 0 = 0px");
-  drainMotion(800);
-  assert.equal(Math.abs(msgById.get(ancClose.id).getBoundingClientRect().top - ancClose.top), 0, "Cut 6B: 1440 fromDrawer close settled = 0px");
 }
 
 // ── Test F (Cut 7): #super-working gets .is-jump-clear when #super-jump is visible ──
@@ -600,7 +542,7 @@ T.setSup({
 console.log("ALL_ANIM_6CUTS_SUPER_JUMP_OK");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("anim 6 cuts & super-jump test failed: %v\n%s", err, out)
 	}

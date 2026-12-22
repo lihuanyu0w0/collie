@@ -50,8 +50,8 @@ func TestQueuedUpdateAndAutoUpdateUIContracts(t *testing.T) {
       ".dev-auto-upd {",
       ".dev-auto-upd-sw {",
       ".update-note.queued {",
-      ".chp-pop .chp-maint-update-queued {",
-      ".chp-pop .chp-maint-cancel {",
+      ".chp-maint-update-queued {",
+      ".chp-maint-cancel {",
     ]) {
       assert.equal(css.includes(token), true, label + " missing CSS token: " + token);
     }

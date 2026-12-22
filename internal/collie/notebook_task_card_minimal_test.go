@@ -46,9 +46,7 @@ const demoHtmlSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "index.ht
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const demoCssSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.css"), "utf8");
 const appSrc = bundle.readWebAppJS(rootDir);
-const threadSrc = bundle.readWebAppThreadJS(rootDir);
 const demoAppSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.js"), "utf8");
-const demoThreadSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app-thread.js"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay synced with web CSS bundle");
@@ -96,7 +94,7 @@ for (const [label, src] of [["web/app.js", appSrc], ["docs/demo/app.js", demoApp
 const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 for (const rel of [
   "web/js/16-notebook.js",
-  "web/js/17-thread-drawer.js",
+  "web/js/17a-notebook-threads.js",
   "web/css/03-responsive-views-pickers.css",
   "web/css/05-notebook-sidecard.css",
 ]) {
@@ -302,7 +300,6 @@ async function runSuite(label, src) {
   ctx.__jumpedEntries = jumpedEntries;
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(src.replace(marker, hook)), ctx, { filename: label });
-  vm.runInContext(label.startsWith("docs/demo") ? demoThreadSrc : threadSrc, ctx, { filename: label + ":thread" });
   const T = ctx.__T;
   ctx.window.CollieI18n.setLang("zh");
   T.setView("collie");

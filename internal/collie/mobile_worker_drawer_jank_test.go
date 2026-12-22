@@ -16,7 +16,6 @@ const assert = require("assert/strict");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 const workerSrc = bundle.readWebAppWorkerJS();
 const allAppSrc = bundle.readWebAllAppJS();
 const demoCssSrc = fs.readFileSync("docs/demo/app.css", "utf8");
@@ -40,7 +39,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   assert.ok(/\.wd-thread \.thread-skel\s*\{[^}]*margin-top:\s*0;/.test(src), name + " .wd-thread .thread-skel must top-align cleanly without leaving an empty upper void");
 
   // 1c) Mobile sheet open pauses background #v-collie and in-sheet skeleton/dot animations
-  assert.ok(src.includes(".side-drawer.is-sheet-opening .thread-skel .sk") && src.includes(":is(.app.has-worker, .app.has-thread, .app.has-file) #v-collie .working-row"), name + " mobile sheet open must pause background and skeleton ambient animations");
+  assert.ok(src.includes(".side-drawer.is-sheet-opening .thread-skel .sk") && src.includes(":is(.app.has-worker, .app.has-file) #v-collie .working-row"), name + " mobile sheet open must pause background and skeleton ambient animations");
 
   // 1d) Fixed single-line height on .wd-live.is-working prevents #wd-thread clientHeight pumping
   assert.ok(/\.wd-live\s*\{[^}]*contain:\s*layout style;/.test(src), name + " .wd-live must isolate layout & style");
@@ -62,8 +61,8 @@ for (const [name, src] of [["web/app.js", allAppSrc], ["docs/demo/app.js", demoA
   assert.ok(src.includes("const isWdSlidePending =") && src.includes("function computeWdTermFontSize(") && src.includes("function applyWdTermFontSize("), name + " worker terminal must align slide deferral, initial font size, and measured cellH");
   assert.ok(src.includes("function flushWdPendingLive()") && src.includes("function primeWdLiveForOpen(") && src.includes("function mountWdWorkingBar("), name + " worker drawer must reserve #wd-live on Frame 0 via primeWdLiveForOpen and defer mid-slide updates");
   assert.ok(src.includes("wdLogEl._lastText"), name + " #wd-log stream updates must short-circuit identical frames");
-  assert.ok((src.match(/if \(!desktopMode && (?:__S\.)?rootVHSyncTimer\) syncRootVHNow\(\);/g) || []).length >= 3, name + " all three mobile drawers must flush pending --vh sync before unhiding");
-  assert.ok(src.includes('wdDrawer?.classList?.contains("is-sheet-opening")') && src.includes('tdDrawer?.classList?.contains("is-sheet-opening")'), name + " readKbFlipPlan must skip keyboard FLIP while a mobile drawer sheet is opening");
+  assert.ok((src.match(/if \(!desktopMode && (?:__S\.)?rootVHSyncTimer\) syncRootVHNow\(\);/g) || []).length >= 2, name + " mobile drawers must flush pending --vh sync before unhiding");
+  assert.ok(src.includes('wdDrawer?.classList?.contains("is-sheet-opening")'), name + " readKbFlipPlan must skip keyboard FLIP while a mobile drawer sheet is opening");
 }
 
 // ─── 3. Runtime VM Verification (390x844 Mobile Viewport) ───
@@ -342,7 +341,6 @@ const expose = [
   "})();",
 ].join("\n");
 vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 vm.runInNewContext(
   workerSrc.replace(
     "  return __workerExport;\n};",

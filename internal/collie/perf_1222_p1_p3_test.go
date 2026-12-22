@@ -68,7 +68,7 @@ func TestPerf1222P1FirstScreenBudgetConditionalCustomCSSAndVendorImmutable(t *te
 		t.Fatalf("plain GET / missing ETag")
 	}
 	html := readGzipBody(t, recIdxGz.Body.Bytes())
-	for _, forbidden := range []string{"/custom.css", "/quota.css", "/quota.js", "/app-panels.js", "/app-thread.js", "/app-worker.js", "/app-viewer.js"} {
+	for _, forbidden := range []string{"/custom.css", "/quota.css", "/quota.js", "/app-panels.js", "/app-worker.js", "/app-viewer.js"} {
 		if strings.Contains(html, forbidden) {
 			t.Fatalf("cold GET / must omit %q", forbidden)
 		}
@@ -135,7 +135,7 @@ func TestPerf1222P1FirstScreenBudgetConditionalCustomCSSAndVendorImmutable(t *te
 		float64(wireBytes["manifest.webmanifest"])/1024,
 	)
 	if totalWire > maxWireBytes {
-		t.Fatalf("live HTTP first-5 wire %.2f KiB exceeds 840.00 KiB budget", float64(totalWire)/1024)
+		t.Fatalf("live HTTP first-5 wire %.2f KiB exceeds %.2f KiB budget", float64(totalWire)/1024, float64(maxWireBytes)/1024)
 	}
 
 	// 2) Conditional SSR /custom.css injection & ETag invalidation.

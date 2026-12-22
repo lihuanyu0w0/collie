@@ -65,32 +65,20 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", demoHTML}} {
 		label, src := pair[0], pair[1]
 		for _, marker := range []string{
-			`id="td-topic-switch-btn"`,
-			`class="td-title-trig"`,
-			`aria-haspopup="listbox"`,
-			`aria-expanded="false"`,
-			`aria-controls="td-topic-switch-pop"`,
-			`class="td-switch-chev"`,
-			`id="td-topic-switch-pop"`,
+			`id="topic-stage-bar"`,
+			`id="tsb-title"`,
+			`id="tsb-more-btn"`,
+			`id="tsb-more-menu"`,
 			`popover="auto"`,
-			`id="td-topic-switch-list"`,
-			`role="listbox"`,
-			`id="td-rename-btn"`,
+			`id="tsb-exit-btn"`,
+			`id="composer-topic-anchor"`,
 		} {
 			if !strings.Contains(src, marker) {
-				t.Fatalf("%s missing expected topic-switch marker %q", label, marker)
+				t.Fatalf("%s missing expected topic-stage marker %q", label, marker)
 			}
 		}
-		tdHeadIdx := strings.Index(src, `id="td-title-row"`)
-		tdPopEnd := strings.Index(src, `id="td-topic-switch-list"`)
-		if tdHeadIdx < 0 || tdPopEnd <= tdHeadIdx {
-			t.Fatalf("%s missing #td-title-row / #td-topic-switch-list structure", label)
-		}
-		if strings.Contains(src[tdHeadIdx:tdPopEnd+80], "<select") {
-			t.Fatalf("%s must not use native <select> for topic switcher", label)
-		}
-		if strings.Contains(src, `role="menu"`) || strings.Contains(src, `aria-haspopup="menu"`) {
-			t.Fatalf("%s must use listbox semantics rather than menu role", label)
+		if strings.Contains(src, `id="thread-drawer"`) || strings.Contains(src, `id="td-topic-switch-pop"`) {
+			t.Fatalf("%s must not retain removed #thread-drawer or #td-topic-switch-pop markup", label)
 		}
 	}
 
@@ -122,14 +110,12 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			".notepane.is-slot-exit-left",
 			".notepane.is-slot-enter-left",
 			".notepane.is-slot-enter-right",
-			".td-title-trig {",
-			".td-switch-chev {",
-			".td-topic-pop[popover]",
+			".topic-stage-bar {",
+			".tsb-more-pop[popover]",
 			"@supports (position-area: block-end)",
 			"@supports not (position-area: block-end)",
 			"transition-behavior: allow-discrete;",
 			"@starting-style {",
-			`.td-topic-item[aria-selected="true"]`,
 		} {
 			if !strings.Contains(src, marker) {
 				t.Fatalf("%s missing expected layout/dropdown CSS rule %q", label, marker)
@@ -148,27 +134,22 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 
 	// 3. Static i18n contracts (both ZH and EN)
 	for _, key := range []string{
-		`"drawer.switchTopicAria"`,
-		`"drawer.switchTopicTitle"`,
-		`"drawer.switchTopicMenuAria"`,
-		`"drawer.switchTopicActive"`,
-		`"drawer.switchTopicHistory"`,
-		`"drawer.switchTopicEmpty"`,
+		`"topic.stageBarAria"`,
+		`"topic.exitFilterAria"`,
+		`"topic.moreActionsAria"`,
+		`"topic.closeAction"`,
+		`"topic.reopenAction"`,
 	} {
 		if strings.Count(i18nSrc, key) < 2 {
 			t.Fatalf("web/i18n.js must define both zh and en translations for %s", key)
 		}
 	}
 
-	// 4. Runtime VM suite (left-slot mutual exclusion 3 core chains, height-capped active scroll, drawer dropdown)
+	// 4. Runtime VM suite (in-place topic filter keeps Notebook on right; right drawer shifts Notebook left)
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -178,7 +159,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -500,7 +480,7 @@ const hook = [
   "    closeFilePane: (o) => closeFilePane(o),",
   "    openWorkerDrawer: (o) => openWorkerDrawer(o),",
   "    closeWorkerDrawer: (o) => closeWorkerDrawer(o),",
-  "    setThreadWide: (w) => setThreadWide(w),",
+  "    setFileWide: (w) => setUnifiedDrawerWide(w),",
   "    getNotesOpen: () => notesOpen,",
   "    getSideCollapsed: () => sideCollapsed,",
   "    getSidebarAutoCollapsedByNotes: () => sidebarAutoCollapsedByNotes,",
@@ -515,7 +495,6 @@ const hook = [
 ].join("\n");
 assert.ok(appSrc.includes(marker), "expected boot marker in web/app.js");
 vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const N = ctx.__N;
 ctx.window.CollieI18n.setLang("zh");
@@ -588,48 +567,56 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getDrawerLeftSlot(), "notes", vw + "px normal-state expand must not mutate drawerLeftSlot");
   store.delete("collie.sideCollapsed");
 
-  // Chain ②: Open right drawer with Notebook open -> moves LEFT + auto-collapses expanded sidebar (no persist)
+  // Chain ①b: Entering in-place topic filter (no right drawer) keeps Notebook steady on RIGHT (!notes-left, zero sidebar collapse)!
   N.openThreadDrawer("e10", "e11", "e11", { immediate: true });
-  assert.equal(N.getActiveThreadRoot(), "e10", vw + "px opened topic drawer e10");
+  assert.equal(N.getActiveThreadRoot(), "e10", vw + "px entered in-place topic filter e10");
+  assert.equal(N.getNotesOpen(), true, vw + "px Notebook stays open during in-place topic filter");
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px in-place topic filter keeps Notebook on RIGHT (dx=0)");
+  assert.equal(N.getSideCollapsed(), false, vw + "px in-place topic filter does NOT auto-collapse sidebar");
+  assert.equal(getEl("app").classList.contains("has-drawer"), false, vw + "px in-place topic filter does NOT set has-drawer");
+
+  // Chain ②: Open right File drawer while topic filter active -> Notebook moves LEFT + auto-collapses expanded sidebar (no persist)
+  N.showFilePane({ immediate: true });
+  assert.equal(N.getActiveThreadRoot(), "e10", vw + "px opening right drawer preserves active topic filter e10");
   assert.equal(N.getNotesOpen(), true, vw + "px Notebook stays open in 3-col coexistence");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px opening right drawer moves Notebook to LEFT (.notes-left)");
   assert.equal(N.getSideCollapsed(), true, vw + "px opening right drawer auto-collapses expanded sidebar to 54px rail");
   assert.equal(getEl("app").classList.contains("side-collapsed"), true, vw + "px #app gains .side-collapsed");
   assert.equal(N.getSidebarAutoCollapsedByNotes(), true, vw + "px records sidebarAutoCollapsedByNotes=true");
   assert.equal(store.get("collie.sideCollapsed"), undefined, vw + "px must NOT overwrite persisted sideCollapsed preference");
-  assert.equal(getEl("td-return").hidden, true, vw + "px coexisting left Notebook suppresses redundant ← 小本本");
 
-  // Widening drawer never hides Notebook (600px gate removed)
-  N.setThreadWide(true);
+  // Widening right drawer never hides Notebook (600px gate removed)
+  N.setFileWide(true);
   assert.equal(N.getNotesOpen(), true, vw + "px widened drawer still keeps left Notebook open");
-  N.setThreadWide(false);
+  N.setFileWide(false);
 
-  // 1-step topic switch from left Notebook
+  // 1-step topic switch from left Notebook switches center topic filter while keeping right drawer & left Notebook open!
   const pick2 = makeEl("pick2", "BUTTON");
   pick2.setAttribute("data-th-pick", "e20");
   pick2.setAttribute("data-th-latest", "e21");
   pick2.setAttribute("data-th-focus", "e21");
   getEl("collie-threads-list").dispatchEvent({ type: "click", target: pick2 });
-  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px 1-step click in left Notebook switches drawer directly");
+  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px 1-step click in left Notebook switches center topic filter directly");
   assert.equal(N.getNotesOpen(), true, vw + "px left Notebook stays open after 1-step switch");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px left Notebook stays in left slot after switch");
 
-  // Chain ④a: Close right drawer -> Notebook returns RIGHT + auto-restores expanded sidebar!
-  N.closeThreadDrawer({ immediate: true });
-  assert.equal(N.getActiveThreadRoot(), null, vw + "px closed right drawer");
+  // Chain ④a: Close right drawer -> Notebook returns RIGHT + auto-restores expanded sidebar (topic filter remains active)!
+  N.closeFilePane({ immediate: true });
+  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px closing right drawer preserves center topic filter");
   assert.equal(N.getNotesOpen(), true, vw + "px Notebook remains open after closing drawer");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px closing drawer moves Notebook back to RIGHT (!notes-left)");
   assert.equal(N.getSideCollapsed(), false, vw + "px closing drawer auto-restores expanded sidebar");
   assert.equal(getEl("app").classList.contains("side-collapsed"), false);
   assert.equal(N.getSidebarAutoCollapsedByNotes(), false, vw + "px closing drawer resets sidebarAutoCollapsedByNotes=false");
+  N.closeThreadDrawer({ immediate: true });
 
   // Chain ④b: Manually collapsed sidebar is respected across drawer open & close!
   N.setSideCollapsed(true, { immediate: true });
   assert.equal(store.get("collie.sideCollapsed"), "true", vw + "px manual collapse persists");
-  N.openThreadDrawer("e10", "e11", "e11", { immediate: true });
+  N.showFilePane({ immediate: true });
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true);
   assert.equal(N.getSidebarAutoCollapsedByNotes(), false, vw + "px already-collapsed sidebar must NOT set auto flag");
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px Notebook returns RIGHT on close");
   assert.equal(N.getSideCollapsed(), true, vw + "px closing drawer keeps manually collapsed sidebar collapsed");
 
@@ -639,14 +626,14 @@ for (const vw of [1920, 1440]) {
   N.setSidePanePref("none");
   N.syncNotebookVisibility({ immediate: true });
   assert.equal(N.getNotesOpen(), false);
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
+  N.showFilePane({ immediate: true });
   assert.equal(N.getNotesOpen(), false, vw + "px closed Notebook stays closed when right drawer opens");
   assert.equal(N.getSideCollapsed(), false, vw + "px opening right drawer with closed Notebook keeps sidebar expanded");
   assert.equal(N.getSidebarAutoCollapsedByNotes(), false);
 
   // Chain ③a: While drawer open & Notebook closed & sidebar expanded, clicking top-bar #open-notes-btn opens left Notebook & auto-collapses sidebar (keeping drawer open)
   getEl("open-notes-btn").dispatchEvent({ type: "click" });
-  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px right drawer stays open when opening Notebook from top bar");
+  assert.equal(getEl("app").classList.contains("has-file"), true, vw + "px right drawer stays open when opening Notebook from top bar");
   assert.equal(N.getNotesOpen(), true, vw + "px Notebook opens on LEFT");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true);
   assert.equal(N.getSideCollapsed(), true, vw + "px opening left Notebook while drawer open auto-collapses sidebar");
@@ -657,7 +644,7 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getNotesOpen(), false, vw + "px #np-close hides left Notebook");
   assert.equal(N.getSidebarAutoCollapsedByNotes(), false, vw + "px #np-close clears auto flag");
   assert.equal(N.getSideCollapsed(), false, vw + "px #np-close auto-restores expanded sidebar");
-  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px right drawer stays open after #np-close");
+  assert.equal(getEl("app").classList.contains("has-file"), true, vw + "px right drawer stays open after #np-close");
 
   // Chain ③c: Re-open left Notebook, then manually expand sidebar -> hides left Notebook, persists drawerLeftSlot="sidebar", preserves sidePanePref!
   getEl("open-notes-btn").dispatchEvent({ type: "click" });
@@ -674,14 +661,14 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getDrawerLeftSlot(), "sidebar", vw + "px manual expand during drawer persists drawerLeftSlot=sidebar");
   assert.equal(store.get("collie.drawerLeftSlot"), '"sidebar"', vw + "px localStorage persists collie.drawerLeftSlot=sidebar");
   assert.equal(N.getSidePanePref(), "threads", vw + "px manual expand during drawer MUST NOT corrupt normal sidePanePref");
-  assert.equal(N.getActiveThreadRoot(), "e20", vw + "px right Topic Drawer stays open for header dropdown switching");
+  assert.equal(getEl("app").classList.contains("has-file"), true, vw + "px right drawer stays open");
 
   // Chain ③d (Req 1): Close & re-open right drawer -> Notebook returns RIGHT on close, then reopening obeys drawerLeftSlot="sidebar" (NO auto-collapse)!
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   assert.equal(N.getNotesOpen(), true, vw + "px closing drawer restores right-docked Notebook because sidePanePref was preserved");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px restored Notebook sits on RIGHT");
   assert.equal(N.getSideCollapsed(), false, vw + "px sidebar remains expanded after closing drawer");
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
+  N.showFilePane({ immediate: true });
   assert.equal(N.getSideCollapsed(), false, vw + "px reopening drawer respects drawerLeftSlot=sidebar and does NOT auto-collapse sidebar");
   assert.equal(N.getSidebarAutoCollapsedByNotes(), false, vw + "px reopening drawer with sidebar pref keeps auto-collapse flag false");
   assert.equal(N.getNotesOpen(), false, vw + "px reopening drawer with sidebar pref hides Notebook while drawer is open");
@@ -698,33 +685,28 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getDrawerLeftSlot(), "notes", vw + "px manual collapse switches drawerLeftSlot back to notes");
   assert.equal(store.get("collie.drawerLeftSlot"), '"notes"', vw + "px localStorage persists collie.drawerLeftSlot=notes");
   // Closing drawer after manual collapse keeps sidebar collapsed & returns Notebook to RIGHT
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   assert.equal(N.getNotesOpen(), true, vw + "px Notebook stays open on RIGHT after drawer close");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px Notebook returns RIGHT after drawer close");
   assert.equal(N.getSideCollapsed(), true, vw + "px closing drawer respects manual sidebar collapse");
   // Re-expand sidebar in normal state, then reopen drawer -> drawerLeftSlot="notes" now auto-collapses sidebar again!
   N.setSideCollapsed(false, { immediate: true });
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
+  N.showFilePane({ immediate: true });
   assert.equal(N.getNotesOpen(), true, vw + "px reopening drawer after pref reset to notes opens left Notebook");
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true);
   assert.equal(N.getSideCollapsed(), true, vw + "px reopening drawer with notes pref auto-collapses expanded sidebar");
   assert.equal(N.getSidebarAutoCollapsedByNotes(), true);
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   assert.equal(N.getSideCollapsed(), false, vw + "px closing drawer auto-restores auto-collapsed sidebar");
 
   // Chain ③f (Req 2 edge): When sidePanePref==="none", manual collapse during drawer MUST NOT recall closed Notebook
   N.setSidePanePref("none");
   N.syncNotebookVisibility({ immediate: true });
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
+  N.showFilePane({ immediate: true });
   N.setSideCollapsed(true, { immediate: true });
   assert.equal(N.getNotesOpen(), false, vw + "px manual collapse with sidePanePref=none must NOT reopen closed Notebook");
   N.setSideCollapsed(false, { immediate: true, skipPersist: true });
-  N.closeThreadDrawer({ immediate: true });
-  // Restore drawer e20 open with sidebar expanded for topic dropdown suite below
-  N.setSidePanePref("threads");
-  N.setDrawerLeftSlot("sidebar");
-  N.syncNotebookVisibility({ immediate: true });
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
+  N.closeFilePane({ immediate: true });
 }
 
 // 2b) Req 3: Animated choreographed transitions (Right->Left, Left->Right, rapid reversal, sidebar expand/collapse, reduced motion) leave ZERO dirty classes!
@@ -743,7 +725,7 @@ for (const vw of [1920, 1440]) {
   };
 
   win.innerWidth = 1920;
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   N.setSideCollapsed(false, { immediate: true, skipPersist: true });
   N.setSidePanePref("threads");
   N.setDrawerLeftSlot("notes");
@@ -752,7 +734,7 @@ for (const vw of [1920, 1440]) {
 
   asyncMotion = true;
   // Open drawer (Right -> Left): exit-right + synchronized .side.is-side-closing -> enter-left -> clean
-  N.openThreadDrawer("e10", "e11", "e11");
+  N.showFilePane();
   assert.equal(getEl("v-collie").classList.contains("notes-left"), true, "animated open toggles .notes-left synchronously");
   assert.equal(getEl("notes-pane").classList.contains("is-slot-exit-right"), true, "animated open begins smooth exit on right");
   assert.equal(sideEl.classList.contains("is-side-closing"), true, "animated open glides left sidebar synchronously");
@@ -763,7 +745,7 @@ for (const vw of [1920, 1440]) {
   assertCleanMotion("after animated open");
 
   // Close drawer (Left -> Right): exit-left with --np-exit-dx + #app.is-side-opening -> enter-right -> clean
-  N.closeThreadDrawer();
+  N.closeFilePane();
   assert.equal(getEl("v-collie").classList.contains("notes-left"), false, "animated close clears .notes-left synchronously");
   assert.equal(getEl("notes-pane").classList.contains("is-slot-exit-left"), true, "animated close begins smooth exit on left");
   const closeExitDx = parseInt(getEl("notes-pane").style.getPropertyValue("--np-exit-dx"), 10);
@@ -776,17 +758,17 @@ for (const vw of [1920, 1440]) {
   assertCleanMotion("after animated close");
 
   // Rapid reversal mid-exit (open then close after 40ms): skips opposite exit, enters right directly, settles clean
-  N.openThreadDrawer("e10", "e11", "e11");
+  N.showFilePane();
   assert.equal(getEl("notes-pane").classList.contains("is-slot-exit-right"), true);
   advanceClock(40);
-  N.closeThreadDrawer();
+  N.closeFilePane();
   assert.equal(getEl("notes-pane").classList.contains("is-slot-exit-left"), false, "rapid reversal skips left exit");
   assert.equal(getEl("notes-pane").classList.contains("is-slot-enter-right"), true, "rapid reversal fades right back in on right");
   advanceClock(450);
   assertCleanMotion("after rapid reversal");
 
   // Animated manual expand & manual collapse while drawer open -> both settle cleanly
-  N.openThreadDrawer("e10", "e11", "e11");
+  N.showFilePane();
   advanceClock(500);
   assertCleanMotion("ready for sidebar expand");
   N.setSideCollapsed(false);
@@ -805,12 +787,12 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getDrawerLeftSlot(), "notes");
 
   // prefers-reduced-motion: reduce -> zero slot animation classes
-  N.closeThreadDrawer({ immediate: true });
+  N.closeFilePane({ immediate: true });
   N.setSideCollapsed(false, { immediate: true, skipPersist: true });
   reducedMotionMock = true;
-  N.openThreadDrawer("e10", "e11", "e11");
+  N.showFilePane();
   assertCleanMotion("reduced-motion open");
-  N.closeThreadDrawer();
+  N.closeFilePane();
   assertCleanMotion("reduced-motion close");
   reducedMotionMock = false;
   asyncMotion = false;
@@ -833,77 +815,13 @@ for (const vw of [1920, 1440]) {
     check3Gutter("2560+drawer", 2560 - 54 - 540, 880, 64, 383, 880);
     check3Gutter("1920+no-drawer-left", 1920 - 54, 880, 64, 333, 880);
   }
-
-  // Restore main ctx drawer e20 for dropdown tests below
-  N.setDrawerLeftSlot("sidebar");
-  N.setSideCollapsed(false, { immediate: true, skipPersist: true });
-  N.openThreadDrawer("e20", "e21", "e21", { immediate: true });
 }
 
-// 3) Topic Drawer top-bar minimalist header dropdown switcher (desktop sidebar-open & mobile 390px)
-win.innerWidth = 1920;
-tdTopicBtn.dispatchEvent({ type: "click" });
-assert.equal(tdTopicBtn.getAttribute("aria-expanded"), "true", "clicking drawer title trigger opens topic switcher dropdown");
-assert.equal(tdTopicPop.matches(":popover-open"), true, "dropdown opens in top-layer popover");
-assert.ok(tdTopicList.innerHTML.includes('role="option"'), "dropdown renders listbox options");
-assert.ok(tdTopicList.innerHTML.includes('data-td-switch-root="e20"') && tdTopicList.innerHTML.includes('aria-selected="true"'), "current topic e20 marked aria-selected=true");
-assert.ok(tdTopicList.innerHTML.includes('data-td-switch-root="e30"'), "other active topics listed in dropdown");
-assert.ok(tdTopicList.innerHTML.includes('data-td-switch-root="h1"'), "historical topics listed below divider");
-
-// Click option e30 -> switches drawer in 1 step & closes dropdown
-const opt30 = tdTopicList.querySelectorAll(".td-topic-item").find((o) => o.getAttribute("data-td-switch-root") === "e30");
-assert.ok(opt30, "option node for e30 exists");
-tdTopicList.dispatchEvent({ type: "click", target: opt30 });
-assert.equal(N.getActiveThreadRoot(), "e30", "clicking dropdown item switches right drawer to e30 in 1 step");
-assert.equal(tdTopicPop.matches(":popover-open"), false, "dropdown closes after selecting topic");
-assert.equal(tdTopicBtn.getAttribute("aria-expanded"), "false");
-
-// Keyboard ArrowDown opens & focuses selected item; ArrowDown moves to next; Escape closes ONLY dropdown
-tdTopicBtn.dispatchEvent({ type: "keydown", key: "ArrowDown" });
-assert.equal(tdTopicPop.matches(":popover-open"), true, "ArrowDown on trigger opens dropdown");
-assert.equal(doc.activeElement?.getAttribute?.("data-td-switch-root"), "e30", "ArrowDown focuses selected option e30");
-tdTopicPop.dispatchEvent({ type: "keydown", key: "ArrowDown" });
-assert.notEqual(doc.activeElement?.getAttribute?.("data-td-switch-root"), "e30", "ArrowDown moves focus to next option");
-mockNow += 500;
-doc.dispatchEvent({ type: "keydown", key: "Escape" });
-assert.equal(tdTopicPop.matches(":popover-open"), false, "Escape closes dropdown");
-assert.equal(N.getActiveThreadRoot(), "e30", "Escape while dropdown open MUST keep topic drawer open");
-
-// Fallback mode (no native showPopover): outside pointerdown closes dropdown cleanly
-const savedShowPop = tdTopicPop.showPopover;
-const savedHidePop = tdTopicPop.hidePopover;
-delete tdTopicPop.showPopover;
-delete tdTopicPop.hidePopover;
-tdTopicBtn.dispatchEvent({ type: "click" });
-assert.equal(tdTopicPop.classList.contains("is-open"), true, "fallback mode opens dropdown via .is-open");
-doc.dispatchEvent({ type: "pointerdown", target: getEl("super-thread") });
-assert.equal(tdTopicPop.classList.contains("is-open"), false, "outside pointerdown closes fallback dropdown");
-tdTopicPop.showPopover = savedShowPop;
-tdTopicPop.hidePopover = savedHidePop;
-
-// Entering rename via #td-rename-btn closes open dropdown cleanly
-tdTopicBtn.dispatchEvent({ type: "click" });
-assert.equal(tdTopicPop.matches(":popover-open"), true);
-getEl("td-rename-btn").dispatchEvent({ type: "click" });
-assert.equal(tdTopicPop.matches(":popover-open"), false, "starting inline rename closes open topic dropdown");
-assert.equal(tdRenameForm.hidden, false, "inline rename form opens cleanly");
-doc.dispatchEvent({ type: "keydown", key: "Escape" });
-
-// 4) Narrow mobile (390px): dropdown switches topics seamlessly with Notebook hidden
-win.innerWidth = 390;
-N.syncNotebookVisibility({ immediate: true });
-assert.equal(N.getNotesOpen(), false, "390px mobile hides Notebook when drawer open");
-tdTopicBtn.dispatchEvent({ type: "click" });
-assert.equal(tdTopicPop.matches(":popover-open"), true, "390px mobile opens top-bar topic dropdown");
-const opt40 = tdTopicList.querySelectorAll(".td-topic-item").find((o) => o.getAttribute("data-td-switch-root") === "e40");
-tdTopicList.dispatchEvent({ type: "click", target: opt40 });
-assert.equal(N.getActiveThreadRoot(), "e40", "390px mobile dropdown switches drawer to e40 in 1 step");
-
-// 5) Cold-reload persistence check: fresh VM seeded with collie.drawerLeftSlot="sidebar" keeps sidebar expanded on drawer open
+// 5) Cold-reload persistence check: fresh VM seeded with collie.drawerLeftSlot="sidebar" keeps sidebar expanded on right drawer open
 {
   win.innerWidth = 1920;
-  N.closeThreadDrawer({ immediate: true });
-  getEl("app").classList.remove("side-collapsed", "has-thread", "has-drawer");
+  N.closeFilePane({ immediate: true });
+  getEl("app").classList.remove("side-collapsed", "has-file", "has-drawer");
   const coldStore = new Map([["collie.drawerLeftSlot", '"sidebar"'], ["collie.sidePane", '"threads"']]);
   const coldWin = { ...win, localStorage: { getItem: (k) => (coldStore.has(k) ? coldStore.get(k) : null), setItem: (k, v) => coldStore.set(k, String(v)), removeItem: (k) => coldStore.delete(k) } };
   coldWin.window = coldWin; coldWin.globalThis = coldWin; coldWin.self = coldWin;
@@ -911,14 +829,13 @@ assert.equal(N.getActiveThreadRoot(), "e40", "390px mobile dropdown switches dra
   vm.runInContext(i18nSrc, coldCtx, { filename: "web/i18n.js" });
   vm.runInContext(cacheSrc, coldCtx, { filename: "web/cache.js" });
   vm.runInContext(appSrc.replace(marker, hook), coldCtx, { filename: "web/app.js" });
-  vm.runInContext(threadSrc, coldCtx, { filename: "web/app-thread.js" });
   const CN = coldCtx.__N;
   CN.setView("collie");
   CN.setSup({ router: { status: "idle", alive: true }, entries, topics, workers: [], pending: [] });
   CN.syncNotebookVisibility({ immediate: true });
   assert.equal(CN.getDrawerLeftSlot(), "sidebar", "cold boot reads persisted drawerLeftSlot=sidebar");
   assert.equal(CN.getNotesOpen(), true, "cold boot keeps right Notebook open in normal state");
-  CN.openThreadDrawer("e10", "e11", "e11", { immediate: true });
+  CN.showFilePane({ immediate: true });
   assert.equal(CN.getSideCollapsed(), false, "cold boot respects persisted sidebar pref on first drawer open");
   assert.equal(CN.getNotesOpen(), false, "cold boot hides Notebook during drawer when sidebar pref is persisted");
   assert.equal(CN.getSidePanePref(), "threads", "cold boot preserves sidePanePref");
@@ -1019,7 +936,7 @@ assert.equal(N.getActiveThreadRoot(), "e40", "390px mobile dropdown switches dra
 console.log("ALL_NOTEBOOK_LEFT_DRAWER_SWITCH_CONTRACTS_OK");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath)
 	if err != nil {
 		t.Fatalf("notebook left drawer switch contract test failed: %v\n%s", err, out)
 	}
@@ -1041,12 +958,8 @@ func TestWebNotesLeftDockAndScrollAnchorZeroJump(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 	demoJSBytes, err := os.ReadFile(filepath.Join("..", "docs", "demo", "app.js"))
 	if err != nil {
@@ -1075,7 +988,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -1361,6 +1273,7 @@ const expose = [
   "    setSidePanePref: (p) => { sidePanePref = p; },",
   "    setDrawerLeftSlot: (v) => setDrawerLeftSlot(v),",
   "    syncNotebookVisibility: (o) => syncNotebookVisibility(o),",
+  "    showFilePane: (o) => showFilePane(o),",
   "    openThreadDrawer: (r, a, f, o) => openThreadDrawer(r, a, f, o),",
   "    captureColliePos: (sc, o) => captureColliePos(sc, o),",
   "    ScrollController,",
@@ -1368,7 +1281,6 @@ const expose = [
   "})();",
 ].join("\n");
 vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const S = ctx.__S;
 S.setView("collie");
@@ -1386,11 +1298,11 @@ function pickVisibleAnchor() {
   return { id: snap.anchorId, top: msgById.get(snap.anchorId).getBoundingClientRect().top };
 }
 
-// Open right drawer with sidebar manually collapsed and Notebook closed -> main chat is 780px wide
+// Open right File drawer with sidebar manually collapsed and Notebook closed -> main chat is 780px wide
 S.setSideCollapsed(true, { immediate: true });
 S.setSidePanePref("none");
 S.syncNotebookVisibility({ immediate: true });
-S.openThreadDrawer("e1", "e18", "e18", { immediate: true });
+S.showFilePane({ immediate: true });
 drainMotion();
 assert.equal(currentEffColW(), 780, "baseline collapsed + no notes has 780px col");
 
@@ -1475,7 +1387,7 @@ assert.equal(Math.abs(msgById.get(anc5.id).getBoundingClientRect().top - anc5.to
 console.log("ALL_NOTES_LEFT_SCROLL_ANCHOR_ZERO_JUMP_OK");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath)
 	if err != nil {
 		t.Fatalf("notes left scroll anchor zero-jump test failed: %v\n%s", err, out)
 	}

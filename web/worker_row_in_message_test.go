@@ -18,10 +18,6 @@ func TestWorkerRowAttachedInMessageSchemeA(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -31,7 +27,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const appCss = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -514,7 +509,6 @@ function createEnv() {
     "})();",
   ].join("\n");
   vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
   return { T: ctx.__T, getEl, superThread, tdList, openedWorkers };
 }
@@ -764,18 +758,15 @@ function createEnv() {
   assert.equal(mainRow.classList.contains("state-running"), true);
   assert.equal(mainRow.querySelector(".dl-state").textContent, "进行中");
 
-  // Open Thread Drawer on the same thread and verify inline worker row renders above decision options
+  // Enter in-place topic filter on the same thread and verify inline worker row stays attached above decision options
   E.T.openThreadDrawer("u40", "c40", "c40", { immediate: true });
-  const tdCollie = E.tdList.querySelector('.td-node[data-entry-id="c40"] .td-text');
-  assert.equal(!!tdCollie, true, "thread drawer renders c40");
-  const tdRow = tdCollie.querySelector('.msg-worker-row[data-ref="wk-live-sync"]');
-  assert.equal(!!tdRow, true, "thread drawer renders attached .msg-worker-row inside c40");
-  assert.equal(tdRow.classList.contains("state-running"), true);
-  const tdIdxWk = tdCollie.children.findIndex((el) => el.classList.contains("msg-workers"));
-  const tdIdxDec = tdCollie.children.findIndex((el) => el.classList.contains("decision-wrap") || el.classList.contains("reply-opts"));
-  assert.equal(tdIdxWk >= 0 && tdIdxDec > tdIdxWk, true, "thread drawer places .msg-workers above decision options");
+  const filteredCollie = E.superThread.querySelector('.msg.assistant[data-id="c40"]');
+  assert.equal(!!filteredCollie, true, "topic filter renders c40 inside #super-thread");
+  const mainRowFiltered = filteredCollie.querySelector('.msg-worker-row[data-ref="wk-live-sync"]');
+  assert.equal(!!mainRowFiltered, true, "topic filter renders attached .msg-worker-row inside c40");
+  assert.equal(mainRowFiltered.classList.contains("state-running"), true);
 
-  // Live transition 1: running -> blocked (both main chat & thread drawer update in place with ZERO node rebuild!)
+  // Live transition 1: running -> blocked (updates in place with ZERO node rebuild!)
   E.T.setState({
     agents: [
       { pane_id: "w4:p1", name: "wk-live-sync", kind: "codex", status: "blocked", is_agent: true },
@@ -792,23 +783,16 @@ function createEnv() {
   });
   E.T.renderSuper();
   const mainRowBlocked = E.superThread.querySelector('.msg.assistant[data-id="c40"] .msg-worker-row[data-ref="wk-live-sync"]');
-  const tdRowBlocked = E.tdList.querySelector('.td-node[data-entry-id="c40"] .msg-worker-row[data-ref="wk-live-sync"]');
-  assert.equal(mainRowBlocked === mainRow, true, "main chat .msg-worker-row updated in place (no flicker)");
-  assert.equal(E.superThread.querySelector('.msg.assistant[data-id="c40"] p') === mainP, true, "main chat prose <p> untouched");
+  assert.equal(mainRowBlocked === mainRowFiltered, true, "filtered #super-thread .msg-worker-row updated in place (no flicker)");
   assert.equal(mainRowBlocked.classList.contains("state-blocked"), true);
   assert.equal(mainRowBlocked.querySelector(".dl-state").textContent, "等你确认");
-  assert.equal(tdRowBlocked === tdRow, true, "thread drawer .msg-worker-row updated in place (no flicker)");
-  assert.equal(tdRowBlocked.classList.contains("state-blocked"), true);
-  assert.equal(tdRowBlocked.querySelector(".dl-state").textContent, "等你确认");
 
   // The menu can disappear and return without a new worker or agent snapshot.
   E.T.syncSuperAskFromLive("w4:p1", "wk-live-sync", { status: "blocked", asking: false });
   E.T.flushLiveUpdates();
   assert.equal(E.T.blockedAskPendingItems().length, 0);
-  for (const row of [mainRow, tdRow]) {
-    assert.equal(row.querySelector(".dl-state").textContent, "待查看");
-    assert.equal(row.getAttribute("href"), "#/p/w4%3Ap1");
-  }
+  assert.equal(mainRowFiltered.querySelector(".dl-state").textContent, "待查看");
+  assert.equal(mainRowFiltered.getAttribute("href"), "#/p/w4%3Ap1");
 
   const approval = { question: "Choose a format", choices: [{ label: "Compact" }, { label: "Detailed" }] };
   E.T.syncSuperAskFromLive("w4:p1", "wk-live-sync", { status: "blocked", asking: true, approval });
@@ -816,9 +800,7 @@ function createEnv() {
   E.T.expandPending();
   assert.equal(E.T.blockedAskPendingItems().length, 1);
   assert.equal(E.getEl("#pending-list").querySelector('[data-pq-ask-choice="0"]').textContent, "Compact");
-  for (const row of [mainRow, tdRow]) {
-    assert.equal(row.querySelector(".dl-state").textContent, E.T.t("dispatch.blocked"));
-  }
+  assert.equal(mainRowFiltered.querySelector(".dl-state").textContent, E.T.t("dispatch.blocked"));
 
   // Live transition 2: blocked -> ended error (even after pane disappears and hist lands)
   E.T.setState({ agents: [] });
@@ -834,12 +816,12 @@ function createEnv() {
   });
   E.T.renderSuper();
   const mainRowErr = E.superThread.querySelector('.msg.assistant[data-id="c40"] .msg-worker-row[data-ref="wk-live-sync"]');
-  assert.equal(mainRowErr === mainRow, true, "main chat row still same DOM element on ended error");
+  assert.equal(mainRowErr === mainRowFiltered, true, "main chat row still same DOM element on ended error");
   assert.equal(mainRowErr.classList.contains("state-error"), true);
   assert.equal(mainRowErr.querySelector(".dl-state").textContent, "出错");
   assert.equal(mainRowErr.getAttribute("href"), "#/h/h-sync-err", "href upgraded to archive link in place");
 
-  // Click verification in main chat AND thread drawer (identical worker drawer open behavior, including pruned hist worker)
+  // Click verification in filtered #super-thread (including pruned hist worker)
   E.T.setSup({ router: { status: "idle", alive: true }, workers: [], entries: baseEntries,
     topics: [{ root_id: "u40", latest_id: "c40", topic: "同步验证", total_count: 2,
       latest_at: baseEntries[2].at, latest_role: "collie", entry_ids: ["u40", "c40"], parent_ids: { c40: "u40" } }],
@@ -850,25 +832,15 @@ function createEnv() {
   assert.deepEqual({ ...targetMain }, { worker: "wk-live-sync", paneId: "", histId: "h-sync-err" }, "pruned historical inline row resolves exact worker+hist target");
 
   E.superThread.dispatch("click", { target: mainRowHist.querySelector(".dl-label") });
-  assert.equal(E.openedWorkers.length, 1, "clicking main chat inline row opens worker drawer");
+  assert.equal(E.openedWorkers.length, 1, "clicking inline row opens worker drawer");
   assert.equal(E.openedWorkers[0].worker, "wk-live-sync");
   assert.equal(E.openedWorkers[0].histId, "h-sync-err");
-
-  // Re-open thread drawer (since opening worker drawer above closed it) and click inline row inside thread drawer
-  E.T.openThreadDrawer("u40", "c40", "c40", { immediate: true });
-  const tdRowHist = E.tdList.querySelector('.td-node[data-entry-id="c40"] .msg-worker-row[data-ref="wk-live-sync"]');
-  E.tdList.dispatch("click", { target: tdRowHist.querySelector(".dl-label") });
-  assert.equal(E.openedWorkers.length, 2, "clicking thread drawer inline row opens worker drawer");
-  assert.equal(E.openedWorkers[1].worker, "wk-live-sync");
-  assert.equal(E.openedWorkers[1].histId, "h-sync-err");
-  assert.equal(E.openedWorkers[1].fromThreadRoot, "u40", "thread drawer click preserves fromThreadRoot");
-  assert.equal(E.openedWorkers[1].hasReturnTo, true, "thread drawer click preserves returnTo stack");
 }
 
-console.log("OK: Scheme A inline worker rows (pairing, stacking, silent fallback, flicker-free live sync, thread drawer & click parity) passed");
+console.log("OK: Scheme A inline worker rows (pairing, stacking, silent fallback, flicker-free live sync & click parity) passed");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("Scheme A inline worker row test failed: %v\n%s", err, string(out))
 	}
@@ -889,11 +861,6 @@ func TestWorkerStoppedVsDoneAndErrorStatus(t *testing.T) {
 	}
 	demoJSPath := filepath.Join("..", "docs", "demo", "app.js")
 	demoCSSPath := filepath.Join("..", "docs", "demo", "app.css")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
-	demoThreadJSPath := filepath.Join("..", "docs", "demo", "app-thread.js")
 
 	script := `
 const assert = require("node:assert/strict");
@@ -905,8 +872,6 @@ const webAppSrc = fs.readFileSync(process.argv[1], "utf8");
 const webCssSrc = fs.readFileSync(process.argv[2], "utf8");
 const demoAppSrc = fs.readFileSync(process.argv[3], "utf8");
 const demoCssSrc = fs.readFileSync(process.argv[4], "utf8");
-const webThreadSrc = fs.readFileSync(process.argv[5], "utf8");
-const demoThreadSrc = fs.readFileSync(process.argv[6], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const demoI18nSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
@@ -922,7 +887,7 @@ for (const [label, css] of [["web/app.css", webCssSrc], ["docs/demo/app.css", de
   assert.ok(mState && mState[1].includes("var(--fg-3)") && !mState[1].includes("--danger"), label + ": .dl-state.is-stopped uses muted grey, never danger red");
 }
 
-function runSuite(bundleLabel, appSrc, threadSrc) {
+function runSuite(bundleLabel, appSrc) {
   function escAttr(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -1278,7 +1243,6 @@ function runSuite(bundleLabel, appSrc, threadSrc) {
     "})();",
   ].join("\n");
   vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: bundleLabel });
-  vm.runInContext(threadSrc, ctx, { filename: bundleLabel + ":thread" });
 
   const T = ctx.__T;
   T.setView("collie");
@@ -1345,10 +1309,10 @@ function runSuite(bundleLabel, appSrc, threadSrc) {
   assert.equal(evById.get("sp-h-ab").classList.contains("state-stopped"), true, bundleLabel + ": aged hist reason=aborted -> state-stopped");
   assert.equal(evById.get("sp-h-ok").classList.contains("state-done"), true, bundleLabel + ": aged hist reason=stopped -> state-done");
 
-  // 4. Thread Drawer parity.
+  // 4. In-place topic filter parity.
   T.openThreadDrawer("u1", "c1", "c1", { immediate: true });
-  const tdRows = tdList.querySelectorAll('.td-node[data-entry-id="c1"] .msg-worker-row');
-  assert.equal(tdRows.length, 3, bundleLabel + ": thread drawer renders 3 rows");
+  const tdRows = superThread.querySelectorAll('.msg.assistant[data-id="c1"] .msg-worker-row');
+  assert.equal(tdRows.length, 3, bundleLabel + ": topic filter renders 3 rows");
   assert.equal(tdRows[0].classList.contains("state-stopped"), true);
   assert.equal(tdRows[0].querySelector(".dl-state").textContent, "已中止");
   assert.equal(tdRows[1].classList.contains("state-done"), true);
@@ -1401,12 +1365,12 @@ function runSuite(bundleLabel, appSrc, threadSrc) {
   assert.equal(T.formatWorkerRetryStatusLabel("gone", 0, false, false, true), "Stopped", bundleLabel + ": drawer header label EN");
 }
 
-runSuite("web/app.js", webAppSrc, webThreadSrc);
-runSuite("docs/demo/app.js", demoAppSrc, demoThreadSrc);
+runSuite("web/app.js", webAppSrc);
+runSuite("docs/demo/app.js", demoAppSrc);
 console.log("OK: stopped vs done vs error status distinction verified across web/ and docs/demo/ (ZH + EN)");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, demoJSPath, demoCSSPath, threadJSPath, demoThreadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, demoJSPath, demoCSSPath)
 	if err != nil {
 		t.Fatalf("stopped vs done worker status test failed: %v\n%s", err, string(out))
 	}

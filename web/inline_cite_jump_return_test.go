@@ -988,14 +988,10 @@ function createEnv(opts = {}) {
   assert.equal(E.superThread.querySelector('.msg[data-id="e1042"]').classList.contains("flash"), true, "cross-view jumpToEntry flashes target e1042 after routing");
 
   E.T.setActiveThreadRoot("e1042");
-  E.getEl("#thread-drawer").hidden = false;
-  E.getEl("#v-collie").classList.remove("is-main-focused");
   await E.T.jumpToEntry("e1040");
   E.flushRAF();
-  assert.equal(E.getEl("#v-collie").classList.contains("is-main-focused"), true, "jumping while desktop topic drawer is open focuses/un-dims #v-collie");
-  assert.equal(E.superThread.querySelector('.msg[data-id="e1040"]').classList.contains("flash"), true, "jumping while desktop topic drawer is open flashes target in main stream");
+  assert.equal(E.superThread.querySelector('.msg[data-id="e1040"]').classList.contains("flash"), true, "jumping while in-place topic filter is active flashes target in main stream");
   E.T.setActiveThreadRoot(null);
-  E.getEl("#thread-drawer").hidden = true;
 
   // 9e) Truly missing or deleted #eID: bounded probes, zero hang, polite missing/deleted toast
   E.clearToasts();

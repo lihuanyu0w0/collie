@@ -266,7 +266,6 @@ const assert = require("assert/strict");
 
 const webBundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAppJS(process.argv[1]);
-const threadSrc = webBundle.readWebAppThreadJS(process.argv[1]);
 const cssSrc = webBundle.readWebAppCSS(process.argv[1]);
 const i18nSrc = fs.readFileSync(path.resolve(process.argv[1], "web/i18n.js"), "utf8");
 const demoAppSrc = fs.readFileSync(path.resolve(process.argv[1], "docs/demo/app.js"), "utf8");
@@ -662,7 +661,6 @@ const instrumented = appSrc.replace(
   "  globalThis.__test = { getSup: () => sup, setSup: (s) => { sup = normSup(s); }, setLocalState, applyLiveSuper, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, renderSide, renderSuper, renderPendingBar, dismissPending, setPendingOpen: (v) => { pendingOpen = !!v; renderPendingBar(); }, activePending, sendSuper, setReply, computeUnreadInfo, updateSuperJump, maybeScheduleReadAtBottom, maybeAdvanceReadByScroll, hasReachedSkippedUnreadAnchor, canTrimOlderAtBottom, flushPendingChatRead, openThreadDrawer, closeThreadDrawer, setOlder: (arr) => { older = arr || []; invalidateEntryCaches(); }, setAnchorWin: (w) => { anchorWin = w || null; invalidateEntryCaches(); }, getAnchorWin: () => anchorWin, clearProgScroll: () => { programmaticScrollUntil = 0; }, getActiveCollieRestore: () => activeCollieRestore, getReadState: () => ({ readCursorId, serverReadCursorId, sessionUnreadMarkerId, skippedUnreadReturn, unreadAnchorApplied, pendingUnreadAnchorOnVisible }), resetReadState: (srv = '', loc = '') => { older = []; anchorWin = null; sup = { router: { status: 'idle' }, entries: [], workers: [], pending: [], pinned: [] }; pendingSays.length = 0; dismissedLocal.clear(); pickedReplyOpts.clear(); setReply(null); readCursorId = ''; serverReadCursorId = srv; sessionUnreadMarkerId = ''; skippedUnreadReturn = null; unreadAnchorApplied = false; pendingUnreadAnchorOnVisible = false; activeCollieRestore = null; scrollByRoute.clear(); scrollByIdx.clear(); cancelInitialAnchor(); clearScrollReadTimer(); cancelPendingChatRead(); invalidateEntryCaches(); if (loc) localStorage.setItem('collie.chatReadEntryId', JSON.stringify(loc)); else localStorage.removeItem('collie.chatReadEntryId'); } };\n})();"
 );
 vm.runInContext(instrumented, ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const mkEntry = (n, role, text, extra = {}) => ({
   id: "e" + n,
@@ -749,13 +747,12 @@ const mkEntry = (n, role, text, extra = {}) => ({
   await wait(520);
   assert.equal(fetchCalls.filter((c) => c.url === "/api/chat/read").length, 0, "must not advance cursor while stopped above bottom");
 
-  // 3) Thread drawer 0px scroll anchor preservation while stopped at unread anchor.
+  // 3) In-place topic filter 0px scroll anchor preservation while stopped at unread anchor.
   const scrollBeforeDrawer = scroller.scrollTop;
   T.openThreadDrawer("e7", "e7", "e7");
-  assert.equal(scroller.scrollTop, scrollBeforeDrawer, "opening thread drawer must keep 0px scroll drift");
   T.closeThreadDrawer({ immediate: true });
-  assert.equal(scroller.scrollTop, scrollBeforeDrawer, "closing thread drawer must keep 0px scroll drift");
-  assert.equal(fetchCalls.filter((c) => c.url === "/api/chat/read").length, 0, "drawer toggle must not prematurely advance read cursor");
+  assert.equal(scroller.scrollTop, scrollBeforeDrawer, "exiting topic filter must restore exact main scroll position with 0px drift");
+  assert.equal(fetchCalls.filter((c) => c.url === "/api/chat/read").length, 0, "topic filter toggle must not prematurely advance read cursor");
 
   // 4) Clicking jump button (Stage 2) scrolls to bottom and immediately advances server + local cursor.
   getEl("#super-jump").dispatch("click");
@@ -1298,8 +1295,8 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(serverLastRead, "e12", "at-bottom silent opt click advances read cursor to the decision entry e12");
   assert.ok(threadBox.innerHTML.includes("reply-receipt") && threadBox.innerHTML.includes("立刻发布"), "at-bottom opt click collapses to silent receipt without adding a user bubble");
 
-  // 14f) Inside 1v1 topic focus drawer (#td-list) while main chat has unreads below: card collapses in-place to .reply-receipt,
-  // main chat stays anchored at 0px drift and unread cursor stays untouched.
+  // 14f) Inside in-place topic filter while main chat has unreads below: card collapses in-place to .reply-receipt,
+  // unread cursor stays untouched, and exiting topic filter restores main chat scroll position.
   fetchCalls.length = 0;
   serverLastRead = "e4";
   T.resetReadState("", "");
@@ -1314,17 +1311,13 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.renderSuper({ force: true, unreadAnchor: true });
   const mainScrollBeforeDrawerOpt = scroller.scrollTop;
   T.openThreadDrawer("e7", "e7", "e7");
-  const tdBody = getEl("#td-body");
-  tdBody.clientHeight = 400;
-  tdBody.scrollHeight = 900;
-  tdBody.scrollTop = 100;
   const click14f = makeOptClickTarget("e7", "按方案 A 推进");
-  getEl("#td-list").dispatch("click", { target: click14f.btn });
+  threadBox.dispatch("click", { target: click14f.btn });
   await wait(40);
-  assert.equal(scroller.scrollTop, mainScrollBeforeDrawerOpt, "clicking --opt inside focus drawer keeps main stream anchored at 0px drift");
-  assert.equal(serverLastRead, "e4", "clicking --opt inside focus drawer does not advance main unread cursor");
-  assert.ok(getEl("#td-list").innerHTML.includes("reply-receipt") && getEl("#td-list").innerHTML.includes("按方案 A 推进"), "focus drawer collapses card in-place into receipt");
+  assert.equal(serverLastRead, "e4", "clicking --opt inside topic filter does not advance main unread cursor");
+  assert.ok(threadBox.innerHTML.includes("reply-receipt") && threadBox.innerHTML.includes("按方案 A 推进"), "topic filter collapses card in-place into receipt");
   T.closeThreadDrawer({ immediate: true });
+  assert.equal(scroller.scrollTop, mainScrollBeforeDrawerOpt, "exiting topic filter restores main stream scroll position");
 
   // 14g) Direct non-in-place scrollBottom send while off-bottom with unread scrolls to bottom, preserves unread cursor, and surfaces unread-return pill.
   fetchCalls.length = 0;
@@ -1435,10 +1428,10 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.renderSuper({ force: true, unreadAnchor: true });
   scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
   T.openThreadDrawer("e11", "e11", "e11");
-  getEl("#td-input").value = "抽屉里回复一条";
-  getEl("#td-composer").dispatch("submit");
+  getEl("#super-input").value = "话题内回复一条";
+  getEl("#super-composer").dispatch("submit");
   await wait(40);
-  assert.equal(serverLastRead, "e" + saySeq, "thread drawer reply when main chat is at bottom must advance read cursor");
+  assert.equal(serverLastRead, "e" + saySeq, "topic filter reply when main chat is at bottom must advance read cursor");
   T.closeThreadDrawer({ immediate: true });
 
   // 18b) Scroll-past watermark advance while reading long unread batch (stopped above bottom).

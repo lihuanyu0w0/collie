@@ -434,8 +434,6 @@ const bundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 
 const rootDir = process.argv[1];
 const i18nSrc = require("node:fs").readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
-const webThreadSrc = bundle.readWebAppThreadJS(rootDir);
-const demoThreadSrc = require("node:fs").readFileSync(path.join(rootDir, "docs", "demo", "app-thread.js"), "utf8");
 const targets = [
   { label: "web/app.js", src: bundle.readWebAppJS(rootDir) },
   { label: "docs/demo/app.js", src: bundle.readWebAsset(path.join(rootDir, "docs", "demo", "app.js")) },
@@ -861,7 +859,6 @@ function createHarness(label, appSrc, opts = {}) {
   assert.ok(appSrc.includes(marker), label + ": boot marker present");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.replace(marker, hook + "\n" + marker)), ctx);
-  vm.runInContext(label.startsWith("docs/demo") ? demoThreadSrc : webThreadSrc, ctx, { filename: label + ":thread" });
 
   const flushRAF = (rounds = 6) => {
     for (let r = 0; r < rounds; r++) {

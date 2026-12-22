@@ -1258,12 +1258,12 @@
     if (superWorkingRotateTimer) { clearTimeout(superWorkingRotateTimer); superWorkingRotateTimer = 0; }
   }
   function scheduleSuperWorkingRotate(delayMs = SUPER_WK_ROTATE_MS) {
-    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "collie" || document.hidden || isDesktopThreadSideBySide()) return;
+    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "collie" || document.hidden) return;
     const pool = resolveThinkingPhrasePool();
     if (!hasDistinctThinkingPhrases(pool.items)) return;
     superWorkingRotateTimer = setTimeout(() => {
       superWorkingRotateTimer = 0;
-      if (!superWorkingTurnActive || view !== "collie" || document.hidden || isDesktopThreadSideBySide()) return;
+      if (!superWorkingTurnActive || view !== "collie" || document.hidden) return;
       if (collieScrolling || collieTouchActive) {
         scheduleSuperWorkingRotate(320);
         return;
@@ -1329,45 +1329,21 @@
   }
   function resumeRouterHealthTickIfActive() {
     if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    if (activeThreadRoot && tdWk && !tdWk.hidden) {
-      refreshThreadWorkingLive?.();
-      return;
-    }
     if (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck") {
       scheduleRouterHealthTick();
     }
   }
-  function advanceDrawerThinkingPhrase(curTdWk) {
-    if (!curTdWk || !curTdWk.classList?.contains?.("is-active")) return false;
-    if (superWorkingRotateTimer || prefersReducedMotion()) return false;
-    const pool = syncSuperWorkingDeckForPool(resolveThinkingPhrasePool());
-    if (!hasDistinctThinkingPhrases(pool.items)) return false;
-    const prevText = pool.items[superWorkingQuipIdx];
-    let nextIdx = pickNextSuperWorkingIdx(superWorkingQuipIdx, pool);
-    if (pool.items[nextIdx] === prevText) {
-      for (let tries = 0; tries < pool.items.length; tries++) {
-        const cand = pickNextSuperWorkingIdx(nextIdx, pool);
-        if (pool.items[cand] !== prevText) { nextIdx = cand; break; }
-      }
-    }
-    superWorkingQuipIdx = nextIdx;
-    return true;
-  }
   function scheduleRouterHealthTick() {
-    if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    const hasTd = !!(activeThreadRoot && tdWk && !tdWk.hidden);
-    const tdRotate = hasTd && tdWk.classList?.contains?.("is-active")
-      && !superWorkingRotateTimer && !prefersReducedMotion()
-      && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-    const tdHealth = hasTd && (tdWk.classList?.contains?.("is-slow") || tdWk.classList?.contains?.("is-stuck"));
-    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
-    if (!tdRotate && !tdHealth && !supHealth) {
+    if (document.hidden || view !== "collie" || isHubDisconnected()) {
       stopRouterHealthTick();
       return;
     }
-    const delayMs = tdRotate ? SUPER_WK_ROTATE_MS : 5000;
+    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
+    if (!supHealth) {
+      stopRouterHealthTick();
+      return;
+    }
+    const delayMs = 5000;
     if (routerHealthTickTimer) {
       if (routerHealthTickDelayMs === delayMs) return;
       clearTimeout(routerHealthTickTimer);
@@ -1378,27 +1354,16 @@
       routerHealthTickTimer = 0;
       routerHealthTickDelayMs = 0;
       if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-      const curTdWk = $("#td-working");
       const curSupWk = $("#super-working");
-      const curHasTd = !!(activeThreadRoot && curTdWk && !curTdWk.hidden);
-      const curTdRotate = curHasTd && curTdWk.classList?.contains?.("is-active")
-        && !superWorkingRotateTimer && !prefersReducedMotion()
-        && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-      const curTdHealth = curHasTd && (curTdWk.classList?.contains?.("is-slow") || curTdWk.classList?.contains?.("is-stuck"));
       const curSupHealth = !!(curSupWk && !curSupWk.hidden && (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck"));
-      const rotated = curTdRotate ? advanceDrawerThinkingPhrase(curTdWk) : false;
-      if ((curTdRotate || curTdHealth) && typeof refreshThreadWorkingLive === "function") {
-        refreshThreadWorkingLive(rotated ? { fadePhrase: true } : null);
-      }
       if (curSupHealth) renderSuper({ busyTimer: true });
-      if (curTdRotate || curTdHealth || curSupHealth) scheduleRouterHealthTick();
+      if (curSupHealth) scheduleRouterHealthTick();
     }, delayMs);
   }
   async function triggerRouterNudge() {
     if (routerNudgeInFlight) return;
     routerNudgeInFlight = true;
     try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-    try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     try {
       await api("/api/super/router/nudge", { method: "POST", body: {} });
       toast(tx("collie.typing.nudgeSent", "已向 {name} 发送打断并续跑指令", { name: identityDisplayName() }));
@@ -1407,7 +1372,6 @@
     } finally {
       routerNudgeInFlight = false;
       try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     }
   }
   function renderRouterBlockedTermActionHTML(paneId) {
@@ -1695,26 +1659,16 @@
 
   const THREAD_DESKTOP_MIN = 1280;
   const DESKTOP_DRAWER_MQ = "(min-width: 1281px) and (hover: hover) and (pointer: fine)";
-  function isDesktopThreadSideBySide() {
-    return !!(activeThreadRoot && drawerShell().isDesktopViewport() && $("#app")?.classList?.contains("has-thread"));
-  }
-  function isDesktopMainFocused() {
-    return isDesktopThreadSideBySide() && !!$("#v-collie")?.classList?.contains("is-main-focused");
-  }
-  function isDesktopDrawerFreezingMain() {
-    return isDesktopThreadSideBySide() && (!isDesktopMainFocused() || !ScrollController.isStickyBottom());
-  }
   function snapCollieStickBottom(sc = viewScroller("collie")) {
     if (view !== "collie" || !sc || isMainOverlayBlocked() || ScrollController.initialAnchor || ScrollController.restore || olderBusy || ScrollController.activeJump) return;
-    if (isDesktopDrawerFreezingMain()) return;
     const af = getActiveInlineFocus();
-    if (af && !af.inDrawer) return;
+    if (af) return;
     if (isCollieAutoScrollLocked()) return;
     if (flashEntry.until > Date.now()) return;
     if (!ScrollController.isStickyBottom() || ScrollController.smoothScrolling) return;
     ScrollController.snapToBottom(sc, 140);
     if (!ScrollController.scheduleSuperRAF(() => {
-      if (view !== "collie" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isDesktopDrawerFreezingMain() || isCollieAutoScrollLocked()) return;
+      if (view !== "collie" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isCollieAutoScrollLocked()) return;
       if (!ScrollController.isStickyBottom()) return;
       ScrollController.snapToBottom(sc, 120);
       captureViewScroll("collie", null, navCur);

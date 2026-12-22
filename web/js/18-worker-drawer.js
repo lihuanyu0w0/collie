@@ -627,7 +627,7 @@
       step();
     }).catch(() => {});
   }
-  const WD_PREFETCH_SEL = 'a[data-open-worker], a.item[data-side-worker], a.item[data-archive-only], a.sr-agent[data-rail-worker], a.chip[data-worker], a.td-worker[data-td-worker], button.np-item[data-np-worker], button.np-adhoc-link[data-np-worker], a.event[href], a.need[href], .ask-head a[href], a[href^="#/w/"], a[href^="#/p/"], a[href^="#/h/"]';
+  const WD_PREFETCH_SEL = 'a[data-open-worker], a.item[data-side-worker], a.item[data-archive-only], a.sr-agent[data-rail-worker], a.chip[data-worker], button.np-item[data-np-worker], button.np-adhoc-link[data-np-worker], a.event[href], a.need[href], .ask-head a[href], a[href^="#/w/"], a[href^="#/p/"], a[href^="#/h/"]';
   function prefetchWdFromTarget(targetEl) {
     if (!targetEl?.closest) return;
     const link = targetEl.closest(WD_PREFETCH_SEL);
@@ -703,17 +703,8 @@
   const isWdTopicMenuOpen = () => isWdPopOpen(wdTopicMenu);
   const clearWdTopicInlinePos = () => clearWdPopInlinePos(wdTopicMenu);
   const positionWdTopicMenuFallback = () => positionWdPopFallback(wdTopicMenu, wdTopicBtn, 180);
-  function activeWorkerSourceThread(tInfo = null) {
-    const top = peekDrawerReturn();
-    if (top?.kind !== "thread" || !top.entryId) return { rootId: "", title: "" };
-    const info = tInfo || (() => {
-      const entries = allKnownEntries();
-      return entries.length ? computeReplyThreads(entries) : null;
-    })();
-    const resolved = info ? resolveThread(info, top.entryId, top.anchorId || top.entryId) : null;
-    const rootId = resolved?.rootId || top.entryId;
-    const title = resolveReturnThreadTitle(top) || cleanTopicText(resolved?.title) || cleanTopicText(resolved?.topic) || "";
-    return { rootId, title };
+  function activeWorkerSourceThread() {
+    return { rootId: "", title: "" };
   }
   function closeWdTopicMenu(opts = {}) {
     closeWdPop(wdTopicMenu, opts);
@@ -2844,8 +2835,6 @@
     if (__S.pendingOpen) { __S.pendingOpen = false; renderPendingBar(); }
     if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
     if (appEl.classList.contains("has-file")) closeFilePane({ immediate: true, switching: true });
-    cancelPendingLazyThreadOpen();
-    if (__S.activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (!desktopMode) {
       const ae = document.activeElement;
       if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && __S.wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {
@@ -3281,21 +3270,14 @@
     const openLinkedWorkerThread = (rootId) => {
       if (!rootId) return;
       if (__S.view === "collie") {
-        const top = peekDrawerReturn();
-        if (top?.kind === "thread") {
-          const info = computeReplyThreads(allKnownEntries());
-          const wantRoot = resolveThread(info, rootId, rootId)?.rootId || rootId;
-          const topRoot = resolveThread(info, top.entryId, top.anchorId || top.entryId)?.rootId || top.entryId;
-          if (wantRoot === topRoot) {
-            popDrawerReturnStack();
-            return;
-          }
-        }
-        trimDrawerReturnToKind("notes");
         const info = computeReplyThreads(allKnownEntries());
         const linkedTh = resolveThread(info, rootId, rootId);
         const latestAnchor = linkedTh?.latest?.id || "";
-        openThreadDrawer(rootId, "", latestAnchor, { preserveReturnStack: true, defaultBottom: true });
+        if (!isDesktopDrawerViewport()) {
+          trimDrawerReturnToKind("notes");
+          closeWorkerDrawer({ immediate: true });
+        }
+        openThreadDrawer(rootId, "", latestAnchor, { defaultBottom: true });
         return;
       }
       openThreadFromAnywhere(rootId, "");

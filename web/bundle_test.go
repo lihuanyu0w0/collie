@@ -17,8 +17,11 @@ import (
 
 func TestBundleFSCompliance(t *testing.T) {
 	t.Parallel()
-	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppThreadJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
+	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
 		t.Fatalf("fstest.TestFS(web.FS): %v", err)
+	}
+	if _, err := FS.ReadFile("app-thread.js"); err == nil {
+		t.Fatalf("app-thread.js must no longer be served by web.FS")
 	}
 }
 
@@ -44,7 +47,7 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 			t.Fatalf("%s manifest mismatch:\n  manifest=%v\n  embedded=%v", dir, manifest, disk)
 		}
 	}
-	allJSManifest := append(append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppThreadJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...)
+	allJSManifest := append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...)
 	checkDir("js", ".js", allJSManifest)
 	checkDir("css", ".css", AppCSSFiles)
 
@@ -59,7 +62,7 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	t.Parallel()
 	// 1. Every individual web/js/*.js module must pass `node --check` and strict parse.
-	for _, rel := range append(append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppThreadJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...) {
+	for _, rel := range append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...) {
 		if out, err := runNodeCheck(t, "", rel); err != nil {
 			t.Fatalf("node --check web/%s failed: %v\n%s", rel, err, string(out))
 		}
@@ -79,7 +82,6 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	}
 	checkSync("readWebAppJS", AppJS())
 	checkSync("readWebAppPanelsJS", AppPanelsJS())
-	checkSync("readWebAppThreadJS", AppThreadJS())
 	checkSync("readWebAppWorkerJS", AppWorkerJS())
 	checkSync("readWebAppViewerJS", AppViewerJS())
 	checkSync("readWebAppCSS", AppCSS())
@@ -91,7 +93,6 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	}{
 		{"app.js", AppJS()},
 		{"app-panels.js", AppPanelsJS()},
-		{"app-thread.js", AppThreadJS()},
 		{"app-worker.js", AppWorkerJS()},
 		{"app-viewer.js", AppViewerJS()},
 	} {
@@ -502,7 +503,6 @@ func TestDemoScriptSingleSourceOfTruthAndSync(t *testing.T) {
 	}{
 		{"--list-js", AppJSFiles},
 		{"--list-panels-js", AppPanelsJSFiles},
-		{"--list-thread-js", AppThreadJSFiles},
 		{"--list-worker-js", AppWorkerJSFiles},
 		{"--list-viewer-js", AppViewerJSFiles},
 		{"--list-css", AppCSSFiles},
@@ -565,7 +565,7 @@ var AppCSSFiles = []string{
 		t.Fatalf("DEMO_OUT_DIR=%s sh scripts/demo.sh failed: %v\n%s", tmpOut, err, string(out))
 	}
 
-	for _, rel := range []string{"app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "app.css"} {
+	for _, rel := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css"} {
 		built, err := os.ReadFile(filepath.Join(tmpOut, rel))
 		if err != nil {
 			t.Fatalf("read built %s: %v", rel, err)
@@ -608,7 +608,6 @@ var AppCSSFiles = []string{
 	}{
 		{"app.js", applyDemoRewrites(AppJS())},
 		{"app-panels.js", applyDemoRewrites(AppPanelsJS())},
-		{"app-thread.js", applyDemoRewrites(AppThreadJS())},
 		{"app-worker.js", applyDemoRewrites(AppWorkerJS())},
 		{"app-viewer.js", applyDemoRewrites(AppViewerJS())},
 	} {
@@ -766,7 +765,7 @@ func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 		totalDef += def
 		t.Logf("first5 %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
 	}
-	for _, lazy := range []string{"app-thread.js", "app-panels.js", "app-worker.js", "app-viewer.js"} {
+	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js"} {
 		b, err := FS.ReadFile(lazy)
 		if err != nil {
 			t.Fatalf("FS.ReadFile(%s): %v", lazy, err)

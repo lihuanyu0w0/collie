@@ -439,12 +439,7 @@ html.is-idle .np-skel-bar { animation: none; }
 .np-adhoc-link:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: 2px; color: var(--fg); }
 .np-adhoc-link.is-stuck { color: var(--danger); font-weight: 450; }
 .np-adhoc-link.is-stuck:hover { color: var(--danger); opacity: .82; }
-.td-node.is-focused.is-focus-attn::after { background: color-mix(in oklab, var(--attn) 9%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--attn) 68%, transparent); }
-.td-node.is-focused.is-focus-stuck::after { background: color-mix(in oklab, var(--danger) 9%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--danger) 68%, transparent); }
 #v-collie :is(.msg, .event).flash.is-flash-stuck::before { background: color-mix(in oklab, var(--danger) 13%, transparent); border-left-color: color-mix(in oklab, var(--danger) 72%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .td-node.is-focused:is(.is-focus-attn, .is-focus-stuck)::after { animation: cm-flash-breath 1350ms ease-in-out forwards; }
-}
 .np-item-note {
   min-width: 0;
   padding-left: 17px; padding-top: 2px;
@@ -662,7 +657,8 @@ html.is-idle .np-skel-bar { animation: none; }
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-collie .composer,
   #v-collie.is-collie-gliding .thread,
   #v-collie.is-collie-gliding .working-row,
-  #v-collie.is-collie-gliding .composer { will-change: transform; }
+  #v-collie.is-collie-gliding .composer,
+  #v-collie.is-collie-gliding .topic-stage-bar { will-change: transform; }
   #v-collie.is-collie-gliding .working-row .wk-t { animation-play-state: paused; }
 }
 @supports (-webkit-touch-callout: none) {
@@ -702,7 +698,7 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-chat-col: var(--drawer-col-cap);
     --notes-chat-comp: var(--drawer-comp-w);
   }
-  #v-collie :is(#super-thread, #super-working, #super-composer) {
+  #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
     --side-w: clamp(268px, calc(108px + 16vw), 300px);
     --notes-canvas: calc(100vw - var(--side-w));
     --notes-free: calc((var(--notes-canvas) - var(--col)) / 2);
@@ -713,17 +709,18 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-shift: calc(-1 * var(--notes-shift-abs));
   }
   @supports (width: round(nearest, 1px, 1px)) {
-    #v-collie :is(#super-thread, #super-working, #super-composer) {
+    #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
-  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
-  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer) {
+  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer, #topic-stage-bar),
+  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
     --side-w: 54px;
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
-  .app:not(.has-drawer) #v-collie #super-working {
+  .app:not(.has-drawer) #v-collie #super-working,
+  .app:not(.has-drawer) #v-collie #topic-stage-bar {
     padding-right: max(20px, calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
   .app:not(.has-drawer) #v-collie #super-composer {
@@ -737,12 +734,14 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   #v-collie.has-notes.is-collie-gliding .thread,
   #v-collie.has-notes.is-collie-gliding .working-row,
-  #v-collie.has-notes.is-collie-gliding .composer {
+  #v-collie.has-notes.is-collie-gliding .composer,
+  #v-collie.has-notes.is-collie-gliding .topic-stage-bar {
     transform: translate3d(var(--notes-shift), 0, 0);
   }
   #v-collie.has-notes:not(.is-collie-gliding) .thread,
   #v-collie.has-notes:not(.is-collie-gliding) .working-row,
-  #v-collie.has-notes:not(.is-collie-gliding) .composer {
+  #v-collie.has-notes:not(.is-collie-gliding) .composer,
+  #v-collie.has-notes:not(.is-collie-gliding) .topic-stage-bar {
     transform: translateX(var(--notes-shift));
   }
   /* When a right drawer opens on wide desktop, Notebook shifts to the left slot with 3-gutter equal breathing (A = B = C) */
@@ -761,7 +760,7 @@ html.is-idle .np-skel-bar { animation: none; }
   #v-collie.notes-left .notepane.is-hidden {
     transform: translate3d(-10px, 0, 0) scale(.988);
   }
-  .app #v-collie.has-notes.notes-left :is(#super-thread, #super-working) {
+  .app #v-collie.has-notes.notes-left :is(#super-thread, #super-working, #topic-stage-bar) {
     padding-left: calc(var(--notes-dock-w) + max(var(--notes-gutter-min), (100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
     padding-right: max(var(--notes-gutter-min), calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
   }
@@ -773,7 +772,7 @@ html.is-idle .np-skel-bar { animation: none; }
     padding-right: max(16px, calc((100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
   }
   .app #v-collie.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
-  .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
+  .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer, .topic-stage-bar) { transform: none; }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
      clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */
   .notepane > .np-inner {
@@ -824,7 +823,8 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   #v-collie.is-notes-shifting:not(.no-notes-anim) .thread,
   #v-collie.is-notes-shifting:not(.no-notes-anim) .working-row,
-  #v-collie.is-notes-shifting:not(.no-notes-anim) .composer {
+  #v-collie.is-notes-shifting:not(.no-notes-anim) .composer,
+  #v-collie.is-notes-shifting:not(.no-notes-anim) .topic-stage-bar {
     transition: transform 340ms var(--np-ease);
   }
   #v-collie:not(.no-notes-anim) .notepane.is-slot-exit-right {
@@ -878,7 +878,8 @@ html.is-idle .np-skel-bar { animation: none; }
 #v-collie.no-notes-anim .notepane .np-th-inactive-body-inner,
 #v-collie.no-notes-anim .thread,
 #v-collie.no-notes-anim .working-row,
-#v-collie.no-notes-anim .composer {
+#v-collie.no-notes-anim .composer,
+#v-collie.no-notes-anim .topic-stage-bar {
   transition: none !important;
   animation: none !important;
 }
@@ -1080,7 +1081,7 @@ html.is-idle .np-skel-bar { animation: none; }
   }
 }
 
-/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .threadpane / .workerpane */
+/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
   .notes-scrim {
@@ -1195,7 +1196,7 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
   .np-handle-pill, .np-sec-panel.is-mode-entering, .is-np-reveal, .np-skel-bar, .np-slash-tab,
-  #v-collie .thread, #v-collie .working-row, #v-collie .composer,
+  #v-collie .thread, #v-collie .working-row, #v-collie .composer, #v-collie .topic-stage-bar,
   .np-fold, .np-fold > .np-fold-inner,
   .np-adhoc-body > .np-adhoc-body-inner, .np-adhoc-link, .np-adhoc-toggle,
   .np-more-pill, .np-sec-chev, .notes-scrim, .notes-scrim.is-drag-dismissing,

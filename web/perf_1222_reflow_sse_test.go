@@ -33,7 +33,7 @@ const bundle = require("./scripts/web-bundle.cjs");
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
 
-function bootHarness(label, appSrc, threadSrc) {
+function bootHarness(label, appSrc) {
   const idxEnd = appSrc.lastIndexOf("})();");
   assert.ok(idxEnd > 0, label + ": missing IIFE closing");
   const bootNeedle = "  boot();\n";
@@ -56,7 +56,6 @@ function bootHarness(label, appSrc, threadSrc) {
     "    endCollieUserScroll,",
     "    syncNotebookExpanded,",
     "    setNotesOpen: (v) => { notesOpen = !!v; },",
-    "    getThreadApi: () => mountAppThreadIfRegistered(),",
     "  };",
   ].join("\n");
   const injectedApp = appSrc.slice(0, bootPos) + expose + "\n" + appSrc.slice(idxEnd);
@@ -193,7 +192,6 @@ function bootHarness(label, appSrc, threadSrc) {
   vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
   vm.runInContext(injectedApp, ctx, { filename: label + "/app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: label + "/app-thread.js" });
 
   const flushRAF = () => {
     const items = [...rafQueue.values()];
@@ -216,11 +214,11 @@ function bootHarness(label, appSrc, threadSrc) {
   };
 }
 
-function verifyBundle(label, appSrc, threadSrc) {
+function verifyBundle(label, appSrc) {
   assert.match(appSrc, /pinned\|workers\|entries\|topics\|threads\|ended_worker_index/, label + ": SLIM_SUPER_RE must detect pinned/workers/entries/topics/threads/ended_worker_index");
   assert.match(appSrc, /\(topics\|workers\)_patch|\(\?:topics\|workers\)_patch/, label + ": SLIM_SUPER_RE must detect workers_patch");
 
-  const env = bootHarness(label, appSrc, threadSrc);
+  const env = bootHarness(label, appSrc);
   const { T } = env;
 
   // 1) Missing baseline safety for pinned_unchanged & workers_unchanged
@@ -342,14 +340,10 @@ function verifyBundle(label, appSrc, threadSrc) {
   env.flushRAF();
   assert.equal(env.scroller._rectReads, 0, label + ": content-only ResizeObserver during active scroll must not read getBoundingClientRect");
   assert.equal(env.getEfpCalls(), 0, label + ": content-only ResizeObserver during active scroll must not call elementsFromPoint");
-
-  // 9) Thread drawer noteTdUnreadArrivals fast-skips layout reads when no new message arrived
-  assert.match(threadSrc, /if \(!pendingNewKeys\.length && tdUnreadNewCount === 0\) return null;/, label + ": noteTdUnreadArrivals must skip layout reads when no new candidate exists");
-  assert.match(threadSrc, /syncTdBottomState\(\{ deferJump: true \}\)/, label + ": tdBodyEl scroll listener must defer jump update to rAF");
 }
 
-verifyBundle("web", bundle.readWebAppJS("."), bundle.readWebAppThreadJS("."));
-verifyBundle("docs/demo", fs.readFileSync("docs/demo/app.js", "utf8"), fs.readFileSync("docs/demo/app-thread.js", "utf8"));
+verifyBundle("web", bundle.readWebAppJS("."));
+verifyBundle("docs/demo", fs.readFileSync("docs/demo/app.js", "utf8"));
 console.log("OK_PERF_1222_REFLOW_SSE");
 `
 	out, err := runNodeScript(t, "..", script)

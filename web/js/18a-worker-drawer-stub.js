@@ -128,7 +128,6 @@
     return false;
   }
   function openWorkerDrawer(opts = {}) {
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
     return runLazyWorkerAction("openWorkerDrawer", [opts], { guarded: true });
   }
@@ -142,7 +141,7 @@
       return;
     }
     pendingOpenWorker = { ...opts, worker, paneId, histId };
-    if (location.hash === "#/collie") {
+    if (location.hash === "#/collie" || location.hash.startsWith("#/collie?")) {
       route();
     } else {
       location.hash = "#/collie";

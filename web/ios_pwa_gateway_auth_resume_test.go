@@ -40,12 +40,11 @@ const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 const demoAppSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
-const demoThreadSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app-thread.js"), "utf8");
 const demoI18nSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "i18n.js"), "utf8");
 
 assert.ok(demoAppSrc.includes("isGatewayAuthChallenge"), "docs/demo/app.js synced with gateway auth classifier");
 assert.ok(demoAppSrc.includes("tryAutoReloadOnGatewayAuth"), "docs/demo/app.js synced with auto-reload self-heal");
-assert.ok(demoThreadSrc.includes("err?.toastOpts"), "docs/demo/app-thread.js synced with toastOpts passthrough");
+assert.ok(demoAppSrc.includes("err?.toastOpts"), "docs/demo/app.js synced with toastOpts passthrough");
 assert.equal(demoI18nSrc, i18nSrc, "docs/demo/i18n.js synced with web/i18n.js");
 
 function mkJSON(status, body, extraHeaders = {}) {

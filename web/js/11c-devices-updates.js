@@ -372,7 +372,7 @@
   }
   function hasUpdateDraft() {
     return !!(replyTo || superLocalSend || inlineDecisionDrafts.size || inlineDecisionFiles.size || devRename.key || devHubAddOpen) ||
-      ["#super-input", "#td-input", "#wd-input", "#input", "#x-input"].some((selector) => {
+      ["#super-input", "#wd-input", "#input", "#x-input"].some((selector) => {
         const input = $(selector);
         return input && (input.value || input.form?._files?.length || input === document.activeElement);
       });

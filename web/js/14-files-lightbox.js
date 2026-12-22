@@ -945,12 +945,10 @@
   }
   function openFile(path, opts = {}) {
     if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     return runLazyViewerAction("openFile", [path, opts], { guarded: true, channel: "file" });
   }
   function openWideFile(...args) {
     if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     return runLazyViewerAction("openWideFile", args, { guarded: true, channel: "file" });
   }
   function openSandboxedHtmlRemote(path, win) { return runLazyViewerAction("openSandboxedHtmlRemote", [path, win]); }
@@ -1800,7 +1798,6 @@
     renderSuper({ force: true, noEnterAnim: true });
     renderPendingBar();
     if (typeof renderPinsUI === "function") renderPinsUI();
-    if (activeThreadRoot) renderThreadDrawer();
     if (foldSnap) restoreChatDeleteFoldStates(foldSnap);
   }
   function chatDeletePayload(item) {
@@ -2336,13 +2333,8 @@
     }
     return "";
   }
-  function refreshGroundingVerifyUi(inDrawer = false) {
+  function refreshGroundingVerifyUi() {
     if (typeof renderSuper === "function") renderSuper();
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
-    if (inDrawer) {
-      const tb = $("#td-body");
-      if (tb) requestAnimationFrame(() => { tb.scrollTop = tb.scrollHeight; });
-    }
   }
   function clearGroundingVerifyConfirm(onlyEntryId = "") {
     const prevId = groundingVerifyConfirmId;
@@ -2409,7 +2401,6 @@
       groundingVerifyConfirmFallbackEl = null;
       groundingVerifyConfirmId = "";
     }
-    const inDrawer = !!triggerEl.closest?.("#thread-drawer");
     const promptText = tx("grounding.verifyPrompt", "请调工具核对一下上面这条回复里的关键信息，与实况一致就确认，有出入再说明");
     const entryTopic = resolveEntryTopicForVerify(entry);
     const reObj = { entry: entry.id, who: identityDisplayName(), text: entry.text || "" };
@@ -2417,21 +2408,20 @@
     const commitRead = (!anchorWin && isCollieNearBottom(mainSc)) || computeUnreadInfo().count === 0;
     groundingVerifyState.set(entryId, "sending");
     if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
     try {
       await sendSuper(promptText, reObj, false, undefined, {
         replyTo: entry.id,
         topic: entryTopic,
-        scrollBottom: !inDrawer,
+        scrollBottom: true,
         commitRead,
       });
       groundingVerifyState.set(entryId, "sent");
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(inDrawer);
+      refreshGroundingVerifyUi();
     } catch (err) {
       groundingVerifyState.delete(entryId);
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(false);
+      refreshGroundingVerifyUi();
       toast(err?.message || tx("grounding.verifyFailed", "核查请求发送失败"), "attn");
     }
   }
@@ -2556,7 +2546,7 @@
     if (typeof IntersectionObserver === "function") {
       const target = btn?.classList?.contains("thumb") ? btn : img;
       if (observedThumbImgs.has(target)) return;
-      const scrollRoot = target.closest?.(".viewer, .scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+      const scrollRoot = target.closest?.(".viewer, .scroller, #fv-body, #rv-scroller, .wd-body") || null;
       const io = getThumbObserver(scrollRoot);
       if (io) {
         observedThumbImgs.add(target);
@@ -2714,7 +2704,7 @@
       const card = vid.closest?.(".att-video-card") || vid;
       if (typeof IntersectionObserver === "function") {
         if (observedVideos.has(card)) continue;
-        const scrollRoot = card.closest?.(".scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+        const scrollRoot = card.closest?.(".scroller, #fv-body, #rv-scroller, .wd-body") || null;
         const io = getVideoObserver(scrollRoot);
         if (io) {
           observedVideos.add(card);
@@ -2786,8 +2776,6 @@
   function getRichHostId(el) {
     const msg = el?.closest?.(".msg[data-id]");
     if (msg?.dataset?.id) return msg.dataset.id;
-    const td = el?.closest?.(".td-node[data-entry-id]");
-    if (td?.dataset?.entryId) return td.dataset.entryId;
     const fv = el?.closest?.("#fv-code-src, #rv-code-src");
     if (fv?.id) return fv.id;
     return "";
@@ -2795,7 +2783,7 @@
   function getRichBlockKey(el, kind, selector) {
     if (!el) return "";
     if (el._richKey) return el._richKey;
-    const host = el.closest?.(".msg[data-id], .td-node[data-entry-id], #fv-code-src, #rv-code-src");
+    const host = el.closest?.(".msg[data-id], #fv-code-src, #rv-code-src");
     if (!host) return "";
     const id = getRichHostId(el);
     if (!id) return "";
@@ -3582,9 +3570,6 @@
     if (resolved.inFv) {
       return { ...extra, fromFileNav: true, preserveReturnStack: true };
     }
-    if (el.closest?.("#thread-drawer") && activeThreadRoot) {
-      return { ...extra, returnTo: captureThreadReturnTo() };
-    }
     if (el.closest?.("#notes-pane") && drawerShell().isNotesOpen()) {
       const ret = captureNotesReturnTo();
       drawerShell().clearNotesOverlay();
@@ -3685,8 +3670,8 @@
       openLightbox([{ path: wideImg.dataset.wideImg, alt: wideImg.getAttribute("alt") || "" }], 0);
       return;
     }
-    const rawImg = e.target.closest(".msg img, .td-text img, .mem-body img, .fv-md img, .rv-md img");
-    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, .td-av, a[href]")) {
+    const rawImg = e.target.closest(".msg img, .mem-body img, .fv-md img, .rv-md img");
+    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, a[href]")) {
       const u = rawImg.currentSrc || rawImg.getAttribute("src") || "";
       if (u) {
         e.preventDefault();

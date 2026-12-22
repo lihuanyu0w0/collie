@@ -22,11 +22,10 @@ const _workerSrc = bundle.readWebAppWorkerJS();
 const _viewerSrc = bundle.readWebAppViewerJS();
 const _allAppSrc = bundle.readWebAllAppJS();
 const panelsSrc = bundle.readWebAppPanelsJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static HTML / CSS Contracts ───
-// 1a) Unified 3-in-1 right drawer shell (.side-drawer) + zero left blank void (.sd-inner { width: 100% })
-for (const id of ["file-view", "thread-drawer", "worker-drawer"]) {
+// 1a) Unified right drawer shell (.side-drawer) + zero left blank void (.sd-inner { width: 100% })
+for (const id of ["file-view", "worker-drawer"]) {
   assert.ok(new RegExp('id="' + id + '"').test(htmlSrc), "missing drawer #" + id);
 }
 assert.ok(cssSrc.includes("@property --drawer-w") && cssSrc.includes("inherits: false"), "--drawer-w must register as non-inheriting @property");
@@ -231,7 +230,6 @@ vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/
 vm.runInNewContext(_workerSrc, ctx, { filename: "web/app-worker.js" });
 vm.runInNewContext(_viewerSrc, ctx, { filename: "web/app-viewer.js" });
 vm.runInNewContext(panelsSrc, ctx, { filename: "web/app-panels.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 // 2a) easeOutSilk curve monotonicity & exact endpoints
@@ -274,24 +272,25 @@ getEl("#wd-composer-collapse").dispatch("click");
 assert.equal(getEl("#wd-composer").hidden, true, "clicking 收起 collapses composer back to peek bar");
 assert.equal(getEl("#wd-peek-foot").hidden, false);
 
-// Seamless 3-way mutual exclusion & 100% identical unified desktop width: Worker -> Thread -> File -> Close (#t12811)
+// Desktop linked-topic button switches center topic filter in-place while keeping Worker drawer open; File <-> Worker remain mutually exclusive with shared --drawer-w
 const workerDrawerW = getEl("#app").style.getPropertyValue("--drawer-w");
 assert.ok(workerDrawerW, "worker drawer sets unified --drawer-w");
 getEl("#wd-topic-btn").dispatch("click");
-assert.equal(getEl("#app").classList.contains("has-worker"), false, "switching to thread closes worker drawer");
-assert.equal(getEl("#app").classList.contains("has-thread"), true, "thread drawer opens seamlessly");
+assert.equal(getEl("#app").classList.contains("has-worker"), true, "desktop linked-topic click keeps worker drawer open alongside center topic filter");
+assert.equal(getEl("#v-collie").classList.contains("is-topic-filtered"), true, "linked-topic click activates in-place topic filter");
 assert.equal(getEl("#app").classList.contains("has-drawer"), true);
-assert.equal(getEl("#app").style.getPropertyValue("--drawer-w"), workerDrawerW, "thread drawer shares 100% identical default width with worker drawer");
+assert.equal(getEl("#app").style.getPropertyValue("--drawer-w"), workerDrawerW, "worker drawer keeps identical default width during topic filter");
 
 T.showFilePane();
-assert.equal(getEl("#app").classList.contains("has-thread"), false, "opening file preview closes thread drawer");
+assert.equal(getEl("#app").classList.contains("has-worker"), false, "opening file preview closes worker drawer");
 assert.equal(getEl("#app").classList.contains("has-file"), true, "file preview opens seamlessly");
 assert.equal(getEl("#app").classList.contains("has-drawer"), true);
-assert.equal(getEl("#app").style.getPropertyValue("--drawer-w"), workerDrawerW, "file preview shares 100% identical default width with worker & thread drawers");
+assert.equal(getEl("#app").style.getPropertyValue("--drawer-w"), workerDrawerW, "file preview shares 100% identical default width with worker drawer");
 
 T.closeFilePane({ immediate: true });
 assert.equal(getEl("#app").classList.contains("has-file"), false);
 assert.equal(getEl("#app").classList.contains("has-drawer"), false);
+T.closeThreadDrawer({ immediate: true });
 
 // 2c) Section-1 inline slash switch 话题 <-> 书签 replaces ONLY section-1 panel while 今日产物 & 下一条定时 stay untouched (#t12744, #t12746)
 T.setSup({

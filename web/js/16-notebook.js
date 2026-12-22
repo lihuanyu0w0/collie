@@ -212,7 +212,7 @@
     if (colEl?.classList?.contains("is-collie-gliding") || colEl?.classList?.contains("is-notes-shifting")) {
       colEl.classList.remove("is-collie-gliding", "is-notes-shifting");
     }
-    for (const el of [$("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
+    for (const el of [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
   }
   function syncCollieLeftShift(mode, opts = {}) {
     const nextMode = mode === "notes" && isWideNotesViewport() ? "notes" : "none";
@@ -222,7 +222,7 @@
     const prevMode = _collieShiftMode, prevTarget = _collieShiftTarget;
     const wasActive = !!_collieShiftTimer;
     _collieShiftMode = nextMode; _collieShiftTarget = targetX;
-    const colEl = $("#v-collie"), els = [$("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
+    const colEl = $("#v-collie"), els = [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
     const settle = () => {
       stopCollieShiftTransition();
       _collieShiftCur = targetX;
@@ -1374,12 +1374,11 @@
     if (isWideNotesViewport()) persistSidePanePref(targetMode);
     else sidePaneOverlay = targetMode;
     if (!notebookData) _nbInitialLoadArmed = true;
-    const hadThread = !!activeThreadRoot, hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
-    const keepRightDrawer = (hadThread || hadWorker || hadFile) && isWideNotesViewport();
+    const hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
+    const keepRightDrawer = (hadWorker || hadFile) && isWideNotesViewport();
     if (keepRightDrawer) setDrawerLeftSlot("notes");
-    if ((hadThread || hadWorker || hadFile) && !keepRightDrawer) {
+    if ((hadWorker || hadFile) && !keepRightDrawer) {
       if (targetMode === "threads") { const entries = allKnownEntries(); renderCollieThreadsMenu(computeReplyThreads(entries), entries); }
-      if (hadThread) closeThreadDrawer({ rerender: true, dismissAll: true });
       if (hadWorker) closeWorkerDrawer({ dismissAll: true });
       if (hadFile) closeFilePane({ dismissAll: true });
     } else {
@@ -1500,8 +1499,8 @@
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
-    if (!isWideNotesViewport()) { sidePaneOverlay = ""; syncNotebookVisibility(); }
-    else if (notesExpanded) setNotesExpanded(false);
+    if (!isWideNotesViewport()) { ev.preventDefault(); sidePaneOverlay = ""; syncNotebookVisibility(); }
+    else if (notesExpanded) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
@@ -1545,7 +1544,7 @@
       syncDrawerBackButtons();
     }
     const desktopMode = isDesktopDrawerViewport();
-    if (!desktopMode) for (const el of [pane, tdDrawer, wdDrawer]) if (el?.style) el.style.width = "";
+    if (!desktopMode) for (const el of [pane, wdDrawer]) if (el?.style) el.style.width = "";
     if (pane && !pane.hidden) { if (desktopMode) setFileW(unifiedDrawerW()); syncFileWidenUI(); }
     if (activeWorkerKey) { if (wChanged) applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
   }, { passive: true });

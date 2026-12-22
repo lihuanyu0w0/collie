@@ -258,12 +258,11 @@
   // Repaint surfaces that embed peer avatars after an async seed lands.
   function repaintPeerAvatarSurfaces() {
     try {
-      for (const sel of ["#super-thread", "#td-list"]) {
+      for (const sel of ["#super-thread"]) {
         const el = $(sel);
         if (el) { el._html = ""; el._sig = ""; }
       }
       try { renderSuper({ force: true }); } catch {}
-      try { renderThreadDrawer(); } catch {}
       try {
         if (intModal?.open && intModalKind === "peers") {
           patchPeerCardAvatar();
@@ -498,14 +497,13 @@
       if (navIco) navIco.innerHTML = collieAvatarImgHTML();
     } catch {}
     syncNavCollieLabel();
-    for (const sel of ["#super-thread", "#td-list"]) {
+    for (const sel of ["#super-thread"]) {
       const el = $(sel);
       if (el) { el._html = ""; el._sig = ""; }
     }
     try { renderSide(); } catch {}
     try { renderSuper({ force: true }); } catch {}
     try { invalidateCollieThreadsMenu?.(); renderCollieThreadsMenu?.(); } catch {}
-    try { renderThreadDrawer(); } catch {}
     try { window.__collieRefreshSearchResults?.(); } catch {}
     try { syncReplyDraftWho(); } catch {}
     try { if (typeof view !== "undefined" && view === "prefs") renderPrefs(); } catch {}
@@ -2063,7 +2061,7 @@
   guardPopoverClosePin($("#peer-action-popover"));
   guardPopoverClosePin($("#wd-more-menu"));
   guardPopoverClosePin($("#wd-topic-menu"));
-  guardPopoverClosePin($("#td-topic-switch-pop"));
+  guardPopoverClosePin($("#tsb-more-menu"));
   function syncOverlayLayer(pop, back, { showPop, showBack, host }) {
     const targetHost = host || document.body;
     if (showPop) {
@@ -2460,7 +2458,7 @@
     positionPick();
   }, { capture: true, passive: true });
   document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") syncPick(e.target); });
-  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "td-list", "live-list", "recent-list", "shells", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
+  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "live-list", "recent-list", "shells", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
   const NO_SELECT_ANCESTOR_SEL = [...NO_SELECT_IDS].map((id) => "#" + id).join(",");
   let _screenSkipHost = null;
   let _wdScreenSkipHost = null;
@@ -4406,10 +4404,6 @@
     }
     return parts.join(",");
   }
-  function isEntryCollieProcessing(entryId) {
-    if (!entryId) return false;
-    return sup.msg_states?.[entryId]?.state === "processing";
-  }
   function hasAnyProcessingMsgState() {
     const ms = sup.msg_states;
     if (!ms || typeof ms !== "object") return false;
@@ -4462,7 +4456,7 @@
         msgStateRevealTimer = 0;
         syncMsgStateTracking(sup, true);
         if (view === "collie") renderSuper({ busyTimer: true });
-        if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer();
+        if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI();
       }, soonestDelay);
     }
   }
@@ -4507,7 +4501,7 @@
   let liveComposeTimer = 0;
   const LIVE_SIDE = 1, LIVE_PENDING_BARS = 2, LIVE_SUPER = 4, LIVE_UPDATE_ENTRY = 8, LIVE_HEAD = 16;
   function isAnyMobileSheetAnimating() {
-    for (const id of ["#worker-drawer", "#thread-drawer", "#file-view"]) {
+    for (const id of ["#worker-drawer", "#file-view"]) {
       const el = $(id);
       if (el && (el.classList?.contains("is-sheet-opening") || el.classList?.contains("is-sheet-prep") || el.classList?.contains("is-sheet-closing") || el.classList?.contains("is-drag-dismissing") || (el._slideSettleAt && el._slideSettleAt > performance.now() + 16))) {
         return true;
@@ -4801,7 +4795,6 @@
   }
   bindCompositionGuard($("#super-input"));
   bindComposerFocusGuard($("#super-input"));
-  bindCompositionGuard($("#td-input"));
 
   var sseStreamOffline = false;
   function setSseStreamOffline(offline) {
@@ -4814,7 +4807,7 @@
     }
     if (booted && !cachePreAuth) {
       try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot) syncThreadDrawer(); } catch {}
+      try { if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
       try { renderCollieThreadsMenu?.(); } catch {}
     }
   }
@@ -6077,16 +6070,6 @@
     if (pk) push(pk);
     return keys;
   }
-  function topicPrimaryPinKey(th) {
-    const rawTopic = typeof th?.topic === "string" ? th.topic : "";
-    const lowTopic = normalizePinnedTopicKey(rawTopic);
-    if (lowTopic) return lowTopic;
-    const tk = th?.topicKey || normalizePinnedTopicToken(rawTopic);
-    if (tk) return tk;
-    const rid = typeof th?.rootId === "string" ? th.rootId.trim() : "";
-    if (rid) return rid.toLowerCase();
-    return typeof th?._pinKey === "string" ? th._pinKey.trim().toLowerCase() : "";
-  }
   function serverPinnedTopicKeySet(list = sup?.pinned_topics) {
     const set = new Set();
     if (!Array.isArray(list)) return set;
@@ -6389,8 +6372,6 @@
     if (numEl) rollCounterSlot(numEl, c > 0 ? String(c) : "", !!opts?.animate);
     const sayEl = btn.closest?.(".say");
     if (sayEl) sayEl.classList?.toggle?.("has-claps", c > 0);
-    const tdEl = btn.closest?.(".td-node");
-    if (tdEl) tdEl.classList?.toggle?.("has-claps", c > 0);
   }
   function applyClapDomInPlace(id, count, opts = null) {
     if (!id || typeof document?.querySelectorAll !== "function") return;
@@ -7283,7 +7264,7 @@
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    if (activeThreadRoot && th?.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
+    if (activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
     return true;
   }
   function markTopicRead(th, entry = null, opts = {}) {
@@ -7569,7 +7550,7 @@
     const allowPassiveArm = !!opts.allowDwellArm && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
     const boxPre = $("#super-thread");
     const scPre = boxPre?.parentElement;
-    const vpKey = `${scanKey}|st:${Math.round(scPre?.scrollTop || 0)}|ch:${scPre?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|td:${tdDrawer?.hidden ? 1 : 0}`;
+    const vpKey = `${scanKey}|st:${Math.round(scPre?.scrollTop || 0)}|ch:${scPre?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`;
     if (!fromUserScroll && !opts.settle && _hasAnyTopicUnread && vpKey === _lastTopicViewportKey) {
       return false;
     }
@@ -7618,7 +7599,7 @@
     const checkItems = [];
     for (let i = 0; i < unreadItems.length; i++) {
       const item = unreadItems[i];
-      if (activeThreadRoot && item.th.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
+      if (activeThreadRoot && item.th.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
         if (markTopicRead(item.th, item.cand, { entries, threadInfo: info, skipRender: true })) changed = true;
         continue;
       }
@@ -7703,7 +7684,7 @@
     }
     _lastTopicScanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
     _lastTopicViewportKey = (!changed && _hasAnyTopicUnread)
-      ? `${_lastTopicScanKey}|st:${Math.round(sc?.scrollTop || 0)}|ch:${sc?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|td:${tdDrawer?.hidden ? 1 : 0}`
+      ? `${_lastTopicScanKey}|st:${Math.round(sc?.scrollTop || 0)}|ch:${sc?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`
       : "";
     return changed;
   }
@@ -9510,7 +9491,6 @@
     },
     canFollowContentBottom() {
       if (anchorWin || !this.isStickyBottom() || isMainOverlayBlocked()
-        || (isDesktopThreadSideBySide() && !isDesktopMainFocused())
         || flashEntry.until > Date.now()) return false;
       return !isCollieAutoScrollLocked();
     },
@@ -10431,6 +10411,7 @@
       dismissedLocal.size ? [...dismissedLocal].join(",") : "",
       pickedReplyOpts.size ? [...pickedReplyOpts.entries()].map(([k, v]) => `${k}:${v.sending ? 1 : 0}:${v.state || "picked"}:${v.text}`).join(",") : "",
       openInlineDecisionId || "",
+      activeThreadRoot || "",
       superAsksGen,
       dayBounds(),
     ].join("|");
@@ -10543,7 +10524,7 @@
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "";
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -10559,7 +10540,12 @@
     else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
     else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
-    else if (h === "#/collie") next = "collie";
+    else if (h === "#/collie" || h.startsWith("#/collie?")) {
+      next = "collie";
+      if (h.startsWith("#/collie?")) {
+        try { collieHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+      }
+    }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
     else if (h === "#/prefs" || h.startsWith("#/prefs?")) { next = "prefs"; prefsHashTab = typeof parsePrefsHashTab === "function" ? parsePrefsHashTab(h) : ""; }
@@ -10576,7 +10562,7 @@
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
     }
-    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : h);
+    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
@@ -10593,12 +10579,21 @@
         const wantThread = pendingOpenThread;
         pendingOpenThread = null;
         openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread.focusId ? undefined : { defaultBottom: true });
+      } else if (next === "collie" && pendingOpenThread?.topic) {
+        const wantTopic = pendingOpenThread.topic;
+        pendingOpenThread = null;
+        openTopicByTitle(wantTopic, { skipHash: false });
       } else if (next === "collie" && pendingJumpEntry) {
         const wantEntry = pendingJumpEntry;
         const wantOpts = pendingJumpOpts;
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
+        if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
+        else openTopicByTitle(collieHashTopic, { skipHash: true });
+      } else if (next === "collie" && !collieHashTopic && activeThreadRoot && _topicFilterHashSynced) {
+        exitTopicFilter({ skipHash: true });
       }
       resetWideKeyboardInsetsOnRoute();
       return;
@@ -10625,7 +10620,7 @@
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
-          scrollTop: $("#td-body")?.scrollTop || 0,
+          scrollTop: viewScroller("collie")?.scrollTop || 0,
         });
       } else {
         threadByIdx.delete(prevIdx);
@@ -10649,7 +10644,6 @@
       if (superSearchOpen) closeSuperSearchFn?.(false);
       else hideSearchPanel();
       closeCollieMenus();
-      closeCollieThreadsPop({ sync: false });
       stopRouterHealthTick();
       drawerShell().closeAllForRouteLeave();
     }
@@ -10766,11 +10760,21 @@
         openWorkerDrawer(wantWorker);
       } else if (wantThread?.rootId) {
         openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread.focusId ? undefined : { defaultBottom: true });
+      } else if (wantThread?.topic) {
+        openTopicByTitle(wantThread.topic);
       } else if (wantEntry) {
         if (typeof requestAnimationFrame === "function") {
           ScrollController.scheduleFrame(() => jumpToEntry(wantEntry, wantEntryOpts || undefined));
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
+        }
+      } else if (collieHashTopic) {
+        if (cachePreAuth) {
+          pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };
+        } else if (/^e\d+$/.test(collieHashTopic)) {
+          openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
+        } else {
+          openTopicByTitle(collieHashTopic, { skipHash: true });
         }
       } else if (savedThread?.rootId) {
         openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
@@ -13123,9 +13127,6 @@
   }
   let activeThreadRoot = null;
   let activeThreadAnchor = "";
-  let _threadMainPin = null;
-  let drawerReplyTarget = null;
-  let drawerReplyExcerpt = "";
   const SEL_QUOTE_MAX_RUNES = 300;
   function cleanSelectionQuoteText(raw) {
     const s = String(raw ?? "")
@@ -13144,11 +13145,6 @@
   }
   let pendingOpenThread = null;
   let pendingOpenWorker = null;
-  let tdLastSig = "";
-  let tdLastCount = 0;
-  let tdForceScroll = false;
-  let tdOpenFocus = null;
-  var tdDraftRoot = null;
   const tdRootFetchTried = new Set();
   const ICON_TOPIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 11a2 2 0 0 1-2 2H7l-3.5 3V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M15.5 8.5h3a2 2 0 0 1 2 2V20L17 17h-6.5a2 2 0 0 1-2-2v-2"/></svg>`;
   const ICON_RE_CHEV = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
@@ -14302,20 +14298,9 @@
   }
   function writeDraftMapToStore(key, map) {
     if (typeof store === "undefined" || !map) return;
-    let protectKey = "";
-    if (typeof tdDraftRoot === "string" && tdDraftRoot) {
-      if (key === "draft.threads") {
-        protectKey = tdDraftRoot;
-      } else if (key === "draft.threads.topics") {
-        for (const [k, v] of map.entries()) {
-          if (v === tdDraftRoot) protectKey = k;
-        }
-      }
-    }
     if (map.size > 24) {
       for (const k of [...map.keys()]) {
         if (map.size <= 24) break;
-        if (protectKey && k === protectKey) continue;
         map.delete(k);
       }
     }
@@ -14402,15 +14387,14 @@
   }
   hydrateInlineDraftsFromStore();
   const isInlineInputEl = (el) => !!(el?.dataset?.inlineInput);
-  const inlineScope = (d) => d ? $("#td-list") : $("#super-thread");
-  const inlineScroller = (d) => d ? $("#td-body") : ($("#super-thread")?.parentElement || null);
-  const isVoidInlineFocus = (ae, sc) => !ae || ae === document.body || ae === sc || ae === $("#super-thread") || ae === $("#td-list");
+  const inlineScope = () => $("#super-thread");
+  const inlineScroller = () => $("#super-thread")?.parentElement || null;
+  const isVoidInlineFocus = (ae, sc) => !ae || ae === document.body || ae === sc || ae === $("#super-thread");
   function getActiveInlineFocus() {
     const ae = document.activeElement;
     const inp = isInlineInputEl(ae) ? ae : ae?.closest?.("[data-inline-input]");
     if (!isInlineInputEl(inp) || !inp.isConnected || inp.closest?.("[data-inline-box]")?.hidden) return null;
-    const inDrawer = !!inp.closest?.("#thread-drawer");
-    return { inp, entryId: inp.dataset.inlineInput, inDrawer, scroller: inlineScroller(inDrawer) };
+    return { inp, entryId: inp.dataset.inlineInput, scroller: inlineScroller() };
   }
   const INLINE_FOCUS_HOLD_MS = 450;
   const INLINE_POINTER_HOLD_MAX_MS = 2000;
@@ -14421,15 +14405,7 @@
     if (!el || typeof el.closest !== "function") return null;
     const box = el.closest("form.reply-inline[data-inline-box]");
     if (!box || box.hidden || box.isConnected === false) return null;
-    if (box.closest?.("#thread-drawer")) return null;
     if (!box.closest?.("#super-thread")) return null;
-    return box;
-  }
-  function findVisibleDrawerInlineBox(el) {
-    if (!el || typeof el.closest !== "function") return null;
-    const box = el.closest("form.reply-inline[data-inline-box]");
-    if (!box || box.hidden || box.isConnected === false) return null;
-    if (!box.closest?.("#td-list") && !box.closest?.("#thread-drawer")) return null;
     return box;
   }
   function isMainInlineFocused(targetEl) {
@@ -14458,14 +14434,6 @@
     }, ms + 16);
   }
   function syncCollieInlineFocus(opts = {}) {
-    const td = $("#thread-drawer");
-    if (td && td.classList) {
-      const tdTarget = opts.targetEl !== undefined ? opts.targetEl : document.activeElement;
-      const tdActive = !opts.forceClear && !td.hidden && !!findVisibleDrawerInlineBox(tdTarget);
-      if (td.classList.contains("is-inline-focus") !== tdActive) {
-        td.classList.toggle("is-inline-focus", tdActive);
-      }
-    }
     const vc = $("#v-collie");
     if (!vc || !vc.classList) return false;
     const active = !opts.forceClear
@@ -14488,8 +14456,7 @@
   }
   function focusInlineDecisionInput(id, opts = {}) {
     if (!id) return null;
-    const inDrawer = !!opts.inDrawer;
-    const scEl = inlineScope(inDrawer);
+    const scEl = inlineScope();
     const escId = CSS.escape(id);
     const boxes = [...(scEl?.querySelectorAll?.(`form.reply-inline[data-inline-box="${escId}"]`) || [])];
     const visBox = boxes.find((b) => b && !b.hidden) || null;
@@ -14507,7 +14474,7 @@
     catch { try { inp.setSelectionRange?.(s, e); } catch {} }
     const box = inp.closest?.("[data-inline-box]");
     if (box && typeof inp.offsetHeight === "number" && inp.offsetHeight > 0) box._riLastH = inp.offsetHeight;
-    lastInlineFocusMeta = { id, inDrawer, at: performance.now() };
+    lastInlineFocusMeta = { id, at: performance.now() };
     syncCollieInlineFocus({ targetEl: inp });
     return inp;
   }
@@ -14519,7 +14486,6 @@
       selectionStart: typeof ae.selectionStart === "number" ? ae.selectionStart : null,
       selectionEnd: typeof ae.selectionEnd === "number" ? ae.selectionEnd : null,
       selectionDirection: ae.selectionDirection || "none",
-      inDrawer: scope.id === "td-list" || !!scope.closest?.("#thread-drawer"),
     };
   }
   function restoreInlineInputFocus(scope, snap) {
@@ -15368,7 +15334,6 @@
     return reactions.map((r) => `${r.kind}:${r.by}:${r.implicitSilentAck ? 1 : 0}:${r.canAskReply ? 1 : 0}:${r.note || ""}`).join("|");
   }
   function computeMsgStateContext(entries, opts = null) {
-    const inDrawer = !!opts?.inDrawer;
     const atBottom = opts?.atBottom !== undefined ? !!opts.atBottom : true;
     const retryingInBanner = !!opts?.retryingInBanner;
     const msMap = sup.msg_states && typeof sup.msg_states === "object" ? sup.msg_states : {};
@@ -15378,7 +15343,7 @@
     let lastVisibleId = "";
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
-      if (!e || (!inDrawer && isHiddenSuperEntry(e))) continue;
+      if (!e || isHiddenSuperEntry(e)) continue;
       if (e.id) lastVisibleId = e.id;
       const raw = e.id ? msMap[e.id] : null;
       if ((e.role === "user" || e.role === "collie") && raw && (raw.state === "queued" || raw.state === "processing")) {
@@ -15395,7 +15360,6 @@
     }
     queuedRevealBits.sort();
     return {
-      inDrawer,
       atBottom,
       retryingInBanner,
       msMap,
@@ -15412,47 +15376,24 @@
     const raw = ctx?.msMap ? ctx.msMap[id] : (sup.msg_states?.[id] || null);
     if (raw && raw.state) {
       if (raw.state === "missed") {
-        return {
-          kind: "missed",
-          entryId: id,
-          reason: raw.reason || "",
-          busy: msgActionInFlight.has("resend:" + id),
-        };
+        return { kind: "missed", entryId: id, reason: raw.reason || "", busy: msgActionInFlight.has("resend:" + id) };
       }
       const isUser = entry.role === "user";
       if (raw.state === "queued") {
         const reason = raw.reason || "";
-        if (!isUser) {
-          const inDrawer = !!ctx?.inDrawer;
-          const isBurst = !!ctx?.isBurst;
-          if (!reason && !inDrawer && !isBurst) {
-            const elapsed = queuedEntryElapsedMs(id, raw, ctx?.now || Date.now());
-            if (elapsed < MSG_QUEUED_REVEAL_MS) return null;
-          }
+        if (!isUser && !reason && !ctx?.isBurst) {
+          if (queuedEntryElapsedMs(id, raw, ctx?.now || Date.now()) < MSG_QUEUED_REVEAL_MS) return null;
         }
-        return {
-          kind: "queued",
-          entryId: id,
-          reason,
-          busy: reason === "paused" && msgResumeInFlight,
-        };
+        return { kind: "queued", entryId: id, reason, busy: reason === "paused" && msgResumeInFlight };
       }
       if (raw.state === "processing") {
         const reason = raw.reason || "";
         if (!isUser) {
-          const inDrawer = !!ctx?.inDrawer;
-          const isBurst = !!ctx?.isBurst;
           const atBottom = ctx?.atBottom !== undefined ? !!ctx.atBottom : true;
           const isLastVisible = !ctx?.lastVisibleId || id === ctx.lastVisibleId;
-          const showProcessing = inDrawer || isBurst || !atBottom || !isLastVisible || (reason === "retrying" && !ctx?.retryingInBanner);
-          if (!showProcessing) return null;
+          if (!(ctx?.isBurst || !atBottom || !isLastVisible || (reason === "retrying" && !ctx?.retryingInBanner))) return null;
         }
-        return {
-          kind: "processing",
-          entryId: id,
-          reason,
-          busy: false,
-        };
+        return { kind: "processing", entryId: id, reason, busy: false };
       }
     }
     const reactions = resolveUnifiedEntryReactions(entry, opts);
@@ -15512,10 +15453,7 @@
     pop.style?.removeProperty?.("--ack-pop-max-w");
     pop.style?.removeProperty?.("--ack-pop-shift");
     pop.classList.remove("is-pop-above");
-    const inDrawer = !!slot.classList?.contains?.("is-td-inline") || !!slot.closest?.("#thread-drawer");
-    const box = inDrawer
-      ? (slot.closest?.("#td-body") || slot.closest?.("#thread-drawer") || null)
-      : (slot.closest?.("#super-thread")?.parentElement || slot.closest?.("#v-collie") || null);
+    const box = slot.closest?.("#super-thread")?.parentElement || slot.closest?.("#v-collie") || null;
     const sr = slot.getBoundingClientRect();
     const rawBr = box && typeof box.getBoundingClientRect === "function"
       ? box.getBoundingClientRect()
@@ -15595,7 +15533,7 @@
     return !w || w === "你选择了" || w === "You picked" || w === "你" || w === "You" || w === "Collie";
   }
   function resolveDecisionReceiptCollieReply(e, res, allEntries, opts = null) {
-    if (!e || !e.id || !res || res.sending || opts?.inDrawer) return null;
+    if (!e || !e.id || !res || res.sending) return null;
     if (res.state !== "picked" && !(res.state === "custom" && res.inPlace)) return null;
     const replyMap = opts?.inPlaceCollieReplies;
     if (!replyMap || typeof replyMap.get !== "function") return null;
@@ -15673,9 +15611,7 @@
   function resolveDecisionReceiptReactions(e, res, allEntries, opts = null) {
     if (!e || !e.id || !res) return null;
     if (res.state === "dismissed" || res.state === "superseded") return null;
-    const matchedReply = !opts?.inDrawer
-      ? findDecisionInPlaceReply(e, res, allEntries, opts?.inPlaceReplies)
-      : null;
+    const matchedReply = findDecisionInPlaceReply(e, res, allEntries, opts?.inPlaceReplies);
     const byMap = new Map();
     for (const r of normalizeEntryReactions(e)) byMap.set(r.by, r);
     if (matchedReply) {
@@ -15732,7 +15668,7 @@
   }
   function renderUserLeftPawSlotHtml(ms, opts = null) {
     if (!userHasLeftPaw(ms)) return "";
-    const varCls = opts?.variant === "drawer" ? "is-td-inline" : "is-corner-paw";
+    const varCls = "is-corner-paw";
     const id = ms.entryId || "";
     if (ms.kind === "silent_ack" || ms.kind === "reaction") {
       const reactions = Array.isArray(ms.reactions) && ms.reactions.length
@@ -16317,9 +16253,6 @@
       if (typeof renderSuper === "function" && typeof view !== "undefined" && view === "collie") {
         renderSuper({ force: true, noEnterAnim: true });
       }
-      if (typeof renderThreadDrawer === "function" && typeof activeThreadRoot !== "undefined" && activeThreadRoot) {
-        renderThreadDrawer();
-      }
       if (typeof renderPrefs === "function" && typeof view !== "undefined" && view === "prefs" && document.activeElement?.id !== "prefs-delegate-label") {
         renderPrefs();
       }
@@ -16406,16 +16339,15 @@
         const isSwitchCard = Array.isArray(e.switch_options) && e.switch_options.length > 0;
         const showDelegate = !isSwitchCard && shouldShowDelegateDecisionBtn(e, optList, allEntries);
         const showDismiss = !isSwitchCard && isPending && isTopicOnlyPendingId(e.id);
-        const inDrawer = !!opts?.inDrawer;
-        const isMobileTarget = !inDrawer && replyTo?.entry === e.id && replyTo?.mode === "supplement";
-        const inlineOpen = !isSwitchCard && openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && (inDrawer || !narrow());
+        const isMobileTarget = replyTo?.entry === e.id && replyTo?.mode === "supplement";
+        const inlineOpen = !isSwitchCard && openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && !narrow();
         const savedDraft = getInlineDraft(e.id);
         const savedFiles = getInlineFiles(e.id);
         const hasDraft = !isSwitchCard && !inlineOpen && !isMobileTarget && (savedDraft.trim().length > 0 || savedFiles.length > 0);
         const filesSig = savedFiles.length
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
-        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${inDrawer ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}`;
+        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {
@@ -16451,13 +16383,12 @@
             return `<button type="button" class="reply-opt is-switch-opt${i === 0 ? " is-primary-switch" : ""}" data-opt="${esc(o)}" data-switch-opt-idx="${i}"><span class="reply-opt-txt">${esc(dispOpt)}</span></button>`;
           }).join("")}</div></div>`;
         }
-        const inDrawer = !!opts?.inDrawer;
-        const isMobileTarget = !inDrawer && replyTo?.entry === e.id && replyTo?.mode === "supplement";
-        const inlineOpen = openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && (inDrawer || !narrow());
+        const isMobileTarget = replyTo?.entry === e.id && replyTo?.mode === "supplement";
+        const inlineOpen = openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && !narrow();
         const savedDraft = getInlineDraft(e.id);
         const savedFiles = getInlineFiles(e.id);
         const hasDraft = !inlineOpen && !isMobileTarget && (savedDraft.trim().length > 0 || savedFiles.length > 0);
-        const taId = (inDrawer ? "ri-td-" : "ri-") + e.id;
+        const taId = "ri-" + e.id;
         const pill = inlinePillLayout(savedDraft);
         const recCls = isReceded ? " is-receded" : "";
         const filesHtml = renderInlineFilesHtml(e.id);
@@ -17071,12 +17002,6 @@
     if (/^[ \t]{0,3}(?:`{3,}|~{3,})/m.test(rawText)) return tx("collie.codeSnippet", "代码片段");
     return stripThreadMarkdownLine(plainLine(rawText));
   }
-  function threadCleanText(e) {
-    const t = threadEntryPlainText(e);
-    const line = firstCleanThreadLine(t);
-    if (line) return line.length > 120 ? line.slice(0, 120) + "…" : line;
-    return collieNotifySummary(t);
-  }
   function inPlaceReplySummaryText(e) {
     const raw = threadEntryPlainText(e);
     if (!raw) return "";
@@ -17306,10 +17231,6 @@
     const uTopic = effectiveEntryTopic(userEntry, entries);
     if (topicsConflict(tTopic, uTopic)) return false;
     return true;
-  }
-  function threadSnippet(text, max = 24) {
-    const clean = String(text || "").replace(/\s+/g, " ").trim();
-    return clean.length > max ? clean.slice(0, max) + "…" : clean;
   }
   const _entriesFpWeak = new WeakMap();
   function fnvHashStr(h, s) {
@@ -17745,14 +17666,18 @@
       if (entry.role !== "user" && entry.role !== "collie") continue;
       if (allMsgToRoot.has(id)) continue;
       const target = entry._localId && entry.re?.entry;
-      const th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      let th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      if (!th && entry._localId && entry.topic) {
+        const tk = normalizeTopicKey(entry.topic);
+        if (tk) th = [...allThreads.values()].find((cand) => cand.topicKey && cand.topicKey === tk) || null;
+      }
       if (th && !th.hasNewer && !topicsConflict(entry.topic, th.topic)) {
         th.list.push(entry);
         th.hasInPlace ||= !!entry.in_place;
         th.totalCount++;
         th.replyCount++;
         allMsgToRoot.set(id, th.rootId);
-        parents.set(id, target);
+        if (target) parents.set(id, target);
         continue;
       }
       const raw = threadEntryPlainText(entry);
@@ -17932,7 +17857,7 @@
     const dist = typeof opts?.dist === "number"
       ? opts.dist
       : (sc && sc.clientHeight > 0 ? (sc.scrollHeight - sc.scrollTop - sc.clientHeight) : 999);
-    const wasNearBottom = !!sc && sc.clientHeight > 0 && dist <= AT_BOTTOM_PX && !isDesktopDrawerFreezingMain();
+    const wasNearBottom = !!sc && sc.clientHeight > 0 && dist <= AT_BOTTOM_PX;
     wk.classList.toggle("is-jump-clear", wantClear);
     if (wantClear && wasNearBottom && !_inRenderSuper && !_isGlideActive() && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling) {
       ScrollController.restoreGeometry(sc, { atBottom: true });
@@ -19516,6 +19441,10 @@
     };
 
     let found = resolveAndFind();
+    if (!found.el && activeThreadRoot && typeof exitTopicFilter === "function") {
+      exitTopicFilter();
+      found = resolveAndFind();
+    }
     let m = found.el;
     let sel = found.sel;
     let switchedWindow = false;
@@ -19598,7 +19527,6 @@
       toast(tx("collie.msgTooOld", "找不到这条消息，可能已被删除"));
       return;
     }
-    if (isDesktopThreadSideBySide()) $("#v-collie")?.classList?.add("is-main-focused");
     ScrollController.releaseBottomStick({ cancelRAF: true });
     const box = $("#super-thread");
     const sc = box?.parentElement;
@@ -19928,7 +19856,7 @@
       btn.setAttribute?.("title", tip);
       return false;
     }
-    const sc = btn.closest?.(".td-body, .viewer.chatbg") || (view === "collie" ? viewScroller("collie") : null);
+    const sc = btn.closest?.(".viewer.chatbg") || (view === "collie" ? viewScroller("collie") : null);
     const canAnchor = !opts.skipScrollAnchor && sc && sc.clientHeight > 0
       && typeof sc.getBoundingClientRect === "function"
       && typeof btn.getBoundingClientRect === "function";
@@ -21150,7 +21078,6 @@
     };
     const revealSearchOverlay = (wasHidden) => {
       cancelPendingSearchClose();
-      closeCollieThreadsPop({ sync: false });
       closeCollieMenus();
       clearDrawerReturnStack({ syncHistory: false });
       superSearchOpen = true;
@@ -24060,12 +23987,12 @@
     if (superWorkingRotateTimer) { clearTimeout(superWorkingRotateTimer); superWorkingRotateTimer = 0; }
   }
   function scheduleSuperWorkingRotate(delayMs = SUPER_WK_ROTATE_MS) {
-    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "collie" || document.hidden || isDesktopThreadSideBySide()) return;
+    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "collie" || document.hidden) return;
     const pool = resolveThinkingPhrasePool();
     if (!hasDistinctThinkingPhrases(pool.items)) return;
     superWorkingRotateTimer = setTimeout(() => {
       superWorkingRotateTimer = 0;
-      if (!superWorkingTurnActive || view !== "collie" || document.hidden || isDesktopThreadSideBySide()) return;
+      if (!superWorkingTurnActive || view !== "collie" || document.hidden) return;
       if (collieScrolling || collieTouchActive) {
         scheduleSuperWorkingRotate(320);
         return;
@@ -24131,45 +24058,21 @@
   }
   function resumeRouterHealthTickIfActive() {
     if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    if (activeThreadRoot && tdWk && !tdWk.hidden) {
-      refreshThreadWorkingLive?.();
-      return;
-    }
     if (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck") {
       scheduleRouterHealthTick();
     }
   }
-  function advanceDrawerThinkingPhrase(curTdWk) {
-    if (!curTdWk || !curTdWk.classList?.contains?.("is-active")) return false;
-    if (superWorkingRotateTimer || prefersReducedMotion()) return false;
-    const pool = syncSuperWorkingDeckForPool(resolveThinkingPhrasePool());
-    if (!hasDistinctThinkingPhrases(pool.items)) return false;
-    const prevText = pool.items[superWorkingQuipIdx];
-    let nextIdx = pickNextSuperWorkingIdx(superWorkingQuipIdx, pool);
-    if (pool.items[nextIdx] === prevText) {
-      for (let tries = 0; tries < pool.items.length; tries++) {
-        const cand = pickNextSuperWorkingIdx(nextIdx, pool);
-        if (pool.items[cand] !== prevText) { nextIdx = cand; break; }
-      }
-    }
-    superWorkingQuipIdx = nextIdx;
-    return true;
-  }
   function scheduleRouterHealthTick() {
-    if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    const hasTd = !!(activeThreadRoot && tdWk && !tdWk.hidden);
-    const tdRotate = hasTd && tdWk.classList?.contains?.("is-active")
-      && !superWorkingRotateTimer && !prefersReducedMotion()
-      && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-    const tdHealth = hasTd && (tdWk.classList?.contains?.("is-slow") || tdWk.classList?.contains?.("is-stuck"));
-    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
-    if (!tdRotate && !tdHealth && !supHealth) {
+    if (document.hidden || view !== "collie" || isHubDisconnected()) {
       stopRouterHealthTick();
       return;
     }
-    const delayMs = tdRotate ? SUPER_WK_ROTATE_MS : 5000;
+    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
+    if (!supHealth) {
+      stopRouterHealthTick();
+      return;
+    }
+    const delayMs = 5000;
     if (routerHealthTickTimer) {
       if (routerHealthTickDelayMs === delayMs) return;
       clearTimeout(routerHealthTickTimer);
@@ -24180,27 +24083,16 @@
       routerHealthTickTimer = 0;
       routerHealthTickDelayMs = 0;
       if (document.hidden || view !== "collie" || isHubDisconnected()) return;
-      const curTdWk = $("#td-working");
       const curSupWk = $("#super-working");
-      const curHasTd = !!(activeThreadRoot && curTdWk && !curTdWk.hidden);
-      const curTdRotate = curHasTd && curTdWk.classList?.contains?.("is-active")
-        && !superWorkingRotateTimer && !prefersReducedMotion()
-        && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-      const curTdHealth = curHasTd && (curTdWk.classList?.contains?.("is-slow") || curTdWk.classList?.contains?.("is-stuck"));
       const curSupHealth = !!(curSupWk && !curSupWk.hidden && (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck"));
-      const rotated = curTdRotate ? advanceDrawerThinkingPhrase(curTdWk) : false;
-      if ((curTdRotate || curTdHealth) && typeof refreshThreadWorkingLive === "function") {
-        refreshThreadWorkingLive(rotated ? { fadePhrase: true } : null);
-      }
       if (curSupHealth) renderSuper({ busyTimer: true });
-      if (curTdRotate || curTdHealth || curSupHealth) scheduleRouterHealthTick();
+      if (curSupHealth) scheduleRouterHealthTick();
     }, delayMs);
   }
   async function triggerRouterNudge() {
     if (routerNudgeInFlight) return;
     routerNudgeInFlight = true;
     try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-    try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     try {
       await api("/api/super/router/nudge", { method: "POST", body: {} });
       toast(tx("collie.typing.nudgeSent", "已向 {name} 发送打断并续跑指令", { name: identityDisplayName() }));
@@ -24209,7 +24101,6 @@
     } finally {
       routerNudgeInFlight = false;
       try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     }
   }
   function renderRouterBlockedTermActionHTML(paneId) {
@@ -24497,26 +24388,16 @@
 
   const THREAD_DESKTOP_MIN = 1280;
   const DESKTOP_DRAWER_MQ = "(min-width: 1281px) and (hover: hover) and (pointer: fine)";
-  function isDesktopThreadSideBySide() {
-    return !!(activeThreadRoot && drawerShell().isDesktopViewport() && $("#app")?.classList?.contains("has-thread"));
-  }
-  function isDesktopMainFocused() {
-    return isDesktopThreadSideBySide() && !!$("#v-collie")?.classList?.contains("is-main-focused");
-  }
-  function isDesktopDrawerFreezingMain() {
-    return isDesktopThreadSideBySide() && (!isDesktopMainFocused() || !ScrollController.isStickyBottom());
-  }
   function snapCollieStickBottom(sc = viewScroller("collie")) {
     if (view !== "collie" || !sc || isMainOverlayBlocked() || ScrollController.initialAnchor || ScrollController.restore || olderBusy || ScrollController.activeJump) return;
-    if (isDesktopDrawerFreezingMain()) return;
     const af = getActiveInlineFocus();
-    if (af && !af.inDrawer) return;
+    if (af) return;
     if (isCollieAutoScrollLocked()) return;
     if (flashEntry.until > Date.now()) return;
     if (!ScrollController.isStickyBottom() || ScrollController.smoothScrolling) return;
     ScrollController.snapToBottom(sc, 140);
     if (!ScrollController.scheduleSuperRAF(() => {
-      if (view !== "collie" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isDesktopDrawerFreezingMain() || isCollieAutoScrollLocked()) return;
+      if (view !== "collie" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isCollieAutoScrollLocked()) return;
       if (!ScrollController.isStickyBottom()) return;
       ScrollController.snapToBottom(sc, 120);
       captureViewScroll("collie", null, navCur);
@@ -26223,7 +26104,7 @@
       if (wrapAfter) syncWorkingHealthExtra(wrapAfter);
       if (busyInfo.health === "slow" || busyInfo.health === "stuck") scheduleRouterHealthTick();
       if (!ctx.wasWorking) {
-        if (view === "collie" && !ctx.drawerSideBySide && !document.hidden && !prefersReducedMotion()) {
+        if (view === "collie" && !document.hidden && !prefersReducedMotion()) {
           const enterDelay = busyInfo.enterDelay || "";
           wk._enterDelayUntil = enterDelay === "pick" ? performance.now() + 140 : 0;
           if (wk.dataset) {
@@ -26248,11 +26129,11 @@
           }
         }
       }
-      if (busyInfo.rotating && !ctx.drawerSideBySide) scheduleSuperWorkingRotate();
+      if (busyInfo.rotating) scheduleSuperWorkingRotate();
       else stopSuperWorkingRotate();
     } else {
       stopSuperWorkingRotate();
-      if (!activeThreadRoot || $("#td-working")?.hidden) stopRouterHealthTick();
+      stopRouterHealthTick();
       syncWorkingHealthExtra(wk.querySelector?.(".wk-wrap"));
       if (wk._enterTimer) { clearTimeout(wk._enterTimer); wk._enterTimer = 0; }
       wk._enterDelayUntil = 0;
@@ -26431,15 +26312,8 @@
       if (activeThreadRoot && !knownThreadInfo.allThreads.has(activeThreadRoot) && activeThreadAnchor) {
         const migrated = knownThreadInfo.allMsgToRoot.get(activeThreadAnchor);
         if (migrated && knownThreadInfo.allThreads.has(migrated)) {
-          if (tdDraftRoot === activeThreadRoot) {
-            migrateThreadDraft(activeThreadRoot, migrated);
-            tdDraftRoot = migrated;
-          }
-          if (tdOpenFocus && tdOpenFocus.rootId === activeThreadRoot) {
-            tdOpenFocus.rootId = migrated;
-            tdOpenFocus.awaitingRootLoad = false;
-          }
           activeThreadRoot = migrated;
+          if (typeof syncTopicFilterHash === "function") syncTopicFilterHash(migrated);
         }
       }
     }
@@ -26465,10 +26339,11 @@
     return count ? `${count}:${h >>> 0}` : "0";
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey = "" }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
+      topicFilterKey,
       entriesFingerprint(allEntries),
       msgCtx.sig,
       sessionUnreadMarkerId
@@ -27867,7 +27742,13 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered = false, topicAfterItems = null }) {
+    if (topicFiltered) {
+      if (Array.isArray(topicAfterItems) && topicAfterItems.length) {
+        for (const it of topicAfterItems) items.push(it);
+      }
+      return;
+    }
     if (!anchorWin && !onbActiveNow && !isEmptyChat && shouldShowMobileNudge()) {
       let userTurns = 0, collieReplies = 0, lastRole = "";
       for (let i = 0; i < allEntries.length; i++) {
@@ -27900,13 +27781,23 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, topicFiltered = false, activeTopicTh = null } = ctx;
     const items = [];
-    if (olderShowRow) {
+    const topicPages = topicFiltered && typeof getTopicSlicePageItems === "function"
+      ? getTopicSlicePageItems(activeTopicTh)
+      : { beforeItems: [], afterItems: [] };
+    if (topicFiltered) {
+      for (const it of topicPages.beforeItems) items.push(it);
+    } else if (olderShowRow) {
       items.push({ key: "__earlier__", sig: "earlier|" + curLang(), render: () => earlierRowHTML("loading") });
     }
-    if (isEmptyChat) stickyRenderedQuotes.clear();
-    if (onbActiveNow || isEmptyChat) {
+    if (isEmptyChat && !topicFiltered) stickyRenderedQuotes.clear();
+    if (topicFiltered && !allEntries.length) {
+      if (!topicPages.beforeItems.length) {
+        const emptyLbl = tx("topic.emptySlice", "此话题暂无更多消息");
+        items.push({ key: "__topic_empty__", sig: `te|${curLang()}|${emptyLbl}`, render: () => `<div class="thread-empty">${esc(emptyLbl)}</div>` });
+      }
+    } else if (!topicFiltered && (onbActiveNow || isEmptyChat)) {
       if (onbActiveNow) {
         items.push({
           key: "__onboarding__",
@@ -27968,13 +27859,14 @@
 
       for (let ei = 0; ei < allEntries.length; ei++) {
         const e = allEntries[ei];
-        if (isHiddenSuperEntry(e) && !isAdjacentInPlaceEntry(e, adjacentInPlaceKeys)) continue;
+        const isOrphanInPlace = !!(topicFiltered && e && e.role === "user" && e.in_place && e.re?.entry && !entryById.has(e.re.entry));
+        if (isHiddenSuperEntry(e) && !isAdjacentInPlaceEntry(e, adjacentInPlaceKeys) && !isOrphanInPlace) continue;
         const eKey = entryKey(e) || ("__idx:" + ei);
         if (e.role === "event" && e.tone === "spawn") {
           const spRef = String(e.ref || "").trim();
           if (attachedSpawns.attachedSpawnKeys.has(eKey) || (spRef && latestSpawns.get(spRef) !== (entryKey(e) || e))) continue;
         }
-        if (sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
+        if (!topicFiltered && sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
           const uId = e.id;
           const uCnt = countEntriesFromMarker(allEntries, uId);
           const uRead = computeUnreadInfo(liveChatEntries(), readCursorId).count === 0;
@@ -28035,7 +27927,11 @@
         const curTopicId = explicitTopicKey
           ? ("t:" + explicitTopicKey)
           : (eRoot && curThObj && curThObj.totalCount >= 2 ? ("r:" + eRoot) : "");
-        const qi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        const rawQi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        // In topic-filtered stage, #topic-stage-bar already anchors the current topic; suppress redundant synthesized topic-only bars.
+        const qi = (topicFiltered && rawQi?.synthesizedTopic && !rawQi.isExcerpt && !rawQi.isExternalQuote && !rawQi.isWorkerQuote)
+          ? null
+          : rawQi;
         const qiTopicKey = qi ? normalizeTopicKey(qi.topicTitle || explicitTopic) : "";
         const shownTopicId = qiTopicKey ? ("t:" + qiTopicKey) : curTopicId;
         const isSameShownTopic = !!(shownTopicId && st.lastDayShownTopicId && st.lastDayShownTopicId === shownTopicId);
@@ -28111,7 +28007,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered, topicAfterItems: topicPages.afterItems });
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (!it || it.role !== "collie") continue;
@@ -28208,7 +28104,7 @@
           if (sub && !sub.classList.contains("flash")) sub.classList.add("flash");
         }
       }
-      if (activeThreadRoot) syncThreadDrawer();
+      if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -28218,7 +28114,7 @@
       syncActiveFileMarks(box, ctx.openFilePathNow);
       syncCitePillMarks(box);
       syncActiveThreadMarks(ctx.knownThreadInfo, { skipMenu: true });
-      if (activeThreadRoot) syncThreadDrawer();
+      if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       if (!needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -28533,6 +28429,26 @@
     return { ch, st, dist, nearBottom: !sc || ch <= 0 || dist <= AT_BOTTOM_PX };
   }
 
+  function resolveSuperEntriesForRender() {
+    const rawEntries = chatEntries();
+    const knownEntries = allKnownEntries();
+    const topicFiltered = !!activeThreadRoot;
+    const topicSlice = topicFiltered && typeof resolveFilteredSuperEntries === "function"
+      ? resolveFilteredSuperEntries(knownEntries, computeReplyThreads(knownEntries))
+      : null;
+    const allEntries = topicSlice ? topicSlice.entries : rawEntries;
+    const activeTopicTh = topicSlice ? topicSlice.th : null;
+    reconcileStaleReplyTo(allEntries);
+    for (const e of allEntries) {
+      if (e.id && e.pick && pickedReplyOpts.has(e.id) && !pickedReplyOpts.get(e.id)?.sending) {
+        pickedReplyOpts.delete(e.id);
+      }
+    }
+    const topicFilterKey = topicFiltered
+      ? `tf:${activeThreadRoot}:${tdLoadingRoot ? 1 : 0}:${tdPageBusy}:${tdPageError}:${activeTopicTh?.hasOlder ? 1 : 0}:${activeTopicTh?.hasNewer ? 1 : 0}`
+      : "";
+    return { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey };
+  }
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
     const force = opts === true || !!opts?.force;
@@ -28547,18 +28463,14 @@
     const restore = opts?.restore || null;
     const box = $("#super-thread"), wk = $("#super-working");
     const scroller = box.parentElement;
-    const drawerSideBySide = isDesktopThreadSideBySide();
-    const activeInlineMain = (() => {
-      const f = getActiveInlineFocus();
-      return f && !f.inDrawer ? f : null;
-    })();
+    const activeInlineMain = getActiveInlineFocus();
     const scrollLock = !forceBottom ? getCollieScrollLock(box) : null;
-    const drawerFreezeMain = !forceBottom && (isDesktopDrawerFreezingMain() || (!restore && (!!activeInlineMain || !!scrollLock)));
+    const drawerFreezeMain = !forceBottom && (!restore && (!!activeInlineMain || !!scrollLock));
     const holdRestore = !forceBottom && (restore || ScrollController.layoutLock?.snap || ScrollController.activeRestore());
     const scrolling = ScrollController.smoothScrolling || collieTouchActive || collieScrolling;
     const initialBottomLock = !forceBottom && !holdRestore && !activeThreadRoot && !anchorWin && !scrollLock
       && ScrollController.isBottomInitialAnchor();
-    const stickBottomLock = !forceBottom && !holdRestore && (!activeThreadRoot || isDesktopMainFocused()) && !anchorWin && !scrollLock
+    const stickBottomLock = !forceBottom && !holdRestore && !anchorWin && !scrollLock
       && ScrollController.isForceBottomActive();
     const activeJumping = !!activeJump;
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
@@ -28599,13 +28511,7 @@
     const wasSilentAck = !wk.hidden && !!wk.classList?.contains?.("is-ack-flash");
     const prevBusy = wasWorking ? (wk.querySelector?.(".wk-t")?.textContent ?? wk.textContent) : "";
     const r = sup.router || {};
-    const allEntries = chatEntries();
-    reconcileStaleReplyTo(allEntries);
-    for (const e of allEntries) {
-      if (e.id && e.pick && pickedReplyOpts.has(e.id) && !pickedReplyOpts.get(e.id)?.sending) {
-        pickedReplyOpts.delete(e.id);
-      }
-    }
+    const { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey } = resolveSuperEntriesForRender();
 
     const wasWkHidden = !!wk.hidden;
     const wasWkCollapsing = !wasWkHidden && (superSilentAckCollapsing || !!wk.classList?.contains?.("is-ack-collapsing"));
@@ -28629,14 +28535,13 @@
       : null;
 
     const { busy, busyChanged, topBarChanged } = syncSuperChrome(r, allEntries, wk, opts, {
-      drawerSideBySide, wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
+      wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
     });
     const wkMountedNow = (wasWkHidden || wasWkCollapsing) && !wk.hidden && !superSilentAckCollapsing;
     const wkHiddenNow = !wasWkHidden && !!wk.hidden;
-    const isEmptyChat = !allEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
-    const knownEntries = allKnownEntries();
-    const onbHistoryFreeNow = onbHistoryFree(allEntries);
-    const onbActiveNow = view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
+    const isEmptyChat = !rawEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
+    const onbHistoryFreeNow = onbHistoryFree(rawEntries);
+    const onbActiveNow = !topicFiltered && view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
     if (onbActiveNow && onb.loadState === "") loadOnboarding();
     applyOnbComposer(onbActiveNow ? onbPhase() : "inactive");
     const pendList = activePending();
@@ -28665,13 +28570,13 @@
     lastMsgNearBottom = mainAtBottomForMsg;
     const retryingInBanner = !!(busy && isSuperWorkingRetrying(r) && !anchorWin);
     const msgCtx = computeMsgStateContext(allEntries, {
-      inDrawer: false,
       atBottom: mainAtBottomForMsg,
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey,
     });
+    if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo);
 
     lastSuperFastSig = computeSuperFastSig(allEntries);
     if (view === "collie" && !cachePreAuth) {
@@ -28703,16 +28608,15 @@
         syncCitePillMarks(box);
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-          if (activeThreadRoot) syncThreadDrawer();
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-        if (activeThreadRoot) syncThreadDrawer();
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
           pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr,
+          topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();
@@ -28785,7 +28689,7 @@
 
       const restore = ScrollController.activeRestore();
       const focus = viewportChanged && !restore && getActiveInlineFocus();
-      if (focus && !focus.inDrawer && focus.scroller === sc) {
+      if (focus && focus.scroller === sc) {
         ensureInlineCardVisible(sc, focus.entryId, { instant: true });
         ScrollController.rememberReadingPosition(sc);
         updateSuperJump();
@@ -29026,6 +28930,12 @@
       if (view !== "collie" || activeJump || !sc || performance.now() < programmaticScrollUntil) return;
       const st = typeof opts?.st === "number" ? opts.st : sc.scrollTop;
       if (st < 0) return;
+      if (activeThreadRoot) {
+        if (typeof maybeAutoLoadTopicPage === "function") {
+          maybeAutoLoadTopicPage({ direction: "before", st, sh: opts?.sh, ch: opts?.ch });
+        }
+        return;
+      }
       if (pendingOlderCommit) return;
       if (olderBusy) {
         if (!olderShowRow && !olderBgFetch && !collieTouchActive && !(collieTouchMomentum && collieScrolling) && st <= 60) {
@@ -29047,7 +28957,14 @@
       if (maxRange > 100 && st < edgePx) loadOlder();
     };
     const maybePrefetchNewer = (opts = null) => {
-      if (view !== "collie" || activeJump || !sc || !anchorWin || performance.now() < programmaticScrollUntil) return;
+      if (view !== "collie" || activeJump || !sc || performance.now() < programmaticScrollUntil) return;
+      if (activeThreadRoot) {
+        if (typeof maybeAutoLoadTopicPage === "function") {
+          maybeAutoLoadTopicPage({ direction: "after", st: opts?.st, sh: opts?.sh, ch: opts?.ch });
+        }
+        return;
+      }
+      if (!anchorWin) return;
       const sh = typeof opts?.sh === "number" ? opts.sh : sc.scrollHeight;
       const ch = typeof opts?.ch === "number" ? opts.ch : sc.clientHeight;
       const st = typeof opts?.st === "number" ? opts.st : sc.scrollTop;
@@ -29072,7 +28989,6 @@
       const nearBottom = !isProg && !anchorWin && (curCH <= 0 || distNow <= AT_BOTTOM_PX);
       if (!isProg) {
         collieResizeGraceUntil = 0;
-        _threadMainPin = null;
         ScrollController.readingPosition = null;
         abortJumpOnUserScroll();
         ScrollController.setBottomStick(nearBottom && !lockActive);
@@ -29174,53 +29090,6 @@
     if (typeof ResizeObserver !== "function") {
       addEventListener("resize", () => updateSuperJump(), { passive: true });
     }
-
-    const supportsScrollFade = typeof CSS !== "undefined"
-      && CSS.supports?.("animation-timeline", "scroll(self inline)")
-      && CSS.supports?.("mask-composite", "subtract")
-      && CSS.supports?.("mask-clip", "no-clip");
-    const bindHorizontalStrip = (el) => {
-      if (!el || el._hStripBound) return;
-      el._hStripBound = true;
-      el.addEventListener("wheel", (e) => {
-        if (e.ctrlKey) return;
-        const maxScroll = el.scrollWidth - el.clientWidth;
-        if (maxScroll <= 1) return;
-        if (!e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-        let delta = e.deltaY;
-        if (e.deltaMode === 1) delta *= 24;
-        else if (e.deltaMode === 2) delta *= Math.max(120, el.clientWidth * 0.8);
-        e.preventDefault();
-        el.scrollLeft += delta;
-      }, { passive: false });
-      const syncFade = () => {
-        const maxScroll = (el.scrollWidth || 0) - (el.clientWidth || 0);
-        const overflow = maxScroll > 1;
-        el.classList.toggle("is-overflow", overflow);
-        if (supportsScrollFade) return;
-        el.classList.toggle("more-start", overflow && el.scrollLeft > 1);
-        el.classList.toggle("more-end", overflow && el.scrollLeft < maxScroll - 1);
-      };
-      el._syncScrollFade = syncFade;
-      {
-        let raf = 0;
-        const schedule = () => {
-          if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
-          if (raf) return;
-          raf = requestAnimationFrame(() => {
-            raf = 0;
-            if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
-            syncFade();
-          });
-        };
-        if (!supportsScrollFade) el.addEventListener("scroll", schedule, { passive: true });
-        if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(el);
-        else addEventListener("resize", schedule, { passive: true });
-        syncFade();
-      }
-    };
-    bindHorizontalStrip($("#td-workers"));
-    bindHorizontalStrip($("#td-artifacts"));
     const resumePassiveReadOnUserInteract = () => {
       if (document.hidden || cachePreAuth || isLoginVisible() || isMainChatObscuredForRead(true)) return;
       if (flushPendingUnreadAnchor()) return;
@@ -29586,10 +29455,8 @@
     if (!opts.allowAnyView && view !== "collie") return false;
     const target = extractWorkerTargetFromEl(a);
     if (!target) return false;
-    const ret = (fromThreadRoot || a.closest?.("#thread-drawer")) && activeThreadRoot ? captureThreadReturnTo() : null;
-    const retOpt = ret ? { returnTo: ret } : {};
     ev.preventDefault();
-    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot, ...retOpt });
+    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot });
     return true;
   }
 
@@ -30231,7 +30098,7 @@
       ? box.querySelectorAll("form.reply-inline[data-inline-box]")
       : (typeof box.querySelector === "function" ? [box.querySelector("form.reply-inline[data-inline-box]")].filter(Boolean) : []);
     for (const form of forms) {
-      if (form && !form.hidden && form.isConnected !== false && !form.closest?.("#thread-drawer")) {
+      if (form && !form.hidden && form.isConnected !== false) {
         return form;
       }
     }
@@ -30269,20 +30136,17 @@
   function getCollieScrollLock(box = $("#super-thread")) {
     const af = getActiveInlineFocus();
     if (af) {
-      if (!af.inDrawer) {
-        return { reason: "inline", entryId: af.entryId || openInlineDecisionId || "", boxEl: af.inp?.closest?.("[data-inline-box]") || null };
-      }
+      return { reason: "inline", entryId: af.entryId || openInlineDecisionId || "", boxEl: af.inp?.closest?.("[data-inline-box]") || null };
     } else {
       const focusedBox = findVisibleMainInlineBox(document.activeElement);
       if (focusedBox) {
         return { reason: "inline", entryId: focusedBox.dataset?.inlineBox || openInlineDecisionId || "", boxEl: focusedBox };
       }
       const openBox = findOpenMainInlineBox(box);
-      if (openBox && !(activeThreadRoot && lastInlineFocusMeta?.inDrawer)) {
+      if (openBox) {
         return { reason: "inline", entryId: openBox.dataset?.inlineBox || openInlineDecisionId || "", boxEl: openBox };
       }
-      if (openInlineDecisionId && !(activeThreadRoot && lastInlineFocusMeta?.inDrawer)
-        && chatEntries().some((e) => e?.id === openInlineDecisionId)) {
+      if (openInlineDecisionId && chatEntries().some((e) => e?.id === openInlineDecisionId)) {
         return { reason: "inline", entryId: openInlineDecisionId, boxEl: null };
       }
       if (replyTo?.mode === "supplement" && replyTo.entry) {
@@ -30491,7 +30355,6 @@
   }
   function rerenderMsgStateViews() {
     if (view === "collie") renderSuper({ noEnterAnim: true });
-    if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer();
   }
   async function handleResendEntry(entryId) {
     const id = String(entryId || "").trim();
@@ -30678,7 +30541,7 @@
   document.addEventListener("pointerover", (ev) => {
     const btn = ev.target?.closest?.("button.silent-ack");
     if (!btn) return;
-    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-td-inline.has-ask-reply, .silent-ack-slot.is-td-inline.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
+    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
     if (!slot) return;
     if (!ev.relatedTarget || typeof btn.contains !== "function" || !btn.contains(ev.relatedTarget)) {
       slot.classList?.remove?.("is-dismissed-hover");
@@ -30696,7 +30559,7 @@
   document.addEventListener("focusin", (ev) => {
     const btn = ev.target?.closest?.("button.silent-ack, .ack-ask-btn");
     if (!btn) return;
-    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-td-inline.has-ask-reply, .silent-ack-slot.is-td-inline.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
+    const slot = btn.closest?.(".silent-ack-slot.is-corner-paw.has-ask-reply, .silent-ack-slot.is-corner-paw.has-reaction, .silent-ack-slot.is-receipt-react.has-reaction");
     if (!slot) return;
     slot.classList?.remove?.("is-dismissed-focus");
     alignMineAckPop(slot);
@@ -30711,10 +30574,10 @@
     if (ev.key !== "Escape" || ev.isComposing || ev.keyCode === 229) return;
     const openAcks = document.querySelectorAll?.("button.silent-ack.is-revealed") || [];
     if (openAcks.length) collapseOpenSilentAcks();
-    for (const hovered of document.querySelectorAll?.(".silent-ack-slot.is-corner-paw:hover, .silent-ack-slot.is-td-inline:hover, .silent-ack-slot.is-receipt-react:hover") || []) {
+    for (const hovered of document.querySelectorAll?.(".silent-ack-slot.is-corner-paw:hover, .silent-ack-slot.is-receipt-react:hover") || []) {
       hovered.classList?.add?.("is-dismissed-hover");
     }
-    const focusedSlot = document.activeElement?.closest?.(".silent-ack-slot.is-corner-paw, .silent-ack-slot.is-td-inline, .silent-ack-slot.is-receipt-react");
+    const focusedSlot = document.activeElement?.closest?.(".silent-ack-slot.is-corner-paw, .silent-ack-slot.is-receipt-react");
     if (focusedSlot) focusedSlot.classList?.add?.("is-dismissed-focus");
   });
 
@@ -30728,9 +30591,8 @@
   let superTypingIdleTimer = 0;
   let superTypingUploadTimer = 0;
   function hasActiveSuperUpload() {
-    for (const f of [$("#super-composer"), $("#td-composer")]) {
-      if ((f?._files || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
-    }
+    const f = $("#super-composer");
+    if ((f?._files || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
     for (const list of inlineDecisionFiles.values()) {
       if ((list || []).some((x) => x && !x.removed && (x.uploading || (!x.path && !x.err)))) return true;
     }
@@ -30778,7 +30640,7 @@
     if (uploading) {
       superTypingUploadTimer = setTimeout(() => {
         superTypingUploadTimer = 0;
-        pulseSuperTyping({ hasDraft: !!($("#super-input")?.value?.trim() || $("#td-input")?.value?.trim()), uploading: hasActiveSuperUpload() });
+        pulseSuperTyping({ hasDraft: !!($("#super-input")?.value?.trim()), uploading: hasActiveSuperUpload() });
       }, 1150);
     } else {
       superTypingIdleTimer = setTimeout(() => {
@@ -30870,7 +30732,6 @@
     const localSendTok = beginSuperLocalSend({ isPick });
     if (scrollBottom) {
       clearCollieDeferredNew();
-      if (isDesktopThreadSideBySide()) $("#v-collie")?.classList?.add("is-main-focused");
       if (anchorWin) exitAnchorWindowToTail();
       if (isKbFlipActive()) clearKbFlip({ flushVH: true });
       pendingUnreadAnchorOnVisible = false;
@@ -31009,12 +30870,12 @@
     } else if (r?.entry && shouldCommitRead) {
       commitChatRead(r.entry, { immediate: true });
     }
-    if (!sup.router?.alive && (view !== "collie" || anchorWin || isDesktopThreadSideBySide() || activeThreadRoot)) {
+    if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
     }
   }
 
-  function resolveVisibleScrollerBounds(sc, inDrawer = false) {
+  function resolveVisibleScrollerBounds(sc) {
     const sr = sc.getBoundingClientRect();
     let visTop = sr.top, visBottom = sr.bottom;
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -31023,7 +30884,7 @@
       const vvBottom = vvTop + vv.height;
       if (vvTop > visTop) visTop = vvTop;
       if (vvBottom < visBottom) {
-        const foot = inDrawer ? $("#td-composer") : $("#super-composer");
+        const foot = $("#super-composer");
         const footH = (foot && !foot.hidden && typeof foot.getBoundingClientRect === "function")
           ? Math.max(0, foot.getBoundingClientRect().height || 0) : 0;
         visBottom = Math.max(visTop + 40, vvBottom - footH);
@@ -31065,24 +30926,21 @@
   }
   function ensureInlineCardVisible(sc, entryId, opts = {}) {
     if (!sc || !entryId || sc.clientHeight <= 0) return;
-    const inDrawer = !!opts.inDrawer;
     const escId = CSS.escape(entryId);
-    const scope = inlineScope(inDrawer);
+    const scope = inlineScope();
     const boxes = [...(scope?.querySelectorAll?.(`[data-inline-box="${escId}"]`) || [])];
     const card = boxes.find((b) => b && !b.hidden) || scope?.querySelector?.(`[data-inline-box="${escId}"]`);
     if (!card || card.hidden || typeof card.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return;
-    const { sr, visTop, visBottom } = resolveVisibleScrollerBounds(sc, inDrawer);
+    const { sr, visTop, visBottom } = resolveVisibleScrollerBounds(sc, false);
     const cr = card.getBoundingClientRect();
     if (sr.height <= 0 || visBottom <= visTop) return;
-    let bottomPad = (!inDrawer && narrow()) ? 24 : 18;
-    if (!inDrawer) {
-      const jump = $("#super-jump");
-      const jumpHiddenByInline = $("#v-collie")?.classList?.contains?.("is-inline-focus") && !jump?.classList?.contains?.("has-lock-new");
-      if (jump && !jump.hidden && !jumpHiddenByInline && typeof jump.getBoundingClientRect === "function") {
-        const jr = jump.getBoundingClientRect();
-        if (jr.height > 0 && jr.top >= visTop && jr.top < visBottom) {
-          bottomPad = Math.max(bottomPad, Math.min(Math.ceil(visBottom - jr.top) + 12, Math.max(24, Math.floor((visBottom - visTop) * 0.4))));
-        }
+    let bottomPad = narrow() ? 24 : 18;
+    const jump = $("#super-jump");
+    const jumpHiddenByInline = $("#v-collie")?.classList?.contains?.("is-inline-focus") && !jump?.classList?.contains?.("has-lock-new");
+    if (jump && !jump.hidden && !jumpHiddenByInline && typeof jump.getBoundingClientRect === "function") {
+      const jr = jump.getBoundingClientRect();
+      if (jr.height > 0 && jr.top >= visTop && jr.top < visBottom) {
+        bottomPad = Math.max(bottomPad, Math.min(Math.ceil(visBottom - jr.top) + 12, Math.max(24, Math.floor((visBottom - visTop) * 0.4))));
       }
     }
     const delta = cr.bottom > visBottom - bottomPad ? cr.bottom - (visBottom - bottomPad) : cr.top < visTop + 14 ? cr.top - (visTop + 14) : 0;
@@ -31090,18 +30948,15 @@
     const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
     const want = Math.max(0, Math.min(maxTop, sc.scrollTop + delta));
     if (Math.abs(want - sc.scrollTop) < 2) return;
-    if (!inDrawer) {
-      ScrollController.cancelSuperRAF();
-      ScrollController.releaseBottomStick();
-      if (opts.instant) { ScrollController.writeTop(sc, want, { markMs: 240 }); updateSuperJump(); }
-      else smartScrollCollie(sc, want, { markMs: 280 });
-    } else if (opts.instant || prefersReducedMotion() || typeof sc.scrollTo !== "function") sc.scrollTop = want;
-    else sc.scrollTo({ top: want, behavior: "smooth" });
+    ScrollController.cancelSuperRAF();
+    ScrollController.releaseBottomStick();
+    if (opts.instant) { ScrollController.writeTop(sc, want, { markMs: 240 }); updateSuperJump(); }
+    else smartScrollCollie(sc, want, { markMs: 280 });
   }
   function closeInlineDecision(id, opts = {}) {
     if (!id || openInlineDecisionId !== id) return;
-    const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
-    const isComment = !opts.inDrawer && !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const sc = view === "collie" ? viewScroller("collie") : null;
+    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const wasNearBottom = !!(sc && !anchorWin && isCollieNearBottom(sc));
     const keepSnap = sc && !wasNearBottom && (isComment || !isCollieNearBottom(sc))
       ? (captureEntryAnchor(sc, id) || captureColliePos(sc))
@@ -31113,16 +30968,13 @@
     lastInlineFocusMeta = null;
     if (isInlineInputEl(document.activeElement)) document.activeElement.blur?.();
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-    if (!opts.inDrawer) {
-      syncCollieInlineFocus({ forceClear: true });
-      if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
-        ScrollController.armBottomStick({ clearRestore: true });
-      }
-      updateSuperJump();
+    syncCollieInlineFocus({ forceClear: true });
+    if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
+      ScrollController.armBottomStick({ clearRestore: true });
     }
-    if (activeThreadRoot) syncThreadDrawer();
+    updateSuperJump();
     if (opts.restoreFocus) {
-      const scope = opts.inDrawer ? $("#td-list") : $("#super-thread");
+      const scope = $("#super-thread");
       (scope?.querySelector?.(`[data-toggle-inline="${CSS.escape(id)}"]`)
         || scope?.querySelector?.(`.re-btn[data-re="${CSS.escape(id)}"]`))?.focus?.({ preventScroll: true });
     }
@@ -31182,13 +31034,11 @@
     openInlineDecisionId = id;
     lastInlineFocusMeta = null;
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-    focusInlineDecisionInput(id, { inDrawer: false });
+    focusInlineDecisionInput(id);
     const post = () => {
       if (openInlineDecisionId !== id) return;
-      if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) {
-        focusInlineDecisionInput(id, { inDrawer: false });
-      }
-      if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false });
+      if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) focusInlineDecisionInput(id);
+      if (sc) ensureInlineCardVisible(sc, id);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
     else post();
@@ -31251,19 +31101,19 @@
       btn?.focus?.({ preventScroll: true });
       return;
     }
-    const focusedInp = focusInlineDecisionInput(id, { inDrawer: false });
+    const focusedInp = focusInlineDecisionInput(id);
     if (focusedInp && focusedInp.value) {
       syncInlineInputState(focusedInp, { saveDraft: false, skipTyping: true });
     }
     const post = () => {
       if (openInlineDecisionId !== id) return;
       if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, sc)) {
-        const focusedInp = focusInlineDecisionInput(id, { inDrawer: false });
+        const focusedInp = focusInlineDecisionInput(id);
     if (focusedInp && focusedInp.value) {
       syncInlineInputState(focusedInp, { saveDraft: false, skipTyping: true });
     }
       }
-      if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false });
+      if (sc) ensureInlineCardVisible(sc, id);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
     else post();
@@ -31313,7 +31163,7 @@
       return;
     }
     busyReplyOpts.add(id);
-    const isComment = !opts.inDrawer && !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
     let text = rawTrim;
@@ -31346,11 +31196,8 @@
     // An in-place comment always stays on its card (never dragged to the
     // bottom); the bottom .super-jump pill announces Collie's reply.
     const isInPlace = isComment || !nearBot;
-    const shouldCommitRead = nearBot || (!!opts.inDrawer && computeUnreadInfo().count === 0);
-    let keepSnap = null;
-    if (!opts.inDrawer && (isComment || !nearBot)) {
-      keepSnap = ScrollController.captureInPlaceSnap(sc, id);
-    }
+    const shouldCommitRead = nearBot;
+    const keepSnap = (isComment || !nearBot) ? ScrollController.captureInPlaceSnap(sc, id) : null;
     if (!isComment) {
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
       markDecisionJustSettled(id);
@@ -31368,7 +31215,7 @@
         undefined,
         {
           inPlace: isInPlace,
-          scrollBottom: !isComment && nearBot && !opts.inDrawer,
+          scrollBottom: !isComment && nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
           onRollback: () => {
@@ -31410,7 +31257,7 @@
       return true;
     }
     const openFileBtn = ev.target.closest("[data-open-file]");
-    const ipMore = !opts.inDrawer ? ev.target.closest("button.ip-more[data-ip-more]") : null;
+    const ipMore = ev.target.closest("button.ip-more[data-ip-more]");
     if (ipMore) {
       ev.preventDefault();
       toggleInPlaceFold(ipMore);
@@ -31418,9 +31265,7 @@
     }
     if (openFileBtn) {
       ev.preventDefault();
-      const fromThread = (opts.inDrawer || !!openFileBtn.closest?.("#thread-drawer")) && !!activeThreadRoot;
-      const ret = fromThread ? captureThreadReturnTo() : null;
-      openFile(openFileBtn.dataset.openFile, ret ? { returnTo: ret } : undefined);
+      openFile(openFileBtn.dataset.openFile);
       return true;
     }
     const dis = ev.target.closest("[data-dismiss]");
@@ -31431,18 +31276,18 @@
     if (tog) {
       ev.preventDefault();
       const id = tog.dataset.toggleInline;
-      const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
+      const sc = view === "collie" ? viewScroller("collie") : null;
       const openingInline = openInlineDecisionId !== id;
       const keepSnap = sc && (openingInline || !isCollieNearBottom(sc))
         ? (captureEntryAnchor(sc, id, { pinScreen: true }) || captureColliePos(sc))
         : null;
       if (keepSnap) keepSnap.atBottom = false;
-      if (!opts.inDrawer && openingInline) {
+      if (openingInline) {
         ScrollController.cancelInitialAnchor();
         ScrollController.releaseBottomStick({ cancelRAF: true });
       }
 
-      if (!opts.inDrawer && narrow()) {
+      if (narrow()) {
         const inp = $("#super-input");
         if (replyTo?.entry === id && replyTo?.mode === "supplement") {
           if (inp) {
@@ -31490,16 +31335,13 @@
       openInlineDecisionId = openInlineDecisionId === id ? null : id;
       if (!openInlineDecisionId) lastInlineFocusMeta = null;
       renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-      if (activeThreadRoot) syncThreadDrawer();
       if (openInlineDecisionId) {
-        const targetId = openInlineDecisionId, inDrawer = !!opts.inDrawer, targetSc = inlineScroller(inDrawer);
-        focusInlineDecisionInput(targetId, { inDrawer });
+        const targetId = openInlineDecisionId, targetSc = inlineScroller();
+        focusInlineDecisionInput(targetId);
         const post = () => {
           if (openInlineDecisionId !== targetId) return;
-          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, targetSc)) {
-            focusInlineDecisionInput(targetId, { inDrawer });
-          }
-          if (targetSc) ensureInlineCardVisible(targetSc, targetId, { inDrawer });
+          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, targetSc)) focusInlineDecisionInput(targetId);
+          if (targetSc) ensureInlineCardVisible(targetSc, targetId);
         };
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(post);
         else post();
@@ -31514,13 +31356,13 @@
         clearInlineCommentQuote(entryId);
         const hasBody = !!(getInlineDraft(entryId).trim() || getInlineFiles(entryId).length);
         if (!hasBody) {
-          closeInlineDecision(entryId, { inDrawer: !!opts.inDrawer, restoreFocus: false });
+          closeInlineDecision(entryId, { restoreFocus: false });
         } else {
-          const sc = !opts.inDrawer && view === "collie" ? viewScroller("collie") : null;
+          const sc = view === "collie" ? viewScroller("collie") : null;
           const keepSnap = sc ? (captureEntryAnchor(sc, entryId) || captureColliePos(sc)) : null;
           if (keepSnap) keepSnap.atBottom = false;
           renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
-          focusInlineDecisionInput(entryId, { inDrawer: !!opts.inDrawer });
+          focusInlineDecisionInput(entryId);
         }
       }
       return true;
@@ -31541,9 +31383,7 @@
         }
         if (!list.length) inlineDecisionFiles.delete(entryId);
         syncInlineFilesDom(entryId);
-        if (!opts.inDrawer && isCollieInlineFocusHeld() && !isMainInlineFocused()) {
-          focusInlineDecisionInput(entryId, { inDrawer: false });
-        }
+        if (isCollieInlineFocusHeld() && !isMainInlineFocused()) focusInlineDecisionInput(entryId);
         clearCollieInlineFocusHold();
         syncCollieInlineFocus();
       }
@@ -31562,11 +31402,8 @@
       const id = sendBtn.dataset.inlineSend;
       const box = sendBtn.closest("[data-inline-box]");
       const inp = box?.querySelector?.("[data-inline-input]");
-      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "", opts);
-      else if (!opts.inDrawer) {
-        clearCollieInlineFocusHold();
-        syncCollieInlineFocus();
-      }
+      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "");
+      else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
     const b = ev.target.closest(".reply-opt[data-opt]");
@@ -31591,12 +31428,9 @@
     }
     const e = findChatEntryById(id);
     const sc = viewScroller("collie");
-    const nearBot = !anchorWin && isCollieNearBottom(sc);
-    const shouldCommitRead = nearBot || (!!opts.inDrawer && computeUnreadInfo().count === 0);
-    let keepSnap = null;
-    if (!opts.inDrawer && !nearBot) {
-      keepSnap = ScrollController.captureInPlaceSnap(sc, id);
-    }
+    const nearBot = !activeThreadRoot && !anchorWin && isCollieNearBottom(sc);
+    const shouldCommitRead = nearBot;
+    const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
     markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
@@ -31654,7 +31488,7 @@
         undefined,
         {
           pick: true,
-          scrollBottom: nearBot && !opts.inDrawer,
+          scrollBottom: nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
           onRollback: () => {
@@ -31855,9 +31689,8 @@
       if (curH > 0) box._riLastH = curH;
       const grew = (prevH > 0 && curH > prevH + 1) || (prevH === 0 && isMulti);
       if ((isMulti && grew) || opts.scrollIntoView) {
-        const inDrawer = !!box.closest?.("#thread-drawer");
-        const sc = inDrawer ? $("#td-body") : (view === "collie" ? viewScroller("collie") : null);
-        if (sc) ensureInlineCardVisible(sc, id, { inDrawer, instant: true });
+        const sc = view === "collie" ? viewScroller("collie") : null;
+        if (sc) ensureInlineCardVisible(sc, id, { inDrawer: false, instant: true });
       }
     }
     const btn = box?.querySelector?.("[data-inline-send]");
@@ -31908,7 +31741,7 @@
     ev.preventDefault();
     const id = form.dataset.inlineBox;
     const inp = form.querySelector?.("[data-inline-input]");
-    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "", { inDrawer: !!form.closest?.("#thread-drawer") });
+    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "");
   });
   document.addEventListener("input", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -31940,9 +31773,9 @@
       bindCompositionGuard(t);
       const box = t.closest?.("[data-inline-box]");
       if (box && !box._riLastH && typeof t.offsetHeight === "number" && t.offsetHeight > 0) box._riLastH = t.offsetHeight;
-      lastInlineFocusMeta = { id: t.dataset.inlineInput, inDrawer: !!t.closest?.("#thread-drawer"), at: performance.now() };
+      lastInlineFocusMeta = { id: t.dataset.inlineInput, at: performance.now() };
       clearCollieInlineFocusHold();
-    } else if (lastInlineFocusMeta && !isVoidInlineFocus(t, viewScroller("collie")) && t !== $("#td-body")) {
+    } else if (lastInlineFocusMeta && !isVoidInlineFocus(t, viewScroller("collie"))) {
       lastInlineFocusMeta = null;
     }
     if (!findVisibleMainInlineBox(t)) clearCollieInlineFocusHold();
@@ -31951,9 +31784,9 @@
   document.addEventListener("focusout", (ev) => {
     if (_inRenderSuper) return;
     const t = ev.target;
-    if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus") && !$("#thread-drawer")?.classList?.contains?.("is-inline-focus")) return;
+    if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus")) return;
     const next = ev.relatedTarget || null;
-    if (findVisibleMainInlineBox(next) || findVisibleDrawerInlineBox(next)) {
+    if (findVisibleMainInlineBox(next)) {
       syncCollieInlineFocus({ targetEl: next });
       return;
     }
@@ -32005,7 +31838,7 @@
     const inp = box.querySelector?.("[data-inline-input]");
     if (!inp) return;
     ev.preventDefault();
-    if (document.activeElement !== inp) focusInlineDecisionInput(inp.dataset.inlineInput, { inDrawer: !!box.closest?.("#thread-drawer") });
+    if (document.activeElement !== inp) focusInlineDecisionInput(inp.dataset.inlineInput);
   });
   document.addEventListener("keydown", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -32025,12 +31858,12 @@
         if (String(inp.value || "").trim() || getInlineFiles(id).length) {
           const form = inp.closest?.("form.reply-inline");
           if (form?.requestSubmit) form.requestSubmit();
-          else submitInlineDecision(id, inp.value, { inDrawer: !!inp.closest?.("#thread-drawer") });
+          else submitInlineDecision(id, inp.value);
         }
       }
     } else if (ev.key === "Escape" && !isIMEComposing(ev, ime)) {
       ev.preventDefault();
-      closeInlineDecision(id, { inDrawer: !!inp.closest?.("#thread-drawer"), restoreFocus: true });
+      closeInlineDecision(id, { restoreFocus: true });
     }
   });
   // Clicking outside an open inline comment or decision-card inline box collapses
@@ -32043,36 +31876,36 @@
     if (t?.closest?.("form.reply-inline[data-inline-box], [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
     const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
     const sel = `form.reply-inline[data-inline-box="${escId}"]`;
-    const boxes = [
-      ...($("#super-thread")?.querySelectorAll?.(sel) || []),
-      ...($("#td-list")?.querySelectorAll?.(sel) || []),
-    ];
+    const boxes = [...($("#super-thread")?.querySelectorAll?.(sel) || [])];
     const openBox = boxes.find((b) => b && !b.hidden);
     if (!openBox) return;
     const inp = openBox.querySelector?.("[data-inline-input]");
     if (inp && String(inp.value || "").trim()) setInlineDraft(openInlineDecisionId, inp.value);
-    closeInlineDecision(openInlineDecisionId, { inDrawer: !!openBox.closest?.("#thread-drawer"), restoreFocus: false });
+    closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
-    const isInPlace = !!(re?.entry && !ctx?.nearBot);
-    const targetEntry = re?.entry ? findChatEntryById(re.entry) : null;
+    const explicitRe = ctx?.explicitRe || null;
+    const effTopic = ctx?.topic || re?.topic || "";
+    const isInPlace = !!(explicitRe?.entry && !ctx?.nearBot);
+    const targetEntry = explicitRe?.entry ? findChatEntryById(explicitRe.entry) : null;
     const canSettleOpt = !targetEntry?.pick || targetEntry.pick.state === "receded";
     const marksDecision = !!(targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
     if (marksDecision) {
       pickedReplyOpts.set(targetEntry.id, { state: "custom", text: String(text || "").trim(), at: new Date().toISOString(), sending: true, inPlace: isInPlace });
     }
     try {
-      await sendSuper(text, re, true, undefined, {
+      await sendSuper(text, re, !!explicitRe, undefined, {
         inPlace: isInPlace,
         scrollBottom: !isInPlace,
-        commitRead: !isInPlace,
-        ...(re?.topic ? { topic: re.topic } : {}),
+        commitRead: !isInPlace && !activeThreadRoot,
+        ...(effTopic ? { topic: effTopic } : {}),
+        ...(ctx?.topicReplyTo ? { replyTo: ctx.topicReplyTo } : {}),
         restore: isInPlace ? ctx?.restore : null,
         onRollback: () => {
           if (marksDecision) pickedReplyOpts.delete(targetEntry.id);
-          if (re?.mode === "supplement" && re.entry) setInlineDraft(re.entry, text);
+          if (explicitRe?.mode === "supplement" && explicitRe.entry) setInlineDraft(explicitRe.entry, text);
         },
       });
       if (marksDecision) {
@@ -32096,21 +31929,28 @@
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
-      const re = replyTo;
+      const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
-      const nearBot = !re?.entry || (!anchorWin && isCollieNearBottom(sc));
+      const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
+        ? getActiveTopicSendContext()
+        : null;
+      const re = explicitRe
+        ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
+        : (topicCtx?.re || null);
+      const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
+      const nearBot = !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
-      if (re?.entry) {
-        clearInlineDraft(re.entry);
+      if (explicitRe?.entry) {
+        clearInlineDraft(explicitRe.entry);
         if (!nearBot && sc) {
-          keepSnap = ScrollController.captureInPlaceSnap(sc, re.entry);
+          keepSnap = ScrollController.captureInPlaceSnap(sc, explicitRe.entry);
         }
       }
       setReply(null);
-      return { re, nearBot, restore: keepSnap };
+      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap };
     },
     onError: (ctx) => {
-      const re = ctx?.re;
+      const re = ctx?.explicitRe;
       if (re && !replyTo) {
         setReply(findChatEntryById(re.entry), {
           focus: false,
@@ -32748,7 +32588,7 @@
       if (view === "collie") renderSuper(snap ? { restore: snap } : undefined);
       else {
         renderCollieThreadsMenu();
-        if (activeThreadRoot) syncThreadDrawer();
+        if (activeThreadRoot) syncTopicStageUI();
       }
     };
     dismissedLocal.add(id);
@@ -34151,11 +33991,6 @@
     _sidePluginsCache = null;
     _sidePluginsCacheLoaded = true;
     try { store.set("sidePlugins", null); } catch {}
-  }
-  function hasCachedSidePlugins() {
-    if ((sup?.plugins_summary?.total || 0) <= 0) return false;
-    const cached = readSidePluginsCache();
-    return Array.isArray(cached) && cached.length > 0;
   }
   function sidebarWebPlugins(plg = pluginsPayload) {
     let list = Array.isArray(plg?.plugins) ? plg.plugins : null;
@@ -36584,9 +36419,6 @@
       if (hasDelEn) delPatch.enabled = raw.delegate_decision_enabled !== false;
       if (hasDelLbl) delPatch.label = raw.delegate_decision_label;
       delChanged = applyDelegateDecisionPref(delPatch, { persist: true, rerender: !opts.deferSuperRender });
-      if (delChanged && opts.deferSuperRender && typeof renderThreadDrawer === "function" && typeof activeThreadRoot !== "undefined" && activeThreadRoot) {
-        renderThreadDrawer();
-      }
     }
 
     let dispatchBarChanged = false;
@@ -37171,7 +37003,7 @@
   }
   function hasUpdateDraft() {
     return !!(replyTo || superLocalSend || inlineDecisionDrafts.size || inlineDecisionFiles.size || devRename.key || devHubAddOpen) ||
-      ["#super-input", "#td-input", "#wd-input", "#input", "#x-input"].some((selector) => {
+      ["#super-input", "#wd-input", "#input", "#x-input"].some((selector) => {
         const input = $(selector);
         return input && (input.value || input.form?._files?.length || input === document.activeElement);
       });
@@ -47284,12 +47116,10 @@
   }
   function openFile(path, opts = {}) {
     if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     return runLazyViewerAction("openFile", [path, opts], { guarded: true, channel: "file" });
   }
   function openWideFile(...args) {
     if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     return runLazyViewerAction("openWideFile", args, { guarded: true, channel: "file" });
   }
   function openSandboxedHtmlRemote(path, win) { return runLazyViewerAction("openSandboxedHtmlRemote", [path, win]); }
@@ -48139,7 +47969,6 @@
     renderSuper({ force: true, noEnterAnim: true });
     renderPendingBar();
     if (typeof renderPinsUI === "function") renderPinsUI();
-    if (activeThreadRoot) renderThreadDrawer();
     if (foldSnap) restoreChatDeleteFoldStates(foldSnap);
   }
   function chatDeletePayload(item) {
@@ -48675,13 +48504,8 @@
     }
     return "";
   }
-  function refreshGroundingVerifyUi(inDrawer = false) {
+  function refreshGroundingVerifyUi() {
     if (typeof renderSuper === "function") renderSuper();
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
-    if (inDrawer) {
-      const tb = $("#td-body");
-      if (tb) requestAnimationFrame(() => { tb.scrollTop = tb.scrollHeight; });
-    }
   }
   function clearGroundingVerifyConfirm(onlyEntryId = "") {
     const prevId = groundingVerifyConfirmId;
@@ -48748,7 +48572,6 @@
       groundingVerifyConfirmFallbackEl = null;
       groundingVerifyConfirmId = "";
     }
-    const inDrawer = !!triggerEl.closest?.("#thread-drawer");
     const promptText = tx("grounding.verifyPrompt", "请调工具核对一下上面这条回复里的关键信息，与实况一致就确认，有出入再说明");
     const entryTopic = resolveEntryTopicForVerify(entry);
     const reObj = { entry: entry.id, who: identityDisplayName(), text: entry.text || "" };
@@ -48756,21 +48579,20 @@
     const commitRead = (!anchorWin && isCollieNearBottom(mainSc)) || computeUnreadInfo().count === 0;
     groundingVerifyState.set(entryId, "sending");
     if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
     try {
       await sendSuper(promptText, reObj, false, undefined, {
         replyTo: entry.id,
         topic: entryTopic,
-        scrollBottom: !inDrawer,
+        scrollBottom: true,
         commitRead,
       });
       groundingVerifyState.set(entryId, "sent");
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(inDrawer);
+      refreshGroundingVerifyUi();
     } catch (err) {
       groundingVerifyState.delete(entryId);
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(false);
+      refreshGroundingVerifyUi();
       toast(err?.message || tx("grounding.verifyFailed", "核查请求发送失败"), "attn");
     }
   }
@@ -48895,7 +48717,7 @@
     if (typeof IntersectionObserver === "function") {
       const target = btn?.classList?.contains("thumb") ? btn : img;
       if (observedThumbImgs.has(target)) return;
-      const scrollRoot = target.closest?.(".viewer, .scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+      const scrollRoot = target.closest?.(".viewer, .scroller, #fv-body, #rv-scroller, .wd-body") || null;
       const io = getThumbObserver(scrollRoot);
       if (io) {
         observedThumbImgs.add(target);
@@ -49053,7 +48875,7 @@
       const card = vid.closest?.(".att-video-card") || vid;
       if (typeof IntersectionObserver === "function") {
         if (observedVideos.has(card)) continue;
-        const scrollRoot = card.closest?.(".scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+        const scrollRoot = card.closest?.(".scroller, #fv-body, #rv-scroller, .wd-body") || null;
         const io = getVideoObserver(scrollRoot);
         if (io) {
           observedVideos.add(card);
@@ -49125,8 +48947,6 @@
   function getRichHostId(el) {
     const msg = el?.closest?.(".msg[data-id]");
     if (msg?.dataset?.id) return msg.dataset.id;
-    const td = el?.closest?.(".td-node[data-entry-id]");
-    if (td?.dataset?.entryId) return td.dataset.entryId;
     const fv = el?.closest?.("#fv-code-src, #rv-code-src");
     if (fv?.id) return fv.id;
     return "";
@@ -49134,7 +48954,7 @@
   function getRichBlockKey(el, kind, selector) {
     if (!el) return "";
     if (el._richKey) return el._richKey;
-    const host = el.closest?.(".msg[data-id], .td-node[data-entry-id], #fv-code-src, #rv-code-src");
+    const host = el.closest?.(".msg[data-id], #fv-code-src, #rv-code-src");
     if (!host) return "";
     const id = getRichHostId(el);
     if (!id) return "";
@@ -49921,9 +49741,6 @@
     if (resolved.inFv) {
       return { ...extra, fromFileNav: true, preserveReturnStack: true };
     }
-    if (el.closest?.("#thread-drawer") && activeThreadRoot) {
-      return { ...extra, returnTo: captureThreadReturnTo() };
-    }
     if (el.closest?.("#notes-pane") && drawerShell().isNotesOpen()) {
       const ret = captureNotesReturnTo();
       drawerShell().clearNotesOverlay();
@@ -50024,8 +49841,8 @@
       openLightbox([{ path: wideImg.dataset.wideImg, alt: wideImg.getAttribute("alt") || "" }], 0);
       return;
     }
-    const rawImg = e.target.closest(".msg img, .td-text img, .mem-body img, .fv-md img, .rv-md img");
-    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, .td-av, a[href]")) {
+    const rawImg = e.target.closest(".msg img, .mem-body img, .fv-md img, .rv-md img");
+    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, a[href]")) {
       const u = rawImg.currentSrc || rawImg.getAttribute("src") || "";
       if (u) {
         e.preventDefault();
@@ -50202,13 +50019,12 @@
     }
     openExternalLinkInStandalone(a, e);
   });
-  // ───────────────────────────── Unified Three-in-One Right Drawer Shell (File / Thread / Dispatched Worker)
+  // ───────────────────────────── Unified Right Drawer Shell (File / Dispatched Worker)
   const pane = $("#file-view");
   const fileScrim = $("#file-scrim");
   const fvWidenBtn = $("#fv-widen");
   let drawerWide = !!store.get("drawerWide", store.get("threadWide", false));
   let fileWide = drawerWide;
-  let threadWide = drawerWide;
   let sidePaneOverlay = "";
   let notesOpen = false;
   const normalizeDrawerLeftSlot = (v) => (v === "sidebar" ? "sidebar" : "notes");
@@ -50282,10 +50098,9 @@
   const isAnyRightDrawerOpen = () => {
     const appEl = $("#app");
     return !!(
-      activeThreadRoot || activeWorkerKey ||
+      activeWorkerKey ||
       appEl?.classList?.contains("has-drawer") ||
       appEl?.classList?.contains("has-file") ||
-      appEl?.classList?.contains("has-thread") ||
       appEl?.classList?.contains("has-worker")
     );
   };
@@ -50323,14 +50138,12 @@
   const setUnifiedDrawerWide = (next, opts = null) => {
     drawerWide = !!next;
     fileWide = drawerWide;
-    threadWide = drawerWide;
     workerWide = drawerWide;
     if (!drawerWide && opts?.fromToggle) {
       const saved = Number(store.get("drawerW", 0)) || 0;
       if (saved > drawerDefaultW() + 60) store.del("drawerW");
     }
     store.set("drawerWide", drawerWide);
-    store.set("threadWide", drawerWide);
   };
   const setAppDrawerW = (px) => {
     const w = Math.round(px);
@@ -50342,12 +50155,9 @@
     const appEl = $("#app");
     if (!appEl) return;
     const hasF = appEl.classList.contains("has-file");
-    const hasT = appEl.classList.contains("has-thread");
     const hasW = appEl.classList.contains("has-worker");
-    appEl.classList.toggle("has-drawer", hasF || hasT || hasW);
-    const wide = isDesktopDrawerViewport() && (
-      (hasT && threadWide) || (hasF && fileWide) || (hasW && workerWide)
-    );
+    appEl.classList.toggle("has-drawer", hasF || hasW);
+    const wide = isDesktopDrawerViewport() && ((hasF && fileWide) || (hasW && workerWide));
     appEl.classList.toggle("drawer-wide", wide);
   };
   let _drawerGlideRAF = 0;
@@ -50848,12 +50658,7 @@
     const sideW = currentSideW();
     const sc = view === "collie" ? viewScroller("collie") : null;
     const gutter = scrollerGutterW(sc);
-    const pinSnap = (sc && drawerEl === tdDrawer && _threadMainPin?.entryId)
-      ? captureEntryAnchor(sc, _threadMainPin.entryId)
-      : null;
-    const lockSnap = (pinSnap && pinSnap.anchorOffset >= -8)
-      ? pinSnap
-      : (sc ? (collieLayoutLock?.snap || captureColliePos(sc)) : null);
+    const lockSnap = sc ? (collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const mineEls = captureVisibleSuperMineEls(sc);
     if (sc && view === "collie") parkOffscreenSuperRows(sc);
     let drawerScroller = null;
@@ -50861,12 +50666,6 @@
     if (drawerEl === wdDrawer && wdThreadEl && curWdMode() === "chat") {
       drawerScroller = wdThreadEl;
       drawerAtBottom = (wdThreadEl.scrollHeight - wdThreadEl.scrollTop - wdThreadEl.clientHeight) <= 24;
-    } else if (drawerEl === tdDrawer) {
-      const tb = $("#td-body");
-      if (tb) {
-        drawerScroller = tb;
-        drawerAtBottom = (tb.scrollHeight - tb.scrollTop - tb.clientHeight) <= 24;
-      }
     }
     return { sideW, gutter, lockSnap, mineEls, drawerScroller, drawerAtBottom };
   }
@@ -51118,8 +50917,9 @@
     const lockSnap = sc ? (passedSnap || collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const superThreadEl = view === "collie" ? $("#super-thread") : null;
     const superWorkingEl = view === "collie" ? $("#super-working") : null;
+    const tsbInnerEl = (view === "collie" && $("#topic-stage-bar") && !$("#topic-stage-bar").hidden) ? $("#topic-stage-bar .topic-stage-inner") : null;
     const threadEls = view === "collie"
-      ? [superThreadEl, superWorkingEl].filter((e) => e?.style)
+      ? [superThreadEl, superWorkingEl, tsbInnerEl].filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
@@ -51476,10 +51276,9 @@
   const isDrawerHistorySyncEnabled = () => innerWidth <= DRAWER_HISTORY_MAX_W;
   const DRAWER_RETURN_LABELS = {
     notes: "小本本",
-    thread: "话题",
     worker: "任务",
   };
-  const DRAWER_KIND_RANK = { notes: 0, thread: 1, worker: 2 };
+  const DRAWER_KIND_RANK = { notes: 0, worker: 1 };
   let drawerReturnStack = [];
   let drawerHistoryGen = 0;
   let drawerHistorySyncActive = isDrawerHistorySyncEnabled();
@@ -51487,38 +51286,11 @@
   let _pendingDrawerUnwindTimer = 0;
   let _notesReturnAnimTimer = 0;
 
-  function isGenericThreadTitle(raw) {
-    const s = cleanTopicText(raw);
-    return !s || s === "话题线" || s === "Thread" || s === tx("drawer.threadTitle", "话题线");
-  }
-  function resolveReturnThreadTitle(entry) {
-    if (!entry || entry.kind !== "thread") return "";
-    const explicit = cleanTopicText(entry.title);
-    if (explicit && !isGenericThreadTitle(explicit)) return explicit;
-    const eid = String(entry.entryId || "").trim();
-    const aid = String(entry.anchorId || eid).trim();
-    if (!eid && !aid) return "";
-    const entries = allKnownEntries();
-    const info = entries.length ? computeReplyThreads(entries) : null;
-    const th = info ? resolveThread(info, eid, aid) : null;
-    if (th) {
-      const liveTitle = cleanTopicText(th.title) || cleanTopicText(th.topic);
-      if (liveTitle && !isGenericThreadTitle(liveTitle)) return liveTitle;
-    }
-    const srvHit = Array.isArray(sup?.topics)
-      ? sup.topics.find((x) => x && (x.root_id === eid || x.latest_id === eid || (aid && (x.root_id === aid || x.latest_id === aid))))
-      : null;
-    const srvTitle = cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title);
-    if (srvTitle && !isGenericThreadTitle(srvTitle)) return srvTitle;
-    return "";
-  }
   function drawerReturnMeta(entry) {
     const kind = DRAWER_KIND_RANK[entry?.kind] !== undefined ? entry.kind : "notes";
-    const label = kind === "thread"
-      ? (resolveReturnThreadTitle(entry) || tx("drawer.returnThread", DRAWER_RETURN_LABELS.thread))
-      : kind === "worker"
-        ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
-        : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
+    const label = kind === "worker"
+      ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
+      : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
     const ariaLabel = tx("drawer.returnTo", "返回{label}", { label });
     return { kind, label, ariaLabel, title: ariaLabel };
   }
@@ -51531,24 +51303,6 @@
       kind: "notes",
       tab: normalizeNotesTab(sidePaneActiveMode),
       scrollTop: npBodyEl ? Math.max(0, Math.round(npBodyEl.scrollTop || 0)) : 0,
-    };
-  }
-  function captureThreadReturnTo() {
-    if (!activeThreadRoot) return null;
-    const anchorId = activeThreadAnchor || activeThreadRoot;
-    const page = captureThreadPage();
-    let title = resolveReturnThreadTitle({ kind: "thread", entryId: activeThreadRoot, anchorId });
-    if (!title) {
-      const domTitle = cleanTopicText($("#td-title")?.textContent);
-      if (domTitle && !isGenericThreadTitle(domTitle)) title = domTitle;
-    }
-    return {
-      kind: "thread",
-      entryId: activeThreadRoot,
-      anchorId,
-      ...(page ? { page } : {}),
-      scrollTop: tdBodyEl ? Math.max(0, Math.round(tdBodyEl.scrollTop || 0)) : 0,
-      ...(title ? { title } : {}),
     };
   }
   function captureWorkerReturnTo() {
@@ -51597,12 +51351,10 @@
   function syncDrawerBackButtons() {
     const top = peekDrawerReturn();
     const meta = top ? drawerReturnMeta(top) : null;
-    const activeKind = activeThreadRoot ? "thread"
-      : activeWorkerKey ? "worker"
+    const activeKind = activeWorkerKey ? "worker"
       : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     for (const [kind, btnId, lblId] of [
       ["file", "#fv-return", "#fv-return-label"],
-      ["thread", "#td-return", "#td-return-label"],
       ["worker", "#wd-return", "#wd-return-label"],
     ]) {
       const btn = $(btnId);
@@ -51769,14 +51521,6 @@
       syncDrawerBackButtons();
       return true;
     }
-    if (entry.kind === "thread" && entry.entryId) {
-      openThreadDrawer(entry.entryId, "", entry.anchorId || entry.entryId, {
-        restoring: true,
-        restorePage: entry.page,
-        restoreScrollTop: Math.max(0, Number(entry.scrollTop) || 0),
-      });
-      return !!activeThreadRoot;
-    }
     if (entry.kind === "worker") {
       openWorkerDrawer({
         worker: entry.worker || "",
@@ -51813,11 +51557,9 @@
         renderCollieThreadsMenu(computeReplyThreads(entries), entries);
       }
       const hadFile = !!appEl?.classList?.contains("has-file");
-      const hadThread = !!activeThreadRoot;
       const hadWorker = !!activeWorkerKey;
       if (!fromHistory && isDrawerHistorySyncEnabled()) unwindDrawerHistoryTo(drawerReturnStack.length);
       if (hadWorker) closeWorkerDrawer({ skipReturnPop: true });
-      else if (hadThread) closeThreadDrawer({ skipReturnPop: true });
       else if (hadFile) closeFilePane({ skipReturnPop: true });
       else syncNotebookVisibility({ immediate: false });
       const targetScrollTop = Math.max(0, Number(entry.scrollTop) || 0);
@@ -51875,7 +51617,7 @@
     }
     return false;
   }
-  for (const id of ["#fv-return", "#td-return", "#wd-return"]) {
+  for (const id of ["#fv-return", "#wd-return"]) {
     $(id)?.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -52265,7 +52007,7 @@
     }
     setAppDrawerW(px);
   };
-  // The widest the panel may be: unified with #thread-drawer and #worker-drawer (#t12811).
+  // The widest the panel may be: unified with #worker-drawer (#t12811).
   const fileMax = () => drawerDragMaxW();
   let paneTimer = 0;
   function syncFileWidenUI() {
@@ -52295,7 +52037,6 @@
       parkOffscreenSuperRows(sc);
     }
     applyDrawerReturnOnOpen(opts);
-    if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     if (closingNotesOverlay) {
       DrawerShell.clearNotesOverlay({ force: true, sync: true, immediate: true });
@@ -53487,7 +53228,7 @@
     const crossed760 = _lastScrimNarrow !== null && _lastScrimNarrow !== isNowNarrow;
     _lastScrimNarrow = isNowNarrow;
     if (crossed760) {
-      for (const el of [pane, $("#thread-drawer"), $("#worker-drawer"), $("#notes-pane")]) {
+      for (const el of [pane, $("#worker-drawer"), $("#notes-pane")]) {
         if (el && typeof el._cancelSheetDrag === "function") el._cancelSheetDrag();
       }
     }
@@ -53495,7 +53236,6 @@
     const forceHeal = !!opts.force;
     const pairs = [
       [fileScrim, pane, "has-file", false],
-      [$("#thread-scrim"), $("#thread-drawer"), "has-thread", !!activeThreadRoot],
       [$("#worker-scrim"), $("#worker-drawer"), "has-worker", !!activeWorkerKey],
     ];
     for (const [sc, dr, cls, isActive] of pairs) {
@@ -53554,7 +53294,7 @@
       }
     }
     const wdDr = $("#worker-drawer");
-    const stalePops = [...(wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu")] : []), ...($("#thread-drawer")?.hidden ? [$("#td-topic-switch-pop")] : [])];
+    const stalePops = wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu")] : [];
     for (const wdPop of stalePops) {
       if (wdPop && (wdPop.matches?.(":popover-open") || wdPop.classList?.contains("is-open"))) {
         try {
@@ -53684,7 +53424,6 @@
         _onSideCollapseRecallNotebook({ immediate: true, skipScrollAnchor: true });
       }
       if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-      if (activeThreadRoot) applyThreadWidth();
       if (activeWorkerKey) applyWorkerWidth();
       if (view === "collie") {
         if (skipDrawerImmediateMeasure) {
@@ -53728,7 +53467,7 @@
     const stageCollieClose = want && view === "collie" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "collie" && !!sc?.style;
     const threadEls = view === "collie"
-      ? ((stageCollieClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")].filter((e) => e?.style))
+      ? ((stageCollieClose || planAExpand) ? [sc, $("#topic-stage-bar")] : [$("#topic-stage-bar"), $("#super-thread"), $("#super-working")]).filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;
@@ -53760,7 +53499,6 @@
     }
     if (!want && rightDrawerOpen && Math.abs(toDrawerW - fromDrawerW) >= 1) {
       if (pane && !pane.hidden) setFileW(toDrawerW);
-      if (activeThreadRoot) setThreadW(toDrawerW);
       if (activeWorkerKey) setWorkerW(toDrawerW);
     }
 
@@ -53867,7 +53605,6 @@
           flushPostGlideRichSync();
         }
         if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-        if (activeThreadRoot) applyThreadWidth();
         if (activeWorkerKey) { applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
       };
       if (typeof requestAnimationFrame === "function") {
@@ -53918,8 +53655,7 @@
     isGliding() { return isLayoutGliding(); },
     isAnyRightOpen() { return isAnyRightDrawerOpen(); },
     activeRightKind() {
-      return activeThreadRoot ? "thread"
-        : activeWorkerKey ? "worker"
+      return activeWorkerKey ? "worker"
         : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     },
     get sidebarOverlayOpen() { return sideOverlayOpen; },
@@ -54010,19 +53746,19 @@
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
         || (typeof document.hasFocus === "function" && !document.hasFocus())
-        || (!allowSide && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+        || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
       if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
         closeWorkerDrawer({ immediate: true });
       }
-      if (activeThreadRoot && !isDesktopDrawerViewport() && typeof closeThreadDrawer === "function") {
-        closeThreadDrawer({ dismissAll: true, immediate: true });
+      if (activeThreadRoot && typeof closeThreadDrawer === "function") {
+        closeThreadDrawer({ rerender: false });
       }
       if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
         closeFilePane({ immediate: true });
@@ -54034,14 +53770,11 @@
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
       if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
-      cancelPendingLazyThreadOpen();
-      if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
-      cancelPendingLazyThreadOpen();
-      if (activeThreadRoot) closeThreadDrawer({ rerender: false, immediate: true });
+      if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },
     syncBackButtons() { syncDrawerBackButtons(); },
@@ -54060,7 +53793,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#td-topic-switch-pop")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
+      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
@@ -54305,7 +54038,7 @@
     if (colEl?.classList?.contains("is-collie-gliding") || colEl?.classList?.contains("is-notes-shifting")) {
       colEl.classList.remove("is-collie-gliding", "is-notes-shifting");
     }
-    for (const el of [$("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
+    for (const el of [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
   }
   function syncCollieLeftShift(mode, opts = {}) {
     const nextMode = mode === "notes" && isWideNotesViewport() ? "notes" : "none";
@@ -54315,7 +54048,7 @@
     const prevMode = _collieShiftMode, prevTarget = _collieShiftTarget;
     const wasActive = !!_collieShiftTimer;
     _collieShiftMode = nextMode; _collieShiftTarget = targetX;
-    const colEl = $("#v-collie"), els = [$("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
+    const colEl = $("#v-collie"), els = [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
     const settle = () => {
       stopCollieShiftTransition();
       _collieShiftCur = targetX;
@@ -55467,12 +55200,11 @@
     if (isWideNotesViewport()) persistSidePanePref(targetMode);
     else sidePaneOverlay = targetMode;
     if (!notebookData) _nbInitialLoadArmed = true;
-    const hadThread = !!activeThreadRoot, hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
-    const keepRightDrawer = (hadThread || hadWorker || hadFile) && isWideNotesViewport();
+    const hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
+    const keepRightDrawer = (hadWorker || hadFile) && isWideNotesViewport();
     if (keepRightDrawer) setDrawerLeftSlot("notes");
-    if ((hadThread || hadWorker || hadFile) && !keepRightDrawer) {
+    if ((hadWorker || hadFile) && !keepRightDrawer) {
       if (targetMode === "threads") { const entries = allKnownEntries(); renderCollieThreadsMenu(computeReplyThreads(entries), entries); }
-      if (hadThread) closeThreadDrawer({ rerender: true, dismissAll: true });
       if (hadWorker) closeWorkerDrawer({ dismissAll: true });
       if (hadFile) closeFilePane({ dismissAll: true });
     } else {
@@ -55593,8 +55325,8 @@
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
-    if (!isWideNotesViewport()) { sidePaneOverlay = ""; syncNotebookVisibility(); }
-    else if (notesExpanded) setNotesExpanded(false);
+    if (!isWideNotesViewport()) { ev.preventDefault(); sidePaneOverlay = ""; syncNotebookVisibility(); }
+    else if (notesExpanded) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
@@ -55638,7 +55370,7 @@
       syncDrawerBackButtons();
     }
     const desktopMode = isDesktopDrawerViewport();
-    if (!desktopMode) for (const el of [pane, tdDrawer, wdDrawer]) if (el?.style) el.style.width = "";
+    if (!desktopMode) for (const el of [pane, wdDrawer]) if (el?.style) el.style.width = "";
     if (pane && !pane.hidden) { if (desktopMode) setFileW(unifiedDrawerW()); syncFileWidenUI(); }
     if (activeWorkerKey) { if (wChanged) applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
   }, { passive: true });
@@ -55807,9 +55539,6 @@
       _lastMarkedGen = superDomGen;
       _lastMarkedRoot = curRoot;
       if (hadPrevRoot) {
-        for (const el of box.querySelectorAll(".in-active-thread")) {
-          if (!curRoot || el.dataset.threadRoot !== curRoot) el.classList.remove("in-active-thread");
-        }
         for (const btn of box.querySelectorAll(".re[data-open-thread].active, .focus-btn.active")) {
           if (!curRoot || btn.dataset.openThread !== curRoot) {
             btn.classList.remove("active");
@@ -55819,9 +55548,6 @@
       }
       if (curRoot) {
         const escRoot = CSS.escape(curRoot);
-        for (const el of box.querySelectorAll(`.say[data-thread-root="${escRoot}"], .mine[data-thread-root="${escRoot}"]`)) {
-          el.classList.add("in-active-thread");
-        }
         for (const btn of box.querySelectorAll(`.re[data-open-thread="${escRoot}"], .focus-btn[data-open-thread="${escRoot}"]`)) {
           btn.classList.add("active");
           btn.setAttribute("aria-expanded", "true");
@@ -55851,9 +55577,6 @@
     }
     if (typeof syncNotebookActiveArtifactMarks === "function") syncNotebookActiveArtifactMarks();
   }
-  function closeCollieThreadsPop() {
-    // Threads now live inside #notes-pane's in-card 话题 tab; no standalone dropdown popover exists.
-  }
   var _thPopInputSig = "";
   let _nextTopicRecentExpireAt = 0;
   function validWaitingTimerTime(raw) {
@@ -55877,40 +55600,24 @@
     const hasPending = _nbTopicPendingRows > 0 || action > 0;
     const hasAttention = hasStuck || hasPending || _nbTopicUnreadRows > 0;
     const unreadOnly = !hasStuck && !hasPending && _nbTopicUnreadRows > 0;
-    const tdDot = $("#collie-threads-dot");
-    const nbDot = $("#open-notes-dot");
+    for (const dot of [$("#collie-threads-dot"), $("#open-notes-dot")]) {
+      if (!dot) continue;
+      if (dot.hidden !== !hasAttention) dot.hidden = !hasAttention;
+      dot.classList?.toggle("is-stuck", hasStuck);
+      dot.classList?.toggle("is-unread-only", unreadOnly);
+    }
     const nbBtn = $("#open-notes-btn");
-    if (tdDot) {
-      if (tdDot.hidden !== !hasAttention) tdDot.hidden = !hasAttention;
-      if (tdDot.classList && tdDot.classList.contains("is-stuck") !== hasStuck) tdDot.classList.toggle("is-stuck", hasStuck);
-      if (tdDot.classList && tdDot.classList.contains("is-unread-only") !== unreadOnly) tdDot.classList.toggle("is-unread-only", unreadOnly);
-    }
-    if (nbDot) {
-      if (nbDot.hidden !== !hasAttention) nbDot.hidden = !hasAttention;
-      if (nbDot.classList && nbDot.classList.contains("is-stuck") !== hasStuck) nbDot.classList.toggle("is-stuck", hasStuck);
-      if (nbDot.classList && nbDot.classList.contains("is-unread-only") !== unreadOnly) nbDot.classList.toggle("is-unread-only", unreadOnly);
-    }
     if (nbBtn) {
-      if (nbBtn.classList.contains("has-stuck") !== hasStuck) nbBtn.classList.toggle("has-stuck", hasStuck);
-      const hasPendOrStuck = hasPending || hasStuck;
-      if (nbBtn.classList.contains("has-pending") !== hasPendOrStuck) nbBtn.classList.toggle("has-pending", hasPendOrStuck);
-      const hasUnread = _nbTopicUnreadRows > 0;
-      if (nbBtn.classList.contains("has-unread") !== hasUnread) nbBtn.classList.toggle("has-unread", hasUnread);
-      if (total > 0) {
-        const nextCnt = String(total);
-        if (nbBtn.dataset.pendingCount !== nextCnt) nbBtn.dataset.pendingCount = nextCnt;
-      } else if ("pendingCount" in nbBtn.dataset) delete nbBtn.dataset.pendingCount;
-      const baseLabel = tx("collie.notes", "小本本");
-      const nextAria = hasStuck
-        ? tx("notes.btnStuckCountAria", "{label}（{n} 项卡住）", { label: baseLabel, n: stuckCount })
-        : hasPending
-          ? tx("notes.btnPendingCountAria", "{label}（{n} 条待拍板）", { label: baseLabel, n: Math.max(total, _nbTopicPendingRows) })
-          : _nbTopicUnreadRows > 0
-            ? tx("notes.btnUnreadAria", "{label}（有未读话题）", { label: baseLabel })
-            : baseLabel;
-      if (nbBtn.getAttribute("aria-label") !== nextAria) {
-        nbBtn.setAttribute("aria-label", nextAria);
-      }
+      nbBtn.classList.toggle("has-stuck", hasStuck);
+      nbBtn.classList.toggle("has-pending", hasPending || hasStuck);
+      nbBtn.classList.toggle("has-unread", _nbTopicUnreadRows > 0);
+      if (total > 0) { const s = String(total); if (nbBtn.dataset.pendingCount !== s) nbBtn.dataset.pendingCount = s; }
+      else if ("pendingCount" in nbBtn.dataset) delete nbBtn.dataset.pendingCount;
+      const baseLabel = tx("collie.notes");
+      const nextAria = hasStuck ? tx("notes.btnStuckCountAria", "", { label: baseLabel, n: stuckCount })
+        : hasPending ? tx("notes.btnPendingCountAria", "", { label: baseLabel, n: Math.max(total, _nbTopicPendingRows) })
+          : _nbTopicUnreadRows > 0 ? tx("notes.btnUnreadAria", "", { label: baseLabel }) : baseLabel;
+      if (nbBtn.getAttribute("aria-label") !== nextAria) nbBtn.setAttribute("aria-label", nextAria);
     }
   }
   function collectNotebookTopicRows(now = Date.now(), pre = null) {
@@ -56026,9 +55733,9 @@
     const urgentCue = notebookUrgentCue(stuck, r?.pendingKind);
     const unreadCueActive = !!(unread && !r?.inProgress && !pending && !stuck && !hasCollieBusy);
     const waitingCueActive = !!(hasWaitingTimer && !stuck && !pending && !hasCollieBusy && !hasActiveWorker);
-    const collieCue = (hasCollieBusy && !urgentCue) ? (collieBusyTone === "stuck" ? { kind: "collie-stuck", label: tx("notes.collieStuckCue", "疑似卡住") } : collieBusyTone === "slow" ? { kind: "collie-slow", label: tx("notes.collieSlowCue", "耗时较久") } : null) : null;
-    const cue = urgentCue || collieCue || (unreadCueActive ? { kind: "unread", label: tx("notes.unreadCue", "未读") } : null);
-    const cleanRowTopic = cleanNotebookTitle(th.topic || (th._pinKey ? th.title : "")), dispTitle = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || tx("drawer.threadTitle", "话题线");
+    const collieCue = (hasCollieBusy && !urgentCue) ? (collieBusyTone === "stuck" ? { kind: "collie-stuck", label: tx("notes.collieStuckCue") } : collieBusyTone === "slow" ? { kind: "collie-slow", label: tx("notes.collieSlowCue") } : null) : null;
+    const cue = urgentCue || collieCue || (unreadCueActive ? { kind: "unread", label: tx("notes.unreadCue") } : null);
+    const cleanRowTopic = cleanNotebookTitle(th.topic || (th._pinKey ? th.title : "")), dispTitle = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || tx("drawer.threadTitle");
     return { dotCls, collieBusyTone, urgentCue, unreadCueActive, waitingCueActive, cue, cleanRowTopic, dispTitle };
   }
   function renderCollieThreadsMenu(threadInfo, allEntries) {
@@ -56112,11 +55819,11 @@
     if (!allRows.length) {
       _npHasExtraThreads = false;
       const earlierBtnHtml = !nbColdLoading && sup.earlier
-        ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg><span>${esc(tx("notes.searchHistoryTopicsEllipsis", "搜索历史话题…"))}</span></button></div></div>`
+        ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg><span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>`
         : "";
       thPopList.innerHTML = (nbColdLoading
         ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>'
-        : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads", "暂无多轮话题线"))}</div>`) + earlierBtnHtml;
+        : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + earlierBtnHtml;
       _npDomGen++;
       syncNotebookExpanded();
       if (done) done();
@@ -56132,22 +55839,16 @@
       const { dotCls, collieBusyTone, urgentCue, unreadCueActive, waitingCueActive, cleanRowTopic, dispTitle } = vis;
       const idName = identityDisplayName();
       const cue = vis.cue || (waitingCueActive
-        ? { kind: "waiting", label: waitingNextText ? tx("notes.waitingAtCue", "等待 {time}", { time: waitingNextText }) : tx("notes.waitingCue", "等待中") }
+        ? { kind: "waiting", label: waitingNextText ? tx("notes.waitingAtCue", "", { time: waitingNextText }) : tx("notes.waitingCue") }
         : null);
       const srPrefix = urgentCue
         ? urgentCue.prefix
         : hasCollieBusy
-          ? (collieBusyTone === "stuck"
-            ? tx("notes.collieStuckPrefix", "{name} 疑似卡住，", { name: idName })
-            : collieBusyTone === "slow"
-              ? tx("notes.collieSlowPrefix", "{name} 耗时较久，", { name: idName })
-              : tx("notes.collieBusyPrefix", "{name} 处理中，", { name: idName }))
+          ? tx(collieBusyTone === "stuck" ? "notes.collieStuckPrefix" : collieBusyTone === "slow" ? "notes.collieSlowPrefix" : "notes.collieBusyPrefix", "", { name: idName })
           : unreadCueActive
-            ? tx("notes.unreadPrefix", "未读，")
+            ? tx("notes.unreadPrefix")
             : waitingCueActive
-              ? (waitingNextText
-                ? tx("notes.waitingAtPrefix", "等待定时 {time}，", { time: waitingNextText })
-                : tx("notes.waitingPrefix", "等待定时，"))
+              ? (waitingNextText ? tx("notes.waitingAtPrefix", "", { time: waitingNextText }) : tx("notes.waitingPrefix"))
               : "";
       const hasProgress = !!(progress && progress.total > 0);
       const taskRingState = (hasActiveWorker || hasCollieBusy || (progress?.doing || 0) > 0) ? "active" : "idle";
@@ -56179,7 +55880,7 @@
         const wkDisp = wkLabel || stripNotebookInternalPrefix(pw.name) || pw.name;
         const wkBase = wkLabel && wkLabel !== pw.name ? `${wkLabel} (${pw.name})` : wkDisp;
         const wkExtraTip = extraWorkers > 0 ? ` (+${extraWorkers})` : "";
-        const wkTitle = `${wkBase}${wkExtraTip} · ${tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")}`;
+        const wkTitle = `${wkBase}${wkExtraTip} · ${tx("notes.workerRunDetailsTitle")}`;
         const moreWkHtml = extraWorkers > 0 ? `<span class="th-wk-sub-more" aria-hidden="true">+${extraWorkers}</span>` : "";
         workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(wkTitle)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span>${moreWkHtml}</button>`;
       }
@@ -56194,13 +55895,13 @@
 
       const canPin = !!cleanRowTopic;
       const pinKey = canPin ? normalizePinnedTopicKey(cleanRowTopic) : "";
-      const pinTip = isPinned ? tx("notes.unpinTopicTitle", "取消置顶话题") : tx("notes.pinTopicTitle", "置顶此话题防沉底");
-      const pinAria = isPinned ? tx("notes.unpinTopic", "取消置顶话题") : tx("notes.pinTopic", "置顶话题");
+      const pinTip = tx(isPinned ? "notes.unpinTopicTitle" : "notes.pinTopicTitle");
+      const pinAria = tx(isPinned ? "notes.unpinTopic" : "notes.pinTopic");
       const pinBtnHtml = canPin
         ? `<button type="button" class="th-pin-btn${isPinned ? " is-pinned" : ""}" data-th-pin="${esc(pinKey)}" data-th-pin-root="${esc(th.rootId || "")}" data-th-pin-topic="${esc(cleanRowTopic)}" data-th-pin-title="${esc(dispTitle)}" aria-pressed="${isPinned ? "true" : "false"}" title="${esc(pinTip)}" aria-label="${esc(pinAria)}">${isPinned ? ICON_TOPIC_PIN_FILLED : ICON_TOPIC_PIN}</button>`
         : "";
       const canRename = !globalThis.__collieDemo && (!!cleanRowTopic || /^e\d+$/.test(th.rootId || ""));
-      const renameLbl = cleanRowTopic ? tx("topic.renameTitle", "重命名话题") : tx("topic.nameTitle", "命名此话题");
+      const renameLbl = tx(cleanRowTopic ? "topic.renameTitle" : "topic.nameTitle");
       const renameBtnHtml = canRename
         ? `<button type="button" class="th-rename-btn" data-th-rename="1" data-th-rename-root="${esc(th.rootId || "")}" data-th-rename-topic="${esc(cleanRowTopic)}" data-th-rename-title="${esc(dispTitle)}" title="${esc(renameLbl)}" aria-label="${esc(renameLbl)}">${ICON_EDIT_MINI}</button>`
         : "";
@@ -56211,7 +55912,7 @@
       const rowAttrs = `data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}`;
       const rowMetaAttrs = `${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""}`;
       const baseRowTitleTip = (pinnedFallback && !th.rootId)
-        ? tx("notes.pinnedFallbackTip", "{title} · 点击查找历史对话", { title: dispTitle })
+        ? tx("notes.pinnedFallbackTip", "", { title: dispTitle })
         : dispFullTitle;
       const rowTitleTip = crossDayDate && fullDateTip ? `${baseRowTitleTip} · ${fullDateTip}` : baseRowTitleTip;
 
@@ -56237,10 +55938,10 @@
         : "";
     const moreTitle = extraActive.length > 0
       ? (inactiveRows.length > 0
-        ? tx("notes.moreThreadsActiveWithHistTitle", "展开查看全部 {active} 条活跃话题（另有 {hist} 条历史）", { active: activeRows.length, hist: inactiveRows.length })
-        : tx("notes.moreThreadsActiveTitle", "展开查看全部 {n} 条活跃话题", { n: activeRows.length }))
+        ? tx("notes.moreThreadsActiveWithHistTitle", "", { active: activeRows.length, hist: inactiveRows.length })
+        : tx("notes.moreThreadsActiveTitle", "", { n: activeRows.length }))
       : shownInactive.length > 0
-        ? tx("notes.moreThreadsAllTitle", "展开查看全部 {all} 条话题（含 {hist} 条历史）", { all: allRows.length, hist: inactiveRows.length })
+        ? tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length })
         : "";
     _npHasExtraThreads = hiddenTotal > 0;
     if (npThreadsMoreEl && moreLabel) {
@@ -56265,17 +55966,17 @@
           ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>`
           : "")
       : `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
-    const histLabel = curLang() === "zh" ? "历史话题" : tx("notes.historyThreads", "历史话题");
-    const searchHistLabel = tx("notes.searchHistoryTopics", "搜索历史话题");
+    const histLabel = tx("notes.historyThreads", "历史话题");
+    const searchHistLabel = tx("notes.searchHistoryTopics");
     const searchIconSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>';
     const hasMoreHistory = shownInactive.length < inactiveRows.length || !!sup.earlier;
     const moreHistBtnHtml = hasMoreHistory
-      ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory", "搜索更早话题…"))}</span></button>`
+      ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory"))}</span></button>`
       : "";
     const inactiveSecHtml = shownInactive.length
       ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner"><div class="np-th-sec-inactive${shownActive.length === 0 ? " is-solo" : ""}${inactiveThreadsOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactiveThreadsOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(histLabel)}</span></span><span class="np-sub">${inactiveRows.length}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactiveThreadsOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${shownInactive.map((r) => renderRow(r, false)).join("")}</div>${moreHistBtnHtml}</div></div></div></div></div>`
       : (sup.earlier
-        ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis", "搜索历史话题…"))}</span></button></div></div>`
+        ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>`
         : "");
     thPopList.innerHTML = activeRowsHtml + inactiveSecHtml;
     _npDomGen++;
@@ -56357,27 +56058,16 @@
       return;
     }
     const latestId = item.dataset.thLatest || "";
-    const focusId = item.dataset.thFocus || "";
-    const urgentTone = item.dataset.thStuck === "1" ? "stuck" : (item.dataset.thPending === "1" ? "attn" : "");
-    const urgentKind = item.dataset.thStuck === "1" ? "stuck" : (item.dataset.thPendingKind || "");
-    const urgentTargetId = urgentTone && focusId ? focusId : "";
     const coexist = isWideNotesViewport();
-    const ret = coexist ? null : captureNotesReturnTo();
-    if (!coexist) DrawerShell.clearNotesOverlay();
-    openThreadDrawer(rootId, "", latestId || "", {
+    if (!coexist) DrawerShell.clearNotesOverlay({ sync: true });
+    enterTopicFilter(rootId, "", latestId, {
       defaultBottom: true,
-      ...(ret ? { returnTo: ret } : {}),
-      ...(urgentTargetId ? { urgentTargetId } : {}),
-      ...(urgentTone ? { urgentTone } : {}),
-      ...(urgentKind ? { urgentKind } : {}),
       ...(rowTopic ? { fallbackTopic: rowTopic } : {}),
       ...(coexist ? { focusInput: false } : {}),
     });
   });
 
 
-  var tdDrawer = $("#thread-drawer");
-  var tdBodyEl = $("#td-body");
   function escRegex(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
@@ -56411,43 +56101,976 @@
     return out;
   }
 
-  function _tdOpen(m, a, guarded = true) {
-    if (guarded) {
-      if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
-      if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
-    }
-    return runLazyThreadAction(m, a, { guarded });
+  // ───────────────────────────── In-place Topic Stage Filter (#topic-stage-bar + #composer-topic-anchor)
+  const tsbEl = $("#topic-stage-bar");
+  const tsbMobBackBtn = $("#tsb-mob-back");
+  const tsbTitleBtn = $("#tsb-title");
+  const tsbRenameForm = $("#tsb-rename-form");
+  const tsbTitleInput = $("#tsb-title-input");
+  const tsbRenameErrEl = $("#tsb-rename-err");
+  const tsbMoreBtn = $("#tsb-more-btn");
+  const tsbMoreMenu = $("#tsb-more-menu");
+  const tsbMoreList = $("#tsb-more-list");
+  const tsbActPinBtn = $("#tsb-act-pin");
+  const tsbActRenameBtn = $("#tsb-act-rename");
+  const tsbActSep = $("#tsb-act-sep");
+  const tsbActCloseBtn = $("#tsb-act-close");
+  const tsbExitBtn = $("#tsb-exit-btn");
+  const ctaEl = $("#composer-topic-anchor");
+  const ctaNameEl = $("#cta-name");
+  const ctaExitBtn = $("#cta-exit");
+
+  const TOPIC_RENAME_MAX_RUNES = 40;
+  const TD_AUTO_PAGE_COOLDOWN_MS = 350;
+
+  var _threadTopicDetail = null;
+  var _topicFilterSavedMainPos = null;
+  var _topicFilterFallbackTopic = "";
+  var tdOpenSeq = 0;
+  var tdLoadingRoot = false;
+  var tdPageBusy = "";
+  var tdPageError = "";
+  var tdPageNoProgress = "";
+  var tdPageLastTriggerAt = 0;
+  var tdTopicRevisionReload = null;
+  var tdTopicRevisionReloadGen = 0;
+  var tsbRenameState = null;
+  var topicMergePending = null;
+  var topicMergeHintEl = null;
+  var topicRenameBusy = false;
+  var topicCloseBusy = false;
+
+  const _tsbHasNativeFocusGroup = typeof HTMLElement !== "undefined" && "focusGroup" in HTMLElement.prototype;
+  const _tsbSupportsAnchorCSS = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("position-area", "block-end");
+
+  const topicDisp = (v) => cleanTopicText(typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(v) : v);
+  function clearStageTransient() {
+    closeTsbMoreMenu();
+    if (tsbRenameState) cancelStageTitleRename({ skipSync: true });
+    if (topicMergePending?.surface === "stage") hideTopicMergeBar("stage");
+    tdTopicRevisionReload = null;
+    if (typeof pendingTopicRenameAnchor !== "undefined") pendingTopicRenameAnchor = null;
   }
-  function _tdCall(m, a, d) { const x = mountAppThreadIfRegistered(); return x ? x[m](...a) : d; }
-  function openThreadDrawer(...a) { return _tdOpen("openThreadDrawer", a); }
-  function openTopicByTitle(...a) { return _tdOpen("openTopicByTitle", a); }
-  function openPinnedFallbackTopic(...a) { return _tdOpen("openPinnedFallbackTopic", a); }
-  function openTopicFromSearch(...a) { return _tdOpen("openTopicFromSearch", a); }
-  function startNotesTopicRename(...a) { return _tdOpen("startNotesTopicRename", a); }
-  function toggleTopicPin(...a) { return _tdOpen("toggleTopicPin", a, false); }
-  function closeThreadDrawer(...a) { cancelPendingLazyThreadOpen(); return _tdCall("closeThreadDrawer", a); }
-  function renderThreadDrawer(...a) { return _tdCall("renderThreadDrawer", a); }
-  function syncThreadDrawer(...a) { return _tdCall("syncThreadDrawer", a); }
-  function refreshThreadWorkingLive(...a) { return _tdCall("refreshThreadWorkingLive", a); }
-  function reconcileThreadDrawerAfterTopicRevision(...a) { return _tdCall("reconcileThreadDrawerAfterTopicRevision", a); }
-  function isTopicRenameOrMergeActive() { return !!_tdCall("isTopicRenameOrMergeActive", [], false); }
-  function hideTopicMergeBar(...a) { return _tdCall("hideTopicMergeBar", a); }
-  function cancelNotesTopicRename(...a) { return _tdCall("cancelNotesTopicRename", a); }
-  function setThreadW(...a) { return _threadApi ? _threadApi.setThreadW(...a) : undefined; }
-  function applyThreadWidth(...a) { return _threadApi ? _threadApi.applyThreadWidth(...a) : undefined; }
-  function setThreadWide(...a) { return _tdCall("setThreadWide", a); }
-  function syncThreadComposerHint(...a) { return _tdCall("syncThreadComposerHint", a); }
-  function syncThreadSendBtn(...a) { return _tdCall("syncThreadSendBtn", a); }
-  function setThreadDraft(...a) { return _tdCall("setThreadDraft", a); }
-  function migrateThreadDraft(...a) { return _tdCall("migrateThreadDraft", a); }
-  function growThreadInput(...a) { return _tdCall("growThreadInput", a); }
-  function updateThreadTargetBanner(...a) { return _tdCall("updateThreadTargetBanner", a); }
-  function activeThreadTopic() { return _tdCall("activeThreadTopic", [], null); }
-  function captureThreadPage() { return _tdCall("captureThreadPage", [], null); }
-  function extractThreadWorkers(...a) { return _tdCall("extractThreadWorkers", a, []); }
-  function renderThreadWorkers(...a) { return _tdCall("renderThreadWorkers", a); }
-  function focusNodeInDrawer(...a) { return _tdCall("focusNodeInDrawer", a); }
-  function locateFromDrawer(...a) { return _tdCall("locateFromDrawer", a); }
+  function activeThreadTopic() {
+    return _threadTopicDetail?.revision === (sup?.chat_revision || 0) ? _threadTopicDetail.topic : null;
+  }
+  function resetTopicPaging() {
+    _threadTopicDetail = null;
+    tdLoadingRoot = false;
+    tdPageBusy = tdPageError = tdPageNoProgress = "";
+    tdPageLastTriggerAt = 0;
+  }
+  function resolveActiveTopicThread(knownInfo = null) {
+    return activeThreadRoot ? (resolveThread(knownInfo || computeReplyThreads(allKnownEntries()), activeThreadRoot, activeThreadAnchor || activeThreadRoot) || null) : null;
+  }
+  var _topicFilterHashSynced = false;
+  function syncTopicFilterHash(rootId) {
+    if (view !== "collie" || typeof replaceHash !== "function") { _topicFilterHashSynced = false; return; }
+    const target = rootId ? `#/collie?topic=${encodeURIComponent(rootId)}` : "#/collie";
+    if (location.hash !== target) replaceHash(target);
+    _topicFilterHashSynced = !!rootId && location.hash === target;
+  }
+  function isTsbMoreOpen() {
+    if (!tsbMoreMenu) return false;
+    try { if (tsbMoreMenu.matches?.(":popover-open")) return true; } catch {}
+    return !!tsbMoreMenu.classList?.contains?.("is-open");
+  }
+  function positionTsbMoreFallback() {
+    if (tsbMoreMenu && tsbMoreBtn && !_tsbSupportsAnchorCSS()) anchorPopover?.(tsbMoreMenu, tsbMoreBtn, { align: "right", gap: 6 });
+  }
+  function closeTsbMoreMenu(opts = {}) {
+    if (!tsbMoreMenu) return;
+    const wasOpen = isTsbMoreOpen();
+    try { if (tsbMoreMenu.matches?.(":popover-open")) tsbMoreMenu.hidePopover?.(); } catch {}
+    tsbMoreMenu.classList?.remove?.("is-open");
+    clearPopoverAnchorStyles?.(tsbMoreMenu);
+    tsbMoreBtn?.setAttribute?.("aria-expanded", "false");
+    if (wasOpen && opts.restoreFocus) tsbMoreBtn?.focus?.({ preventScroll: true });
+  }
+  function openTsbMoreMenu(opts = {}) {
+    if (!tsbMoreMenu || !tsbMoreBtn) return;
+    syncTopicStageUI();
+    if (typeof tsbMoreMenu.showPopover === "function") {
+      try { tsbMoreMenu.showPopover({ source: tsbMoreBtn }); } catch { try { tsbMoreMenu.showPopover(); } catch {} }
+    }
+    if (!tsbMoreMenu.matches?.(":popover-open")) { tsbMoreMenu.classList?.add?.("is-open"); tsbMoreBtn.setAttribute("aria-expanded", "true"); }
+    positionTsbMoreFallback();
+    if (opts.focusFirst) tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)")?.focus?.({ preventScroll: true });
+  }
+  function getActiveTopicStageMeta(knownInfo = null) {
+    if (!activeThreadRoot) return null;
+    const th = resolveActiveTopicThread(knownInfo);
+    const rawTopic = cleanTopicText(th?.topic || _topicFilterFallbackTopic || ""), tk = normalizeTopicKey(rawTopic);
+    const title = cleanNotebookTitle(th?.title) || cleanTopicText(th?.title || "") || rawTopic || tx("drawer.threadTitle");
+    const tone = typeof topicDotTone === "function" ? topicDotTone(rawTopic || title) : "0";
+    const isNamed = !!rawTopic;
+    const isPinned = !!(isNamed && isTopicRowPinned(th || { rootId: activeThreadRoot, topic: rawTopic, topicKey: tk }));
+    const supMatch = (sup?.topics || []).find((t) => t && ((tk && normalizeTopicKey(t.topic) === tk) || t.root_id === activeThreadRoot));
+    return { th, rawTopic, title, tone, isNamed, isPinned, isClosed: !!(th?.closed || supMatch?.closed || activeThreadTopic()?.closed) };
+  }
+  function syncTopicStageUI(knownInfo = null) {
+    const active = !!activeThreadRoot, superInp = $("#super-input");
+    const setItem = (el, hide, txt) => { if (!el) return; el.hidden = hide; if (txt != null && el.textContent !== txt) el.textContent = txt; };
+    $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
+    if (!active) {
+      closeTsbMoreMenu();
+      if (tsbRenameState) cancelStageTitleRename({ skipSync: true });
+      if (topicMergePending?.surface === "stage") hideTopicMergeBar("stage");
+      setItem(tsbEl, true); setItem(ctaEl, true);
+      if (superInp && superInp.dataset?.onbGated !== "1") { const p = tx("collie.inputPlaceholder"); if (superInp.placeholder !== p) superInp.placeholder = p; }
+      return;
+    }
+    const meta = getActiveTopicStageMeta(knownInfo);
+    if (!meta) return;
+    const dotVal = `var(--topic-dot-${meta.tone})`, editing = !!tsbRenameState, canRename = canRenameThreadObj(meta.th);
+    if (tsbEl) { tsbEl.hidden = false; tsbEl.dataset.topicRoot = activeThreadRoot; tsbEl.style?.setProperty?.("--topic-dot", dotVal); }
+    if (tsbTitleBtn) {
+      setItem(tsbTitleBtn, editing, meta.title);
+      tsbTitleBtn.classList?.toggle?.("is-renameable", canRename);
+      const tip = canRename ? tx(meta.isNamed ? "topic.clickRenameTitle" : "topic.nameTitle") : meta.title;
+      if (tsbTitleBtn.title !== tip) tsbTitleBtn.title = tip;
+    }
+    setItem(tsbRenameForm, !editing);
+    if (!editing) setItem(tsbRenameErrEl, true, "");
+    const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
+    setItem(tsbMoreBtn, !(hasPin || canRename || hasClose));
+    setItem(tsbActPinBtn, !hasPin, tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic"));
+    setItem(tsbActRenameBtn, !canRename, tx(meta.isNamed ? "topic.renameTitle" : "topic.nameTitle"));
+    setItem(tsbActSep, !(hasClose && (hasPin || canRename)));
+    if (tsbActCloseBtn) {
+      setItem(tsbActCloseBtn, !hasClose, tx(meta.isClosed ? "topic.reopenAction" : "topic.closeAction"));
+      tsbActCloseBtn.disabled = topicCloseBusy;
+      tsbActCloseBtn.classList?.toggle?.("is-close", !meta.isClosed);
+    }
+    if (ctaEl) { ctaEl.hidden = false; ctaEl.style?.setProperty?.("--topic-dot", dotVal); setItem(ctaNameEl, false, meta.title); }
+    if (superInp && superInp.dataset?.onbGated !== "1") {
+      const p = meta.isNamed ? tx("topic.inputPh", "", { topic: meta.title }) : tx("topic.inputPhUnnamed");
+      if (superInp.placeholder !== p) superInp.placeholder = p;
+    }
+  }
+  function getActiveTopicSendContext() {
+    if (!activeThreadRoot) return null;
+    const { th, entries } = resolveFilteredSuperEntries(allKnownEntries()) || {};
+    const topic = cleanTopicText(th?.topic || _topicFilterFallbackTopic || "");
+    const list = entries?.length ? entries : (th?.list || []);
+    let targetMsg = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (m?.id && !isPendingChatDelete(m.id) && m.role !== "event") { targetMsg = m; break; }
+    }
+    if (!targetMsg && th?.latest?.id && !isPendingChatDelete(th.latest.id)) targetMsg = th.latest;
+    if (!targetMsg && activeThreadRoot) targetMsg = { id: activeThreadRoot, role: "collie", text: "" };
+    const re = targetMsg?.id
+      ? { entry: targetMsg.id, who: typeof threadWhoLabel === "function" ? threadWhoLabel(targetMsg) : identityDisplayName(), text: targetMsg.text || "", ...(topic ? { topic } : {}) }
+      : null;
+    return { rootId: th?.rootId || activeThreadRoot, topic, re, replyTo: targetMsg?.id || "" };
+  }
+  function resolveFilteredSuperEntries(knownEntries, knownThreadInfo) {
+    if (!activeThreadRoot) return null;
+    syncThreadTopicTail();
+    const th = resolveActiveTopicThread(knownThreadInfo || computeReplyThreads(knownEntries || allKnownEntries()));
+    const picked = new Map(), order = [];
+    const pushEntry = (e) => {
+      if (!e || (e.id && isPendingChatDelete(e.id))) return;
+      const k = entryKey(e);
+      if (k && !picked.has(k)) { picked.set(k, e); order.push(e); }
+    };
+    for (const e of (th?.list || [])) pushEntry(e);
+    const topicKey = th?.topicKey || normalizeTopicKey(_topicFilterFallbackTopic);
+    const entryIdSet = new Set(th?.entryIDs || []);
+    for (const e of order) if (e?.id) entryIdSet.add(e.id);
+    for (const ps of (pendingSays || [])) {
+      if (!ps) continue;
+      if ((topicKey && normalizeTopicKey(ps.topic) === topicKey) || (ps.re?.entry && (entryIdSet.has(ps.re.entry) || ps.re.entry === activeThreadRoot))) {
+        pushEntry(ps);
+        if (ps.id) entryIdSet.add(ps.id);
+      }
+    }
+    const workerSet = new Set(th?.workers || []), workerByName = getWorkerLookup().byName;
+    const minNum = order.length ? entryIdNum(order[0]?.id) : 0, maxNum = order.length ? entryIdNum(order.at(-1)?.id) : 0;
+    for (const e of (knownEntries || [])) {
+      if (!e || e.role !== "event" || e.tone !== "spawn") continue;
+      const ref = String(e.ref || "").trim(), w = ref ? workerByName.get(ref) : null;
+      if (!((ref && workerSet.has(ref)) || (w?.origin_entry && entryIdSet.has(w.origin_entry)) || (topicKey && normalizeTopicKey(e.topic || w?.topic || "") === topicKey))) continue;
+      const en = entryIdNum(e.id);
+      if ((th?.hasOlder && minNum > 0 && en > 0 && en < minNum - 2) || (th?.hasNewer && maxNum > 0 && en > 0 && en > maxNum + 2)) continue;
+      pushEntry(e);
+    }
+    order.sort((a, b) => {
+      const na = entryIdNum(a?.id), nb = entryIdNum(b?.id);
+      if (na > 0 && nb > 0 && na !== nb) return na - nb;
+      const la = !a?.id && !!a?._localId, lb = !b?.id && !!b?._localId;
+      if (la !== lb) return la ? 1 : -1;
+      return (toValidTs(a?.at) || 0) - (toValidTs(b?.at) || 0);
+    });
+    const missId = !tdLoadingRoot && !tdPageBusy && th?.latest?.id && /^e\d+$/.test(th.latest.id) && !picked.has(th.latest.id) ? th.latest.id : "";
+    if (missId && !tdRootFetchTried.has(`${activeThreadRoot}|${missId}`)) {
+      const s = tdOpenSeq, r = activeThreadRoot;
+      Promise.resolve().then(() => { if (s === tdOpenSeq && activeThreadRoot === r) ensureTopicSliceLoaded(r, "", missId, s, { defaultBottom: true }); });
+    }
+    return { th, entries: order };
+  }
+  function getTopicSlicePageItems(th) {
+    if (!activeThreadRoot) return { before: null, after: null, beforeItems: [], afterItems: [] };
+    const makeRow = (dir, kind, label) => ({
+      key: `__topic_page_${dir}__`, sig: `tp|${dir}|${kind}|${label}`,
+      render: () => {
+        const cls = `topic-slice-status is-${kind}${dir === "after" ? " is-after" : ""}`;
+        return kind === "error"
+          ? `<div class="${cls}" data-topic-page-status="${dir}" role="status"><button type="button" class="topic-slice-retry" data-topic-page="${dir}">${esc(label)}</button></div>`
+          : `<div class="${cls}" data-topic-page-status="${dir}" aria-busy="true"><span>${esc(label)}</span></div>`;
+      },
+    });
+    const errLbl = tx("common.loadFailed") + " · " + tx("common.retry");
+    const before = (tdPageBusy === "before" || (tdLoadingRoot && !th?.list?.length))
+      ? makeRow("before", "loading", tx("drawer.threadLoadingEarlier"))
+      : (tdPageError === "before" ? makeRow("before", "error", errLbl) : null);
+    const after = tdPageBusy === "after"
+      ? makeRow("after", "loading", tx("drawer.threadLoadingLater"))
+      : (tdPageError === "after" ? makeRow("after", "error", errLbl) : null);
+    return { before, after, beforeItems: before ? [before] : [], afterItems: after ? [after] : [] };
+  }
+  function mergeThreadPage(previous, result, direction) {
+    const topic = result.topic;
+    if (result.has_older == null) return topic;
+    const ids = [...new Set([...(previous?.entry_ids || []), ...(topic.entry_ids || [])])].sort((a, b) => entryIdNum(a) - entryIdNum(b));
+    const newer = entryIdNum(previous?.latest_id) > entryIdNum(topic.latest_id) ? previous : topic;
+    return {
+      ...newer, entry_ids: ids,
+      parent_ids: { ...previous?.parent_ids, ...topic.parent_ids },
+      worker_reports: { ...previous?.worker_reports, ...topic.worker_reports },
+      ...(topic.progress || previous?.progress ? { progress: topic.progress || previous.progress } : {}),
+      ...(Array.isArray(result.artifacts) ? { artifacts: result.artifacts } : (Array.isArray(previous?.artifacts) ? { artifacts: previous.artifacts } : {})),
+      has_older: direction === "after" ? previous.has_older : result.has_older,
+      has_newer: (direction === "before" ? previous.has_newer : result.has_newer) || ids.at(-1) !== newer.latest_id,
+    };
+  }
+  function syncThreadTopicTail() {
+    const topic = activeThreadTopic();
+    if (topic?.has_newer == null) return;
+    const key = normalizeTopicKey(topic.topic);
+    const matches = (t) => key && t.topic ? normalizeTopicKey(t.topic) === key : (t.root_id === topic.root_id || t.entry_ids?.includes(topic.latest_id));
+    const live = sup.topics?.find(matches) || sup.threads?.find(matches);
+    const last = entryIdNum(topic.latest_id);
+    if (!live || entryIdNum(live.latest_id) <= last) return;
+    const next = { ...topic, latest_id: live.latest_id, latest_at: live.latest_at, latest_role: live.latest_role, ...(live.preview ? { preview: live.preview } : {}), has_newer: true };
+    const byId = new Map((sup.entries || []).map((e) => [e.id, e]));
+    const overlaps = live.entry_ids?.includes(topic.latest_id) && live.entry_ids.includes(live.latest_id) && (!sup.earlier || byId.has(topic.latest_id));
+    if (topic.totalUnknown || !overlaps) { _threadTopicDetail.topic = { ...next, totalUnknown: true }; return; }
+    const ids = [...new Set(live.entry_ids)].filter((id) => entryIdNum(id) > last).sort((a, b) => entryIdNum(a) - entryIdNum(b));
+    next.total_count += ids.length;
+    next.reply_count = next.total_count - 1;
+    if (!topic.has_newer && ids.every((id) => byId.has(id))) {
+      next.has_newer = false;
+      next.entry_ids = topic.entry_ids.concat(ids);
+      next.parent_ids = { ...topic.parent_ids, ...live.parent_ids };
+      next.worker_reports = { ...topic.worker_reports, ...live.worker_reports };
+      mergeTdEntries(ids.map((id) => byId.get(id)), next.entry_ids);
+    }
+    _threadTopicDetail.topic = next;
+  }
+  async function fetchThreadTopic(key, value, stillCurrent, direction = "", fetchOpts = null) {
+    if (!value) return null;
+    const revision = sup.chat_revision || 0, ids = activeThreadTopic()?.entry_ids;
+    const page = direction ? `&${direction}=${encodeURIComponent(direction === "before" ? ids?.[0] : ids?.at(-1))}` : "";
+    const result = await api(`/api/super/topics/view?${key}=${encodeURIComponent(value)}${page}${!direction && fetchOpts?.tail ? "&tail=1" : ""}`);
+    if (!stillCurrent() || revision !== (sup.chat_revision || 0) || !result?.topic?.root_id) return null;
+    const prevRoot = _threadTopicDetail?.topic?.root_id || "";
+    const topic = mergeThreadPage(direction ? activeThreadTopic() : null, result, direction);
+    mergeTdEntries(result.entries, topic.entry_ids);
+    _threadTopicDetail = { revision, topic };
+    if (prevRoot && prevRoot !== topic.root_id) for (const k of [...tdRootFetchTried]) if (k.startsWith(prevRoot + "|")) tdRootFetchTried.delete(k);
+    const matchTopic = Array.isArray(sup?.topics) && sup.topics.find((t) => t?.root_id === topic.root_id);
+    if (matchTopic && !topic.worker_links_trimmed) {
+      if (topic.worker_links && typeof topic.worker_links === "object") matchTopic.worker_links = { ...topic.worker_links, ...(matchTopic.worker_links || {}) };
+      if (Array.isArray(topic.workers) && topic.workers.length) matchTopic.workers = [...new Set([...topic.workers, ...(matchTopic.workers || [])])];
+      matchTopic.worker_links_trimmed = false;
+    }
+    syncThreadTopicTail();
+    return activeThreadTopic();
+  }
+  async function loadThreadPage(direction, opts = {}) {
+    const topic = activeThreadTopic();
+    const hasDir = (t) => !!(direction === "before" ? t?.has_older : t?.has_newer);
+    if (tdPageBusy || !hasDir(topic) || (opts.auto && (tdPageError === direction || tdPageNoProgress === direction))) return false;
+    const seq = tdOpenSeq, current = () => seq === tdOpenSeq && !!activeThreadRoot;
+    const prevIdsLen = topic.entry_ids?.length || 0, prevEdgeId = direction === "before" ? topic.entry_ids?.[0] : topic.entry_ids?.at(-1);
+    if (opts.auto) tdPageLastTriggerAt = performance.now();
+    else if (tdPageNoProgress === direction) tdPageNoProgress = "";
+    const sc = view === "collie" ? viewScroller("collie") : null, anchorSnap = sc ? captureColliePos(sc) : null;
+    tdPageBusy = direction;
+    if (tdPageError === direction) tdPageError = "";
+    if (view === "collie") renderSuper({ noEnterAnim: true, ...(anchorSnap ? { restore: anchorSnap, once: true } : {}) });
+    let grew = false;
+    try {
+      const anchor = topic.entry_ids?.includes(activeThreadAnchor) ? activeThreadAnchor : (topic.entry_ids?.[0] || activeThreadRoot);
+      const result = await fetchThreadTopic("entry", anchor, current, direction);
+      if (!current()) return false;
+      if (!result) tdPageError = direction;
+      else {
+        grew = (result.entry_ids?.length || 0) > prevIdsLen || (direction === "before" ? result.entry_ids?.[0] : result.entry_ids?.at(-1)) !== prevEdgeId;
+        if (!grew && hasDir(result)) tdPageNoProgress = direction;
+        else if (tdPageNoProgress === direction) tdPageNoProgress = "";
+      }
+    } catch { if (current()) tdPageError = direction; }
+    finally {
+      if (current()) {
+        tdPageBusy = "";
+        if (opts.auto) tdPageLastTriggerAt = performance.now();
+        if (view === "collie") {
+          const postSnap = sc ? captureColliePos(sc) : anchorSnap;
+          renderSuper({ noEnterAnim: true, earlierPrepend: direction === "before" && !tdPageError, ...(postSnap ? { restore: postSnap, once: true } : {}) });
+        }
+      }
+    }
+    return grew;
+  }
+  function maybeAutoLoadTopicPage(opts = {}) {
+    if (!activeThreadRoot || view !== "collie" || tdPageBusy || tdLoadingRoot || (typeof isLayoutGliding === "function" && isLayoutGliding())) return false;
+    const topic = activeThreadTopic();
+    if (!topic || topic.has_older == null) return false;
+    const sc = viewScroller("collie"), ch = typeof opts.ch === "number" ? opts.ch : (sc?.clientHeight || 0);
+    if (!(ch > 0) || (!opts.ignoreCooldown && tdPageLastTriggerAt && (performance.now() - tdPageLastTriggerAt) < TD_AUTO_PAGE_COOLDOWN_MS)) return false;
+    const sh = typeof opts.sh === "number" ? opts.sh : (sc?.scrollHeight || 0), st = typeof opts.st === "number" ? opts.st : (sc?.scrollTop || 0);
+    const maxRange = Math.max(0, sh - ch), edgePx = Math.min(Math.max(360, Math.round(ch * 0.85)), Math.max(40, Math.floor(maxRange * 0.45)));
+    const dir = opts.direction;
+    if ((dir === "before" || dir === "after") && (dir === "before" ? topic.has_older : topic.has_newer) && tdPageError !== dir && tdPageNoProgress !== dir) {
+      if ((dir === "before" ? st : Math.max(0, maxRange - st)) <= edgePx || maxRange <= 24) {
+        loadThreadPage(dir, { auto: true });
+        return true;
+      }
+    }
+    return false;
+  }
+  function focusEntryInTopicStage(focusId) {
+    const box = focusId && view === "collie" ? $("#super-thread") : null;
+    if (!box?.parentElement) return false;
+    const escId = typeof CSS?.escape === "function" ? CSS.escape(focusId) : focusId;
+    const target = box.querySelector(`.msg[data-id="${escId}"], .event[data-id="${escId}"]`);
+    if (!target) return false;
+    const row = target.closest?.(".say, .mine") || target;
+    if (typeof row.scrollIntoView === "function") { markProgrammaticScroll(240); row.scrollIntoView({ block: "center", behavior: "auto" }); }
+    target.classList?.add?.("flash", "is-flash-soft");
+    flashEntry = { id: focusId, until: Date.now() + 1400, soft: true, sourceId: "" };
+    setTimeout(() => target.classList?.remove?.("flash", "is-flash-soft"), 1400);
+    return true;
+  }
+  async function ensureTopicSliceLoaded(rootId, focusMsgId, anchorId, seq, opts = {}) {
+    const stillCurrent = () => seq === tdOpenSeq && activeThreadRoot === rootId;
+    const th = resolveThread(computeReplyThreads(allKnownEntries()), rootId, anchorId || rootId);
+    const hasMissing = !th || !th.list?.length || !!th.missingRoot || !!th.workerLinksTrimmed || ((th.totalCount || 0) > th.list.length)
+      || (Array.isArray(th.entryIDs) && th.list.length < th.entryIDs.length)
+      || (th.latest?.id && /^e\d+$/.test(th.latest.id) && !th.list.some((m) => m?.id === th.latest.id))
+      || (focusMsgId && /^e\d+$/.test(focusMsgId) && !th.list.some((m) => m?.id === focusMsgId));
+    if (!hasMissing || opts._loaded || tdLoadingRoot) return;
+    const fetchKey = [focusMsgId, anchorId, rootId].find((x) => /^e\d+$/.test(x || "")) || "";
+    const triedKey = `${rootId}|${fetchKey || _topicFilterFallbackTopic}`;
+    if (!opts.forceFetch && tdRootFetchTried.has(triedKey)) return;
+    tdRootFetchTried.add(triedKey);
+    tdLoadingRoot = true;
+    if (view === "collie") renderSuper({ noEnterAnim: true });
+    try {
+      const fetchOpts = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
+      const fetched = fetchKey ? await fetchThreadTopic("entry", fetchKey, stillCurrent, "", fetchOpts)
+        : (_topicFilterFallbackTopic ? await fetchThreadTopic("topic", _topicFilterFallbackTopic, stillCurrent, "", fetchOpts) : null);
+      if (stillCurrent() && fetched?.root_id && fetched.root_id !== activeThreadRoot) {
+        activeThreadRoot = fetched.root_id; syncTopicFilterHash(activeThreadRoot);
+      }
+    } catch { if (stillCurrent()) tdPageError = "before"; }
+    finally {
+      if (seq === tdOpenSeq) {
+        tdLoadingRoot = false;
+        if (activeThreadRoot && view === "collie") {
+          syncTopicStageUI();
+          if (focusMsgId) { renderSuper({ force: true, noEnterAnim: true }); focusEntryInTopicStage(focusMsgId); }
+          else renderSuper({ force: true, noEnterAnim: true, scrollBottom: opts.defaultBottom !== false });
+        }
+      }
+    }
+  }
+  function enterTopicFilter(rootId, focusMsgId = "", anchorId = "", opts = {}) {
+    if (!rootId) return;
+    const sc = view === "collie" ? viewScroller("collie") : null;
+    if (!activeThreadRoot && sc && sc.clientHeight > 0 && !opts.skipSaveMainPos) _topicFilterSavedMainPos = captureColliePos(sc);
+    clearStageTransient();
+    const seq = ++tdOpenSeq;
+    if (!opts._loaded) resetTopicPaging();
+    else { tdLoadingRoot = false; tdPageBusy = tdPageError = tdPageNoProgress = ""; }
+    const allEntries = allKnownEntries(), info = computeReplyThreads(allEntries);
+    const focusRoot = focusMsgId ? (info.allMsgToRoot?.get(focusMsgId) || "") : "";
+    const resolved = (focusRoot ? resolveThread(info, focusRoot, focusMsgId) : null) || resolveThread(info, rootId, anchorId || focusMsgId || rootId);
+    if (focusMsgId && /^e\d+$/.test(focusMsgId) && !info.byId?.has(focusMsgId) && !opts._loaded && (sup.earlier || !resolved)) {
+      fetchThreadTopic("entry", focusMsgId, () => seq === tdOpenSeq).then((fetched) => {
+        if (seq === tdOpenSeq) enterTopicFilter(fetched?.root_id || rootId, focusMsgId, fetched?.latest_id || focusMsgId, { ...opts, _loaded: true, skipSaveMainPos: true });
+      }).catch((err) => {
+        if (seq !== tdOpenSeq) return;
+        if (err?.status === 404 && opts.fallbackTopic) openTopicByTitle(opts.fallbackTopic, { fromSearch: !!opts.fromSearch, skipHash: !!opts.skipHash });
+        else if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
+      });
+      return;
+    }
+    const canonRoot = resolved?.rootId || rootId;
+    activeThreadRoot = canonRoot;
+    activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
+    _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
+    if (!opts.skipHash) syncTopicFilterHash(canonRoot);
+    else _topicFilterHashSynced = location.hash.includes("topic=");
+    if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allEntries, threadInfo: info });
+    syncTopicStageUI(info); syncActiveThreadMarks(info);
+    if (view === "collie") {
+      if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) {
+        renderSuper({ force: true, noEnterAnim: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
+      } else if (focusMsgId && !opts.defaultBottom) {
+        renderSuper({ force: true, noEnterAnim: true });
+        if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, scrollBottom: true });
+      } else {
+        renderSuper({ force: true, noEnterAnim: true, scrollBottom: true });
+      }
+    }
+    ensureTopicSliceLoaded(canonRoot, focusMsgId, activeThreadAnchor, seq, opts);
+    if (opts.focusInput && shouldAutoFocusInput()) $("#super-input")?.focus?.({ preventScroll: true });
+  }
+  function exitTopicFilter(opts = {}) {
+    if (!activeThreadRoot) return;
+    tdOpenSeq++;
+    clearStageTransient();
+    flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
+    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";
+    resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
+    _topicInfoCache = _topicRenderKeyCache = null;
+    if (!opts.skipHash) syncTopicFilterHash("");
+    syncTopicStageUI();
+    const savedMain = _topicFilterSavedMainPos; _topicFilterSavedMainPos = null;
+    syncActiveThreadMarks(computeReplyThreads(allKnownEntries()));
+    if (opts.rerender !== false && view === "collie") {
+      renderSuper({ force: true, noEnterAnim: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
+    }
+  }
+  function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
+  function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }
+  async function openTopicByTitle(rawTopic, opts = {}) {
+    const topic = topicDisp(rawTopic);
+    if (!topic) return;
+    const seq = ++tdOpenSeq, stillCurrent = () => seq === tdOpenSeq;
+    clearStageTransient();
+    resetTopicPaging();
+    try {
+      const result = await fetchThreadTopic("topic", topic, stillCurrent, "", { tail: true });
+      if (!stillCurrent() || !result) return;
+      if (superSearchOpen) closeSuperSearchFn?.(false);
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
+      enterTopicFilter(result.root_id, "", result.latest_id, { _loaded: true, defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash });
+    } catch (err) {
+      if (!stillCurrent()) return;
+      if (superSearchOpen) closeSuperSearchFn?.(false);
+      toast(err?.status === 404
+        ? tx(opts.fromSearch ? "search.topicNotFound" : "notes.pinnedTopicNotFound", "", { topic })
+        : err.message, "attn", err?.status === 404 ? null : (err?.toastOpts || null));
+    }
+  }
+  function openPinnedFallbackTopic(rawTopic) { return openTopicByTitle(rawTopic, { fromSearch: false }); }
+  function openTopicFromSearch(item) {
+    if (!item) return;
+    const topicTitle = cleanTopicText(item.topic || item.title || ""), rootId = String(item.rootId || "").trim(), entryId = String(item.entryId || "").trim();
+    const extra = { ...(topicTitle ? { fallbackTopic: topicTitle } : {}), fromSearch: true };
+    if (item.local && rootId) {
+      const focusId = String(item.focusId || item.latestId || rootId).trim();
+      enterTopicFilter(rootId, focusId, String(item.latestId || focusId || rootId).trim(), extra);
+    } else if (/^e\d+$/.test(entryId)) enterTopicFilter(entryId, entryId, entryId, extra);
+    else if (topicTitle) openTopicByTitle(topicTitle, { fromSearch: true });
+  }
+
+  // ── Topic Pin / Unpin ──
+  const _topicPinChainByKey = new Map();
+  async function toggleTopicPin(pinKey, rootId = "", topic = "", title = "") {
+    const cleanTopic = topicDisp(topic);
+    const canonKey = normalizePinnedTopicKey(cleanTopic);
+    if (!cleanTopic || !canonKey) return;
+    const cleanRootId = String(rootId || "").trim();
+    const fakeTh = { rootId: cleanRootId, topic: cleanTopic, topicKey: normalizeTopicKey(cleanTopic), _pinKey: String(pinKey || "").trim() || canonKey };
+    const cands = topicCandidatePinKeys(fakeTh), nextPinned = !isTopicRowPinned(fakeTh), opSeq = ++_topicPinSeq;
+    for (const [lk, lv] of [...pinnedTopicsLocal.entries()]) if (lk === canonKey || cands.some((ck) => lv.keys.includes(ck))) pinnedTopicsLocal.delete(lk);
+    const locRec = { canonKey, pinned: nextPinned, seq: opSeq, inflight: true, keys: cands.length ? cands : [canonKey], rootId: cleanRootId, topic: cleanTopic };
+    pinnedTopicsLocal.set(canonKey, locRec);
+    const refresh = () => { syncPinnedTopicsFallbackFromState(); invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI(); };
+    const dropLoc = () => { if (pinnedTopicsLocal.get(canonKey)?.seq === opSeq) pinnedTopicsLocal.delete(canonKey); };
+    const fallbackRec = { key: canonKey, root_id: cleanRootId, topic: cleanTopic };
+    refresh();
+    toast?.(tx(nextPinned ? "notes.topicPinnedToast" : "notes.topicUnpinnedToast", "", { title: cleanTopicText(title) || cleanTopic }));
+    const nextChain = (_topicPinChainByKey.get(canonKey) || Promise.resolve()).catch(() => {}).then(async () => {
+      if (pinnedTopicsLocal.get(canonKey)?.seq !== opSeq) return;
+      try {
+        const res = await api("/api/super/topics/pin", { body: { ...fallbackRec, pinned: nextPinned } });
+        const isLatest = opSeq >= (_topicPinSettledSeq.get(canonKey) || 0);
+        if (isLatest) _topicPinSettledSeq.set(canonKey, opSeq);
+        if (Array.isArray(res?.pinned_topics)) {
+          serverHasPinnedTopics = true; markPinnedTopicsMigrated();
+          if (opSeq >= _topicPinAppliedSeq) { _topicPinAppliedSeq = opSeq; sup.pinned_topics = res.pinned_topics.slice(); }
+          else if (isLatest) applySingleTopicPinToServerList(locRec.keys, cleanTopic, nextPinned);
+        } else if (isLatest) {
+          serverHasPinnedTopics ? applySingleTopicPinToServerList(locRec.keys, cleanTopic, nextPinned)
+            : applySingleTopicPinToCommittedFallback(locRec.keys, fallbackRec, nextPinned);
+        }
+        dropLoc(); refresh();
+      } catch (err) {
+        dropLoc();
+        if (err && (err.status === 404 || err.status === 405 || err.status === 501)) {
+          if (opSeq >= (_topicPinSettledSeq.get(canonKey) || 0)) {
+            _topicPinSettledSeq.set(canonKey, opSeq);
+            applySingleTopicPinToCommittedFallback(locRec.keys, fallbackRec, nextPinned);
+          }
+          syncPinnedTopicsFallbackFromState(); syncTopicStageUI(); return;
+        }
+        refresh();
+        if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
+      }
+    });
+    _topicPinChainByKey.set(canonKey, nextChain);
+    try { await nextChain; } finally { if (_topicPinChainByKey.get(canonKey) === nextChain) _topicPinChainByKey.delete(canonKey); }
+  }
+
+  // ── Topic Close / Reopen ──
+  async function toggleTopicClosed(rawTopic, wantClosed) {
+    const topic = cleanTopicText(rawTopic || "");
+    if (!topic || topicCloseBusy || globalThis.__collieDemo) return false;
+    topicCloseBusy = true;
+    syncTopicStageUI();
+    try {
+      await api("/api/super/topics/close", { body: { topic, closed: !!wantClosed } });
+      const tk = normalizeTopicKey(topic);
+      for (const arr of [sup?.topics, sup?.threads]) {
+        if (!Array.isArray(arr)) continue;
+        for (let i = 0; i < arr.length; i++) if (arr[i] && normalizeTopicKey(arr[i].topic) === tk) arr[i] = { ...arr[i], closed: !!wantClosed };
+      }
+      if (_threadTopicDetail?.topic && normalizeTopicKey(_threadTopicDetail.topic.topic) === tk) {
+        _threadTopicDetail = { ..._threadTopicDetail, topic: { ..._threadTopicDetail.topic, closed: !!wantClosed } };
+      }
+      _topicInfoCache = _topicRenderKeyCache = null;
+      invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI();
+      toast?.(tx(wantClosed ? "topic.closedToast" : "topic.reopenedToast", "", { topic }));
+      if (typeof loadSuper === "function") loadSuper().catch?.(() => {});
+      return true;
+    } catch (err) {
+      toast?.(err?.status === 409 && err?.code === "active_work"
+        ? tx("topic.closeBlockedToast")
+        : (err?.message || tx("topic.closeFailedToast")), "attn", err?.toastOpts || null);
+      return false;
+    } finally {
+      topicCloseBusy = false;
+      syncTopicStageUI();
+    }
+  }
+
+  // ── Topic Inline Rename & 409 Merge Confirmation ──
+  function cleanTopicSpacesJS(raw) {
+    return String(raw || "").replace(/[\r\n\t]+/g, " ").replace(/[\u0000-\u001F\u007F-\u009F]/g, "").replace(/\s+/g, " ").trim();
+  }
+  function findExistingTopicCollision(candidate, fromTopic = "") {
+    const key = normalizeTopicKey(candidate);
+    if (!key) return "";
+    const exactFrom = String(fromTopic || ""), fromKey = normalizeTopicKey(exactFrom), seen = [];
+    for (const grp of [...(sup?.topics || []), ...(sup?.threads || [])]) {
+      const tp = cleanTopicText(grp?.topic || "");
+      if (tp && (!exactFrom || tp !== exactFrom) && normalizeTopicKey(tp) === key) seen.push(tp);
+    }
+    for (const pin of (Array.isArray(sup?.pinned_topics) ? sup.pinned_topics : [])) {
+      const tp = topicDisp(pin);
+      if (tp && (!fromKey || normalizeTopicKey(tp) !== fromKey) && normalizeTopicKey(tp) === key) seen.push(tp);
+    }
+    return seen.find((l) => l === candidate) || seen[0] || "";
+  }
+  function validateTopicRenameValue(raw, fromTopic = "") {
+    const cleaned = cleanTopicSpacesJS(raw);
+    if (!cleaned) return { ok: false, noop: false, value: "", count: 0, reason: "empty", message: tx("topic.errEmpty") };
+    if (fromTopic && (String(raw || "").trim() === fromTopic || cleaned === fromTopic)) {
+      return { ok: true, noop: true, value: fromTopic, count: Array.from(fromTopic).length, reason: "", message: "" };
+    }
+    const count = Array.from(cleaned).length;
+    if (count > TOPIC_RENAME_MAX_RUNES) {
+      return { ok: false, noop: false, value: cleaned, count, reason: "too_long", message: tx("topic.errTooLong", "", { max: TOPIC_RENAME_MAX_RUNES, n: count }) };
+    }
+    return { ok: true, noop: false, value: cleaned, count, reason: "", message: "", localConflict: findExistingTopicCollision(cleaned, fromTopic) };
+  }
+  function canRenameThreadObj(th) {
+    return !globalThis.__collieDemo && !!th && (!!cleanTopicText(th.topic || "") || /^e\d+$/.test(th.rootId || "") || (Array.isArray(th.list) && th.list.some((m) => /^e\d+$/.test(m?.id || ""))));
+  }
+  function isTopicRenameOrMergeActive() {
+    return !!(topicMergePending || tsbRenameState || nbRenameState);
+  }
+  function hideTopicMergeBar(surface = "all") {
+    if (surface === "all" || topicMergePending?.surface === surface) {
+      topicMergeHintEl?.remove?.();
+      topicMergeHintEl = null;
+      topicMergePending = null;
+    }
+  }
+  function mkTopicEl(tag, cls, txt, attrs) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt) n.textContent = txt;
+    if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  }
+  function showTopicMergeBar(surface, ctx, rawInput, data) {
+    hideTopicMergeBar("all");
+    const to = cleanTopicText(data?.merge_target || data?.to || rawInput || "");
+    const el = mkTopicEl("div", surface === "notes" ? "topic-merge-hint is-notes" : "topic-merge-hint", "", { role: "alert", "aria-live": "polite", "data-no-sheet-pull": "" });
+    const actsEl = mkTopicEl("span", "tmh-acts");
+    const confirmBtn = mkTopicEl("button", "tmh-act is-confirm", tx("topic.mergeConfirm"), { "data-merge-confirm": "1" });
+    confirmBtn.type = "button";
+    const cancelBtn = mkTopicEl("button", "tmh-act is-cancel", tx("common.cancel"), { "data-merge-cancel": "1" });
+    cancelBtn.type = "button";
+    actsEl.appendChild(confirmBtn);
+    actsEl.appendChild(mkTopicEl("span", "tmh-sep", "·", { "aria-hidden": "true" }));
+    actsEl.appendChild(cancelBtn);
+    el.appendChild(mkTopicEl("span", "tmh-text", tx("topic.mergeHintInline", "", { target: to })));
+    el.appendChild(actsEl);
+    confirmBtn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (topicMergePending?.surface === surface) submitTopicRename(surface, topicMergePending.ctx, topicMergePending.data?.merge_target || topicMergePending.to || topicMergePending.rawInput, { allowMerge: true });
+    });
+    cancelBtn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      surface === "stage" ? cancelStageTitleRename({ restoreFocus: false }) : cancelNotesTopicRename({ restoreFocus: false });
+    });
+    if (surface === "stage") tsbEl?.appendChild(el);
+    else {
+      const wrap = nbRenameState?.wrap, card = wrap?.closest?.(".th-card") || wrap?.parentNode;
+      if (card && wrap?.parentNode === card) card.insertBefore(el, wrap.nextSibling || null);
+      else thPopList?.insertBefore(el, thPopList.firstChild || null);
+    }
+    topicMergeHintEl = el;
+    topicMergePending = { surface, ctx, rawInput, to, data, el, confirmBtn, cancelBtn };
+  }
+  function dismissTopicMergeBar(opts = {}) {
+    const prev = topicMergePending;
+    hideTopicMergeBar("all");
+    if (!opts.restoreFocus || !prev) return;
+    if (prev.surface === "stage") (tsbRenameState && tsbTitleInput ? tsbTitleInput : tsbTitleBtn)?.focus?.({ preventScroll: true });
+    else if (prev.surface === "notes") nbRenameState?.input?.focus?.({ preventScroll: true });
+  }
+  function applyOptimisticTopicRenameLocal(ctx, nextTopic, res) {
+    const from = String(ctx.fromTopic || ""), to = cleanTopicText(res?.to || nextTopic || "");
+    if (!to) return;
+    const entrySet = new Set(Array.isArray(ctx.entryIDs) ? ctx.entryIDs : []);
+    const workerSet = new Set(Array.isArray(ctx.workers) ? ctx.workers : []);
+    const hit = (tp, id, set) => (from ? tp === from : set.has(id));
+    for (const [arr, key, set] of [[sup?.entries, "id", entrySet], [sup?.workers, "name", workerSet]]) {
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < arr.length; i++) if (arr[i] && hit(arr[i].topic || "", arr[i][key] || "", set)) arr[i] = { ...arr[i], topic: to };
+    }
+    for (const arr of [sup?.topics, sup?.threads]) {
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const t = arr[i];
+        if (t && (from ? t.topic === from : (t.root_id === ctx.rootId || t.entry_ids?.some?.((id) => entrySet.has(id))))) {
+          arr[i] = { ...t, topic: to, title: to, full_title: to };
+        }
+      }
+    }
+    if (from && Array.isArray(sup?.pinned_topics)) {
+      const seen = new Set(), nextPins = [], fk = normalizeTopicKey(from);
+      for (const rawPin of sup.pinned_topics) {
+        const disp = topicDisp(rawPin);
+        const mapped = (disp && normalizeTopicKey(disp) === fk) ? to : disp;
+        const k = normalizeTopicKey(mapped);
+        if (k && !seen.has(k)) { seen.add(k); nextPins.push(mapped); }
+      }
+      sup.pinned_topics = nextPins;
+      if (typeof syncPinnedTopicsFallbackFromState === "function") syncPinnedTopicsFallbackFromState();
+    }
+    if (typeof stickyRenderedQuotes !== "undefined") stickyRenderedQuotes.clear();
+    if (typeof invalidateEntryCaches === "function") invalidateEntryCaches();
+    _topicInfoCache = _topicRenderKeyCache = null;
+    if (typeof syncReplyDraftTopic === "function") syncReplyDraftTopic(sup);
+    invalidateCollieThreadsMenu();
+  }
+  function updateStageRenameFeedback(v, serverErr = "", opts = {}) {
+    if (!tsbRenameErrEl || !tsbRenameState) return;
+    const errMsg = serverErr || (!v.ok && (v.reason !== "empty" || opts.showEmptyErr) ? v.message : "");
+    tsbRenameErrEl.textContent = errMsg;
+    tsbRenameErrEl.hidden = !errMsg;
+  }
+  function wireTopicRenameInput(input, form, { surface, getCtx, isActive, onInput, onCancel }) {
+    let composing = false;
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => { composing = false; });
+    input.addEventListener("input", () => {
+      if (!isActive()) return;
+      if (topicMergePending?.surface === surface) hideTopicMergeBar(surface);
+      onInput?.();
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault(); ev.stopPropagation();
+        if (composing || ev.isComposing || ev.keyCode === 229 || !isActive()) return;
+        submitTopicRename(surface, getCtx(), input.value);
+        return;
+      }
+      if (composing || ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); onCancel({ restoreFocus: true }); }
+    });
+    input.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (!isActive() || topicRenameBusy || topicMergePending?.surface === surface) return;
+        const ae = document.activeElement;
+        if (ae && (form.contains?.(ae) || topicMergeHintEl?.contains?.(ae))) return;
+        const ctx = getCtx(), curClean = cleanTopicSpacesJS(input.value);
+        if (!curClean || (ctx.fromTopic && curClean === ctx.fromTopic)) { onCancel(); return; }
+        submitTopicRename(surface, ctx, input.value, { fromBlur: true });
+      }, 0);
+    });
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (isActive()) submitTopicRename(surface, getCtx(), input.value);
+    });
+  }
+  function startStageTitleRename(opts = {}) {
+    if (!activeThreadRoot || !tsbRenameForm || !tsbTitleInput) return;
+    const th = resolveActiveTopicThread();
+    if (!canRenameThreadObj(th)) return;
+    closeTsbMoreMenu();
+    if (nbRenameState) cancelNotesTopicRename();
+    hideTopicMergeBar("all");
+    const fromTopic = cleanTopicText(th.topic || _topicFilterFallbackTopic || "");
+    const initialVal = typeof opts.initialValue === "string" ? opts.initialValue : fromTopic;
+    tsbRenameState = { rootId: th.rootId, fromTopic };
+    tsbTitleInput.value = initialVal;
+    tsbTitleInput.placeholder = tx(fromTopic ? "topic.renamePlaceholder" : "topic.unnamedPlaceholder");
+    if (tsbRenameErrEl) { tsbRenameErrEl.textContent = ""; tsbRenameErrEl.hidden = true; }
+    syncTopicStageUI();
+    tsbTitleInput.focus?.({ preventScroll: true });
+    if (initialVal) { try { tsbTitleInput.select?.(); } catch {} }
+  }
+  function cancelStageTitleRename(opts = {}) {
+    const had = !!tsbRenameState;
+    tsbRenameState = null;
+    if (!opts.keepMergeBar) hideTopicMergeBar("stage");
+    if (tsbRenameErrEl) { tsbRenameErrEl.textContent = ""; tsbRenameErrEl.hidden = true; }
+    if (!opts.skipSync) syncTopicStageUI();
+    if (had && opts.restoreFocus) tsbTitleBtn?.focus?.({ preventScroll: true });
+  }
+  function cancelNotesTopicRename(opts = {}) {
+    const st = nbRenameState;
+    if (!st) return;
+    nbRenameState = null;
+    if (!opts.keepMergeBar) hideTopicMergeBar("notes");
+    st.form?.remove?.();
+    st.wrap?.classList?.remove?.("is-renaming");
+    if (st.itemBtn) {
+      if (st.prevTabIndex === null) st.itemBtn.removeAttribute?.("tabindex");
+      else st.itemBtn.setAttribute?.("tabindex", st.prevTabIndex);
+      st.itemBtn.removeAttribute?.("aria-hidden");
+    }
+    renderCollieThreadsMenu();
+    if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") {
+      thPopList?.querySelector?.(`.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`)?.focus?.({ preventScroll: true });
+    }
+  }
+  function startNotesTopicRename(triggerBtn, opts = {}) {
+    const wrap = !globalThis.__collieDemo ? triggerBtn?.closest?.(".th-row-wrap") : null;
+    if (!wrap) return;
+    if (tsbRenameState) cancelStageTitleRename();
+    if (nbRenameState) cancelNotesTopicRename();
+    hideTopicMergeBar("all");
+    const rootId = String(triggerBtn.dataset.thRenameRoot || "").trim();
+    const fromTopic = cleanTopicText(triggerBtn.dataset.thRenameTopic || "");
+    const initialVal = typeof opts.initialValue === "string" ? opts.initialValue : fromTopic;
+    const itemBtn = wrap.querySelector?.(".th-pop-item") || null;
+    const prevTabIndex = itemBtn?.getAttribute?.("tabindex") ?? null;
+    if (itemBtn) { itemBtn.setAttribute?.("tabindex", "-1"); itemBtn.setAttribute?.("aria-hidden", "true"); }
+    const form = mkTopicEl("form", "th-inline-form");
+    const input = mkTopicEl("input", "th-inline-input", "", { "aria-label": tx(fromTopic ? "topic.renameInputAria" : "topic.nameAria") });
+    Object.assign(input, {
+      type: "text", maxLength: TOPIC_RENAME_MAX_RUNES, autocomplete: "off", spellcheck: false, enterKeyHint: "done", value: initialVal,
+      placeholder: tx(fromTopic ? "topic.renamePlaceholderShort" : "topic.unnamedPlaceholderShort"),
+    });
+    form.appendChild(input); wrap.classList.add("is-renaming"); wrap.appendChild(form);
+    nbRenameState = { rootId, fromTopic, wrap, form, input, itemBtn, prevTabIndex };
+    wireTopicRenameInput(input, form, {
+      surface: "notes",
+      getCtx: () => ({ rootId, fromTopic }),
+      isActive: () => !!(nbRenameState && nbRenameState.input === input),
+      onCancel: cancelNotesTopicRename,
+    });
+    input.focus?.({ preventScroll: true });
+    if (initialVal) { try { input.select?.(); } catch {} }
+  }
+  async function submitTopicRename(surface, ctx, rawInput, opts = {}) {
+    if (topicRenameBusy) return false;
+    const fromTopic = cleanTopicText(ctx?.fromTopic || "");
+    const v = validateTopicRenameValue(rawInput, fromTopic);
+    const failSurface = (msg, showEmpty = false, toastOpts = null) => {
+      if (surface === "stage") updateStageRenameFeedback(v, msg, { showEmptyErr: showEmpty });
+      else { toast?.(msg || v.message, "attn", toastOpts); if (opts.fromBlur) cancelNotesTopicRename(); }
+    };
+    if (v.noop || (opts.fromBlur && v.reason === "empty")) {
+      if (surface === "stage") cancelStageTitleRename({ restoreFocus: !opts.fromBlur });
+      else cancelNotesTopicRename({ restoreFocus: !opts.fromBlur });
+      return true;
+    }
+    if (!v.ok) { failSurface("", true); return false; }
+    topicRenameBusy = true;
+    let lastServerErr = "", inFlightAnchor = null;
+    if (surface === "stage") updateStageRenameFeedback(v);
+    if (topicMergePending?.confirmBtn) topicMergePending.confirmBtn.disabled = true;
+    try {
+      let body, localEntryIDs = [], localWorkers = [];
+      if (fromTopic) body = { from: fromTopic, to: v.value };
+      else {
+        const rootId = String(ctx?.rootId || "").trim();
+        if (!/^e\d+$/.test(rootId)) {
+          lastServerErr = tx("topic.errNoPersistedEntries");
+          failSurface(lastServerErr); return false;
+        }
+        const curTh = resolveThread(computeReplyThreads(allKnownEntries()), rootId, rootId);
+        localEntryIDs = Array.isArray(curTh?.entryIDs) ? curTh.entryIDs.filter((id) => /^e\d+$/.test(id || "")) : [rootId];
+        localWorkers = Object.entries(curTh?.workerLinks || {}).filter(([n, l]) => n && l?.owns).map(([n]) => n);
+        body = { thread_root: rootId, to: v.value };
+      }
+      if (!opts.allowMerge) body.reject_merge = true;
+      const preOpenThread = activeThreadRoot ? resolveActiveTopicThread() : null;
+      const openStageMatched = !!(activeThreadRoot && ((ctx.rootId && activeThreadRoot === ctx.rootId) || (fromTopic && preOpenThread?.topic === fromTopic)));
+      const preOpenRoot = openStageMatched ? activeThreadRoot : "", preOpenSeq = tdOpenSeq;
+      if (openStageMatched) {
+        inFlightAnchor = { oldRootId: preOpenRoot || ctx.rootId || "", to: v.value, newRootId: "", at: Date.now() };
+        pendingTopicRenameAnchor = inFlightAnchor;
+      }
+      const res = await api("/api/super/topics/organize", { body });
+      const finalTo = cleanTopicText(res?.to || v.value);
+      const nextRoot = String(res?.root_id || ctx.rootId || "").trim();
+      if (inFlightAnchor && pendingTopicRenameAnchor === inFlightAnchor) {
+        pendingTopicRenameAnchor = { oldRootId: preOpenRoot || ctx.rootId || "", to: finalTo, newRootId: nextRoot, at: Date.now() };
+      }
+      hideTopicMergeBar("all");
+      if (surface === "stage") cancelStageTitleRename({ skipSync: true });
+      else cancelNotesTopicRename();
+      applyOptimisticTopicRenameLocal({ ...ctx, fromTopic, entryIDs: localEntryIDs, workers: localWorkers }, finalTo, res);
+      let needColdReload = false;
+      if (openStageMatched && activeThreadRoot && preOpenSeq === tdOpenSeq) {
+        if (nextRoot && nextRoot !== activeThreadRoot) { activeThreadRoot = activeThreadAnchor = nextRoot; syncTopicFilterHash(nextRoot); }
+        _topicFilterFallbackTopic = finalTo;
+        resetTopicPaging(); tdRootFetchTried.clear(); _lastMarkedRoot = null;
+        needColdReload = !resolveThread(computeReplyThreads(allKnownEntries()), activeThreadRoot, activeThreadAnchor);
+      }
+      renderCollieThreadsMenu(); syncTopicStageUI();
+      if (activeThreadRoot && needColdReload) reconcileThreadDrawerAfterTopicRevision(activeThreadRoot, finalTo);
+      else if (view === "collie") renderSuper({ force: true, noEnterAnim: true });
+      if (typeof loadSuper === "function") loadSuper().catch?.(() => {});
+      toast?.(tx((opts.allowMerge || res?.merge_target) ? "topic.mergedToast" : !fromTopic ? "topic.namedToast" : "topic.renamedToast", "", { to: finalTo }));
+      return true;
+    } catch (err) {
+      if (inFlightAnchor && pendingTopicRenameAnchor === inFlightAnchor) pendingTopicRenameAnchor = null;
+      if (err?.status === 409 && err?.code === "merge_conflict" && err.data) {
+        showTopicMergeBar(surface, { ...ctx, fromTopic }, rawInput, err.data); return false;
+      }
+      lastServerErr = err?.message || tx("topic.renameFailed");
+      failSurface(lastServerErr, false, err?.toastOpts || null);
+      return false;
+    } finally {
+      topicRenameBusy = false;
+      if (topicMergePending?.confirmBtn) topicMergePending.confirmBtn.disabled = false;
+      if (surface === "stage" && tsbRenameState && tsbTitleInput) {
+        updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic), lastServerErr);
+      }
+    }
+  }
+  function reconcileThreadDrawerAfterTopicRevision(nextRoot, reloadTopic = "", expectedRev = 0) {
+    tdTopicRevisionReload = null;
+    if (nextRoot) { activeThreadRoot = activeThreadAnchor = nextRoot; syncTopicFilterHash(nextRoot); }
+    if (reloadTopic) _topicFilterFallbackTopic = cleanTopicText(reloadTopic);
+    resetTopicPaging(); tdRootFetchTried.clear(); _lastMarkedRoot = null;
+    if (!reloadTopic) { syncTopicStageUI(); if (view === "collie") renderSuper({ force: true, noEnterAnim: true }); return; }
+    const seq = tdOpenSeq, gen = ++tdTopicRevisionReloadGen, targetRoot = activeThreadRoot;
+    tdTopicRevisionReload = { openSeq: seq, gen };
+    const isCurrentReload = () => !!(tdTopicRevisionReload?.openSeq === seq && tdTopicRevisionReload?.gen === gen && seq === tdOpenSeq && activeThreadRoot === targetRoot);
+    const runReload = () => {
+      if (!isCurrentReload()) return;
+      if (expectedRev && (sup?.chat_revision || 0) !== expectedRev) { tdTopicRevisionReload = null; return; }
+      fetchThreadTopic("topic", reloadTopic, isCurrentReload, "", { tail: true }).then((fetched) => {
+        if (!isCurrentReload()) return;
+        tdTopicRevisionReload = null;
+        if (!fetched) { exitTopicFilter(); return; }
+        if (fetched.root_id && fetched.root_id !== activeThreadRoot) {
+          activeThreadRoot = fetched.root_id; activeThreadAnchor = fetched.latest_id || fetched.root_id;
+          syncTopicFilterHash(activeThreadRoot);
+        }
+        syncTopicStageUI();
+        if (view === "collie") renderSuper({ force: true, noEnterAnim: true });
+      }).catch(() => { if (isCurrentReload()) { tdTopicRevisionReload = null; exitTopicFilter(); } });
+    };
+    Promise.resolve().then(runReload);
+  }
+
+  // ── Topic Stage Bar & Composer Anchor Event Wiring ──
+  for (const el of [tsbExitBtn, tsbMobBackBtn, ctaExitBtn]) el?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbTitleBtn?.addEventListener("click", (e) => { e.preventDefault(); if (tsbTitleBtn.classList?.contains?.("is-renameable")) startStageTitleRename(); });
+  if (tsbTitleInput && tsbRenameForm) {
+    wireTopicRenameInput(tsbTitleInput, tsbRenameForm, {
+      surface: "stage", getCtx: () => tsbRenameState, isActive: () => !!tsbRenameState,
+      onInput: () => updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic)),
+      onCancel: cancelStageTitleRename,
+    });
+  }
+  if (tsbMoreList && !_tsbHasNativeFocusGroup) {
+    tsbMoreList.setAttribute("role", "menu");
+    for (const btn of tsbMoreList.querySelectorAll(".tsb-more-item")) btn.setAttribute("role", "menuitem");
+    tsbMoreList.addEventListener("keydown", (e) => {
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const items = [...tsbMoreList.querySelectorAll(".tsb-more-item:not([hidden]):not(:disabled)")];
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (idx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus?.({ preventScroll: true });
+    });
+  }
+  tsbMoreBtn?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); isTsbMoreOpen() ? closeTsbMoreMenu() : openTsbMoreMenu({ focusFirst: e.detail === 0 }); });
+  tsbMoreBtn?.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openTsbMoreMenu({ focusFirst: true }); } });
+  tsbMoreMenu?.addEventListener("toggle", (e) => {
+    const open = e.newState === "open";
+    tsbMoreBtn?.setAttribute?.("aria-expanded", open ? "true" : "false");
+    if (open) positionTsbMoreFallback();
+    else if (typeof clearPopoverAnchorStyles === "function") clearPopoverAnchorStyles(tsbMoreMenu);
+  });
+  tsbMoreMenu?.addEventListener("click", (e) => {
+    const btn = e.target?.closest?.(".tsb-more-item[data-tsb-act]");
+    if (!btn || btn.disabled) return;
+    e.preventDefault(); e.stopPropagation();
+    const act = btn.dataset.tsbAct, meta = getActiveTopicStageMeta();
+    closeTsbMoreMenu();
+    if (!meta) return;
+    if (act === "pin" && meta.rawTopic) toggleTopicPin(normalizePinnedTopicKey(meta.rawTopic), activeThreadRoot, meta.rawTopic, meta.title);
+    else if (act === "rename") startStageTitleRename();
+    else if (act === "close" && meta.rawTopic) toggleTopicClosed(meta.rawTopic, !meta.isClosed);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (topicMergePending && topicMergeHintEl && !topicMergeHintEl.contains?.(e.target)) {
+      const surf = topicMergePending.surface;
+      const inOwn = surf === "stage" ? tsbRenameForm?.contains?.(e.target) : nbRenameState?.form?.contains?.(e.target);
+      if (!inOwn) surf === "notes" ? cancelNotesTopicRename() : cancelStageTitleRename();
+    }
+    if (isTsbMoreOpen() && !tsbMoreMenu?.contains?.(e.target) && !tsbMoreBtn?.contains?.(e.target)) closeTsbMoreMenu();
+  });
+  $("#super-thread")?.addEventListener("click", (e) => {
+    const dir = activeThreadRoot ? e.target?.closest?.("[data-topic-page]")?.dataset?.topicPage : "";
+    if (dir === "before" || dir === "after") { e.preventDefault(); e.stopPropagation(); loadThreadPage(dir, { auto: false }); }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+    if (isTsbMoreOpen()) { ev.preventDefault(); closeTsbMoreMenu({ restoreFocus: true }); return; }
+    if (topicMergePending) { ev.preventDefault(); dismissTopicMergeBar({ restoreFocus: true }); return; }
+    if (tsbRenameState) { ev.preventDefault(); cancelStageTitleRename({ restoreFocus: true }); return; }
+    if (nbRenameState) { ev.preventDefault(); cancelNotesTopicRename({ restoreFocus: true }); return; }
+    if (view !== "collie" || !activeThreadRoot) return;
+    if (document.querySelector?.('dialog[open], [popover="auto"]:popover-open')
+      || superSearchOpen || pickOpen || dirCtx || chpOpen || sideOverlayOpen || openInlineDecisionId
+      || (typeof isSuperCiteSuggestOpen === "function" && isSuperCiteSuggestOpen())
+      || (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport())
+      || activeWorkerKey || $("#app")?.classList?.contains("has-worker") || $("#app")?.classList?.contains("has-file")
+      || ($("#file-view") && !$("#file-view").hidden)) return;
+    ev.preventDefault();
+    exitTopicFilter();
+  });
   // ───────────────────────────── worker drawer lightweight cold-start core + lazy stubs
   var wdDrawer = $("#worker-drawer");
   var wdModelEl = $("#wd-model");
@@ -56578,7 +57201,6 @@
     return false;
   }
   function openWorkerDrawer(opts = {}) {
-    if (typeof cancelPendingLazyThreadOpen === "function") cancelPendingLazyThreadOpen();
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
     return runLazyWorkerAction("openWorkerDrawer", [opts], { guarded: true });
   }
@@ -56592,7 +57214,7 @@
       return;
     }
     pendingOpenWorker = { ...opts, worker, paneId, histId };
-    if (location.hash === "#/collie") {
+    if (location.hash === "#/collie" || location.hash.startsWith("#/collie?")) {
       route();
     } else {
       location.hash = "#/collie";
@@ -58565,7 +59187,7 @@
   }
   function getSvgMotionObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const onEntries = (entries, io) => {
       for (const entry of entries) {
         const el = entry.target;
@@ -58601,7 +59223,7 @@
   const rvRevealCallbacks = typeof WeakMap === "function" ? new WeakMap() : null;
   function getRichRevealObserver(card) {
     if (typeof IntersectionObserver !== "function" || !rvRevealCallbacks) return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const onEntries = (entries, io) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -58817,7 +59439,7 @@
   }
   function isCompactHtmlCard(card) {
     if (typeof innerWidth === "number" && innerWidth <= 760) return true;
-    return !!card?.closest?.("#thread-drawer, .td-text, #file-view");
+    return !!card?.closest?.("#file-view");
   }
   function rvHeightMax(card) {
     return isCompactHtmlCard(card) ? 380 : 460;
@@ -59867,7 +60489,7 @@
   }
   function getHtmlFileObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const st = getHtmlScrollState(scroller);
     const onEntries = (entries, io) => {
       rvIOSeen = true;
@@ -59905,7 +60527,7 @@
   }
   function getRichVisualObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     if (scroller && rvRootObservers) {
       let obs = rvRootObservers.get(scroller);
       if (!obs) {
@@ -63733,7 +64355,7 @@
       syncBtn();
       const files = form._takeFiles ? form._takeFiles() : [];
       ime.composing = false;
-      if (input.id === "super-input" || input.id === "td-input" || input.id === "wd-input") resetCompositionGuard();
+      if (input.id === "super-input" || input.id === "wd-input") resetCompositionGuard();
       input.value = "";
       growFn(input);
       opts.onDraftChange?.("", ctx);
@@ -63805,7 +64427,6 @@
     if (opener) {
       const m = $("#" + opener.dataset.menu);
       const willOpen = opener.dataset.menu === "collie-menu" ? !collieMenuOpen : !!m?.hidden;
-      closeCollieThreadsPop({ sync: false });
       if (opener.dataset.menu === "collie-menu" && willOpen && superSearchOpen) {
         closeSuperSearchFn?.(false);
       }
@@ -64545,11 +65166,7 @@
     const pushVis = (arr, el) => {
       if (el && el.style && !el.hidden && el.offsetParent) arr.push(el);
     };
-    if (activeThreadRoot) {
-      if (tdDrawer?.classList?.contains("is-sheet-opening")) return null;
-      pushVis(bars, $("#td-composer"));
-      scroller = $("#td-body");
-    } else if (activeWorkerKey) {
+    if (activeWorkerKey) {
       if (wdDrawer?.classList?.contains("is-sheet-opening")) return null;
       const wdComp = $("#wd-composer");
       if (wdComp && !wdComp.hidden) pushVis(bars, wdComp);
@@ -64705,7 +65322,7 @@
     return isKeyboardEditableEl(document.activeElement);
   }
   function applyWideKeyboardInsets(kbTop, kbInset) {
-    for (const sel of [".main", "#v-collie", "#file-view", "#thread-drawer", "#worker-drawer", "#notes-pane", "#super-search"]) {
+    for (const sel of [".main", "#v-collie", "#file-view", "#worker-drawer", "#notes-pane", "#super-search"]) {
       const st = $(sel)?.style;
       if (typeof st?.setProperty !== "function") continue;
       if (st.getPropertyValue?.("--kb-top") !== kbTop) st.setProperty("--kb-top", kbTop);
@@ -64897,11 +65514,11 @@
   function syncVHConsumers(v) {
     if (!v) return;
     for (const sel of [
-      "#super-input", "#input", "#x-input", "#wd-input", "#td-input",
-      "#file-view", "#thread-drawer", "#worker-drawer", "#notes-pane",
+      "#super-input", "#input", "#x-input", "#wd-input",
+      "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
       "#login", "#quota-popover", "#collie-head-pop", "#side-plugins-pop", "#hub-switch-pop", "#pending-list", "#cite-suggest",
-      "#wd-topic-menu", "#wd-more-menu", "#td-topic-switch-pop",
+      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu",
     ]) setVHProp($(sel), v);
     setVHProp(pickPop, v);
     setVHProp(dirPop, v);
@@ -64973,11 +65590,11 @@
     if (openInlineDecisionId) {
       let cur = getActiveInlineFocus();
       if (!cur && lastInlineFocusMeta?.id === openInlineDecisionId) {
-        const d = !!lastInlineFocusMeta.inDrawer, sc = inlineScroller(d);
-        if (sc?.isConnected) cur = { entryId: openInlineDecisionId, inDrawer: d, scroller: sc };
+        const sc = inlineScroller();
+        if (sc?.isConnected) cur = { entryId: openInlineDecisionId, scroller: sc };
       }
       if (cur && cur.entryId === openInlineDecisionId && cur.scroller?.isConnected && (recentShrink || kbNow)) {
-        ensureInlineCardVisible(cur.scroller, cur.entryId, { inDrawer: cur.inDrawer, instant: true });
+        ensureInlineCardVisible(cur.scroller, cur.entryId, { instant: true });
       }
       return;
     }
@@ -65163,10 +65780,8 @@
       if (vhShrank && !widthChanged) {
         activeInline = getActiveInlineFocus();
         if (!activeInline && openInlineDecisionId && lastInlineFocusMeta?.id === openInlineDecisionId) {
-          const d = !!lastInlineFocusMeta.inDrawer, sc = inlineScroller(d);
-          if (isVoidInlineFocus(document.activeElement, sc)) {
-            activeInline = { inp: null, entryId: openInlineDecisionId, inDrawer: d, scroller: sc };
-          }
+          const sc = inlineScroller();
+          if (isVoidInlineFocus(document.activeElement, sc)) activeInline = { inp: null, entryId: openInlineDecisionId, scroller: sc };
         }
         if (!activeInline && view === "collie" && replyTo?.entry && colSc?.isConnected
           && (document.activeElement?.id === "super-input" || !$("#re-draft")?.hidden)) {
@@ -65176,7 +65791,7 @@
       screenPinned = view === "pane" && curMode() === "screen" && !!term?.buffer?.active && screenNearBottom();
       wdScreenPinned = !!activeWorkerKey && curWdMode() === "screen" && !!wdTerm?.buffer?.active && wdScreenNearBottom();
       if (vhShrank) {
-        for (const el of document.querySelectorAll(".viewer, #log, #td-body, #wd-thread, #wd-log")) {
+        for (const el of document.querySelectorAll(".viewer, #log, #wd-thread, #wd-log")) {
           if (!el.offsetParent || (activeInline && activeInline.scroller === el) || (activeReplyTarget && activeReplyTarget.scroller === el)) continue;
           if (el === colSc && (!collieStickBottom || activeJump || isCollieAutoScrollLocked())) continue;
           const sh = el.scrollHeight, ch = el.clientHeight, st = el.scrollTop;
@@ -65307,12 +65922,8 @@
         if (screenPinned) { fitTerm(); term?.scrollToBottom?.(); }
         if (wdScreenPinned) { fitWdTerm(); wdTerm?.scrollToBottom?.(); }
         if (vhShrank && activeInline && openInlineDecisionId === activeInline.entryId) {
-          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, activeInline.scroller)) {
-            focusInlineDecisionInput(activeInline.entryId, { inDrawer: activeInline.inDrawer });
-          }
-          if (activeInline.scroller?.isConnected) {
-            ensureInlineCardVisible(activeInline.scroller, activeInline.entryId, { inDrawer: activeInline.inDrawer, instant: true });
-          }
+          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, activeInline.scroller)) focusInlineDecisionInput(activeInline.entryId);
+          if (activeInline.scroller?.isConnected) ensureInlineCardVisible(activeInline.scroller, activeInline.entryId, { instant: true });
         }
         if (vhShrank && activeReplyTarget && replyTo?.entry === activeReplyTarget.entryId && activeReplyTarget.scroller?.isConnected) {
           ensureReplyTargetVisible(activeReplyTarget.scroller, activeReplyTarget.entryId, { instant: true });
@@ -66087,7 +66698,7 @@
         SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripThreadMarkdownLine,
         superWorkingPoolSig, supportsNativeAnchorPositioning, supportsTopLayerExit, syncCoatPickerUI,
         syncDevModeUI, syncDispatchBarSwitchUI, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
-        syncThreadComposerHint, syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
+        syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
         THINKING_PHRASE_PACKS, tilde, tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen,
         title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
         updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
@@ -66223,160 +66834,6 @@
     });
   }
 
-  var _threadApi = null;
-  var _threadLoadPromise = null;
-  var _threadActionSeq = 0;
-  function cancelPendingLazyThreadOpen() {
-    _threadActionSeq++;
-  }
-  function buildAppThreadHost() {
-    return {
-      fn: {
-        $, $$, AT_BOTTOM_PX, DrawerShell, ICON_SHARE, IMG_EXT, PAW_SVG_INNER,
-        STATUS_LABEL, SUPER_JUMP_DIST, SUPER_JUMP_DIST_MOBILE, SUPER_WK_FADE_MS, ScrollController, TD_CACHE_MAX, _topicPinSettledSeq, activeCardPendingIdSet, activePending,
-        allKnownEntries, anchorPopover, api, applyClapBtnState, applyColliePos, applyCopyOpenBtnState, applyDrawerReturnOnOpen,
-        applyGroundingHintBtnState, applyNoCollapseTextareaHeight, applySingleTopicPinToCommittedFallback,
-        applySingleTopicPinToServerList, archiveForWorker, beginCollieLayoutLock,
-        bindComposer, bindCompositionGuard, bindDrawerSheetDrag, blockedWorkerLabel, canLoadOlder,
-        canPatchSuperDom, cancelInitialAnchor, captureCollieAnchor, captureColliePos, captureCollieVisualShift,
-        captureDesktopDrawerMetrics, captureDrawerResizeSnapshot, captureInlineInputFocus,
-        captureNotesReturnTo, captureThreadReturnTo, carryRichVisualState, cleanLabel,
-        cleanSelectionQuoteText, cleanTimerQuotePreview, cleanTopicText, clearDrawerReturnStack,
-        clearKbFlip, clearMobileSheetOpen, clearPopoverAnchorStyles, clearPreStagedDesktopDrawer, clearSheetDismissMotion,
-        clearSheetWillChange, closeFilePane, closeWorkerDrawer, collectNotebookTopicRows,
-        collieAvatarImgHTML, collieRowAvatarHTML, computeCollieShiftPx, computeMsgStateContext,
-        computeReplyThreads, computeSuperAttachedSpawns, computeUnreadInfo, curLang, dayBounds,
-        dismissPending, disposeHtmlCardsIn, drawerDefaultW, drawerDragMaxW, drawerGripWideCut,
-        effectiveAgentLastError, effectiveClaps, engineDisplayName, ensureDockedSidebarInteractive,
-        ensureInlineCardVisible, entryGroundingSig, entryIdNum, entryKey, entryPendingNow, esc,
-        extractGoalFromTask, extractPinnedTopicDisplay, find, finishDrawerGlide, flushParkedSuperRows,
-        flushPendingUnreadAnchor, formatExcerptQuotes, formatQuoteSnippet, formatSlowTypingMeta,
-        formatStuckTypingText, formatSubtleDayLabel, fullTime, getActiveInlineFocus,
-        getAgentByName, getWorkerLookup, handleQuickOptionClick, hasDistinctThinkingPhrases, hhmm,
-        holdScrimImmediate, hydrateRichContent, hydrateRichNodes, identityDisplayName, identityProfile,
-        invalidateCollieThreadsMenu, invalidateEntryCaches, isAnyRightDrawerOpen, isCollieNearBottom,
-        isCopyOpenUsed, isDesktopDrawerViewport, isDesktopThreadSideBySide, isHubDisconnected,
-        isKbFlipActive, isLayoutGliding, isOverlaySidebarViewport, isPendingChatDelete, isPopoverOpen, isPureCheckEntry,
-        isSilentAckEntering, isStructuredExternalQuote, isSuperComposerEmpty, isTimerQuote, isTopicRowPinned,
-        isTopicUnread, isUserRecentlyActive, isWideNotesViewport, isWindowUnfocused, isWorkerAborted,
-        jumpToEntry, mainColWidthChangesForDrawer, markPinnedTopicsMigrated, markProgrammaticScroll,
-        markTopicRead, mergeTdEntries, msgStateSlotSig, narrow, nearBottom, normalizePinnedTopicKey, normalizeTopicKey, notebookTopicRowVisual,
-        observeRichVisuals, openFile, openLightbox, openWorkerDrawer, openWorkerFromLink, parkOffscreenSuperRows, parseSuperNode,
-        patchDecisionWrapInPlace, patchMsgWorkersInPlace,
-        patchUserBelowStateBarInPlace, patchUserLeftPawSlotInPlace, pickedReplyOpts, pinPopoverForClose, pinnedTopicsLocal,
-        plainLine, playDesktopDrawerClose, playDrawerTransition, playMobileSheetOpen, playMobileSheetSwap,
-        playOverlaySheetClose, popDrawerReturnStack, preStageDesktopDrawer, prefersReducedMotion, prefs,
-        promoteSheetWillChange, promotedPendingKeys, quoteWhoLabel, readDraftMapFromStore,
-        reconcileMobileViewportAfterReturn, releasePopoverClosePin, renderAttachedWorkersHtml, renderCollieBody, renderCollieThreadsMenu,
-        renderCopyOpenBtnHtml, renderEngineModelBadge, renderEntryArtifacts, renderExternalQuoteHtml,
-        renderGroundingHintBtnHtml, renderRouterStuckActionsHTML, renderSourceBadgeHtml, renderSuper,
-        renderUserBelowStateBarHtml, renderUserLeftPawSlotHtml, replyOptsMarkup, replyOptsSig,
-        resetDrawerMotion, resolvedPostSideW, resolveAttachedWorkerInfos, resolveCopyOpenTarget, resolveCurrentThinkingPhrase,
-        resolveEffectiveWorkerStatus, resolveEntryMicroState, resolveQuoteEntryTopic, resolveRouterHealthInfo,
-        resolveThinkingPhrasePool, resolveThread, resolveWorkerRunTuple, restoreInlineInputFocus, rollCounterSlot,
-        runDesktopDrawerGlide, scheduleRouterHealthTick, scheduleSuperWorkingRotate, scheduleUnparkSuperRows,
-        sendSuper, sepTime, setAppDrawerW, setReply, setSuperJumpVisible, setUnifiedDrawerWide, shouldAutoFocusInput,
-        smartScrollCollie, stickyRenderedQuotes, stopRouterHealthTick, stopSuperWorkingRotate, store,
-        syncActiveThreadMarks, syncAppDrawerClasses, syncDrawerBackButtons, syncNotebookVisibility,
-        syncPinnedTopicsFallbackFromState, syncReplyDraftTopic, syncRootVHNow, targetNow, taskRingSVG, tdBodyEl,
-        tdDrawer, tdRootFetchTried, thPopList, thinkingPhrasePrefSig, threadCleanText, threadSnippet,
-        threadWhoLabel, toValidTs, toast, topicCandidatePinKeys, trackIME, triggerRouterNudge, tx,
-        unifiedDrawerW, userText, viewScroller, when, workerHist, writeDraftMapToStore,
-      },
-      s: {
-        get _drawerGlideState() { return _drawerGlideState; },
-        get _lastDrawerW() { return _lastDrawerW; },
-        get _lastMarkedRoot() { return _lastMarkedRoot; }, set _lastMarkedRoot(v) { _lastMarkedRoot = v; },
-        get _parkedSuperRows() { return _parkedSuperRows; },
-        get _superPatchTpl() { return _superPatchTpl; },
-        get _threadMainPin() { return _threadMainPin; }, set _threadMainPin(v) { _threadMainPin = v; },
-        get _topicInfoCache() { return _topicInfoCache; }, set _topicInfoCache(v) { _topicInfoCache = v; },
-        get _topicPinAppliedSeq() { return _topicPinAppliedSeq; }, set _topicPinAppliedSeq(v) { _topicPinAppliedSeq = v; },
-        get _topicPinSeq() { return _topicPinSeq; }, set _topicPinSeq(v) { _topicPinSeq = v; },
-        get _topicRenderKeyCache() { return _topicRenderKeyCache; }, set _topicRenderKeyCache(v) { _topicRenderKeyCache = v; },
-        get activeThreadAnchor() { return activeThreadAnchor; }, set activeThreadAnchor(v) { activeThreadAnchor = v; },
-        get activeThreadRoot() { return activeThreadRoot; }, set activeThreadRoot(v) { activeThreadRoot = v; },
-        get activeWorkerKey() { return activeWorkerKey; },
-        get anchorWin() { return anchorWin; },
-        get closeSuperSearchFn() { return closeSuperSearchFn; },
-        get collieLayoutLock() { return collieLayoutLock; },
-        get dirCtx() { return dirCtx; },
-        get drawerReplyExcerpt() { return drawerReplyExcerpt; }, set drawerReplyExcerpt(v) { drawerReplyExcerpt = v; },
-        get drawerReplyTarget() { return drawerReplyTarget; }, set drawerReplyTarget(v) { drawerReplyTarget = v; },
-        get drawerReturnStack() { return drawerReturnStack; },
-        get drawerWide() { return drawerWide; },
-        get hydratedFromCache() { return hydratedFromCache; },
-        get liveSuperSynced() { return liveSuperSynced; },
-        get nbRenameState() { return nbRenameState; }, set nbRenameState(v) { nbRenameState = v; },
-        get notebookData() { return notebookData; },
-        get notesOpen() { return notesOpen; },
-        get openInlineDecisionId() { return openInlineDecisionId; },
-        get peerAvatarVersion() { return peerAvatarVersion; },
-        get pendingSays() { return pendingSays; },
-        get pendingTopicRenameAnchor() { return pendingTopicRenameAnchor; }, set pendingTopicRenameAnchor(v) { pendingTopicRenameAnchor = v; },
-        get pickOpen() { return pickOpen; },
-        get replyTo() { return replyTo; },
-        get rootVHSyncPending() { return rootVHSyncPending; },
-        get rootVHSyncTimer() { return rootVHSyncTimer; },
-        get routerNudgeInFlight() { return routerNudgeInFlight; },
-        get serverHasPinnedTopics() { return serverHasPinnedTopics; }, set serverHasPinnedTopics(v) { serverHasPinnedTopics = v; },
-        get sessionUnreadMarkerId() { return sessionUnreadMarkerId; },
-        get sideOverlayOpen() { return sideOverlayOpen; },
-        get sup() { return sup; },
-        get superBusyShown() { return superBusyShown; },
-        get superSearchOpen() { return superSearchOpen; },
-        get superWorkingRotateTimer() { return superWorkingRotateTimer; },
-        get superWorkingTurnActive() { return superWorkingTurnActive; },
-        get tdDraftRoot() { return tdDraftRoot; }, set tdDraftRoot(v) { tdDraftRoot = v; },
-        get tdEntries() { return tdEntries; }, set tdEntries(v) { tdEntries = v; },
-        get tdForceScroll() { return tdForceScroll; }, set tdForceScroll(v) { tdForceScroll = v; },
-        get tdLastCount() { return tdLastCount; }, set tdLastCount(v) { tdLastCount = v; },
-        get tdLastSig() { return tdLastSig; }, set tdLastSig(v) { tdLastSig = v; },
-        get tdOpenFocus() { return tdOpenFocus; }, set tdOpenFocus(v) { tdOpenFocus = v; },
-        get threadWide() { return threadWide; },
-        get unreadSepDirty() { return unreadSepDirty; },
-        get updateReloadPassiveReadPaused() { return updateReloadPassiveReadPaused; },
-        get view() { return view; },
-      },
-    };
-  }
-  function mountAppThreadIfRegistered() {
-    if (_threadApi) return _threadApi;
-    if (typeof window.__collieRegisterThread === "function") {
-      _threadApi = window.__collieRegisterThread(buildAppThreadHost());
-    }
-    return _threadApi;
-  }
-  function isAppThreadLoaded() {
-    return !!mountAppThreadIfRegistered();
-  }
-  function ensureAppThreadLoaded() {
-    if (mountAppThreadIfRegistered()) return Promise.resolve(_threadApi);
-    if (_threadLoadPromise) return _threadLoadPromise;
-    const p = loadLazyScriptBundle("app-thread.js", mountAppThreadIfRegistered).finally(() => {
-      if (_threadLoadPromise === p) _threadLoadPromise = null;
-    });
-    _threadLoadPromise = p;
-    return p;
-  }
-  function runLazyThreadAction(methodName, args, opts = {}) {
-    if (typeof cancelParkedSuperTimer === "function") cancelParkedSuperTimer();
-    const apiObj = mountAppThreadIfRegistered();
-    if (apiObj && typeof apiObj[methodName] === "function") {
-      return apiObj[methodName](...args);
-    }
-    const seq = ++_threadActionSeq;
-    return ensureAppThreadLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
-      if (opts.guarded && seq !== _threadActionSeq) return false;
-      return loaded?.[methodName]?.(...args);
-    })).catch(() => {
-      if (!opts.silent && (!opts.guarded || seq === _threadActionSeq)) {
-        toast(tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
-      }
-      return false;
-    });
-  }
-
   var _workerApi = null;
   var _workerLoadPromise = null;
   var _workerActionSeq = 0;
@@ -66390,7 +66847,7 @@
         allKnownEntries, anchorPopover, api, applyColliePos, applyDrawerReturnOnOpen, applyPatch,
         archiveForWorker, armThreadBottomPin, askHTML, beginCollieLayoutLock, bindComposer,
         bindDrawerSheetDrag, bindTermScrollUX, bindTermUX, bindThreadScrollPinAbort,
-        blockedWorkerLabel, cancelBriefAutoCollapse, cancelPendingLazyThreadOpen,
+        blockedWorkerLabel, cancelBriefAutoCollapse,
         cancelThreadScrollPin, cancelThreadStreamPacer, captureColliePos, captureCollieVisualShift,
         captureDesktopDrawerMetrics, captureDrawerResizeSnapshot, captureWdSkelOpacity, cleanLabel,
         cleanLog, cleanTopicText, clearDrawerReturnStack, clearEarlierLoadTimers, clearKbFlip,
@@ -66398,7 +66855,7 @@
         clearSheetDismissMotion, clearSheetWillChange, clearStartupFallback,
         clearThreadEarlierCache, clearWdContentReveal, clearWdSkelVeil, clearWdSwitchFade,
         closeCollieMenus, closeDirPick, closeFilePane, closeLiveSession, closePick,
-        closeThreadDrawer, collectTransferFiles, computeCollieShiftPx, computeReplyThreads,
+        collectTransferFiles, computeCollieShiftPx, computeReplyThreads,
         computeScreenDelta, computeWorkerThreadMap, copyText, curLang, curWdMode, darkMQ,
         disarmInterrupt, drawThread, drawerDefaultW, drawerDragMaxW, drawerGripWideCut,
         earlierCursor, effectiveAgentLastError, effectiveAgentRetryCount,
@@ -66422,7 +66879,7 @@
         preStageDesktopDrawer, prefs, promoteSheetWillChange, reconcileMobileViewportAfterReturn,
         recordStartupLog, releasePopoverClosePin, renderEngineModelBadge, renderPendingBar,
         renderPlainShellFallback, renderSide, renderStartupPlaceholder, renderWorkerTaskBriefHtml,
-        resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus, resolveReturnThreadTitle,
+        resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus,
         resolveStartupLogAlert, resolveThread, resolveThreadLiveContext, resolveWorkerRunTuple,
         resolvedPostSideW, route, runDesktopDrawerGlide, scheduleStartupFallback,
         scheduleUnparkSuperRows, scroller, seen, sendMessageToPane, sendToTargetPane,
@@ -66497,9 +66954,6 @@
     }
     return _workerApi;
   }
-  function isAppWorkerLoaded() {
-    return !!mountAppWorkerIfRegistered();
-  }
   function ensureAppWorkerLoaded() {
     if (mountAppWorkerIfRegistered()) return Promise.resolve(_workerApi);
     if (_workerLoadPromise) return _workerLoadPromise;
@@ -66535,10 +66989,6 @@
     _viewerFileActionSeq++;
   }
   function cancelPendingLazyLightboxOpen() {
-    _viewerLightboxActionSeq++;
-  }
-  function cancelPendingLazyViewerOpen() {
-    _viewerFileActionSeq++;
     _viewerLightboxActionSeq++;
   }
   function buildAppViewerHost() {
@@ -66584,9 +67034,6 @@
       _viewerApi = window.__collieRegisterViewer(buildAppViewerHost());
     }
     return _viewerApi;
-  }
-  function isAppViewerLoaded() {
-    return !!mountAppViewerIfRegistered();
   }
   function ensureAppViewerLoaded() {
     if (mountAppViewerIfRegistered()) return Promise.resolve(_viewerApi);
@@ -66663,7 +67110,6 @@
     superBodyKey = "";
     pendingBarSig = "";
     pendingListSig = "";
-    tdLastSig = "";
     _lastJumpUiKey = "";
     _thPopInputSig = "";
     _lastNotebookRenderKey = "";
@@ -66684,7 +67130,7 @@
       el._settingsPlgSig = "";
       el._devSig = "";
     };
-    for (const sel of ["#super-thread", "#crew", "#live-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#td-list", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
+    for (const sel of ["#super-thread", "#crew", "#live-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
       clearCache(sel);
     }
     $$("select").forEach((s) => { s._html = ""; });
@@ -66694,7 +67140,6 @@
     try { renderSuper({ force: true }); } catch {}
     try { renderTarget(true); } catch {}
     try { renderExt(); } catch {}
-    try { syncThreadComposerHint(); } catch {}
     try { renderNotebook(); } catch {}
     try { syncDrawerBackButtons(); } catch {}
     if (activeWorkerKey) try { syncWorkerDrawerMeta({ skipThreadRedraw: true }); } catch {}
@@ -66731,7 +67176,7 @@
       } catch {}
     }
     if (activeThreadRoot) {
-      try { syncThreadDrawer(); } catch {}
+      try { syncTopicStageUI(); } catch {}
     }
     if (activeWorkerKey) {
       try {
@@ -66839,28 +67284,22 @@
     const mainBarText = $("#sel-quote-bar-text");
     const mainBarBtn = $("#sel-quote-bar-btn");
     const mainBarShareBtn = $("#sel-quote-bar-share");
-    const tdBar = $("#td-sel-quote-bar");
-    const tdBarText = $("#td-sel-quote-bar-text");
-    const tdBarBtn = $("#td-sel-quote-bar-btn");
-    const tdBarShareBtn = $("#td-sel-quote-bar-share");
-    if (!pop && !mainBar && !tdBar) return;
+    if (!pop && !mainBar) return;
 
     const popBtns = [popBtn, popShareBtn].filter(Boolean);
     const mainBarBtns = [mainBarBtn, mainBarShareBtn].filter(Boolean);
-    const tdBarBtns = [tdBarBtn, tdBarShareBtn].filter(Boolean);
     const noFG = typeof HTMLElement === "undefined" || !("focusGroup" in HTMLElement.prototype);
-    const isShareEl = (el) => !!(el && (el === popShareBtn || el === mainBarShareBtn || el === tdBarShareBtn));
+    const isShareEl = (el) => !!(el && (el === popShareBtn || el === mainBarShareBtn));
 
     const SEL_EXCLUDE_SEL = [
       "input", "textarea", "select", "button", "[contenteditable]",
       ".xterm", "#screen", "#log",
-      ".composer", ".td-foot", ".super-search", "dialog",
+      ".composer", ".topic-stage-bar", ".composer-topic-anchor", ".topic-slice-status", ".super-search", "dialog",
       ".sel-quote-pop", ".sel-quote-bar",
       ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
-      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn", ".td-grounding-btn",
+      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
       ".decision-wrap", ".reply-opts", ".reply-receipt", ".reply-receipt-wrap", ".reply-inline",
       ".inplace-receipts", ".mine-state-bar", ".mine-reply-row", ".silent-ack-slot",
-      ".td-node-top", ".td-node-acts", ".td-branch-ref", ".td-branch-break", ".td-rail", ".td-older", ".td-page-status",
       ".md-code-bar", ".md-code-fold-btn", ".md-float-acts", ".md-table-acts", ".rv-head", ".rv-foot", ".uf-toggle", ".ri-quote",
       ".att", ".thumbs", ".mine-media", ".mine-videos",
     ].join(", ");
@@ -66928,9 +67367,9 @@
         if (b?.getAttribute?.("tabindex") !== wantTab) b.setAttribute?.("tabindex", wantTab);
       });
     };
-    const isAnyOpen = () => !!(pop?.classList?.contains("is-open") || mainBar?.classList?.contains("is-open") || tdBar?.classList?.contains("is-open"));
+    const isAnyOpen = () => !!(pop?.classList?.contains("is-open") || mainBar?.classList?.contains("is-open"));
     const hideDesktopPop = () => setOpenState(pop, popBtns, false, true);
-    const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); setOpenState(tdBar, tdBarBtns, false); };
+    const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); };
     const hideAll = () => { clearTouchCollapseTimer(); activeTarget = null; hideDesktopPop(); hideTouchBars(); };
     hideAll();
 
@@ -67057,23 +67496,15 @@
         };
       };
 
-      // 1) Main chat messages inside #super-thread
+      // Main chat messages inside #super-thread (both total stream & in-place topic filter)
       const sMsg = startEl.closest?.("#super-thread .msg[data-id]");
       const eMsg = endEl.closest?.("#super-thread .msg[data-id]");
       if (sMsg || eMsg) {
         if (!sMsg || !eMsg || sMsg !== eMsg || sMsg.classList?.contains("is-media-only")) return null;
         if (view !== "collie" || $("#v-collie")?.hidden) return null;
         if (typeof isDesktopDrawerViewport === "function" && !isDesktopDrawerViewport()
-          && !!(activeThreadRoot || activeWorkerKey || $("#app")?.classList?.contains("has-file"))) return null;
+          && !!(activeWorkerKey || $("#app")?.classList?.contains("has-file"))) return null;
         return buildTarget("main", String(sMsg.dataset?.id || "").trim(), sMsg.closest?.(".viewer.chatbg") || $("#v-collie .viewer.chatbg"));
-      }
-
-      // 2) Thread drawer messages inside #td-list
-      const sTd = startEl.closest?.("#td-list .td-node[data-entry-id] .td-text");
-      const eTd = endEl.closest?.("#td-list .td-node[data-entry-id] .td-text");
-      if (sTd || eTd) {
-        if (!sTd || !eTd || sTd !== eTd || !activeThreadRoot || !tdDrawer || tdDrawer.hidden) return null;
-        return buildTarget("drawer", String(sTd.closest?.(".td-node[data-entry-id]")?.dataset?.entryId || "").trim(), $("#td-body"));
       }
 
       return null;
@@ -67096,12 +67527,7 @@
       activeTarget = target;
       if (isTouchMode()) {
         hideDesktopPop();
-        if (target.scope === "drawer" && tdBar) {
-          setOpenState(mainBar, mainBarBtns, false);
-          if (tdBarText) tdBarText.textContent = formatExcerptQuotes(target.excerpt);
-          setOpenState(tdBar, tdBarBtns, true);
-        } else if (mainBar) {
-          setOpenState(tdBar, tdBarBtns, false);
+        if (mainBar) {
           if (mainBarText) mainBarText.textContent = formatExcerptQuotes(target.excerpt);
           setOpenState(mainBar, mainBarBtns, true);
         }
@@ -67193,15 +67619,6 @@
       }
       lastAppliedAt = now;
       lastAppliedKey = applyKey;
-      if (t.scope === "drawer" && activeThreadRoot && tdDrawer && !tdDrawer.hidden) {
-        drawerReplyTarget = t.entry.id;
-        drawerReplyExcerpt = t.excerpt;
-        const info = computeReplyThreads(allKnownEntries());
-        const th = resolveThread(info, activeThreadRoot, activeThreadAnchor);
-        if (th) updateThreadTargetBanner(th, info.byId);
-        $("#td-input")?.focus?.({ preventScroll: true });
-        return true;
-      }
       if (typeof canOpenInlineQuoteComment === "function" && canOpenInlineQuoteComment(t.entry)) {
         return openInlineQuoteComment(t.entry, t.excerpt, { topic: t.topic });
       }
@@ -67270,9 +67687,8 @@
         applySelectionAction(t, { action: opts.action, dedupe: true });
       });
     };
-    [...popBtns, ...mainBarBtns, ...tdBarBtns].forEach((b) => bindActionBtn(b, { action: isShareEl(b) ? "share" : "quote" }));
+    [...popBtns, ...mainBarBtns].forEach((b) => bindActionBtn(b, { action: isShareEl(b) ? "share" : "quote" }));
     bindActionBtn(mainBar, { barOnly: true });
-    bindActionBtn(tdBar, { barOnly: true });
 
     const onDocPressStart = (ev) => {
       if (ev.target?.closest?.(".sel-quote-pop, .sel-quote-bar")) {
@@ -68111,26 +68527,17 @@
       if (box?.hidden) return false;
       return true;
     };
-    const drawerEl = $("#thread-drawer");
-    const drawerOpen = !!(activeThreadRoot && drawerEl && !drawerEl.hidden && !drawerEl.inert);
     if (openInlineDecisionId) {
       const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
-      if (drawerOpen) {
-        const dInp = $("#td-list")?.querySelector?.(`[data-inline-input="${escId}"]`);
-        if (isUsableInline(dInp)) return { kind: "inline", el: dInp, id: openInlineDecisionId, inDrawer: true };
-      }
       const mInp = $("#super-thread")?.querySelector?.(`[data-inline-input="${escId}"]`);
-      if (isUsableInline(mInp)) return { kind: "inline", el: mInp, id: openInlineDecisionId, inDrawer: false };
+      if (isUsableInline(mInp)) return { kind: "inline", el: mInp, id: openInlineDecisionId };
     }
-    const scopes = drawerOpen ? [$("#td-list"), $("#super-thread")] : [$("#super-thread")];
-    for (const sc of scopes) {
-      const boxes = sc?.querySelectorAll?.("form.reply-inline[data-inline-box]") || [];
-      for (const box of boxes) {
-        if (box.hidden) continue;
-        const inp = box.querySelector?.("[data-inline-input]");
-        if (isUsableInline(inp)) {
-          return { kind: "inline", el: inp, id: inp.dataset?.inlineInput || box.dataset?.inlineBox || "", inDrawer: sc === $("#td-list") };
-        }
+    const boxes = $("#super-thread")?.querySelectorAll?.("form.reply-inline[data-inline-box]") || [];
+    for (const box of boxes) {
+      if (box.hidden) continue;
+      const inp = box.querySelector?.("[data-inline-input]");
+      if (isUsableInline(inp)) {
+        return { kind: "inline", el: inp, id: inp.dataset?.inlineInput || box.dataset?.inlineBox || "" };
       }
     }
     return null;
@@ -68142,12 +68549,6 @@
 
     const inlineHit = findOpenInlineInputForGlobalPaste();
     if (inlineHit) return inlineHit;
-
-    const drawerEl = $("#thread-drawer");
-    const tdInp = $("#td-input");
-    if (activeThreadRoot && drawerEl && !drawerEl.hidden && !drawerEl.inert && tdInp && !tdInp.disabled && !tdInp.readOnly) {
-      return { kind: "thread", el: tdInp, form: $("#td-composer") };
-    }
 
     const vCollie = $("#v-collie");
     const superInp = $("#super-input");
@@ -68176,7 +68577,7 @@
 
     const ta = hit.el;
     if (hit.kind === "inline" && hit.id) {
-      focusInlineDecisionInput(hit.id, { inDrawer: hit.inDrawer });
+      focusInlineDecisionInput(hit.id);
     } else {
       trackIME(ta);
       bindCompositionGuard(ta);
@@ -68193,10 +68594,6 @@
       syncInlineInputState(ta, { scrollIntoView: true });
     } else if (hit.form?._syncComposerUI) {
       hit.form._syncComposerUI();
-    } else if (hit.kind === "thread") {
-      growThreadInput();
-      syncThreadSendBtn();
-      if (activeThreadRoot) setThreadDraft(activeThreadRoot, ta.value);
     } else {
       grow(ta);
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, ta.value);

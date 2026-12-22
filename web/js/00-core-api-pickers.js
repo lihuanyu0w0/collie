@@ -255,12 +255,11 @@
   // Repaint surfaces that embed peer avatars after an async seed lands.
   function repaintPeerAvatarSurfaces() {
     try {
-      for (const sel of ["#super-thread", "#td-list"]) {
+      for (const sel of ["#super-thread"]) {
         const el = $(sel);
         if (el) { el._html = ""; el._sig = ""; }
       }
       try { renderSuper({ force: true }); } catch {}
-      try { renderThreadDrawer(); } catch {}
       try {
         if (intModal?.open && intModalKind === "peers") {
           patchPeerCardAvatar();
@@ -495,14 +494,13 @@
       if (navIco) navIco.innerHTML = collieAvatarImgHTML();
     } catch {}
     syncNavCollieLabel();
-    for (const sel of ["#super-thread", "#td-list"]) {
+    for (const sel of ["#super-thread"]) {
       const el = $(sel);
       if (el) { el._html = ""; el._sig = ""; }
     }
     try { renderSide(); } catch {}
     try { renderSuper({ force: true }); } catch {}
     try { invalidateCollieThreadsMenu?.(); renderCollieThreadsMenu?.(); } catch {}
-    try { renderThreadDrawer(); } catch {}
     try { window.__collieRefreshSearchResults?.(); } catch {}
     try { syncReplyDraftWho(); } catch {}
     try { if (typeof view !== "undefined" && view === "prefs") renderPrefs(); } catch {}
@@ -2060,7 +2058,7 @@
   guardPopoverClosePin($("#peer-action-popover"));
   guardPopoverClosePin($("#wd-more-menu"));
   guardPopoverClosePin($("#wd-topic-menu"));
-  guardPopoverClosePin($("#td-topic-switch-pop"));
+  guardPopoverClosePin($("#tsb-more-menu"));
   function syncOverlayLayer(pop, back, { showPop, showBack, host }) {
     const targetHost = host || document.body;
     if (showPop) {
@@ -2457,7 +2455,7 @@
     positionPick();
   }, { capture: true, passive: true });
   document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") syncPick(e.target); });
-  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "td-list", "live-list", "recent-list", "shells", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
+  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "live-list", "recent-list", "shells", "rail-live", "collie-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "screen", "log"]);
   const NO_SELECT_ANCESTOR_SEL = [...NO_SELECT_IDS].map((id) => "#" + id).join(",");
   let _screenSkipHost = null;
   let _wdScreenSkipHost = null;

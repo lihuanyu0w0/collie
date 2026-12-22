@@ -25,12 +25,12 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 
 	// Static DOM, CSS, and i18n guards
 	for _, marker := range []string{
-		`id="td-rename-btn"`,
-		`id="td-rename-form"`,
-		`id="td-title-input"`,
-		`id="td-locate-root"`,
-		`id="td-widen"`,
-		`id="td-close"`,
+		`id="topic-stage-bar"`,
+		`id="tsb-title"`,
+		`id="tsb-rename-form"`,
+		`id="tsb-title-input"`,
+		`id="tsb-more-btn"`,
+		`id="tsb-exit-btn"`,
 	} {
 		if !strings.Contains(htmlSrc, marker) {
 			t.Fatalf("web/index.html missing expected marker %q", marker)
@@ -43,17 +43,16 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 		`id="td-merge-bar"`,
 		`id="np-merge-bar"`,
 		`class="topic-merge-bar`,
+		`id="thread-drawer"`,
 	} {
 		if strings.Contains(htmlSrc, forbiddenHTML) {
-			t.Fatalf("web/index.html must not retain removed heavy rename/merge markup %q", forbiddenHTML)
+			t.Fatalf("web/index.html must not retain removed heavy rename/merge/drawer markup %q", forbiddenHTML)
 		}
 	}
 	for _, cssMarker := range []string{
-		".td-rename-btn",
-		".td-title-input",
+		".tsb-title-input",
 		"border-bottom: 1px solid var(--line-2)",
-		".td-rename-form",
-		"#thread-drawer .topic-merge-hint { position: relative; z-index: 4; background: var(--bg); }",
+		".tsb-rename-form",
 		".topic-merge-hint",
 		".tmh-act.is-confirm",
 		".tmh-act.is-cancel",
@@ -113,12 +112,8 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -128,7 +123,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -237,18 +231,19 @@ const getEl = (id, tag = "DIV") => {
   if (!byId.has(id)) byId.set(id, makeEl(id, tag));
   return byId.get(id);
 };
-const tdDrawer = getEl("thread-drawer", "ASIDE");
+const tsbEl = getEl("topic-stage-bar", "DIV");
+tsbEl.hidden = true;
 const wdDrawer = getEl("worker-drawer", "ASIDE");
 wdDrawer.hidden = true;
-const tdTitleEl = getEl("td-title", "H2");
-const tdRenameBtn = getEl("td-rename-btn", "BUTTON");
-const tdRenameForm = getEl("td-rename-form", "FORM");
-const tdTitleInput = getEl("td-title-input", "INPUT");
-const tdMetaEl = getEl("td-meta", "DIV");
+const tsbTitleBtn = getEl("tsb-title", "BUTTON");
+const tsbRenameForm = getEl("tsb-rename-form", "FORM");
+const tsbTitleInput = getEl("tsb-title-input", "INPUT");
+const tsbRenameErr = getEl("tsb-rename-err", "DIV");
 const thPopList = getEl("collie-threads-list", "DIV");
 const superScroller = makeEl("super-scroller", "DIV");
 superScroller.appendChild(getEl("super-thread", "DIV"));
-tdRenameForm.hidden = true;
+tsbRenameForm.hidden = true;
+tsbRenameErr.hidden = true;
 const pendingTimers = [];
 
 const store = new Map();
@@ -377,12 +372,13 @@ const injected = appSrc.replace(
   "    getTopicDetail: () => activeThreadTopic(),\n" +
   "    getPendingAnchor: () => pendingTopicRenameAnchor,\n" +
   "    setPendingAnchor(v) { pendingTopicRenameAnchor = v; },\n" +
-  "    syncDrawer: () => syncThreadDrawer(),\n" +
-  "    renderDrawer: () => renderThreadDrawer(),\n" +
+  "    syncDrawer: () => syncTopicStageUI(),\n" +
+  "    renderDrawer: () => renderSuper({ force: true, noEnterAnim: true }),\n" +
   "    renderSuper: () => renderSuper(),\n" +
   "    setWorkerOpen(on) { activeWorkerKey = on ? \"wk-1\" : \"\"; wdDrawer.hidden = !on; },\n" +
   "    setNotesState(open, expanded) { notesOpen = open; notesExpanded = expanded; sidePaneActiveMode = \"threads\"; },\n" +
   "    getNotesBase: () => ({ notesOpen, notesExpanded, nbRename: !!nbRenameState }),\n" +
+  "    getNotesState: () => ({ notesOpen, notesExpanded, nbRename: !!nbRenameState, mergePending: !!topicMergePending, mergeHint: topicMergeHintEl, mergeState: topicMergePending }),\n" +
   "    getNbRename: () => nbRenameState,\n" +
   "    switchNotesTab: (tab) => switchNotebookTab(tab),\n" +
   "    startNotesRename: (btn) => startNotesTopicRename(btn),\n" +
@@ -390,22 +386,13 @@ const injected = appSrc.replace(
   "    reconcile: (nextSnap) => reconcileChatDeletion(nextSnap),\n" +
   "    setReplyTo(e) { setReply(e, { focus: false }); },\n" +
   "    getReplyTo: () => replyTo,\n" +
-  "    mountThread: () => mountAppThreadIfRegistered(),\n" +
+  "    validate: (raw, from) => validateTopicRenameValue(raw, from),\n" +
+  "    startDrawerRename: () => startStageTitleRename(),\n" +
+  "    isEditing: () => !!tsbRenameState,\n" +
+  "    submit: (surface, ctx, raw, opts) => submitTopicRename(surface === \"drawer\" ? \"stage\" : surface, ctx, raw, opts),\n" +
   "  };\n})();\n"
 );
 vm.runInContext(injected, ctx);
-const injectedThread = threadSrc.replace(
-  "  return __threadExport;\n};",
-  "  Object.assign(globalThis.__TR, {\n" +
-  "    getNotesState: () => ({ ...globalThis.__TR.getNotesBase(), mergePending: !!topicMergePending, mergeHint: topicMergeHintEl, mergeState: topicMergePending }),\n" +
-  "    validate: (raw, from) => validateTopicRenameValue(raw, from),\n" +
-  "    startDrawerRename: () => startThreadTitleRename(),\n" +
-  "    isEditing: () => isThreadTitleEditing(),\n" +
-  "    submit: (surface, ctx, raw, opts) => submitTopicRename(surface, ctx, raw, opts),\n" +
-  "  });\n  return __threadExport;\n};"
-);
-vm.runInContext(injectedThread, ctx, { filename: "app-thread.js" });
-win.__TR.mountThread();
 const H = win.__TR;
 assert.ok(H, "test harness must attach");
 
@@ -452,42 +439,38 @@ assert.ok(H, "test harness must attach");
   assert.equal(caseOnly.localConflict, "", "case-only rename of own topic must not report local collision");
   assert.equal(H.validate("release", "Old Topic").localConflict, "Release", "case-insensitive collision with another topic must be detected");
 
-  // 3) Drawer inline rename: clicking #td-rename-btn enters inline rename mode (#td-title click now opens topic switcher), #td-meta is NOT hijacked with preachy hints, and Escape exits without closing drawer
+  // 3) Topic stage bar inline rename: clicking #tsb-title enters inline rename mode, shows errors calmly in #tsb-rename-err, and Escape exits without leaving topic filter
   H.openDrawer("e10");
   assert.equal(H.getActiveRoot(), "e10");
-  assert.equal(tdDrawer.hidden, false);
-  const origMeta = tdMetaEl.textContent;
-  assert.ok(origMeta.length > 0, "drawer meta must show message count before editing");
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  assert.equal(H.isEditing(), true, "clicking #td-rename-btn must enter inline rename mode");
-  assert.equal(tdTitleInput.value, "Old Topic");
-  assert.equal(tdMetaEl.textContent, origMeta, "entering rename must NOT hijack #td-meta with preachy guidance text");
-  // Typing a 15-char title or locally colliding title must stay calm (zero #td-meta warning/hijack)
-  tdTitleInput.value = "一个比较长但完全合法的话题标题";
-  tdTitleInput.dispatchEvent({ type: "input" });
-  assert.equal(tdMetaEl.textContent, origMeta, "normal/long valid edit must keep #td-meta untouched");
-  assert.equal(tdMetaEl.classList.contains("is-rename-err"), false);
-  // Real error (>40 runes) lights up #td-meta.is-rename-err and restores origMeta when fixed
-  tdTitleInput.value = "a".repeat(41);
-  tdTitleInput.dispatchEvent({ type: "input" });
-  assert.equal(tdMetaEl.classList.contains("is-rename-err"), true, "over-limit error must show light error in #td-meta");
-  tdTitleInput.value = "Old Topic";
-  tdTitleInput.dispatchEvent({ type: "input" });
-  assert.equal(tdMetaEl.classList.contains("is-rename-err"), false);
-  assert.equal(tdMetaEl.textContent, origMeta, "valid input must restore original #td-meta");
+  assert.equal(tsbEl.hidden, false);
+  tsbTitleBtn.dispatchEvent({ type: "click" });
+  assert.equal(H.isEditing(), true, "clicking #tsb-title must enter inline rename mode");
+  assert.equal(tsbTitleInput.value, "Old Topic");
+  assert.equal(tsbRenameErr.hidden, true, "entering rename starts without error");
+  // Typing a 15-char valid title stays calm (zero error)
+  tsbTitleInput.value = "一个比较长但完全合法的话题标题";
+  tsbTitleInput.dispatchEvent({ type: "input" });
+  assert.equal(tsbRenameErr.hidden, true, "normal/long valid edit must keep #tsb-rename-err hidden");
+  // Real error (>40 runes) lights up #tsb-rename-err and clears when fixed
+  tsbTitleInput.value = "a".repeat(41);
+  tsbTitleInput.dispatchEvent({ type: "input" });
+  assert.equal(tsbRenameErr.hidden, false, "over-limit error must show light error in #tsb-rename-err");
+  tsbTitleInput.value = "Old Topic";
+  tsbTitleInput.dispatchEvent({ type: "input" });
+  assert.equal(tsbRenameErr.hidden, true, "valid input must clear #tsb-rename-err");
   // IME Enter must NOT prematurely submit
   const callsBeforeIME = organizeCalls().length;
-  tdTitleInput.value = "新名字";
-  tdTitleInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: true });
-  tdTitleInput.dispatchEvent({ type: "keydown", key: "Enter", keyCode: 229 });
+  tsbTitleInput.value = "新名字";
+  tsbTitleInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: true });
+  tsbTitleInput.dispatchEvent({ type: "keydown", key: "Enter", keyCode: 229 });
   assert.equal(organizeCalls().length, callsBeforeIME, "IME confirming Enter must NOT trigger rename submission");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(H.isEditing(), false, "Escape must exit inline edit mode");
-  assert.equal(H.getActiveRoot(), "e10", "Escape during inline edit must NOT close the thread drawer");
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  assert.equal(H.isEditing(), true, "re-clicking #td-rename-btn re-enters inline rename mode");
+  assert.equal(H.getActiveRoot(), "e10", "Escape during inline edit must NOT exit topic filter");
+  tsbTitleBtn.dispatchEvent({ type: "click" });
+  assert.equal(H.isEditing(), true, "re-clicking #tsb-title re-enters inline rename mode");
 
-  // 3b) Drawer blur auto-save & silent exit (no deadlock!)
+  // 3b) Stage bar blur auto-save & silent exit (no deadlock!)
   const flushZeroTimers = async () => {
     const batch = pendingTimers.splice(0, pendingTimers.length);
     for (const t of batch) {
@@ -497,24 +480,24 @@ assert.ok(H, "test harness must attach");
   };
   // Blur with unchanged text -> silently exits without HTTP call
   doc.activeElement = doc.body;
-  tdTitleInput.value = "Old Topic";
+  tsbTitleInput.value = "Old Topic";
   const callsBeforeNoopBlur = organizeCalls().length;
-  tdTitleInput.dispatchEvent({ type: "blur" });
+  tsbTitleInput.dispatchEvent({ type: "blur" });
   await flushZeroTimers();
   assert.equal(H.isEditing(), false, "blur with unchanged title must silently exit");
   assert.equal(organizeCalls().length, callsBeforeNoopBlur);
   // Blur with empty text -> silently exits without HTTP call
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  tdTitleInput.value = "   ";
-  tdTitleInput.dispatchEvent({ type: "blur" });
+  tsbTitleBtn.dispatchEvent({ type: "click" });
+  tsbTitleInput.value = "   ";
+  tsbTitleInput.dispatchEvent({ type: "blur" });
   await flushZeroTimers();
   assert.equal(H.isEditing(), false, "blur with empty title must silently exit");
   assert.equal(organizeCalls().length, callsBeforeNoopBlur);
   // Blur with edited text -> auto-saves instead of getting stuck!
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  tdTitleInput.value = "Renamed On Blur";
+  tsbTitleBtn.dispatchEvent({ type: "click" });
+  tsbTitleInput.value = "Renamed On Blur";
   nextOrganizeResp = { status: 200, body: { from: "Old Topic", to: "Renamed On Blur", entries: 2, root_id: "e10" } };
-  tdTitleInput.dispatchEvent({ type: "blur" });
+  tsbTitleInput.dispatchEvent({ type: "blur" });
   await flushZeroTimers();
   assert.equal(H.isEditing(), false, "blur with edited title must auto-save and exit edit mode");
   assert.equal(organizeCalls()[organizeCalls().length - 1].body.to, "Renamed On Blur");
@@ -678,8 +661,8 @@ assert.ok(H, "test harness must attach");
     threads: [],
   });
   H.openDrawer("e20");
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  assert.equal(tdTitleInput.value, "", "unnamed thread rename input MUST start empty");
+  tsbTitleBtn.dispatchEvent({ type: "click" });
+  assert.equal(tsbTitleInput.value, "", "unnamed thread rename input MUST start empty");
   const viewsBeforeUnnamed = viewCalls().length;
   nextOrganizeResp = { status: 200, body: { to: "构建排查", entries: 3, workers: 1, timers: 0, pinned: false, root_id: "e20" } };
   await H.submit("drawer", { rootId: "e20", fromTopic: "" }, "构建排查");
@@ -761,13 +744,11 @@ assert.ok(H, "test harness must attach");
   H.switchNotesTab("pins");
   assert.equal(H.getNotesState().nbRename, false, "switching Notes tab must cancel nbRenameState");
 
-  // Worker drawer open on top -> 17-thread-drawer.js Escape yields instead of dismissing thread rename
+  // Escape when Worker drawer is open while NOT editing yields to Worker drawer (keeps topic filter active!)
   H.openDrawer("e20");
-  tdRenameBtn.dispatchEvent({ type: "click" });
-  assert.equal(H.isEditing(), true);
   H.setWorkerOpen(true);
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
-  assert.equal(H.isEditing(), true, "thread drawer Escape listener must yield when topmost worker drawer is open");
+  assert.equal(H.getActiveRoot(), "e20", "topic filter Escape listener must yield when Worker drawer is open");
   H.setWorkerOpen(false);
   H.closeDrawer();
 
@@ -815,15 +796,15 @@ assert.ok(H, "test harness must attach");
   H.renderSuper();
   H.syncDrawer();
   H.renderDrawer();
-  assert.equal(H.getActiveRoot(), "e50", "drawer must NOT close when render fires before cold reload microtask starts");
-  assert.equal(tdDrawer.hidden, false);
+  assert.equal(H.getActiveRoot(), "e50", "topic filter must NOT close when render fires before cold reload microtask starts");
+  assert.equal(tsbEl.hidden, false);
   await flushAsync();
   assert.equal(typeof resolveInFlightView, "function", "fetchThreadTopic must now be in flight");
   H.renderSuper();
   H.syncDrawer();
   H.renderDrawer();
-  assert.equal(H.getActiveRoot(), "e50", "drawer must NOT close when render fires while fetchThreadTopic is in flight");
-  assert.equal(tdDrawer.hidden, false);
+  assert.equal(H.getActiveRoot(), "e50", "topic filter must NOT close when render fires while fetchThreadTopic is in flight");
+  assert.equal(tsbEl.hidden, false);
   resolveInFlightView({
     ok: true,
     status: 200,
@@ -849,7 +830,7 @@ assert.ok(H, "test harness must attach");
   await H.submit("drawer", { rootId: "e50", fromTopic: "Cold InFlight" }, "Cold Merged", { allowMerge: true });
   // At this point rerenderSuperKeepPos() already ran inside submitTopicRename while fetchThreadTopic is still pending!
   assert.equal(H.getActiveRoot(), "e60", "needColdDrawerReload must start reconcileThreadDrawerAfterTopicRevision BEFORE rerenderSuperKeepPos()");
-  assert.equal(tdDrawer.hidden, false);
+  assert.equal(tsbEl.hidden, false);
   await flushAsync();
   assert.equal(typeof resolveColdMergeView, "function", "cold merge reload must be in flight");
   H.renderSuper();
@@ -996,7 +977,7 @@ assert.ok(H, "test harness must attach");
 });
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath)
 	if err != nil {
 		t.Fatalf("web topic rename UI test failed: %v\n%s", err, out)
 	}

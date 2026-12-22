@@ -584,10 +584,6 @@
     }
     return parts.join(",");
   }
-  function isEntryCollieProcessing(entryId) {
-    if (!entryId) return false;
-    return sup.msg_states?.[entryId]?.state === "processing";
-  }
   function hasAnyProcessingMsgState() {
     const ms = sup.msg_states;
     if (!ms || typeof ms !== "object") return false;
@@ -640,7 +636,7 @@
         msgStateRevealTimer = 0;
         syncMsgStateTracking(sup, true);
         if (view === "collie") renderSuper({ busyTimer: true });
-        if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer();
+        if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI();
       }, soonestDelay);
     }
   }
@@ -685,7 +681,7 @@
   let liveComposeTimer = 0;
   const LIVE_SIDE = 1, LIVE_PENDING_BARS = 2, LIVE_SUPER = 4, LIVE_UPDATE_ENTRY = 8, LIVE_HEAD = 16;
   function isAnyMobileSheetAnimating() {
-    for (const id of ["#worker-drawer", "#thread-drawer", "#file-view"]) {
+    for (const id of ["#worker-drawer", "#file-view"]) {
       const el = $(id);
       if (el && (el.classList?.contains("is-sheet-opening") || el.classList?.contains("is-sheet-prep") || el.classList?.contains("is-sheet-closing") || el.classList?.contains("is-drag-dismissing") || (el._slideSettleAt && el._slideSettleAt > performance.now() + 16))) {
         return true;
@@ -979,7 +975,6 @@
   }
   bindCompositionGuard($("#super-input"));
   bindComposerFocusGuard($("#super-input"));
-  bindCompositionGuard($("#td-input"));
 
   var sseStreamOffline = false;
   function setSseStreamOffline(offline) {
@@ -992,7 +987,7 @@
     }
     if (booted && !cachePreAuth) {
       try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot) syncThreadDrawer(); } catch {}
+      try { if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
       try { renderCollieThreadsMenu?.(); } catch {}
     }
   }
@@ -2255,16 +2250,6 @@
     if (pk) push(pk);
     return keys;
   }
-  function topicPrimaryPinKey(th) {
-    const rawTopic = typeof th?.topic === "string" ? th.topic : "";
-    const lowTopic = normalizePinnedTopicKey(rawTopic);
-    if (lowTopic) return lowTopic;
-    const tk = th?.topicKey || normalizePinnedTopicToken(rawTopic);
-    if (tk) return tk;
-    const rid = typeof th?.rootId === "string" ? th.rootId.trim() : "";
-    if (rid) return rid.toLowerCase();
-    return typeof th?._pinKey === "string" ? th._pinKey.trim().toLowerCase() : "";
-  }
   function serverPinnedTopicKeySet(list = sup?.pinned_topics) {
     const set = new Set();
     if (!Array.isArray(list)) return set;
@@ -2567,8 +2552,6 @@
     if (numEl) rollCounterSlot(numEl, c > 0 ? String(c) : "", !!opts?.animate);
     const sayEl = btn.closest?.(".say");
     if (sayEl) sayEl.classList?.toggle?.("has-claps", c > 0);
-    const tdEl = btn.closest?.(".td-node");
-    if (tdEl) tdEl.classList?.toggle?.("has-claps", c > 0);
   }
   function applyClapDomInPlace(id, count, opts = null) {
     if (!id || typeof document?.querySelectorAll !== "function") return;
@@ -3461,7 +3444,7 @@
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    if (activeThreadRoot && th?.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
+    if (activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
     return true;
   }
   function markTopicRead(th, entry = null, opts = {}) {
@@ -3747,7 +3730,7 @@
     const allowPassiveArm = !!opts.allowDwellArm && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
     const boxPre = $("#super-thread");
     const scPre = boxPre?.parentElement;
-    const vpKey = `${scanKey}|st:${Math.round(scPre?.scrollTop || 0)}|ch:${scPre?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|td:${tdDrawer?.hidden ? 1 : 0}`;
+    const vpKey = `${scanKey}|st:${Math.round(scPre?.scrollTop || 0)}|ch:${scPre?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`;
     if (!fromUserScroll && !opts.settle && _hasAnyTopicUnread && vpKey === _lastTopicViewportKey) {
       return false;
     }
@@ -3796,7 +3779,7 @@
     const checkItems = [];
     for (let i = 0; i < unreadItems.length; i++) {
       const item = unreadItems[i];
-      if (activeThreadRoot && item.th.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
+      if (activeThreadRoot && item.th.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
         if (markTopicRead(item.th, item.cand, { entries, threadInfo: info, skipRender: true })) changed = true;
         continue;
       }
@@ -3881,7 +3864,7 @@
     }
     _lastTopicScanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
     _lastTopicViewportKey = (!changed && _hasAnyTopicUnread)
-      ? `${_lastTopicScanKey}|st:${Math.round(sc?.scrollTop || 0)}|ch:${sc?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|td:${tdDrawer?.hidden ? 1 : 0}`
+      ? `${_lastTopicScanKey}|st:${Math.round(sc?.scrollTop || 0)}|ch:${sc?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`
       : "";
     return changed;
   }

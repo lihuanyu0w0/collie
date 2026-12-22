@@ -12,15 +12,11 @@ func TestLeftPawAndCrossFloorReplyJump(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	appCSSPath := filepath.Join(tmpDir, "app.css")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -31,7 +27,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const cssSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -190,10 +185,6 @@ const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
   assert.ok(
     cssSrc.includes(".msg.assistant > :not(.grounding-meta):has(+ :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts)) { margin-bottom: 0; }"),
     "assistant prose before receipts must zero margin-bottom without disturbing .grounding-meta",
-  );
-  assert.ok(
-    cssSrc.includes(".td-text > :not(.grounding-meta):has(+ :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts)) { margin-bottom: 0; }"),
-    "thread drawer prose before receipts must zero margin-bottom without disturbing .grounding-meta",
   );
   const extractPx = (blk, prop) => {
     const m = blk.match(new RegExp(prop + ":\\s*(\\d+(?:\\.\\d+)?)px"));
@@ -852,7 +843,6 @@ function createEnv(opts = {}) {
   ].join("\n");
   assert.ok(appSrc.includes(marker), "failed to locate final boot() marker");
   vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
 
   function flushRAF() {
     let guard = 0;
@@ -1260,40 +1250,6 @@ function createEnv(opts = {}) {
   assert.equal(mineRJ.querySelector(".mine-reply-row > .silent-ack-slot"), null, "clearing reaction removes reaction slot from .mine-reply-row");
 }
 
-// ─── 6. Topic drawer inline paw alignment (zero below-body paw slot) ───
-{
-  const E = createEnv();
-  E.T.setView("collie");
-  const tdList = E.getEl("#td-list");
-  const t0 = E.isoNow();
-  const r1 = { id: "d1", role: "user", text: "抽屉话题起点", topic: "对齐检查", at: t0 };
-  const r2 = { id: "d2", role: "collie", text: "好的收到。", topic: "对齐检查", re: { entry: "d1", who: "你", text: r1.text }, at: t0 };
-  const r3 = { id: "d3", role: "user", text: "正在处理这条", topic: "对齐检查", re: { entry: "d2", who: "Collie", text: r2.text }, at: t0 };
-  const r4 = { id: "d4", role: "user", text: "中断了这条", topic: "对齐检查", re: { entry: "d2", who: "Collie", text: r2.text }, at: t0 };
-
-  E.T.applyLiveSuper({
-    router: { alive: true, status: "working", turn_kind: "chat" },
-    entries: [r1, r2, r3, r4],
-    msg_states: {
-      d3: { state: "processing", since: t0 },
-      d4: { state: "missed", reason: "interrupted", since: t0 },
-    },
-    topics: [{ root_id: "d1", latest_id: "d4", latest_role: "user", latest_at: t0, topic: "对齐检查", title: "对齐检查", total_count: 4, reply_count: 3, router_busy: true, entry_ids: ["d1", "d2", "d3", "d4"], parent_ids: { d2: "d1", d3: "d2", d4: "d2" } }],
-    workers: [], pending: [], pinned: [],
-  });
-  E.flushRAF();
-  E.T.setActiveThread("d1");
-  E.T.renderThreadDrawer({ force: true });
-
-  const tdNodes = tdList.querySelectorAll(".td-node");
-  assert.equal(tdNodes.length, 4);
-  const procTopPaw = tdNodes[2].querySelector(".td-node-top > .silent-ack-slot.is-td-inline[data-msg-state='processing']");
-  assert.equal(Boolean(procTopPaw && procTopPaw.querySelector("svg.ms-paw.is-breathing")), true, "drawer processing paw renders inline inside .td-node-top (zero vertical bounce)");
-  assert.equal(tdNodes[2].querySelector(".td-content > .silent-ack-slot") === null, true, "drawer processing adds zero below-body .silent-ack-slot");
-  const missedBar = tdNodes[3].querySelector(".td-content > .mine-state-bar");
-  assert.equal(Boolean(missedBar && missedBar.querySelector("button[data-msg-resend='d4']")), true, "drawer missed renders clickable 未处理 · 重送 below body");
-}
-
 // ─── 7. Stacked .reply-receipt + .inplace-receipt differentiation, trailing chevron, breathing paw preservation, & ZH/EN in-place patching ───
 {
   const E = createEnv();
@@ -1405,7 +1361,7 @@ console.log("ALL_LEFT_PAW_AND_CROSS_FLOOR_JUMP_TESTS_OK");
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("left paw & cross-floor jump test failed: %v\n%s", err, string(out))
 	}

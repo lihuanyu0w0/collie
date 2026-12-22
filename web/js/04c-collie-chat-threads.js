@@ -39,12 +39,6 @@
     if (/^[ \t]{0,3}(?:`{3,}|~{3,})/m.test(rawText)) return tx("collie.codeSnippet", "代码片段");
     return stripThreadMarkdownLine(plainLine(rawText));
   }
-  function threadCleanText(e) {
-    const t = threadEntryPlainText(e);
-    const line = firstCleanThreadLine(t);
-    if (line) return line.length > 120 ? line.slice(0, 120) + "…" : line;
-    return collieNotifySummary(t);
-  }
   function inPlaceReplySummaryText(e) {
     const raw = threadEntryPlainText(e);
     if (!raw) return "";
@@ -274,10 +268,6 @@
     const uTopic = effectiveEntryTopic(userEntry, entries);
     if (topicsConflict(tTopic, uTopic)) return false;
     return true;
-  }
-  function threadSnippet(text, max = 24) {
-    const clean = String(text || "").replace(/\s+/g, " ").trim();
-    return clean.length > max ? clean.slice(0, max) + "…" : clean;
   }
   const _entriesFpWeak = new WeakMap();
   function fnvHashStr(h, s) {
@@ -713,14 +703,18 @@
       if (entry.role !== "user" && entry.role !== "collie") continue;
       if (allMsgToRoot.has(id)) continue;
       const target = entry._localId && entry.re?.entry;
-      const th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      let th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      if (!th && entry._localId && entry.topic) {
+        const tk = normalizeTopicKey(entry.topic);
+        if (tk) th = [...allThreads.values()].find((cand) => cand.topicKey && cand.topicKey === tk) || null;
+      }
       if (th && !th.hasNewer && !topicsConflict(entry.topic, th.topic)) {
         th.list.push(entry);
         th.hasInPlace ||= !!entry.in_place;
         th.totalCount++;
         th.replyCount++;
         allMsgToRoot.set(id, th.rootId);
-        parents.set(id, target);
+        if (target) parents.set(id, target);
         continue;
       }
       const raw = threadEntryPlainText(entry);

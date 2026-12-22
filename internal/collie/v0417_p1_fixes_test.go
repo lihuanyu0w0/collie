@@ -158,22 +158,7 @@ func TestV0417P1FrontendColdQuotaSidebarLoadAllAndP2QuoteSpacing(t *testing.T) {
 	requireNode(t)
 	root := filepath.Join("..", "..")
 
-	// Static CSS checks for P2-2 (topic drawer quote spacing) & P1-2 (frameless load-all row)
-	for _, rel := range []string{"web/css/02-drawers-files-lightbox.css", "docs/demo/app.css"} {
-		raw, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		css := string(raw)
-		for _, want := range []string{
-			".td-text .re:not(.is-ext-quote) .re-who { color: var(--fg-2); font-weight: 500; }",
-			".td-text .re:not(.is-ext-quote):not(.is-excerpt) .re-who:not(:empty) + .re-snip { margin-inline-start: 6px; }",
-		} {
-			if !strings.Contains(css, want) {
-				t.Fatalf("%s missing P2-2 quote spacing rule %q", rel, want)
-			}
-		}
-	}
+	// Static CSS check for P1-2 (frameless load-all row; v0.5.0 retired .td-text drawer quotes into main chat)
 	for _, rel := range []string{"web/css/03-responsive-views-pickers.css", "docs/demo/app.css"} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {

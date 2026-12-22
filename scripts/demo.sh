@@ -53,10 +53,6 @@ case "${1:-}" in
     read_bundle_manifest AppPanelsJSFiles
     exit 0
     ;;
-  --list-thread-js)
-    read_bundle_manifest AppThreadJSFiles
-    exit 0
-    ;;
   --list-worker-js)
     read_bundle_manifest AppWorkerJSFiles
     exit 0
@@ -72,7 +68,7 @@ case "${1:-}" in
   "")
     ;;
   *)
-    printf 'usage: sh scripts/demo.sh [--list-js|--list-panels-js|--list-thread-js|--list-worker-js|--list-viewer-js|--list-css]\n' >&2
+    printf 'usage: sh scripts/demo.sh [--list-js|--list-panels-js|--list-worker-js|--list-viewer-js|--list-css]\n' >&2
     exit 2
     ;;
 esac
@@ -106,18 +102,6 @@ sed -e 's#src="/icon.svg"#src="icon.svg"#g' \
     -e 's#"/icon.svg"#"icon.svg"#g' \
     -e 's#"/avatars/#"avatars/#g' -e 's#"/vendor/#"vendor/#g' -e 's#"/api/qr?text=#"demo-qr.png?text=#g' -e 's#`/api/qr?text=#`demo-qr.png?text=#g' "$out/.app-panels.raw.js" > "$out/app-panels.js"
 rm -f "$out/.app-panels.raw.js"
-{
-  printf '%s\n' '/* Collie — lazy reply-chain thread drawer. No build step, no framework. */'
-  printf '%s\n' 'window.__collieRegisterThread = function(__H) {'
-  printf '%s\n' '  "use strict";'
-  cat_bundle_files AppThreadJSFiles
-  printf '%s\n' '  return __threadExport;'
-  printf '%s\n' '};'
-} > "$out/.app-thread.raw.js"
-sed -e 's#src="/icon.svg"#src="icon.svg"#g' \
-    -e 's#"/icon.svg"#"icon.svg"#g' \
-    -e 's#"/avatars/#"avatars/#g' -e 's#"/vendor/#"vendor/#g' -e 's#"/api/qr?text=#"demo-qr.png?text=#g' -e 's#`/api/qr?text=#`demo-qr.png?text=#g' "$out/.app-thread.raw.js" > "$out/app-thread.js"
-rm -f "$out/.app-thread.raw.js"
 {
   printf '%s\n' '/* Collie — lazy worker live task drawer. No build step, no framework. */'
   printf '%s\n' 'window.__collieRegisterWorker = function(__H) {'

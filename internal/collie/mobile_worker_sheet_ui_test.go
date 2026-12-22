@@ -41,7 +41,8 @@ for (const [name, src] of [["web/index.html", htmlSrc], ["docs/demo/index.html",
   const trigEnd = src.indexOf("</button>", trigIdx);
   const popIdx = src.indexOf('<div id="wd-more-menu"', trigEnd);
   assert.ok(popIdx > trigEnd && popIdx - trigEnd < 40, name + " must place #wd-more-menu immediately after #wd-more-btn");
-  assert.ok(!src.includes('role="menu"') && !src.includes('aria-haspopup="menu"'), name + " must not falsely claim ARIA menu semantics on popover button group");
+  const wdMoreBlock = src.slice(trigIdx, src.indexOf("</div>", popIdx) + 6);
+  assert.ok(!wdMoreBlock.includes('role="menu"') && !wdMoreBlock.includes('aria-haspopup="menu"'), name + " must not falsely claim ARIA menu semantics on #wd-more-menu popover button group");
 }
 
 for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {

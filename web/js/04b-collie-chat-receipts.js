@@ -29,20 +29,9 @@
   }
   function writeDraftMapToStore(key, map) {
     if (typeof store === "undefined" || !map) return;
-    let protectKey = "";
-    if (typeof tdDraftRoot === "string" && tdDraftRoot) {
-      if (key === "draft.threads") {
-        protectKey = tdDraftRoot;
-      } else if (key === "draft.threads.topics") {
-        for (const [k, v] of map.entries()) {
-          if (v === tdDraftRoot) protectKey = k;
-        }
-      }
-    }
     if (map.size > 24) {
       for (const k of [...map.keys()]) {
         if (map.size <= 24) break;
-        if (protectKey && k === protectKey) continue;
         map.delete(k);
       }
     }
@@ -129,15 +118,14 @@
   }
   hydrateInlineDraftsFromStore();
   const isInlineInputEl = (el) => !!(el?.dataset?.inlineInput);
-  const inlineScope = (d) => d ? $("#td-list") : $("#super-thread");
-  const inlineScroller = (d) => d ? $("#td-body") : ($("#super-thread")?.parentElement || null);
-  const isVoidInlineFocus = (ae, sc) => !ae || ae === document.body || ae === sc || ae === $("#super-thread") || ae === $("#td-list");
+  const inlineScope = () => $("#super-thread");
+  const inlineScroller = () => $("#super-thread")?.parentElement || null;
+  const isVoidInlineFocus = (ae, sc) => !ae || ae === document.body || ae === sc || ae === $("#super-thread");
   function getActiveInlineFocus() {
     const ae = document.activeElement;
     const inp = isInlineInputEl(ae) ? ae : ae?.closest?.("[data-inline-input]");
     if (!isInlineInputEl(inp) || !inp.isConnected || inp.closest?.("[data-inline-box]")?.hidden) return null;
-    const inDrawer = !!inp.closest?.("#thread-drawer");
-    return { inp, entryId: inp.dataset.inlineInput, inDrawer, scroller: inlineScroller(inDrawer) };
+    return { inp, entryId: inp.dataset.inlineInput, scroller: inlineScroller() };
   }
   const INLINE_FOCUS_HOLD_MS = 450;
   const INLINE_POINTER_HOLD_MAX_MS = 2000;
@@ -148,15 +136,7 @@
     if (!el || typeof el.closest !== "function") return null;
     const box = el.closest("form.reply-inline[data-inline-box]");
     if (!box || box.hidden || box.isConnected === false) return null;
-    if (box.closest?.("#thread-drawer")) return null;
     if (!box.closest?.("#super-thread")) return null;
-    return box;
-  }
-  function findVisibleDrawerInlineBox(el) {
-    if (!el || typeof el.closest !== "function") return null;
-    const box = el.closest("form.reply-inline[data-inline-box]");
-    if (!box || box.hidden || box.isConnected === false) return null;
-    if (!box.closest?.("#td-list") && !box.closest?.("#thread-drawer")) return null;
     return box;
   }
   function isMainInlineFocused(targetEl) {
@@ -185,14 +165,6 @@
     }, ms + 16);
   }
   function syncCollieInlineFocus(opts = {}) {
-    const td = $("#thread-drawer");
-    if (td && td.classList) {
-      const tdTarget = opts.targetEl !== undefined ? opts.targetEl : document.activeElement;
-      const tdActive = !opts.forceClear && !td.hidden && !!findVisibleDrawerInlineBox(tdTarget);
-      if (td.classList.contains("is-inline-focus") !== tdActive) {
-        td.classList.toggle("is-inline-focus", tdActive);
-      }
-    }
     const vc = $("#v-collie");
     if (!vc || !vc.classList) return false;
     const active = !opts.forceClear
@@ -215,8 +187,7 @@
   }
   function focusInlineDecisionInput(id, opts = {}) {
     if (!id) return null;
-    const inDrawer = !!opts.inDrawer;
-    const scEl = inlineScope(inDrawer);
+    const scEl = inlineScope();
     const escId = CSS.escape(id);
     const boxes = [...(scEl?.querySelectorAll?.(`form.reply-inline[data-inline-box="${escId}"]`) || [])];
     const visBox = boxes.find((b) => b && !b.hidden) || null;
@@ -234,7 +205,7 @@
     catch { try { inp.setSelectionRange?.(s, e); } catch {} }
     const box = inp.closest?.("[data-inline-box]");
     if (box && typeof inp.offsetHeight === "number" && inp.offsetHeight > 0) box._riLastH = inp.offsetHeight;
-    lastInlineFocusMeta = { id, inDrawer, at: performance.now() };
+    lastInlineFocusMeta = { id, at: performance.now() };
     syncCollieInlineFocus({ targetEl: inp });
     return inp;
   }
@@ -246,7 +217,6 @@
       selectionStart: typeof ae.selectionStart === "number" ? ae.selectionStart : null,
       selectionEnd: typeof ae.selectionEnd === "number" ? ae.selectionEnd : null,
       selectionDirection: ae.selectionDirection || "none",
-      inDrawer: scope.id === "td-list" || !!scope.closest?.("#thread-drawer"),
     };
   }
   function restoreInlineInputFocus(scope, snap) {
@@ -1095,7 +1065,6 @@
     return reactions.map((r) => `${r.kind}:${r.by}:${r.implicitSilentAck ? 1 : 0}:${r.canAskReply ? 1 : 0}:${r.note || ""}`).join("|");
   }
   function computeMsgStateContext(entries, opts = null) {
-    const inDrawer = !!opts?.inDrawer;
     const atBottom = opts?.atBottom !== undefined ? !!opts.atBottom : true;
     const retryingInBanner = !!opts?.retryingInBanner;
     const msMap = sup.msg_states && typeof sup.msg_states === "object" ? sup.msg_states : {};
@@ -1105,7 +1074,7 @@
     let lastVisibleId = "";
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
-      if (!e || (!inDrawer && isHiddenSuperEntry(e))) continue;
+      if (!e || isHiddenSuperEntry(e)) continue;
       if (e.id) lastVisibleId = e.id;
       const raw = e.id ? msMap[e.id] : null;
       if ((e.role === "user" || e.role === "collie") && raw && (raw.state === "queued" || raw.state === "processing")) {
@@ -1122,7 +1091,6 @@
     }
     queuedRevealBits.sort();
     return {
-      inDrawer,
       atBottom,
       retryingInBanner,
       msMap,
@@ -1139,47 +1107,24 @@
     const raw = ctx?.msMap ? ctx.msMap[id] : (sup.msg_states?.[id] || null);
     if (raw && raw.state) {
       if (raw.state === "missed") {
-        return {
-          kind: "missed",
-          entryId: id,
-          reason: raw.reason || "",
-          busy: msgActionInFlight.has("resend:" + id),
-        };
+        return { kind: "missed", entryId: id, reason: raw.reason || "", busy: msgActionInFlight.has("resend:" + id) };
       }
       const isUser = entry.role === "user";
       if (raw.state === "queued") {
         const reason = raw.reason || "";
-        if (!isUser) {
-          const inDrawer = !!ctx?.inDrawer;
-          const isBurst = !!ctx?.isBurst;
-          if (!reason && !inDrawer && !isBurst) {
-            const elapsed = queuedEntryElapsedMs(id, raw, ctx?.now || Date.now());
-            if (elapsed < MSG_QUEUED_REVEAL_MS) return null;
-          }
+        if (!isUser && !reason && !ctx?.isBurst) {
+          if (queuedEntryElapsedMs(id, raw, ctx?.now || Date.now()) < MSG_QUEUED_REVEAL_MS) return null;
         }
-        return {
-          kind: "queued",
-          entryId: id,
-          reason,
-          busy: reason === "paused" && msgResumeInFlight,
-        };
+        return { kind: "queued", entryId: id, reason, busy: reason === "paused" && msgResumeInFlight };
       }
       if (raw.state === "processing") {
         const reason = raw.reason || "";
         if (!isUser) {
-          const inDrawer = !!ctx?.inDrawer;
-          const isBurst = !!ctx?.isBurst;
           const atBottom = ctx?.atBottom !== undefined ? !!ctx.atBottom : true;
           const isLastVisible = !ctx?.lastVisibleId || id === ctx.lastVisibleId;
-          const showProcessing = inDrawer || isBurst || !atBottom || !isLastVisible || (reason === "retrying" && !ctx?.retryingInBanner);
-          if (!showProcessing) return null;
+          if (!(ctx?.isBurst || !atBottom || !isLastVisible || (reason === "retrying" && !ctx?.retryingInBanner))) return null;
         }
-        return {
-          kind: "processing",
-          entryId: id,
-          reason,
-          busy: false,
-        };
+        return { kind: "processing", entryId: id, reason, busy: false };
       }
     }
     const reactions = resolveUnifiedEntryReactions(entry, opts);
@@ -1239,10 +1184,7 @@
     pop.style?.removeProperty?.("--ack-pop-max-w");
     pop.style?.removeProperty?.("--ack-pop-shift");
     pop.classList.remove("is-pop-above");
-    const inDrawer = !!slot.classList?.contains?.("is-td-inline") || !!slot.closest?.("#thread-drawer");
-    const box = inDrawer
-      ? (slot.closest?.("#td-body") || slot.closest?.("#thread-drawer") || null)
-      : (slot.closest?.("#super-thread")?.parentElement || slot.closest?.("#v-collie") || null);
+    const box = slot.closest?.("#super-thread")?.parentElement || slot.closest?.("#v-collie") || null;
     const sr = slot.getBoundingClientRect();
     const rawBr = box && typeof box.getBoundingClientRect === "function"
       ? box.getBoundingClientRect()
@@ -1322,7 +1264,7 @@
     return !w || w === "你选择了" || w === "You picked" || w === "你" || w === "You" || w === "Collie";
   }
   function resolveDecisionReceiptCollieReply(e, res, allEntries, opts = null) {
-    if (!e || !e.id || !res || res.sending || opts?.inDrawer) return null;
+    if (!e || !e.id || !res || res.sending) return null;
     if (res.state !== "picked" && !(res.state === "custom" && res.inPlace)) return null;
     const replyMap = opts?.inPlaceCollieReplies;
     if (!replyMap || typeof replyMap.get !== "function") return null;
@@ -1400,9 +1342,7 @@
   function resolveDecisionReceiptReactions(e, res, allEntries, opts = null) {
     if (!e || !e.id || !res) return null;
     if (res.state === "dismissed" || res.state === "superseded") return null;
-    const matchedReply = !opts?.inDrawer
-      ? findDecisionInPlaceReply(e, res, allEntries, opts?.inPlaceReplies)
-      : null;
+    const matchedReply = findDecisionInPlaceReply(e, res, allEntries, opts?.inPlaceReplies);
     const byMap = new Map();
     for (const r of normalizeEntryReactions(e)) byMap.set(r.by, r);
     if (matchedReply) {
@@ -1459,7 +1399,7 @@
   }
   function renderUserLeftPawSlotHtml(ms, opts = null) {
     if (!userHasLeftPaw(ms)) return "";
-    const varCls = opts?.variant === "drawer" ? "is-td-inline" : "is-corner-paw";
+    const varCls = "is-corner-paw";
     const id = ms.entryId || "";
     if (ms.kind === "silent_ack" || ms.kind === "reaction") {
       const reactions = Array.isArray(ms.reactions) && ms.reactions.length
@@ -2044,9 +1984,6 @@
       if (typeof renderSuper === "function" && typeof view !== "undefined" && view === "collie") {
         renderSuper({ force: true, noEnterAnim: true });
       }
-      if (typeof renderThreadDrawer === "function" && typeof activeThreadRoot !== "undefined" && activeThreadRoot) {
-        renderThreadDrawer();
-      }
       if (typeof renderPrefs === "function" && typeof view !== "undefined" && view === "prefs" && document.activeElement?.id !== "prefs-delegate-label") {
         renderPrefs();
       }
@@ -2133,16 +2070,15 @@
         const isSwitchCard = Array.isArray(e.switch_options) && e.switch_options.length > 0;
         const showDelegate = !isSwitchCard && shouldShowDelegateDecisionBtn(e, optList, allEntries);
         const showDismiss = !isSwitchCard && isPending && isTopicOnlyPendingId(e.id);
-        const inDrawer = !!opts?.inDrawer;
-        const isMobileTarget = !inDrawer && replyTo?.entry === e.id && replyTo?.mode === "supplement";
-        const inlineOpen = !isSwitchCard && openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && (inDrawer || !narrow());
+        const isMobileTarget = replyTo?.entry === e.id && replyTo?.mode === "supplement";
+        const inlineOpen = !isSwitchCard && openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && !narrow();
         const savedDraft = getInlineDraft(e.id);
         const savedFiles = getInlineFiles(e.id);
         const hasDraft = !isSwitchCard && !inlineOpen && !isMobileTarget && (savedDraft.trim().length > 0 || savedFiles.length > 0);
         const filesSig = savedFiles.length
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
-        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${inDrawer ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}`;
+        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {
@@ -2178,13 +2114,12 @@
             return `<button type="button" class="reply-opt is-switch-opt${i === 0 ? " is-primary-switch" : ""}" data-opt="${esc(o)}" data-switch-opt-idx="${i}"><span class="reply-opt-txt">${esc(dispOpt)}</span></button>`;
           }).join("")}</div></div>`;
         }
-        const inDrawer = !!opts?.inDrawer;
-        const isMobileTarget = !inDrawer && replyTo?.entry === e.id && replyTo?.mode === "supplement";
-        const inlineOpen = openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && (inDrawer || !narrow());
+        const isMobileTarget = replyTo?.entry === e.id && replyTo?.mode === "supplement";
+        const inlineOpen = openInlineDecisionId === e.id && !getInlineCommentQuote(e.id) && !narrow();
         const savedDraft = getInlineDraft(e.id);
         const savedFiles = getInlineFiles(e.id);
         const hasDraft = !inlineOpen && !isMobileTarget && (savedDraft.trim().length > 0 || savedFiles.length > 0);
-        const taId = (inDrawer ? "ri-td-" : "ri-") + e.id;
+        const taId = "ri-" + e.id;
         const pill = inlinePillLayout(savedDraft);
         const recCls = isReceded ? " is-receded" : "";
         const filesHtml = renderInlineFilesHtml(e.id);

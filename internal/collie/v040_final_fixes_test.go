@@ -593,7 +593,7 @@ const webCSS = webBundle.readWebAppCSS();
 const demoCSS = fs.readFileSync("docs/demo/app.css", "utf8");
 
 // CSS contracts: preserve .is-earlier-entering, keep bounded #super-thread free of
-// content-visibility: auto (zero intrinsic-size collapse), and keep #td-list WebKit-excluded.
+// content-visibility: auto (zero intrinsic-size collapse).
 for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
   assert.ok(css.includes("#super-thread > .is-earlier-entering"), label + ": preserves #super-thread > .is-earlier-entering rule");
   assert.ok(
@@ -601,11 +601,6 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
       && css.includes("#super-thread > .say, #super-thread > .mine, #super-thread > .event { contain: layout style; }")
       && css.includes("#super-thread > .is-layout-parked"),
     label + ": bounded #super-thread must not use content-visibility: auto while preserving contain: layout style and .is-layout-parked",
-  );
-  assert.ok(
-    css.includes("@supports (content-visibility: auto) and (not (-webkit-touch-callout: none)) and (not (hanging-punctuation: first)) {\n  #td-list > .td-node:nth-last-child(n+31),")
-      && css.includes("@supports (content-visibility: auto) and (not (-webkit-touch-callout: none)) and (not (hanging-punctuation: first)) {\n    #td-list > .td-node:nth-last-child(n+6) {"),
-    label + ": #td-list content-visibility: auto must exclude Safari/WebKit in both desktop and mobile rules",
   );
 }
 

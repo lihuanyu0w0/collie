@@ -1901,7 +1901,7 @@
       syncBtn();
       const files = form._takeFiles ? form._takeFiles() : [];
       ime.composing = false;
-      if (input.id === "super-input" || input.id === "td-input" || input.id === "wd-input") resetCompositionGuard();
+      if (input.id === "super-input" || input.id === "wd-input") resetCompositionGuard();
       input.value = "";
       growFn(input);
       opts.onDraftChange?.("", ctx);
@@ -1973,7 +1973,6 @@
     if (opener) {
       const m = $("#" + opener.dataset.menu);
       const willOpen = opener.dataset.menu === "collie-menu" ? !collieMenuOpen : !!m?.hidden;
-      closeCollieThreadsPop({ sync: false });
       if (opener.dataset.menu === "collie-menu" && willOpen && superSearchOpen) {
         closeSuperSearchFn?.(false);
       }
@@ -2713,11 +2712,7 @@
     const pushVis = (arr, el) => {
       if (el && el.style && !el.hidden && el.offsetParent) arr.push(el);
     };
-    if (activeThreadRoot) {
-      if (tdDrawer?.classList?.contains("is-sheet-opening")) return null;
-      pushVis(bars, $("#td-composer"));
-      scroller = $("#td-body");
-    } else if (activeWorkerKey) {
+    if (activeWorkerKey) {
       if (wdDrawer?.classList?.contains("is-sheet-opening")) return null;
       const wdComp = $("#wd-composer");
       if (wdComp && !wdComp.hidden) pushVis(bars, wdComp);
@@ -2873,7 +2868,7 @@
     return isKeyboardEditableEl(document.activeElement);
   }
   function applyWideKeyboardInsets(kbTop, kbInset) {
-    for (const sel of [".main", "#v-collie", "#file-view", "#thread-drawer", "#worker-drawer", "#notes-pane", "#super-search"]) {
+    for (const sel of [".main", "#v-collie", "#file-view", "#worker-drawer", "#notes-pane", "#super-search"]) {
       const st = $(sel)?.style;
       if (typeof st?.setProperty !== "function") continue;
       if (st.getPropertyValue?.("--kb-top") !== kbTop) st.setProperty("--kb-top", kbTop);
@@ -3065,11 +3060,11 @@
   function syncVHConsumers(v) {
     if (!v) return;
     for (const sel of [
-      "#super-input", "#input", "#x-input", "#wd-input", "#td-input",
-      "#file-view", "#thread-drawer", "#worker-drawer", "#notes-pane",
+      "#super-input", "#input", "#x-input", "#wd-input",
+      "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
       "#login", "#quota-popover", "#collie-head-pop", "#side-plugins-pop", "#hub-switch-pop", "#pending-list", "#cite-suggest",
-      "#wd-topic-menu", "#wd-more-menu", "#td-topic-switch-pop",
+      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu",
     ]) setVHProp($(sel), v);
     setVHProp(pickPop, v);
     setVHProp(dirPop, v);
@@ -3141,11 +3136,11 @@
     if (openInlineDecisionId) {
       let cur = getActiveInlineFocus();
       if (!cur && lastInlineFocusMeta?.id === openInlineDecisionId) {
-        const d = !!lastInlineFocusMeta.inDrawer, sc = inlineScroller(d);
-        if (sc?.isConnected) cur = { entryId: openInlineDecisionId, inDrawer: d, scroller: sc };
+        const sc = inlineScroller();
+        if (sc?.isConnected) cur = { entryId: openInlineDecisionId, scroller: sc };
       }
       if (cur && cur.entryId === openInlineDecisionId && cur.scroller?.isConnected && (recentShrink || kbNow)) {
-        ensureInlineCardVisible(cur.scroller, cur.entryId, { inDrawer: cur.inDrawer, instant: true });
+        ensureInlineCardVisible(cur.scroller, cur.entryId, { instant: true });
       }
       return;
     }
@@ -3331,10 +3326,8 @@
       if (vhShrank && !widthChanged) {
         activeInline = getActiveInlineFocus();
         if (!activeInline && openInlineDecisionId && lastInlineFocusMeta?.id === openInlineDecisionId) {
-          const d = !!lastInlineFocusMeta.inDrawer, sc = inlineScroller(d);
-          if (isVoidInlineFocus(document.activeElement, sc)) {
-            activeInline = { inp: null, entryId: openInlineDecisionId, inDrawer: d, scroller: sc };
-          }
+          const sc = inlineScroller();
+          if (isVoidInlineFocus(document.activeElement, sc)) activeInline = { inp: null, entryId: openInlineDecisionId, scroller: sc };
         }
         if (!activeInline && view === "collie" && replyTo?.entry && colSc?.isConnected
           && (document.activeElement?.id === "super-input" || !$("#re-draft")?.hidden)) {
@@ -3344,7 +3337,7 @@
       screenPinned = view === "pane" && curMode() === "screen" && !!term?.buffer?.active && screenNearBottom();
       wdScreenPinned = !!activeWorkerKey && curWdMode() === "screen" && !!wdTerm?.buffer?.active && wdScreenNearBottom();
       if (vhShrank) {
-        for (const el of document.querySelectorAll(".viewer, #log, #td-body, #wd-thread, #wd-log")) {
+        for (const el of document.querySelectorAll(".viewer, #log, #wd-thread, #wd-log")) {
           if (!el.offsetParent || (activeInline && activeInline.scroller === el) || (activeReplyTarget && activeReplyTarget.scroller === el)) continue;
           if (el === colSc && (!collieStickBottom || activeJump || isCollieAutoScrollLocked())) continue;
           const sh = el.scrollHeight, ch = el.clientHeight, st = el.scrollTop;
@@ -3475,12 +3468,8 @@
         if (screenPinned) { fitTerm(); term?.scrollToBottom?.(); }
         if (wdScreenPinned) { fitWdTerm(); wdTerm?.scrollToBottom?.(); }
         if (vhShrank && activeInline && openInlineDecisionId === activeInline.entryId) {
-          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, activeInline.scroller)) {
-            focusInlineDecisionInput(activeInline.entryId, { inDrawer: activeInline.inDrawer });
-          }
-          if (activeInline.scroller?.isConnected) {
-            ensureInlineCardVisible(activeInline.scroller, activeInline.entryId, { inDrawer: activeInline.inDrawer, instant: true });
-          }
+          if (!isInlineInputEl(document.activeElement) && isVoidInlineFocus(document.activeElement, activeInline.scroller)) focusInlineDecisionInput(activeInline.entryId);
+          if (activeInline.scroller?.isConnected) ensureInlineCardVisible(activeInline.scroller, activeInline.entryId, { instant: true });
         }
         if (vhShrank && activeReplyTarget && replyTo?.entry === activeReplyTarget.entryId && activeReplyTarget.scroller?.isConnected) {
           ensureReplyTargetVisible(activeReplyTarget.scroller, activeReplyTarget.entryId, { instant: true });
@@ -4255,7 +4244,7 @@
         SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripThreadMarkdownLine,
         superWorkingPoolSig, supportsNativeAnchorPositioning, supportsTopLayerExit, syncCoatPickerUI,
         syncDevModeUI, syncDispatchBarSwitchUI, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
-        syncThreadComposerHint, syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
+        syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
         THINKING_PHRASE_PACKS, tilde, tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen,
         title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
         updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
@@ -4391,160 +4380,6 @@
     });
   }
 
-  var _threadApi = null;
-  var _threadLoadPromise = null;
-  var _threadActionSeq = 0;
-  function cancelPendingLazyThreadOpen() {
-    _threadActionSeq++;
-  }
-  function buildAppThreadHost() {
-    return {
-      fn: {
-        $, $$, AT_BOTTOM_PX, DrawerShell, ICON_SHARE, IMG_EXT, PAW_SVG_INNER,
-        STATUS_LABEL, SUPER_JUMP_DIST, SUPER_JUMP_DIST_MOBILE, SUPER_WK_FADE_MS, ScrollController, TD_CACHE_MAX, _topicPinSettledSeq, activeCardPendingIdSet, activePending,
-        allKnownEntries, anchorPopover, api, applyClapBtnState, applyColliePos, applyCopyOpenBtnState, applyDrawerReturnOnOpen,
-        applyGroundingHintBtnState, applyNoCollapseTextareaHeight, applySingleTopicPinToCommittedFallback,
-        applySingleTopicPinToServerList, archiveForWorker, beginCollieLayoutLock,
-        bindComposer, bindCompositionGuard, bindDrawerSheetDrag, blockedWorkerLabel, canLoadOlder,
-        canPatchSuperDom, cancelInitialAnchor, captureCollieAnchor, captureColliePos, captureCollieVisualShift,
-        captureDesktopDrawerMetrics, captureDrawerResizeSnapshot, captureInlineInputFocus,
-        captureNotesReturnTo, captureThreadReturnTo, carryRichVisualState, cleanLabel,
-        cleanSelectionQuoteText, cleanTimerQuotePreview, cleanTopicText, clearDrawerReturnStack,
-        clearKbFlip, clearMobileSheetOpen, clearPopoverAnchorStyles, clearPreStagedDesktopDrawer, clearSheetDismissMotion,
-        clearSheetWillChange, closeFilePane, closeWorkerDrawer, collectNotebookTopicRows,
-        collieAvatarImgHTML, collieRowAvatarHTML, computeCollieShiftPx, computeMsgStateContext,
-        computeReplyThreads, computeSuperAttachedSpawns, computeUnreadInfo, curLang, dayBounds,
-        dismissPending, disposeHtmlCardsIn, drawerDefaultW, drawerDragMaxW, drawerGripWideCut,
-        effectiveAgentLastError, effectiveClaps, engineDisplayName, ensureDockedSidebarInteractive,
-        ensureInlineCardVisible, entryGroundingSig, entryIdNum, entryKey, entryPendingNow, esc,
-        extractGoalFromTask, extractPinnedTopicDisplay, find, finishDrawerGlide, flushParkedSuperRows,
-        flushPendingUnreadAnchor, formatExcerptQuotes, formatQuoteSnippet, formatSlowTypingMeta,
-        formatStuckTypingText, formatSubtleDayLabel, fullTime, getActiveInlineFocus,
-        getAgentByName, getWorkerLookup, handleQuickOptionClick, hasDistinctThinkingPhrases, hhmm,
-        holdScrimImmediate, hydrateRichContent, hydrateRichNodes, identityDisplayName, identityProfile,
-        invalidateCollieThreadsMenu, invalidateEntryCaches, isAnyRightDrawerOpen, isCollieNearBottom,
-        isCopyOpenUsed, isDesktopDrawerViewport, isDesktopThreadSideBySide, isHubDisconnected,
-        isKbFlipActive, isLayoutGliding, isOverlaySidebarViewport, isPendingChatDelete, isPopoverOpen, isPureCheckEntry,
-        isSilentAckEntering, isStructuredExternalQuote, isSuperComposerEmpty, isTimerQuote, isTopicRowPinned,
-        isTopicUnread, isUserRecentlyActive, isWideNotesViewport, isWindowUnfocused, isWorkerAborted,
-        jumpToEntry, mainColWidthChangesForDrawer, markPinnedTopicsMigrated, markProgrammaticScroll,
-        markTopicRead, mergeTdEntries, msgStateSlotSig, narrow, nearBottom, normalizePinnedTopicKey, normalizeTopicKey, notebookTopicRowVisual,
-        observeRichVisuals, openFile, openLightbox, openWorkerDrawer, openWorkerFromLink, parkOffscreenSuperRows, parseSuperNode,
-        patchDecisionWrapInPlace, patchMsgWorkersInPlace,
-        patchUserBelowStateBarInPlace, patchUserLeftPawSlotInPlace, pickedReplyOpts, pinPopoverForClose, pinnedTopicsLocal,
-        plainLine, playDesktopDrawerClose, playDrawerTransition, playMobileSheetOpen, playMobileSheetSwap,
-        playOverlaySheetClose, popDrawerReturnStack, preStageDesktopDrawer, prefersReducedMotion, prefs,
-        promoteSheetWillChange, promotedPendingKeys, quoteWhoLabel, readDraftMapFromStore,
-        reconcileMobileViewportAfterReturn, releasePopoverClosePin, renderAttachedWorkersHtml, renderCollieBody, renderCollieThreadsMenu,
-        renderCopyOpenBtnHtml, renderEngineModelBadge, renderEntryArtifacts, renderExternalQuoteHtml,
-        renderGroundingHintBtnHtml, renderRouterStuckActionsHTML, renderSourceBadgeHtml, renderSuper,
-        renderUserBelowStateBarHtml, renderUserLeftPawSlotHtml, replyOptsMarkup, replyOptsSig,
-        resetDrawerMotion, resolvedPostSideW, resolveAttachedWorkerInfos, resolveCopyOpenTarget, resolveCurrentThinkingPhrase,
-        resolveEffectiveWorkerStatus, resolveEntryMicroState, resolveQuoteEntryTopic, resolveRouterHealthInfo,
-        resolveThinkingPhrasePool, resolveThread, resolveWorkerRunTuple, restoreInlineInputFocus, rollCounterSlot,
-        runDesktopDrawerGlide, scheduleRouterHealthTick, scheduleSuperWorkingRotate, scheduleUnparkSuperRows,
-        sendSuper, sepTime, setAppDrawerW, setReply, setSuperJumpVisible, setUnifiedDrawerWide, shouldAutoFocusInput,
-        smartScrollCollie, stickyRenderedQuotes, stopRouterHealthTick, stopSuperWorkingRotate, store,
-        syncActiveThreadMarks, syncAppDrawerClasses, syncDrawerBackButtons, syncNotebookVisibility,
-        syncPinnedTopicsFallbackFromState, syncReplyDraftTopic, syncRootVHNow, targetNow, taskRingSVG, tdBodyEl,
-        tdDrawer, tdRootFetchTried, thPopList, thinkingPhrasePrefSig, threadCleanText, threadSnippet,
-        threadWhoLabel, toValidTs, toast, topicCandidatePinKeys, trackIME, triggerRouterNudge, tx,
-        unifiedDrawerW, userText, viewScroller, when, workerHist, writeDraftMapToStore,
-      },
-      s: {
-        get _drawerGlideState() { return _drawerGlideState; },
-        get _lastDrawerW() { return _lastDrawerW; },
-        get _lastMarkedRoot() { return _lastMarkedRoot; }, set _lastMarkedRoot(v) { _lastMarkedRoot = v; },
-        get _parkedSuperRows() { return _parkedSuperRows; },
-        get _superPatchTpl() { return _superPatchTpl; },
-        get _threadMainPin() { return _threadMainPin; }, set _threadMainPin(v) { _threadMainPin = v; },
-        get _topicInfoCache() { return _topicInfoCache; }, set _topicInfoCache(v) { _topicInfoCache = v; },
-        get _topicPinAppliedSeq() { return _topicPinAppliedSeq; }, set _topicPinAppliedSeq(v) { _topicPinAppliedSeq = v; },
-        get _topicPinSeq() { return _topicPinSeq; }, set _topicPinSeq(v) { _topicPinSeq = v; },
-        get _topicRenderKeyCache() { return _topicRenderKeyCache; }, set _topicRenderKeyCache(v) { _topicRenderKeyCache = v; },
-        get activeThreadAnchor() { return activeThreadAnchor; }, set activeThreadAnchor(v) { activeThreadAnchor = v; },
-        get activeThreadRoot() { return activeThreadRoot; }, set activeThreadRoot(v) { activeThreadRoot = v; },
-        get activeWorkerKey() { return activeWorkerKey; },
-        get anchorWin() { return anchorWin; },
-        get closeSuperSearchFn() { return closeSuperSearchFn; },
-        get collieLayoutLock() { return collieLayoutLock; },
-        get dirCtx() { return dirCtx; },
-        get drawerReplyExcerpt() { return drawerReplyExcerpt; }, set drawerReplyExcerpt(v) { drawerReplyExcerpt = v; },
-        get drawerReplyTarget() { return drawerReplyTarget; }, set drawerReplyTarget(v) { drawerReplyTarget = v; },
-        get drawerReturnStack() { return drawerReturnStack; },
-        get drawerWide() { return drawerWide; },
-        get hydratedFromCache() { return hydratedFromCache; },
-        get liveSuperSynced() { return liveSuperSynced; },
-        get nbRenameState() { return nbRenameState; }, set nbRenameState(v) { nbRenameState = v; },
-        get notebookData() { return notebookData; },
-        get notesOpen() { return notesOpen; },
-        get openInlineDecisionId() { return openInlineDecisionId; },
-        get peerAvatarVersion() { return peerAvatarVersion; },
-        get pendingSays() { return pendingSays; },
-        get pendingTopicRenameAnchor() { return pendingTopicRenameAnchor; }, set pendingTopicRenameAnchor(v) { pendingTopicRenameAnchor = v; },
-        get pickOpen() { return pickOpen; },
-        get replyTo() { return replyTo; },
-        get rootVHSyncPending() { return rootVHSyncPending; },
-        get rootVHSyncTimer() { return rootVHSyncTimer; },
-        get routerNudgeInFlight() { return routerNudgeInFlight; },
-        get serverHasPinnedTopics() { return serverHasPinnedTopics; }, set serverHasPinnedTopics(v) { serverHasPinnedTopics = v; },
-        get sessionUnreadMarkerId() { return sessionUnreadMarkerId; },
-        get sideOverlayOpen() { return sideOverlayOpen; },
-        get sup() { return sup; },
-        get superBusyShown() { return superBusyShown; },
-        get superSearchOpen() { return superSearchOpen; },
-        get superWorkingRotateTimer() { return superWorkingRotateTimer; },
-        get superWorkingTurnActive() { return superWorkingTurnActive; },
-        get tdDraftRoot() { return tdDraftRoot; }, set tdDraftRoot(v) { tdDraftRoot = v; },
-        get tdEntries() { return tdEntries; }, set tdEntries(v) { tdEntries = v; },
-        get tdForceScroll() { return tdForceScroll; }, set tdForceScroll(v) { tdForceScroll = v; },
-        get tdLastCount() { return tdLastCount; }, set tdLastCount(v) { tdLastCount = v; },
-        get tdLastSig() { return tdLastSig; }, set tdLastSig(v) { tdLastSig = v; },
-        get tdOpenFocus() { return tdOpenFocus; }, set tdOpenFocus(v) { tdOpenFocus = v; },
-        get threadWide() { return threadWide; },
-        get unreadSepDirty() { return unreadSepDirty; },
-        get updateReloadPassiveReadPaused() { return updateReloadPassiveReadPaused; },
-        get view() { return view; },
-      },
-    };
-  }
-  function mountAppThreadIfRegistered() {
-    if (_threadApi) return _threadApi;
-    if (typeof window.__collieRegisterThread === "function") {
-      _threadApi = window.__collieRegisterThread(buildAppThreadHost());
-    }
-    return _threadApi;
-  }
-  function isAppThreadLoaded() {
-    return !!mountAppThreadIfRegistered();
-  }
-  function ensureAppThreadLoaded() {
-    if (mountAppThreadIfRegistered()) return Promise.resolve(_threadApi);
-    if (_threadLoadPromise) return _threadLoadPromise;
-    const p = loadLazyScriptBundle("app-thread.js", mountAppThreadIfRegistered).finally(() => {
-      if (_threadLoadPromise === p) _threadLoadPromise = null;
-    });
-    _threadLoadPromise = p;
-    return p;
-  }
-  function runLazyThreadAction(methodName, args, opts = {}) {
-    if (typeof cancelParkedSuperTimer === "function") cancelParkedSuperTimer();
-    const apiObj = mountAppThreadIfRegistered();
-    if (apiObj && typeof apiObj[methodName] === "function") {
-      return apiObj[methodName](...args);
-    }
-    const seq = ++_threadActionSeq;
-    return ensureAppThreadLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
-      if (opts.guarded && seq !== _threadActionSeq) return false;
-      return loaded?.[methodName]?.(...args);
-    })).catch(() => {
-      if (!opts.silent && (!opts.guarded || seq === _threadActionSeq)) {
-        toast(tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
-      }
-      return false;
-    });
-  }
-
   var _workerApi = null;
   var _workerLoadPromise = null;
   var _workerActionSeq = 0;
@@ -4558,7 +4393,7 @@
         allKnownEntries, anchorPopover, api, applyColliePos, applyDrawerReturnOnOpen, applyPatch,
         archiveForWorker, armThreadBottomPin, askHTML, beginCollieLayoutLock, bindComposer,
         bindDrawerSheetDrag, bindTermScrollUX, bindTermUX, bindThreadScrollPinAbort,
-        blockedWorkerLabel, cancelBriefAutoCollapse, cancelPendingLazyThreadOpen,
+        blockedWorkerLabel, cancelBriefAutoCollapse,
         cancelThreadScrollPin, cancelThreadStreamPacer, captureColliePos, captureCollieVisualShift,
         captureDesktopDrawerMetrics, captureDrawerResizeSnapshot, captureWdSkelOpacity, cleanLabel,
         cleanLog, cleanTopicText, clearDrawerReturnStack, clearEarlierLoadTimers, clearKbFlip,
@@ -4566,7 +4401,7 @@
         clearSheetDismissMotion, clearSheetWillChange, clearStartupFallback,
         clearThreadEarlierCache, clearWdContentReveal, clearWdSkelVeil, clearWdSwitchFade,
         closeCollieMenus, closeDirPick, closeFilePane, closeLiveSession, closePick,
-        closeThreadDrawer, collectTransferFiles, computeCollieShiftPx, computeReplyThreads,
+        collectTransferFiles, computeCollieShiftPx, computeReplyThreads,
         computeScreenDelta, computeWorkerThreadMap, copyText, curLang, curWdMode, darkMQ,
         disarmInterrupt, drawThread, drawerDefaultW, drawerDragMaxW, drawerGripWideCut,
         earlierCursor, effectiveAgentLastError, effectiveAgentRetryCount,
@@ -4590,7 +4425,7 @@
         preStageDesktopDrawer, prefs, promoteSheetWillChange, reconcileMobileViewportAfterReturn,
         recordStartupLog, releasePopoverClosePin, renderEngineModelBadge, renderPendingBar,
         renderPlainShellFallback, renderSide, renderStartupPlaceholder, renderWorkerTaskBriefHtml,
-        resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus, resolveReturnThreadTitle,
+        resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus,
         resolveStartupLogAlert, resolveThread, resolveThreadLiveContext, resolveWorkerRunTuple,
         resolvedPostSideW, route, runDesktopDrawerGlide, scheduleStartupFallback,
         scheduleUnparkSuperRows, scroller, seen, sendMessageToPane, sendToTargetPane,
@@ -4665,9 +4500,6 @@
     }
     return _workerApi;
   }
-  function isAppWorkerLoaded() {
-    return !!mountAppWorkerIfRegistered();
-  }
   function ensureAppWorkerLoaded() {
     if (mountAppWorkerIfRegistered()) return Promise.resolve(_workerApi);
     if (_workerLoadPromise) return _workerLoadPromise;
@@ -4703,10 +4535,6 @@
     _viewerFileActionSeq++;
   }
   function cancelPendingLazyLightboxOpen() {
-    _viewerLightboxActionSeq++;
-  }
-  function cancelPendingLazyViewerOpen() {
-    _viewerFileActionSeq++;
     _viewerLightboxActionSeq++;
   }
   function buildAppViewerHost() {
@@ -4752,9 +4580,6 @@
       _viewerApi = window.__collieRegisterViewer(buildAppViewerHost());
     }
     return _viewerApi;
-  }
-  function isAppViewerLoaded() {
-    return !!mountAppViewerIfRegistered();
   }
   function ensureAppViewerLoaded() {
     if (mountAppViewerIfRegistered()) return Promise.resolve(_viewerApi);
@@ -4831,7 +4656,6 @@
     superBodyKey = "";
     pendingBarSig = "";
     pendingListSig = "";
-    tdLastSig = "";
     _lastJumpUiKey = "";
     _thPopInputSig = "";
     _lastNotebookRenderKey = "";
@@ -4852,7 +4676,7 @@
       el._settingsPlgSig = "";
       el._devSig = "";
     };
-    for (const sel of ["#super-thread", "#crew", "#live-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#td-list", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
+    for (const sel of ["#super-thread", "#crew", "#live-list", "#recent-list", "#shells", "#pending-bar", "#pending-list", "#collie-pending-bar", "#peer-req-bar", "#router-status", "#router-model", "#prefs-body", "#auto-body", "#devices-body", "#thread", "#wd-thread", "#x-thread", "#np-tasks-list", "#np-files-list", "#np-timers-list", "#np-plans-list", "#np-plans-groups", "#np-pins-list", "#collie-threads-list"]) {
       clearCache(sel);
     }
     $$("select").forEach((s) => { s._html = ""; });
@@ -4862,7 +4686,6 @@
     try { renderSuper({ force: true }); } catch {}
     try { renderTarget(true); } catch {}
     try { renderExt(); } catch {}
-    try { syncThreadComposerHint(); } catch {}
     try { renderNotebook(); } catch {}
     try { syncDrawerBackButtons(); } catch {}
     if (activeWorkerKey) try { syncWorkerDrawerMeta({ skipThreadRedraw: true }); } catch {}
@@ -4899,7 +4722,7 @@
       } catch {}
     }
     if (activeThreadRoot) {
-      try { syncThreadDrawer(); } catch {}
+      try { syncTopicStageUI(); } catch {}
     }
     if (activeWorkerKey) {
       try {
@@ -5007,28 +4830,22 @@
     const mainBarText = $("#sel-quote-bar-text");
     const mainBarBtn = $("#sel-quote-bar-btn");
     const mainBarShareBtn = $("#sel-quote-bar-share");
-    const tdBar = $("#td-sel-quote-bar");
-    const tdBarText = $("#td-sel-quote-bar-text");
-    const tdBarBtn = $("#td-sel-quote-bar-btn");
-    const tdBarShareBtn = $("#td-sel-quote-bar-share");
-    if (!pop && !mainBar && !tdBar) return;
+    if (!pop && !mainBar) return;
 
     const popBtns = [popBtn, popShareBtn].filter(Boolean);
     const mainBarBtns = [mainBarBtn, mainBarShareBtn].filter(Boolean);
-    const tdBarBtns = [tdBarBtn, tdBarShareBtn].filter(Boolean);
     const noFG = typeof HTMLElement === "undefined" || !("focusGroup" in HTMLElement.prototype);
-    const isShareEl = (el) => !!(el && (el === popShareBtn || el === mainBarShareBtn || el === tdBarShareBtn));
+    const isShareEl = (el) => !!(el && (el === popShareBtn || el === mainBarShareBtn));
 
     const SEL_EXCLUDE_SEL = [
       "input", "textarea", "select", "button", "[contenteditable]",
       ".xterm", "#screen", "#log",
-      ".composer", ".td-foot", ".super-search", "dialog",
+      ".composer", ".topic-stage-bar", ".composer-topic-anchor", ".topic-slice-status", ".super-search", "dialog",
       ".sel-quote-pop", ".sel-quote-bar",
       ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
-      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn", ".td-grounding-btn",
+      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
       ".decision-wrap", ".reply-opts", ".reply-receipt", ".reply-receipt-wrap", ".reply-inline",
       ".inplace-receipts", ".mine-state-bar", ".mine-reply-row", ".silent-ack-slot",
-      ".td-node-top", ".td-node-acts", ".td-branch-ref", ".td-branch-break", ".td-rail", ".td-older", ".td-page-status",
       ".md-code-bar", ".md-code-fold-btn", ".md-float-acts", ".md-table-acts", ".rv-head", ".rv-foot", ".uf-toggle", ".ri-quote",
       ".att", ".thumbs", ".mine-media", ".mine-videos",
     ].join(", ");
@@ -5096,9 +4913,9 @@
         if (b?.getAttribute?.("tabindex") !== wantTab) b.setAttribute?.("tabindex", wantTab);
       });
     };
-    const isAnyOpen = () => !!(pop?.classList?.contains("is-open") || mainBar?.classList?.contains("is-open") || tdBar?.classList?.contains("is-open"));
+    const isAnyOpen = () => !!(pop?.classList?.contains("is-open") || mainBar?.classList?.contains("is-open"));
     const hideDesktopPop = () => setOpenState(pop, popBtns, false, true);
-    const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); setOpenState(tdBar, tdBarBtns, false); };
+    const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); };
     const hideAll = () => { clearTouchCollapseTimer(); activeTarget = null; hideDesktopPop(); hideTouchBars(); };
     hideAll();
 
@@ -5225,23 +5042,15 @@
         };
       };
 
-      // 1) Main chat messages inside #super-thread
+      // Main chat messages inside #super-thread (both total stream & in-place topic filter)
       const sMsg = startEl.closest?.("#super-thread .msg[data-id]");
       const eMsg = endEl.closest?.("#super-thread .msg[data-id]");
       if (sMsg || eMsg) {
         if (!sMsg || !eMsg || sMsg !== eMsg || sMsg.classList?.contains("is-media-only")) return null;
         if (view !== "collie" || $("#v-collie")?.hidden) return null;
         if (typeof isDesktopDrawerViewport === "function" && !isDesktopDrawerViewport()
-          && !!(activeThreadRoot || activeWorkerKey || $("#app")?.classList?.contains("has-file"))) return null;
+          && !!(activeWorkerKey || $("#app")?.classList?.contains("has-file"))) return null;
         return buildTarget("main", String(sMsg.dataset?.id || "").trim(), sMsg.closest?.(".viewer.chatbg") || $("#v-collie .viewer.chatbg"));
-      }
-
-      // 2) Thread drawer messages inside #td-list
-      const sTd = startEl.closest?.("#td-list .td-node[data-entry-id] .td-text");
-      const eTd = endEl.closest?.("#td-list .td-node[data-entry-id] .td-text");
-      if (sTd || eTd) {
-        if (!sTd || !eTd || sTd !== eTd || !activeThreadRoot || !tdDrawer || tdDrawer.hidden) return null;
-        return buildTarget("drawer", String(sTd.closest?.(".td-node[data-entry-id]")?.dataset?.entryId || "").trim(), $("#td-body"));
       }
 
       return null;
@@ -5264,12 +5073,7 @@
       activeTarget = target;
       if (isTouchMode()) {
         hideDesktopPop();
-        if (target.scope === "drawer" && tdBar) {
-          setOpenState(mainBar, mainBarBtns, false);
-          if (tdBarText) tdBarText.textContent = formatExcerptQuotes(target.excerpt);
-          setOpenState(tdBar, tdBarBtns, true);
-        } else if (mainBar) {
-          setOpenState(tdBar, tdBarBtns, false);
+        if (mainBar) {
           if (mainBarText) mainBarText.textContent = formatExcerptQuotes(target.excerpt);
           setOpenState(mainBar, mainBarBtns, true);
         }
@@ -5361,15 +5165,6 @@
       }
       lastAppliedAt = now;
       lastAppliedKey = applyKey;
-      if (t.scope === "drawer" && activeThreadRoot && tdDrawer && !tdDrawer.hidden) {
-        drawerReplyTarget = t.entry.id;
-        drawerReplyExcerpt = t.excerpt;
-        const info = computeReplyThreads(allKnownEntries());
-        const th = resolveThread(info, activeThreadRoot, activeThreadAnchor);
-        if (th) updateThreadTargetBanner(th, info.byId);
-        $("#td-input")?.focus?.({ preventScroll: true });
-        return true;
-      }
       if (typeof canOpenInlineQuoteComment === "function" && canOpenInlineQuoteComment(t.entry)) {
         return openInlineQuoteComment(t.entry, t.excerpt, { topic: t.topic });
       }
@@ -5438,9 +5233,8 @@
         applySelectionAction(t, { action: opts.action, dedupe: true });
       });
     };
-    [...popBtns, ...mainBarBtns, ...tdBarBtns].forEach((b) => bindActionBtn(b, { action: isShareEl(b) ? "share" : "quote" }));
+    [...popBtns, ...mainBarBtns].forEach((b) => bindActionBtn(b, { action: isShareEl(b) ? "share" : "quote" }));
     bindActionBtn(mainBar, { barOnly: true });
-    bindActionBtn(tdBar, { barOnly: true });
 
     const onDocPressStart = (ev) => {
       if (ev.target?.closest?.(".sel-quote-pop, .sel-quote-bar")) {
@@ -6279,26 +6073,17 @@
       if (box?.hidden) return false;
       return true;
     };
-    const drawerEl = $("#thread-drawer");
-    const drawerOpen = !!(activeThreadRoot && drawerEl && !drawerEl.hidden && !drawerEl.inert);
     if (openInlineDecisionId) {
       const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
-      if (drawerOpen) {
-        const dInp = $("#td-list")?.querySelector?.(`[data-inline-input="${escId}"]`);
-        if (isUsableInline(dInp)) return { kind: "inline", el: dInp, id: openInlineDecisionId, inDrawer: true };
-      }
       const mInp = $("#super-thread")?.querySelector?.(`[data-inline-input="${escId}"]`);
-      if (isUsableInline(mInp)) return { kind: "inline", el: mInp, id: openInlineDecisionId, inDrawer: false };
+      if (isUsableInline(mInp)) return { kind: "inline", el: mInp, id: openInlineDecisionId };
     }
-    const scopes = drawerOpen ? [$("#td-list"), $("#super-thread")] : [$("#super-thread")];
-    for (const sc of scopes) {
-      const boxes = sc?.querySelectorAll?.("form.reply-inline[data-inline-box]") || [];
-      for (const box of boxes) {
-        if (box.hidden) continue;
-        const inp = box.querySelector?.("[data-inline-input]");
-        if (isUsableInline(inp)) {
-          return { kind: "inline", el: inp, id: inp.dataset?.inlineInput || box.dataset?.inlineBox || "", inDrawer: sc === $("#td-list") };
-        }
+    const boxes = $("#super-thread")?.querySelectorAll?.("form.reply-inline[data-inline-box]") || [];
+    for (const box of boxes) {
+      if (box.hidden) continue;
+      const inp = box.querySelector?.("[data-inline-input]");
+      if (isUsableInline(inp)) {
+        return { kind: "inline", el: inp, id: inp.dataset?.inlineInput || box.dataset?.inlineBox || "" };
       }
     }
     return null;
@@ -6310,12 +6095,6 @@
 
     const inlineHit = findOpenInlineInputForGlobalPaste();
     if (inlineHit) return inlineHit;
-
-    const drawerEl = $("#thread-drawer");
-    const tdInp = $("#td-input");
-    if (activeThreadRoot && drawerEl && !drawerEl.hidden && !drawerEl.inert && tdInp && !tdInp.disabled && !tdInp.readOnly) {
-      return { kind: "thread", el: tdInp, form: $("#td-composer") };
-    }
 
     const vCollie = $("#v-collie");
     const superInp = $("#super-input");
@@ -6344,7 +6123,7 @@
 
     const ta = hit.el;
     if (hit.kind === "inline" && hit.id) {
-      focusInlineDecisionInput(hit.id, { inDrawer: hit.inDrawer });
+      focusInlineDecisionInput(hit.id);
     } else {
       trackIME(ta);
       bindCompositionGuard(ta);
@@ -6361,10 +6140,6 @@
       syncInlineInputState(ta, { scrollIntoView: true });
     } else if (hit.form?._syncComposerUI) {
       hit.form._syncComposerUI();
-    } else if (hit.kind === "thread") {
-      growThreadInput();
-      syncThreadSendBtn();
-      if (activeThreadRoot) setThreadDraft(activeThreadRoot, ta.value);
     } else {
       grow(ta);
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, ta.value);

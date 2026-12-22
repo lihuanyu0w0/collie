@@ -277,11 +277,10 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { readWebAppJS, readWebAppThreadJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
+const { readWebAppJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
 
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "web/i18n.js"), "utf8");
 const appSrc = readWebAppJS(process.cwd());
-const threadSrc = readWebAppThreadJS(process.cwd());
 
 function makeEl(attrs = {}) {
   const map = new Map(Object.entries(attrs));
@@ -472,11 +471,10 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { readWebAppJS, readWebAppThreadJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
+const { readWebAppJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
 
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "web/i18n.js"), "utf8");
 const appSrc = readWebAppJS(process.cwd());
-const threadSrc = readWebAppThreadJS(process.cwd());
 
 function makeClassList() {
   const s = new Set();
@@ -645,9 +643,8 @@ const expose = [
   "  window.__ID_TEST = {",
   "    saveIdentityPatch, applyIdentityView, applyIdentityToChrome, identityDisplayName,",
   "    threadWhoLabel, quoteWhoLabel, computeReplyThreads, setReply,",
-  "    renderThreadDrawer, renderSuperQuoteHtml, buildSuperQuoteInfo, confirmChatDelete,",
+  "    renderSuperQuoteHtml, buildSuperQuoteInfo, confirmChatDelete,",
   "    setSup: (s) => { sup = normSup(s); },",
-  "    openDrawerOn: (rootId) => { activeThreadRoot = rootId; activeThreadAnchor = rootId; $('#thread-drawer').hidden = false; renderThreadDrawer(); },",
   "    openSearchWithHits: (q, hits) => {",
   "      $('#super-search-input').value = q;",
   "      searchQuery = q; searchHits = hits; searchTotal = hits.length; searchHasMore = false;",
@@ -656,7 +653,6 @@ const expose = [
   "  };",
 ].join("\n");
 vm.runInContext(appSrc.replace(bootMarker, expose + "\n})();"), ctx, { filename: "web/app.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__ID_TEST;
 const I = ctx.CollieI18n;
 
@@ -704,35 +700,22 @@ const searchHits = [
 (async () => {
   I.setLang("zh", { persist: false, notify: false });
 
-  // 1) Open thread drawer, search panel, and composer quote draft under default identity.
-  T.openDrawerOn("e0");
+  // 1) Open search panel and composer quote draft under default identity.
   T.openSearchWithHits("cache", searchHits);
   T.setReply(entries[1], { focus: false });
 
-  const tdList = getEl("#td-list");
-  const tdTargetText = getEl("#td-target-text");
   const ssList = getEl("#super-search-list");
   const reDraftWho = getEl("#re-draft").querySelector(".re-who");
 
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Collie</span>'), "drawer shows default Collie");
-  assert.ok(tdList.innerHTML.includes("<b>Collie</b>Older root summary"), "missing root quote shows default Collie");
-  assert.ok(tdList.innerHTML.includes('<span class="re-who">Collie</span>'), "root quote shows default Collie");
-  assert.ok(tdTargetText.innerHTML.includes("Collie"), "drawer target banner shows default Collie");
   assert.equal(T.computeReplyThreads(entries).allThreads.get("e0").preview, "Collie：p99 is 14ms");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">Collie</span>'), "search hit shows default Collie");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who user">你</span>'), "search user hit shows 你");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who task">狗友</span>'), "search event hit shows 狗友");
   assert.equal(reDraftWho.textContent, "Collie", "composer quote draft shows default Collie");
 
-  // 2) Save custom nickname "Nexus" while thread drawer, search panel, and quote draft are OPEN.
+  // 2) Save custom nickname "Nexus" while search panel and quote draft are OPEN.
   await T.saveIdentityPatch({ assistant_name: "Nexus" });
 
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Nexus</span>'), "open thread drawer immediately updates .td-who to Nexus");
-  assert.ok(!tdList.innerHTML.includes('<span class="td-who">Collie</span>'), "open thread drawer drops stale Collie .td-who");
-  assert.ok(tdList.innerHTML.includes("Nexus「Hit rate is 96.4%」"), "open thread drawer updates branch ref parent label to Nexus");
-  assert.ok(tdList.innerHTML.includes("<b>Nexus</b>Older root summary"), "open thread drawer updates missing root quote label to Nexus");
-  assert.ok(tdList.innerHTML.includes('<span class="re-who">Nexus</span>'), "open thread drawer updates root quote label to Nexus");
-  assert.ok(tdTargetText.innerHTML.includes("Nexus"), "open thread drawer target banner updates to Nexus");
   assert.equal(T.computeReplyThreads(entries).allThreads.get("e0").preview, "Nexus：p99 is 14ms", "topic preview cache invalidates and updates to Nexus");
 
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">Nexus</span>'), "open search panel immediately updates assistant hit to Nexus");
@@ -768,35 +751,27 @@ const searchHits = [
   // 3) Switching language while custom nickname is active keeps Nexus and translates user/pal labels.
   I.setLang("en", { persist: false, notify: false });
   ctx.window.__collieRefreshSearchLang();
-  T.renderThreadDrawer();
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">Nexus</span>'), "en search keeps Nexus");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who user">You</span>'), "en search translates user to You");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who task">Pal</span>'), "en search translates event to Pal");
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Nexus</span>'), "en drawer keeps Nexus");
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">You</span>'), "en drawer translates user to You");
 
   I.setLang("zh", { persist: false, notify: false });
 
-  // 4) XSS safety: HTML-like nickname is strictly escaped in search hits, drawer rows, and banner.
+  // 4) XSS safety: HTML-like nickname is strictly escaped in search hits.
   const payload = '<img src=x onerror="alert(1)">';
   const escaped = '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;';
   await T.saveIdentityPatch({ assistant_name: payload });
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">' + escaped + '</span>'), "search hit HTML-escapes custom nickname");
   assert.ok(!ssList.innerHTML.includes(payload), "search hit must never contain unescaped HTML payload");
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">' + escaped + '</span>'), "drawer row HTML-escapes custom nickname");
-  assert.ok(!tdList.innerHTML.includes(payload), "drawer must never contain unescaped HTML payload");
-  assert.ok(tdTargetText.innerHTML.includes(escaped) && !tdTargetText.innerHTML.includes(payload), "drawer target banner HTML-escapes custom nickname");
 
   // 5) Clearing and resetting custom nickname immediately revert all open surfaces to "Collie".
   await T.saveIdentityPatch({ assistant_name: "" });
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Collie</span>'), "clearing nickname reverts open drawer to Collie");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">Collie</span>'), "clearing nickname reverts open search to Collie");
   assert.equal(reDraftWho.textContent, "Collie", "clearing nickname reverts open quote draft to Collie");
 
   await T.saveIdentityPatch({ assistant_name: "阿牧" });
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">阿牧</span>'));
   await T.saveIdentityPatch({ reset: true });
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Collie</span>'), "resetting identity reverts open drawer to Collie");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who collie">Collie</span>'), "resetting identity reverts open search to Collie");
   assert.equal(T.computeReplyThreads(entries).allThreads.get("e0").preview, "Collie：p99 is 14ms");
 })().catch((err) => {

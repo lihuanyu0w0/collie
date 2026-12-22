@@ -52,8 +52,6 @@ const rootDir = process.argv[1];
 const webBundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 const cssSrc = webBundle.readWebAppCSS(rootDir);
-const webThreadSrc = webBundle.readWebAppThreadJS(rootDir);
-const demoThreadSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "app-thread.js"), "utf8");
 const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 const appTargets = [
   { label: "web/app.js", file: path.join(rootDir, "web", "app.js") },
@@ -415,7 +413,6 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
   assert.ok(idx > 0, label + ": expected IIFE closing");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.slice(0, idx) + hook + appSrc.slice(idx)), ctx, { filename: label });
-  vm.runInContext(label.startsWith("docs/demo") ? demoThreadSrc : webThreadSrc, ctx, { filename: label + ":thread" });
 
   const advanceTime = (ms) => {
     const target = nowMs + ms;

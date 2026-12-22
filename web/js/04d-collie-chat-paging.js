@@ -166,7 +166,7 @@
     const dist = typeof opts?.dist === "number"
       ? opts.dist
       : (sc && sc.clientHeight > 0 ? (sc.scrollHeight - sc.scrollTop - sc.clientHeight) : 999);
-    const wasNearBottom = !!sc && sc.clientHeight > 0 && dist <= AT_BOTTOM_PX && !isDesktopDrawerFreezingMain();
+    const wasNearBottom = !!sc && sc.clientHeight > 0 && dist <= AT_BOTTOM_PX;
     wk.classList.toggle("is-jump-clear", wantClear);
     if (wantClear && wasNearBottom && !_inRenderSuper && !_isGlideActive() && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling) {
       ScrollController.restoreGeometry(sc, { atBottom: true });
@@ -1750,6 +1750,10 @@
     };
 
     let found = resolveAndFind();
+    if (!found.el && activeThreadRoot && typeof exitTopicFilter === "function") {
+      exitTopicFilter();
+      found = resolveAndFind();
+    }
     let m = found.el;
     let sel = found.sel;
     let switchedWindow = false;
@@ -1832,7 +1836,6 @@
       toast(tx("collie.msgTooOld", "找不到这条消息，可能已被删除"));
       return;
     }
-    if (isDesktopThreadSideBySide()) $("#v-collie")?.classList?.add("is-main-focused");
     ScrollController.releaseBottomStick({ cancelRAF: true });
     const box = $("#super-thread");
     const sc = box?.parentElement;
@@ -2162,7 +2165,7 @@
       btn.setAttribute?.("title", tip);
       return false;
     }
-    const sc = btn.closest?.(".td-body, .viewer.chatbg") || (view === "collie" ? viewScroller("collie") : null);
+    const sc = btn.closest?.(".viewer.chatbg") || (view === "collie" ? viewScroller("collie") : null);
     const canAnchor = !opts.skipScrollAnchor && sc && sc.clientHeight > 0
       && typeof sc.getBoundingClientRect === "function"
       && typeof btn.getBoundingClientRect === "function";

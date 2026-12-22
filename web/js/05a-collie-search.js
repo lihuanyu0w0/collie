@@ -363,7 +363,6 @@
     };
     const revealSearchOverlay = (wasHidden) => {
       cancelPendingSearchClose();
-      closeCollieThreadsPop({ sync: false });
       closeCollieMenus();
       clearDrawerReturnStack({ syncHistory: false });
       superSearchOpen = true;
