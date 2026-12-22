@@ -1525,7 +1525,7 @@ func readPiSettings(home string) (defModel, defEffort string) {
 				eff = suf
 			}
 		}
-		if !strings.Contains(m, "/") && p != "" {
+		if p != "" && !strings.HasPrefix(m, p+"/") {
 			m = p + "/" + m
 		}
 	}
@@ -1548,7 +1548,7 @@ func (s *Server) piModels(ctx context.Context, info *ModelInfo) {
 	}
 	cmd.Env = append(piEnv(os.Environ()), "NO_COLOR=1")
 	cmd.WaitDelay = 500 * time.Millisecond
-	out, err := cmd.Output()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return
 	}
