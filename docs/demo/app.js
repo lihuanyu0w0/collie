@@ -705,7 +705,7 @@
   const SLUG_EFFORT_AFTER_RE = /^(.+?)-(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:-(?:reasoning|thinking|think|effort|tiered))+$/i;
   const CAT_PAREN_DATE_RE = /^(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
   const CAT_DATE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
-  const CAT_STAGE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:(?:preview|exp|experimental)[\s_-]+\d{2,8}(?:-\d{2})?|latest(?:[\s_-]+\d{2,8}(?:-\d{2})?)?)$/i;
+  const CAT_STAGE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:(?:preview|exp|experimental)[\s_-]+\d{2,8}(?:-\d{2})?|latest(?:[-_\s]version|[\s_-]+\d{2,8}(?:-\d{2})?)?)$/i;
   const CAT_EFFORT_MOD_TAIL_RE = /(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
   const CAT_EFFORT_BEFORE_RE = /^(.+?)((?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra|auto)$/i;
   const CAT_EFFORT_AFTER_RE = /^(.+?)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
@@ -943,7 +943,7 @@
     return { slug: s, embeddedEffort, strippedEffort };
   }
   function cleanCatalogModelLabel(catLbl, effort, keepEffortInName) {
-    let name = String(catLbl || "").trim();
+    let name = String(catLbl || "").trim().replace(/^(?:\[[^\]]+\]\s*)+/, "").trim();
     let extractedEff = "";
     let strippedEffort = false;
     for (let pass = 0; pass < 8; pass++) {
@@ -1114,39 +1114,29 @@
     }
     const fm = modelId
       ? friendlyModelDisplay(modelId, { info, kind, effort, keepEffortInName: false })
-      : { name: "", effort, rawId: "", fromCatalog: false };
+      : { name: "", effort, rawId: "" };
     const modelName = fm.name;
     if (!effort && fm.effort) effort = fm.effort;
     const engineName = engineDisplayName(kind);
     const effortLabel = compactEffortLabel(effort);
-    return { kind, engineName, modelId, rawModelId: fm.rawId || modelId, modelName, isDefaultModel, effort, effortLabel };
+    const label = modelId ? (opts.label || catalogModelLabelOf(modelId, info, kind)) : "";
+    return { kind, engineName, modelId, rawModelId: fm.rawId || modelId, label, modelName, isDefaultModel, effort, effortLabel };
   }
   function renderEngineModelBadge(opts = {}) {
     const info = resolveCompactModelAndEffort(opts);
-    const { kind, engineName, rawModelId, modelName, effortLabel } = info;
-    if (!kind && !modelName && !effortLabel) {
-      return { ...info, html: "", text: "", tip: "" };
-    }
+    const { kind, engineName, rawModelId, label, modelName, effortLabel } = info;
+    if (!kind && !modelName && !effortLabel) return { ...info, html: "", text: "", tip: "" };
     const cls = opts.className ? `eng-meta ${opts.className}` : "eng-meta";
     const parts = [];
     if (kind && !opts.omitIcon) {
-      const tipAttr = engineName ? ` title="${esc(engineName)}" aria-label="${esc(engineName)}"` : ' aria-hidden="true"';
-      const roleAttr = engineName ? ' role="img"' : "";
-      parts.push(`<span class="eng-ico"${roleAttr}${tipAttr}>${engineGlyph(kind)}</span>`);
+      parts.push(`<span class="eng-ico"${engineName ? ` role="img" title="${esc(engineName)}" aria-label="${esc(engineName)}"` : ' aria-hidden="true"'}>${engineGlyph(kind)}</span>`);
     }
-    if (modelName) {
-      const mTip = rawModelId && rawModelId !== modelName ? ` title="${esc(rawModelId)}"` : "";
-      parts.push(`<span class="eng-model"${mTip}>${esc(modelName)}</span>`);
-    }
-    if (effortLabel) {
-      const sep = modelName ? '<span class="eng-sep" aria-hidden="true">·</span>' : "";
-      parts.push(`${sep}<span class="eng-effort">${esc(effortLabel)}</span>`);
-    }
-    const tip = [engineName, rawModelId || modelName, effortLabel].filter(Boolean).join(" · ");
-    const tipAttr = tip ? ` title="${esc(tip)}"` : "";
-    const html = parts.length ? `<span class="${esc(cls)}" data-engine-kind="${esc(kind)}"${tipAttr}>${parts.join("")}</span>` : "";
-    const text = [modelName, effortLabel].filter(Boolean).join(" · ");
-    return { ...info, html, text, tip };
+    if (modelName) parts.push(`<span class="eng-model">${esc(modelName)}</span>`);
+    if (effortLabel) parts.push(`${modelName ? '<span class="eng-sep" aria-hidden="true">·</span>' : ""}<span class="eng-effort">${esc(effortLabel)}</span>`);
+    const full = label || modelName;
+    const tip = [engineName, full, rawModelId !== full && rawModelId !== modelName ? rawModelId : "", effortLabel].filter(Boolean).join(" · ");
+    const html = parts.length ? `<span class="${esc(cls)}" data-engine-kind="${esc(kind)}"${tip ? ` title="${esc(tip)}"` : ""}>${parts.join("")}</span>` : "";
+    return { ...info, html, text: [modelName, effortLabel].filter(Boolean).join(" · "), tip };
   }
   const pluginCatalogByMachine = new Map();
   const pluginById = new Map();
