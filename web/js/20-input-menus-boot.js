@@ -3740,6 +3740,7 @@
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     stripLarkJumpParams();
     capturePeerInviteFromURL();
+    captureReturnHubFromURL();
     const q = new URLSearchParams(location.search);
     const t = q.get("t"), code = q.get("pair");
     const hasAuthParam = !!(t || code);
@@ -3774,6 +3775,9 @@
     }
 
     if (hasAuthParam) {
+      q.delete("t"); q.delete("pair"); q.delete("from_hub"); q.delete("from_name");
+      const rest = q.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
       const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
       if (isAccountSwitch) clearSnapCache();
       let authRedirect = "";
@@ -3784,9 +3788,6 @@
           $("#login-error").textContent = err.message;
         }
       }
-      q.delete("t"); q.delete("pair");
-      const rest = q.toString();
-      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
       if (maybeRedirectToDefaultPlugin(authRedirect)) return;
     }
 
@@ -4211,7 +4212,7 @@
         chpCancelSettingsRefresh, chpHandleLiveRouter, chpSyncSettingsBase, cleanUpdateError,
         clearPopoverAnchorStyles, closeDirPick, closePick, COAT_GROUPS, COATS, collieAvatarImgHTML,
         composerDispatchBarEnabled, computeInboxSig, computeSettingsPlgSig, computeSettingsSig, computeTimersSig, copy, copyText,
-        curLang, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
+        curLang, currentHubBaseUrl, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
         delegateDecisionCustomLabel, delegateDecisionDefaultLabel, delegateDecisionEnabled,
         delegateDecisionPrefSig, devRename, drawNextShuffledIdx, EFFORT_LABEL, effectiveAgentLastError,
         effortsFor, ENGINE_OVERRIDE_ROWS, enhanceDirInput, esc, extractPeerInviteCode,

@@ -191,6 +191,13 @@
     }
     if (!document.hidden) __S.devTimer = setInterval(() => loadDevices(), 5000);
     triggerDeviceVersionCheck({ force: false });
+    if (!document.hidden && !isLoginVisible()) {
+      const prevHubSig = __S.hubs.map((h) => `${h.key}\0${h.name}\0${h.url}`).join("\x1f");
+      Promise.resolve(loadHubs()).then(() => {
+        const nextHubSig = __S.hubs.map((h) => `${h.key}\0${h.name}\0${h.url}`).join("\x1f");
+        if (__S.view === "devices" && nextHubSig !== prevHubSig) loadDevices(null);
+      }).catch(() => {});
+    }
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
@@ -984,16 +991,27 @@
     const h = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
     return !h || h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".localhost") || /^127(?:\.\d{1,3}){3}$/.test(h);
   }
+  function localHubCandidatesForPeer() {
+    const pageBase = currentHubBaseUrl();
+    return [pageBase, __S.devAddr, ...(__S.devPayload?.addresses || [])];
+  }
   function resolveLocalHubUrlForPeer(peerUrl, candidates = []) {
     const peerSafe = parseSafeHubUrl(peerUrl);
     if (!peerSafe) return { ok: false, reason: "no-url", url: "" };
     const peerU = new URL(peerSafe);
     const peerLb = isLoopbackHostname(peerU.hostname), peerHttps = peerU.protocol === "https:";
-    const seen = new Set();
-    let sawMixed = false, fbLb = "";
+    const pageBase = currentHubBaseUrl();
+    const pageNonLb = !!pageBase && !isLoopbackHostname(new URL(pageBase).hostname);
+    const normList = [];
     for (const raw of candidates) {
       const safe = parseSafeHubUrl(raw);
-      if (!safe || safe === peerSafe || seen.has(safe)) continue;
+      if (safe) normList.push(safe);
+    }
+    const ordered = pageNonLb && normList.includes(pageBase) ? [pageBase, ...normList] : normList;
+    const seen = new Set();
+    let sawMixed = false, fbLb = "";
+    for (const safe of ordered) {
+      if (safe === peerSafe || seen.has(safe)) continue;
       seen.add(safe);
       const u = new URL(safe), isLb = isLoopbackHostname(u.hostname);
       if (!peerLb && isLb) continue;
@@ -1018,7 +1036,7 @@
       const pairRes = await fetch("/api/pair", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "omit",
+        credentials: "same-origin",
         body: JSON.stringify({ code, kind: "browser", name: "Hub · " + peerLabel, want_token: true }),
       });
       const pairData = await pairRes.json().catch(() => ({}));
@@ -1071,7 +1089,8 @@
     const code = u.searchParams.get("pair");
     if (!code) { failInvalid(tx("dev.errNoPair", "链接里没有配对码（?pair=…），在那个 hub 的「设备」页复制「连接手机或平板」下面的链接")); return; }
     const url = (u.origin + u.pathname).replace(/\/+$/, "");
-    if (url === location.origin) { failInvalid(tx("dev.errSameHub", "这就是当前这个 hub")); return; }
+    const curBase = currentHubBaseUrl();
+    if (curBase && parseSafeHubUrl(url) === curBase) { failInvalid(tx("dev.errSameHub", "这就是当前这个 hub")); return; }
     if (location.protocol === "https:" && u.protocol === "http:") { failInvalid(tx("dev.errMixedProto", "这个页面是 https，浏览器不让它连 http 的 hub")); return; }
     linkEl?.removeAttribute?.("aria-invalid");
     if (btn) btn.disabled = true;
@@ -1092,7 +1111,7 @@
       setHubAddOpen(false, { reset: true, restoreFocus: false });
       if (wantMutual) {
         const mutRes = await registerLocalHubOnPeer(url, d.token, u.host, {
-          candidates: [__S.devAddr, ...(__S.devPayload?.addresses || []), location.origin],
+          candidates: localHubCandidatesForPeer(),
           localName: currentHubDisplayName(),
           peerName: name,
         });

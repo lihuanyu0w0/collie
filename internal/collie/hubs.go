@@ -131,6 +131,56 @@ func (s *Server) setHubs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"hubs": out})
 }
 
+func cleanHubPath(p string) string {
+	if i := strings.IndexByte(p, ','); i >= 0 {
+		p = p[:i]
+	}
+	p = strings.TrimRight(strings.TrimSpace(p), "/")
+	if p == "" || p == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
+}
+
+func (s *Server) isSelfHubURL(r *http.Request, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	targetPath := cleanHubPath(u.Path)
+	matchedPublicHost := false
+	for _, raw := range s.publicURLs {
+		if pu, ok := parseHTTPBaseURL(raw, true); ok && strings.EqualFold(u.Host, pu.Host) {
+			matchedPublicHost = true
+			if targetPath == cleanHubPath(pu.Path) {
+				return true
+			}
+		}
+	}
+	if r != nil && r.Host != "" && strings.EqualFold(u.Host, r.Host) {
+		selfPath := ""
+		hasExplicitPrefix := false
+		if pfx := cleanHubPath(r.Header.Get("X-Forwarded-Prefix")); pfx != "" {
+			selfPath = pfx
+			hasExplicitPrefix = true
+		} else if strings.HasSuffix(r.URL.Path, "/api/hubs/register") {
+			if pfx := cleanHubPath(strings.TrimSuffix(r.URL.Path, "/api/hubs/register")); pfx != "" {
+				selfPath = pfx
+				hasExplicitPrefix = true
+			}
+		}
+		if !hasExplicitPrefix && matchedPublicHost {
+			return false
+		}
+		if targetPath == selfPath {
+			return true
+		}
+	}
+	return false
+}
+
 // registerHub atomically upserts a single peer hub entry without exposing any stored token.
 func (s *Server) registerHub(w http.ResponseWriter, r *http.Request) {
 	var body remoteHub
@@ -143,7 +193,7 @@ func (s *Server) registerHub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "invalid hub url"})
 		return
 	}
-	if r.Host != "" && strings.EqualFold(u.Host, r.Host) {
+	if s.isSelfHubURL(r, u) {
 		writeJSON(w, 400, map[string]any{"error": "cannot register hub to itself"})
 		return
 	}

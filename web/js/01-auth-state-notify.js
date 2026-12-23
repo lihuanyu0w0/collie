@@ -114,10 +114,10 @@
     const descEl = box.querySelector?.("#boot-offline-desc");
     const retryBtn = box.querySelector?.("#boot-offline-retry");
     const loginBtn = box.querySelector?.("#boot-offline-login");
-    if (titleEl) titleEl.textContent = tx("boot.offlineTitle", "正在重新连接 Collie…");
-    if (descEl) descEl.textContent = detail || tx("boot.offlineDesc", "服务可能正在重启或网络瞬断，稍后将自动恢复，无需重新登录。");
-    if (retryBtn) retryBtn.textContent = tx("boot.retryNow", "立即重试");
-    if (loginBtn) loginBtn.textContent = tx("boot.toLogin", "切换到登录页");
+    if (titleEl) titleEl.textContent = tx("boot.offlineTitle");
+    if (descEl) descEl.textContent = detail || tx("boot.offlineDesc");
+    if (retryBtn) retryBtn.textContent = tx("boot.retryNow");
+    if (loginBtn) loginBtn.textContent = tx("boot.toLogin");
     box.hidden = false;
   }
   function scheduleBootRetry() {
@@ -330,8 +330,8 @@
       });
     } catch (err) {
       const e = new Error(err?.name === "TimeoutError" || err?.name === "AbortError"
-        ? tx("login.networkTimeout", "连接超时，请检查网络或 VPN 后重试")
-        : tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"), { cause: err });
+        ? tx("login.networkTimeout")
+        : tx("login.networkError"), { cause: err });
       e.transient = true;
       throw e;
     } finally {
@@ -358,7 +358,7 @@
       e.authRevoked = true;
       throw e;
     }
-    const e = new Error(tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"));
+    const e = new Error(tx("login.networkError"));
     e.transient = true;
     throw e;
   }
@@ -376,7 +376,7 @@
     const data = body.data;
     if (!res.ok || !body.ok) {
       if (isCollieLoginRevoked401(res)) throw new Error(data.error || tx("login.pairFailed", "配对失败"));
-      const e = new Error(tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"));
+      const e = new Error(tx("login.networkError"));
       e.transient = true;
       throw e;
     }
@@ -427,7 +427,7 @@
     }
   });
   async function doLogout() {
-    if (!confirm(tx("login.logoutConfirm", "确定退出当前浏览器的登录状态吗？"))) return;
+    if (!confirm(tx("login.logoutConfirm"))) return;
     clearSnapCache();
     authBackup.clear();
     resetSessionRestoreInFlight();
@@ -516,6 +516,7 @@
     if (!r) { r = { state: tagState({}, h, false), etag: "" }; remote.set(h.key, r); }
     else if (r.url && r.url !== h.url) { r.online = false; r.etag = ""; r.raw = null; }
     closeRemoteHub(r);
+    if (location?.protocol === "https:" && /^http:\/\//i.test(String(h?.url || "").trim())) { r.online = false; r.etag = ""; return; }
     const es = r.es = createSharedEventSource({
       channelKey: "remote:" + h.key,
       eventTypes: ["ping", "state"],
@@ -1041,7 +1042,7 @@
     connect({ force });
     reconnectActiveAuxStreams(true);
     if (reason === "online" && typeof retryBrokenThumbs === "function") retryBrokenThumbs("online");
-    if (reason === "pageshow" && hubs.length) loadHubs();
+    if (reason === "pageshow") loadHubs();
     silentRevalidateOnResume(reason);
   }
   function receiveSuperSnapshot(rawSup, opts = {}) {
@@ -1758,7 +1759,7 @@
     if (!("Notification" in window)) {
       return {
         supported: false, insecure: false, permission: "unsupported", active: false, warn: true,
-        text: tx("notify.unsupported", "当前浏览器不支持桌面通知（手机上通常需要先添加到主屏幕）"),
+        text: tx("notify.unsupported"),
       };
     }
     const perm = Notification.permission || "default";
@@ -1773,13 +1774,13 @@
       return {
         supported: true, insecure: false, permission: "granted", active, warn: false,
         text: active
-          ? tx("notify.enabled", "已开启：页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知")
-          : tx("notify.disabled", "已关闭：开启后，页面在后台时仅在需要你拍板、确认或出错时弹桌面通知"),
+          ? tx("notify.enabled")
+          : tx("notify.disabled"),
       };
     }
     return {
       supported: true, insecure: false, permission: "default", active: false, warn: false,
-      text: tx("notify.default", "开启后会请求浏览器授权；页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知"),
+      text: tx("notify.default"),
     };
   }
   const canBrowserNotify = () => notifyEnvState().active;
@@ -1823,15 +1824,15 @@
     }
     try {
       const n = new Notification("Collie", {
-        body: tx("notify.testBody", "浏览器通知工作正常，需要你拍板、确认或出错时会这样提醒你。"),
+        body: tx("notify.testBody"),
         icon: COLLIE_ICON_SRC,
         tag: "collie-test",
       });
       n.onclick = () => { try { focus(); } catch {} location.hash = "#/collie"; };
-      toast(tx("notify.testSent", "已发送测试通知"));
+      toast(tx("notify.testSent"));
       return true;
     } catch (err) {
-      toast(tx("notify.testFail", "发送通知失败：{msg}", { msg: err?.message || tx("notify.testRejected", "浏览器拒绝了通知") }), "attn");
+      toast(tx("notify.testFail", "", { msg: err?.message || tx("notify.testRejected") }), "attn");
       return false;
     }
   }
@@ -2299,14 +2300,14 @@
   const clapTitle = (n) => {
     const c = clampClaps(n);
     if (c <= 0) return tx("clap.emptyTitle", "点赞（可连点）");
-    if (c >= MAX_CLAPS) return tx("clap.fullTitle", "已赞满 {n} 次（右键或长按清零）", { n: c });
-    return tx("clap.countTitle", "已赞 {n} 次（可继续连点，右键或长按清零）", { n: c });
+    if (c >= MAX_CLAPS) return tx("clap.fullTitle", "", { n: c });
+    return tx("clap.countTitle", "", { n: c });
   };
   const clapAriaLabel = (n) => {
     const c = clampClaps(n);
     if (c <= 0) return tx("clap.emptyAria", "给这条回复点赞");
-    if (c >= MAX_CLAPS) return tx("clap.fullAria", "已赞满 {n} 次，右键或长按清零", { n: c });
-    return tx("clap.countAria", "已点赞 {n} 次，再次点击可累加，右键或长按清零", { n: c });
+    if (c >= MAX_CLAPS) return tx("clap.fullAria", "", { n: c });
+    return tx("clap.countAria", "", { n: c });
   };
   function entryFeedbackReaction(entry) {
     const rs = entry?.reactions;

@@ -142,11 +142,15 @@ func TestQuickHubSwitcherContractsAndRuntime(t *testing.T) {
 	panelsJSStr := string(AppPanelsJS())
 	for _, hoisted := range []string{
 		"function parseSafeHubUrl(",
+		"function currentHubBaseUrl(",
+		"function captureReturnHubFromURL(",
+		"function effectiveSwitchHubs(",
 		"function currentHubDisplayName(",
 		"function formatHubPwaShortName(",
 		"function renderHubSwitcher(",
 		"function openHubSwitchPop(",
 		"function closeHubSwitchPop(",
+		"function resetHubSwitchState(",
 		"async function switchToHub(",
 		"function handleHubSwitchClick(",
 	} {
@@ -155,6 +159,7 @@ func TestQuickHubSwitcherContractsAndRuntime(t *testing.T) {
 		}
 	}
 	for _, hoisted := range []string{
+		"function localHubCandidatesForPeer(",
 		"function resolveLocalHubUrlForPeer(",
 		"async function registerLocalHubOnPeer(",
 	} {
@@ -183,6 +188,8 @@ func TestQuickHubSwitcherContractsAndRuntime(t *testing.T) {
 		"hub.open",
 		"hub.openAria",
 		"hub.openNewTabAria",
+		"hub.returnTag",
+		"hub.returnAria",
 		"hub.manage",
 		"hub.invalidUrl",
 		"hub.pairFallback",
@@ -261,6 +268,10 @@ function makeEl(id, tag = "div") {
     checked: false,
     disabled: false,
     title: "",
+    clientHeight: 0,
+    scrollHeight: 0,
+    scrollTop: 0,
+    children: [],
     get className() { return cl.toString(); },
     set className(v) {
       for (const cur of cl.toString().split(/\s+/).filter(Boolean)) cl.remove(cur);
@@ -340,10 +351,14 @@ const getEl = (sel) => {
 };
 const appleTitleMeta = makeEl("meta-apple-title", "meta");
 appleTitleMeta.setAttribute("content", "Collie");
+getEl("#super-thread").parentElement = getEl("#v-collie-viewer");
 
 const docListeners = new Map();
 const winListeners = new Map();
 const storage = new Map();
+const sessStorage = new Map();
+const replaceStateLog = [];
+const eventSourceLog = [];
 const toasts = [];
 const navHistory = [];
 const openedTabs = [];
@@ -351,6 +366,9 @@ const fetchLog = [];
 let standaloneMode = false;
 let narrowMode = false;
 let blockPopup = false;
+let remoteHubsResp = [];
+let mockStateMachine = { id: "", name: "raw-box", alias: "云端开发机", local: true, online: true };
+let pairNewDeferred = null;
 let pairNewBehavior = { ok: true, status: 200, body: { code: "PAIR7788" } };
 let registerBehavior = { ok: true, status: 200, body: { ok: true, existed: false, hub: { key: "ha1", name: "cloud-devbox", url: "https://devbox.example.com" } } };
 let localPairRedeemBehavior = { ok: true, status: 200, body: { ok: true, id: "dev_peer_1", token: "tok-local-for-b" } };
@@ -368,6 +386,17 @@ const locObj = {
   replace(u) { navHistory.push({ kind: "replace", url: String(u) }); },
   reload() {},
 };
+function setLocUrl(raw) {
+  const u = new URL(raw);
+  locObj.origin = u.origin;
+  locObj.host = u.host;
+  locObj.hostname = u.hostname;
+  locObj.protocol = u.protocol;
+  locObj.pathname = u.pathname;
+  locObj.search = u.search;
+  locObj.hash = u.hash;
+  locObj.href = u.href;
+}
 
 const doc = {
   documentElement: makeEl("html", "html"),
@@ -430,19 +459,36 @@ const ctx = {
   CSS: { escape: (s) => String(s), supports: () => true },
   Event: class Event { constructor(t) { this.type = t; } },
   CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
-  EventSource: class { addEventListener() {} close() {} },
+  EventSource: class {
+    constructor(u) { this.url = String(u); this.readyState = 1; eventSourceLog.push(this.url); }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+  },
   ResizeObserver: class { observe() {} disconnect() {} },
   MutationObserver: class { observe() {} disconnect() {} },
   IntersectionObserver: class { observe() {} disconnect() {} },
   Notification: class { static permission = "default"; static async requestPermission() { return "default"; } },
   location: locObj,
-  history: { state: null, replaceState() {}, pushState() {}, back() {} },
+  history: {
+    state: null,
+    replaceState(st, title, url) {
+      replaceStateLog.push(String(url));
+      try { if (url !== undefined && url !== "") setLocUrl(new URL(String(url), locObj.href).toString()); } catch {}
+    },
+    pushState() {},
+    back() {},
+  },
   document: doc,
   CollieI18n: i18nCtx.CollieI18n,
   localStorage: {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
     setItem: (k, v) => storage.set(k, String(v)),
     removeItem: (k) => storage.delete(k),
+  },
+  sessionStorage: {
+    getItem: (k) => (sessStorage.has(k) ? sessStorage.get(k) : null),
+    setItem: (k, v) => sessStorage.set(k, String(v)),
+    removeItem: (k) => sessStorage.delete(k),
   },
   matchMedia: (q) => ({
     matches: (String(q).includes("max-width: 760px") && narrowMode) || (String(q).includes("display-mode: standalone") && standaloneMode),
@@ -485,6 +531,7 @@ const ctx = {
     fetchLog.push({ url: u, method, headers, credentials: init.credentials || "", body });
 
     if (u.endsWith("/api/pair/new") && u.startsWith("http")) {
+      if (pairNewDeferred) await pairNewDeferred;
       if (pairNewBehavior.throwErr) throw new Error(pairNewBehavior.throwErr);
       return {
         ok: pairNewBehavior.ok,
@@ -517,6 +564,25 @@ const ctx = {
         text: async () => JSON.stringify(registerBehavior.body),
       };
     }
+    if (u === "/api/session") {
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
+    }
+    if (u === "/api/super") {
+      const b = { router: { status: "asleep" }, entries: [], workers: [], queued: 0 };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => JSON.stringify(b) };
+    }
+    if (u === "/api/state") {
+      const b = { ok: true, machines: [mockStateMachine], agents: [], shells: [] };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => JSON.stringify(b) };
+    }
+    if (u === "/api/hubs") {
+      const b = { hubs: remoteHubsResp };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => JSON.stringify(b) };
+    }
+    if (u === "/api/devices") {
+      const b = { hub: { name: "devbox", version: "0.4.17", herdr: true, agents: [] }, devices: [], addresses: [locObj.origin] };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => JSON.stringify(b) };
+    }
     if (u.startsWith("/api/devices/") && u.endsWith("/delete")) {
       return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
     }
@@ -528,14 +594,20 @@ ctx.window = ctx; ctx.globalThis = ctx;
 const hook = [
   '  const __origToast = toast; toast = (m, k) => { globalThis.__toasts.push({ msg: String(m || ""), kind: String(k || "") }); return __origToast(m, k); };',
   '  globalThis.__hubTest = {',
+  '    getHubs: () => hubs,',
   '    setHubs: (list) => { hubs = list; },',
+  '    setBooted: (v) => { booted = !!v; cachePreAuth = false; },',
+  '    setView: (v) => { view = v; },',
   '    setLocalMachines: (ms) => { localState = { ...localState, ok: true, machines: ms }; },',
   '    setRemoteOnline: (k, online) => { remote.set(k, { online }); },',
+  '    getRemote: (k) => remote.get(k),',
   '    setDevAddr: (a) => { devAddr = a; },',
+  '    setDevPayload: (p) => { devPayload = p; },',
   '    mountAppPanelsIfRegistered,',
-  '    parseSafeHubUrl, currentHubDisplayName, formatHubPwaShortName,',
-  '    renderHubSwitcher, openHubSwitchPop, closeHubSwitchPop, isHubSwitchPopOpen,',
-  '    switchToHub, handleHubSwitchClick,',
+  '    parseSafeHubUrl, currentHubBaseUrl, currentHubDisplayName, formatHubPwaShortName,',
+  '    readReturnHub, writeReturnHub, clearReturnHub, captureReturnHubFromURL, appendFromHubParams, effectiveSwitchHubs,',
+  '    renderHubSwitcher, openHubSwitchPop, closeHubSwitchPop, resetHubSwitchState, isHubSwitchPopOpen,',
+  '    switchToHub, handleHubSwitchClick, connectHub, loadHubs, resumeStream, boot,',
   '  };',
   '})();',
 ].join("\n");
@@ -545,7 +617,7 @@ vm.runInNewContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" }
 vm.runInNewContext(
   panelsSrc.replace(
     "  return __panelsExport;\n};",
-    "  Object.assign(globalThis.__hubTest, { resolveLocalHubUrlForPeer, registerLocalHubOnPeer });\n  return __panelsExport;\n};"
+    "  Object.assign(globalThis.__hubTest, { localHubCandidatesForPeer, resolveLocalHubUrlForPeer, registerLocalHubOnPeer, openDevices });\n  return __panelsExport;\n};"
   ),
   ctx,
   { filename: "web/app-panels.js" }
@@ -650,6 +722,7 @@ T.mountAppPanelsIfRegistered();
   T.closeHubSwitchPop();
 
   // ── 4. On-demand passwordless switch: ALWAYS mints fresh ?pair= across origins ─
+  const expectedFromQS = "from_hub=https%3A%2F%2Fdevbox.example.com&from_name=%E4%BA%91%E7%AB%AF%E5%BC%80%E5%8F%91%E6%9C%BA";
   navHistory.length = 0;
   fetchLog.length = 0;
   toasts.length = 0;
@@ -661,7 +734,7 @@ T.mountAppPanelsIfRegistered();
   assert.equal(fetchLog[0].url, "https://home.example.com/api/pair/new");
   assert.equal(fetchLog[0].headers.Authorization, "Bearer tok-home");
   assert.equal(fetchLog[0].credentials, "omit");
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788&" + expectedFromQS, "same-tab switch attaches safe from_hub and from_name");
   assert.equal(storage.has("hubPairedOrigins"), false, "must never persist fake hubPairedOrigins auth cache");
 
   // Second visit on desktop ALSO mints fresh one-time ?pair= (never gets stuck after cleared cookies / incognito / revoked token).
@@ -670,15 +743,32 @@ T.mountAppPanelsIfRegistered();
   const rSecond = await T.switchToHub(hubHome, { newTab: false });
   assert.equal(rSecond.mode, "pair", "subsequent cross-hub visits always mint fresh pair code");
   assert.equal(fetchLog.length, 1);
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788&" + expectedFromQS);
 
-  // Same-origin switch navigates directly without calling /api/pair/new.
+  // Same-origin switch navigates directly without calling /api/pair/new or appending from_hub.
   navHistory.length = 0;
   fetchLog.length = 0;
   const rSame = await T.switchToHub({ key: "h0", name: "self", url: "https://devbox.example.com", token: "tok-self" }, { newTab: false });
   assert.equal(rSame.mode, "direct", "same-origin switch skips /api/pair/new");
   assert.equal(fetchLog.length, 0);
   assert.equal(navHistory[0].url, "https://devbox.example.com");
+
+  // Same-origin different subpath is NOT treated as same hub: mints pair code & attaches subpath from_hub.
+  setLocUrl("https://gw.example.com/hub-a/#/collie");
+  navHistory.length = 0;
+  fetchLog.length = 0;
+  const rSubPeer = await T.switchToHub({ key: "hsub", name: "Hub B", url: "https://gw.example.com/hub-b", token: "tok-b" }, { newTab: false });
+  assert.equal(rSubPeer.mode, "pair", "same-origin different subpath must still mint pair code");
+  assert.equal(fetchLog.length, 1);
+  assert.equal(fetchLog[0].url, "https://gw.example.com/hub-b/api/pair/new");
+  assert.equal(navHistory[0].url, "https://gw.example.com/hub-b/?pair=PAIR7788&from_hub=https%3A%2F%2Fgw.example.com%2Fhub-a&from_name=%E4%BA%91%E7%AB%AF%E5%BC%80%E5%8F%91%E6%9C%BA");
+  navHistory.length = 0;
+  fetchLog.length = 0;
+  const rSubSelf = await T.switchToHub({ key: "hself", name: "Hub A", url: "https://gw.example.com/hub-a/", token: "tok-a" }, { newTab: false });
+  assert.equal(rSubSelf.mode, "direct", "same-origin same subpath skips /api/pair/new");
+  assert.equal(fetchLog.length, 0);
+  assert.equal(navHistory[0].url, "https://gw.example.com/hub-a");
+  setLocUrl("https://devbox.example.com/#/collie");
 
   // ── 5. New tab Safari/WebKit sync window.open("about:blank", "_blank") ───
   openedTabs.length = 0;
@@ -689,15 +779,15 @@ T.mountAppPanelsIfRegistered();
   assert.equal(openedTabs[0].url, "about:blank", "synchronously reserves about:blank tab");
   assert.equal(openedTabs[0].fetchCountAtOpen, 0, "window.open MUST run before async fetch");
   assert.equal(openedTabs[0].opener, null, "severs win.opener = null before cross-origin navigation");
-  assert.equal(openedTabs[0].navs[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(openedTabs[0].navs[0].url, "https://home.example.com/?pair=PAIR7788", "new-tab switch does not attach from_hub");
 
-  // Popup blocked fallback degrades smoothly to current tab with toast.
+  // Popup blocked fallback degrades smoothly to current tab with toast and preserves from_hub.
   blockPopup = true;
   navHistory.length = 0;
   toasts.length = 0;
   const rBlocked = await T.switchToHub(hubHome, { newTab: true });
   assert.equal(rBlocked.mode, "popup-blocked-fallback");
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788&" + expectedFromQS);
   assert.equal(toasts.some((t) => t.kind === "attn"), true, "popup-blocked fallback emits warning toast");
   blockPopup = false;
 
@@ -707,7 +797,7 @@ T.mountAppPanelsIfRegistered();
   toasts.length = 0;
   const rFail = await T.switchToHub(hubHome, { newTab: false });
   assert.equal(rFail.mode, "fallback", "401 pair failure degrades smoothly to direct h.url");
-  assert.equal(navHistory[0].url, "https://home.example.com");
+  assert.equal(navHistory[0].url, "https://home.example.com/?" + expectedFromQS);
   assert.equal(toasts.some((t) => t.msg.includes("home-mini") && t.kind === "attn"), true);
   pairNewBehavior = { ok: true, status: 200, body: { code: "PAIR7788" } };
 
@@ -715,16 +805,16 @@ T.mountAppPanelsIfRegistered();
   toasts.length = 0;
   const rNoTok = await T.switchToHub({ key: "h4", name: "plain-hub", url: "https://plain.example.com", token: "" }, { newTab: false });
   assert.equal(rNoTok.mode, "no-token-fallback");
-  assert.equal(navHistory[0].url, "https://plain.example.com");
+  assert.equal(navHistory[0].url, "https://plain.example.com/?" + expectedFromQS);
   assert.equal(toasts.some((t) => t.msg.includes("plain-hub") && t.kind === "attn"), true);
 
-  // HTTPS -> HTTP skips doomed mixed-content fetch (0 console errors) and smoothly falls back.
+  // HTTPS -> HTTP skips doomed mixed-content fetch (0 console errors) and smoothly falls back with from_hub.
   fetchLog.length = 0;
   navHistory.length = 0;
   const rMixed = await T.switchToHub({ key: "h5", name: "lan-hub", url: "http://192.168.1.20:7788", token: "tok-lan" }, { newTab: false });
   assert.equal(rMixed.mode, "fallback");
   assert.equal(fetchLog.length, 0, "https page must not issue mixed-content fetch to http hub");
-  assert.equal(navHistory[0].url, "http://192.168.1.20:7788");
+  assert.equal(navHistory[0].url, "http://192.168.1.20:7788/?" + expectedFromQS);
 
   // ── 7. Bidirectional local URL resolution & registerLocalHubOnPeer ───────
   // Loopback-only local hub cannot auto-register onto a remote HTTPS/HTTP peer.
@@ -736,7 +826,43 @@ T.mountAppPanelsIfRegistered();
   // Loopback peer allows loopback local hub (dual local hubs).
   assert.equal(T.resolveLocalHubUrlForPeer("http://127.0.0.1:18002", ["http://127.0.0.1:18001"]).url, "http://127.0.0.1:18001");
 
-  // Happy path bidirectional register: mints local browser token named "Hub · <peerName>" + POSTs /api/hubs/register.
+  // Non-loopback current page base URL (origin + subpath) takes priority over server NIC list.
+  setLocUrl("http://100.88.1.2:7788/#/collie");
+  T.setDevAddr("http://10.0.0.5:7788");
+  T.setDevPayload({ addresses: ["http://10.0.0.5:7788", "http://100.88.1.2:7788"] });
+  assert.equal(
+    T.resolveLocalHubUrlForPeer("http://192.168.1.20:7788", ["http://10.0.0.5:7788", "http://100.88.1.2:7788"]).url,
+    "http://100.88.1.2:7788",
+    "resolveLocalHubUrlForPeer prioritizes active non-loopback page URL over earlier server NIC"
+  );
+  assert.equal(
+    T.resolveLocalHubUrlForPeer("http://192.168.1.20:7788", T.localHubCandidatesForPeer()).url,
+    "http://100.88.1.2:7788",
+    "localHubCandidatesForPeer places active non-loopback page URL first"
+  );
+
+  // Subpath reverse-proxy page URL takes priority even when server addresses only report plain HTTP/root.
+  setLocUrl("https://gw.example.com/hub-a/#/collie");
+  T.setDevAddr("http://10.0.0.5:7788");
+  T.setDevPayload({ addresses: ["http://10.0.0.5:7788"] });
+  assert.equal(
+    T.resolveLocalHubUrlForPeer("https://gw.example.com/hub-b", T.localHubCandidatesForPeer()).url,
+    "https://gw.example.com/hub-a",
+    "subpath page base URL beats server HTTP NIC when registering on HTTPS sibling subpath peer"
+  );
+
+  // Loopback page URL falls back to non-loopback server address for remote peer.
+  setLocUrl("http://127.0.0.1:7788/#/collie");
+  T.setDevAddr("http://192.168.1.10:7788");
+  T.setDevPayload({ addresses: ["http://192.168.1.10:7788"] });
+  assert.equal(
+    T.resolveLocalHubUrlForPeer("http://192.168.1.20:7788", T.localHubCandidatesForPeer()).url,
+    "http://192.168.1.10:7788",
+    "loopback page URL falls back to non-loopback server address for remote peer"
+  );
+  setLocUrl("https://devbox.example.com/#/collie");
+
+  // Happy path bidirectional register: mints local browser token named "Hub · <peerName>" using same-origin credentials + POSTs /api/hubs/register.
   fetchLog.length = 0;
   const mutOk = await T.registerLocalHubOnPeer("https://home.example.com", "tok-for-b", "home.example.com", {
     candidates: ["https://devbox.example.com"],
@@ -744,7 +870,7 @@ T.mountAppPanelsIfRegistered();
     peerName: "家里 Mac",
   });
   assert.equal(mutOk.ok, true);
-  assert.equal(fetchLog.some((f) => f.url === "/api/pair" && f.body.name === "Hub · 家里 Mac"), true, "mints local credential named Hub · <peerName>");
+  assert.equal(fetchLog.some((f) => f.url === "/api/pair" && f.credentials === "same-origin" && f.body.name === "Hub · 家里 Mac"), true, "mints local credential with same-origin credentials for gateway cookies");
   assert.equal(fetchLog.some((f) => f.url === "https://home.example.com/api/hubs/register" && f.headers.Authorization === "Bearer tok-for-b" && f.credentials === "omit" && f.body.url === "https://devbox.example.com" && f.body.token === "tok-local-for-b"), true);
 
   // Without peerName, credential name falls back to "Hub · <host>".
@@ -754,7 +880,7 @@ T.mountAppPanelsIfRegistered();
     localName: "云端开发机",
   });
   assert.equal(mutHost.ok, true);
-  assert.equal(fetchLog.some((f) => f.url === "/api/pair" && f.body.name === "Hub · home.example.com"), true, "falls back to Hub · <host> when peerName omitted");
+  assert.equal(fetchLog.some((f) => f.url === "/api/pair" && f.credentials === "same-origin" && f.body.name === "Hub · home.example.com"), true, "falls back to Hub · <host> when peerName omitted");
 
   // Old peer returning 404 degrades with "old-peer" AND cleans up minted local device credential.
   fetchLog.length = 0;
@@ -778,16 +904,218 @@ T.mountAppPanelsIfRegistered();
   assert.equal(mutNet.reason, "failed");
   assert.equal(fetchLog.some((f) => f.url === "/api/devices/dev_peer_1/delete"), true);
 
-  // English i18n check for Popover.
+  // ── 8. Cut 1: captureReturnHubFromURL safety, sessionStorage fallback, empty-hubs visibility, switch-back cleanup ─
+  // 8a. Reject malicious / invalid / query-smuggling / self from_hub values and strip URL params via replaceState.
+  const badFromCases = [
+    "javascript:alert(1)",
+    "data:text/html,<script>1</script>",
+    "//evil.example.com",
+    "https://user:pass@evil.example.com",
+    "https://evil.example.com/?pair=STEAL",
+    "https://evil.example.com/#frag",
+    "https://devbox.example.com/",
+  ];
+  for (const bad of badFromCases) {
+    sessStorage.clear();
+    replaceStateLog.length = 0;
+    setLocUrl("https://devbox.example.com/?pair=KEEP123&from_hub=" + encodeURIComponent(bad) + "&from_name=Bad#/collie");
+    assert.equal(T.captureReturnHubFromURL(), null, "must reject unsafe/self from_hub: " + bad);
+    assert.equal(sessStorage.has("collie.returnHub"), false, "unsafe/self from_hub must not persist to sessionStorage: " + bad);
+    assert.equal(locObj.search, "?pair=KEEP123", "replaceState must strip from_hub/from_name while preserving ?pair=");
+    assert.equal(locObj.hash, "#/collie", "replaceState must preserve hash");
+  }
+
+  // 8b. Valid HTTP from_hub on HTTPS page with XSS characters in from_name: stripped, persisted, visible even when hubs=[].
+  sessStorage.clear();
+  setLocUrl("https://devbox.example.com/?pair=OK99&from_hub=" + encodeURIComponent("http://192.168.1.20:7788/") + "&from_name=" + encodeURIComponent("家里<img src=x onerror=alert(1)>") + "#/collie");
+  const captured = T.captureReturnHubFromURL();
+  assert.equal(captured?.url, "http://192.168.1.20:7788");
+  assert.equal(locObj.search, "?pair=OK99", "valid from_hub/from_name stripped immediately from address bar");
+  assert.equal(sessStorage.has("collie.returnHub"), true, "valid returnHub persisted to sessionStorage");
+
+  T.setHubs([]);
+  T.renderHubSwitcher();
+  assert.equal(btn.hidden, false, "empty server hubs must NOT hide #hub-switch-btn when valid returnHub exists");
+  assert.equal(railBtn.hidden, false, "empty server hubs must NOT hide #rail-hub-btn when valid returnHub exists");
+
+  T.openHubSwitchPop(btn);
+  assert.equal(T.isHubSwitchPopOpen(), true, "popover opens with 0 server hubs when valid returnHub exists");
+  assert.equal(pop.innerHTML.includes('data-hub-switch="__return__"'), true, "popover renders returnHub row");
+  assert.equal(pop.innerHTML.includes('href="http://192.168.1.20:7788"'), true, "returnHub row links to source hub");
+  assert.equal(pop.innerHTML.includes("家里&lt;img src=x onerror=alert(1)&gt;"), true, "returnHub name is strictly HTML-escaped");
+  assert.equal(pop.innerHTML.includes("<img"), false, "no raw HTML injection from from_name");
+  assert.equal(pop.innerHTML.includes('<span class="hsp-tag">原 Hub</span>'), true, "returnHub displays Previous Hub tag");
+  assert.equal(pop.innerHTML.includes('<span class="hsp-tag">离线</span>'), false, "returnHub is not mislabeled as offline");
+
+  // 8c. Dedup: if server hubs already contains the same normalized URL, do not render duplicate __return__ row.
+  T.setHubs([{ key: "h_lan", name: "Home LAN", url: "http://192.168.1.20:7788/", token: "tok-lan" }]);
+  T.renderHubSwitcher();
+  assert.equal(pop.innerHTML.includes('data-hub-switch="__return__"'), false, "must dedup returnHub when already in server hubs");
+  assert.equal(pop.innerHTML.includes('data-hub-switch="h_lan"'), true);
+
+  // 8d. Clicking returnHub in newTab keeps sessionStorage; clicking in same tab navigates cleanly without noTokenFallback toast & clears sessionStorage.
+  T.setHubs([]);
+  T.renderHubSwitcher();
+  openedTabs.length = 0;
+  navHistory.length = 0;
+  toasts.length = 0;
+  const fakeReturnExtLink = { dataset: { hubSwitch: "__return__", hubNewtab: "1" }, getAttribute: () => "_blank" };
+  const rRetTab = await T.handleHubSwitchClick({ preventDefault() {} }, fakeReturnExtLink);
+  assert.equal(rRetTab.mode, "return-native");
+  assert.equal(sessStorage.has("collie.returnHub"), true, "new-tab return keeps sessionStorage on current tab");
+
+  navHistory.length = 0;
+  toasts.length = 0;
+  const fakeReturnLink = { dataset: { hubSwitch: "__return__" }, getAttribute: () => null };
+  const rRetCur = await T.handleHubSwitchClick({ preventDefault() {} }, fakeReturnLink);
+  assert.equal(rRetCur.ok, true);
+  assert.equal(rRetCur.mode, "return");
+  assert.equal(navHistory[0].url, "http://192.168.1.20:7788", "returning to original hub navigates directly without attaching from_hub");
+  assert.equal(toasts.length, 0, "returning to original hub must not show no-token warning toast");
+  assert.equal(sessStorage.has("collie.returnHub"), false, "returning in same tab clears collie.returnHub");
+  T.renderHubSwitcher();
+  assert.equal(btn.hidden, true, "after clearing returnHub with hubs=[], #hub-switch-btn hides again");
+  assert.equal(railBtn.hidden, true, "after clearing returnHub with hubs=[], #rail-hub-btn hides again");
+
+  // ── 9. Cut 2: connectHub short-circuits mixed-content HTTP SSE on HTTPS page ─
+  setLocUrl("https://devbox.example.com/#/collie");
+  eventSourceLog.length = 0;
+  T.connectHub({ key: "h_http_mix", name: "LAN HTTP", url: "http://192.168.1.20:7788", token: "tok-lan" });
+  assert.equal(eventSourceLog.length, 0, "HTTPS page must not create EventSource for HTTP remote hub");
+  assert.equal(T.getRemote("h_http_mix")?.online, false, "skipped mixed-content HTTP remote hub stays offline without error");
+  assert.equal(T.getRemote("h_http_mix")?.es || null, null);
+
+  // ── 10. Cut 3: pageshow refreshes hubs even when hubs.length === 0, and openDevices triggers loadHubs ─
+  T.setHubs([]);
+  T.setBooted(true);
+  getEl("#login").hidden = true;
+  remoteHubsResp = [{ key: "h_back", name: "Origin Hub", url: "https://origin.example.com", token: "tok-orig" }];
+  fetchLog.length = 0;
+  T.resumeStream("pageshow", { force: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchLog.some((f) => f.url === "/api/hubs"), true, "pageshow must call loadHubs() even when hubs was empty");
+  assert.equal(T.getHubs().length, 1, "pageshow refresh populates newly registered hub");
+  assert.equal(btn.hidden, false, "pageshow refresh reveals #hub-switch-btn");
+
+  T.setHubs([]);
+  T.setView("devices");
+  remoteHubsResp = [{ key: "h_dev", name: "Peer Hub", url: "https://peer.example.com", token: "tok-peer" }];
+  fetchLog.length = 0;
+  T.openDevices();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchLog.some((f) => f.url === "/api/hubs"), true, "openDevices() triggers loadHubs() to keep hub list fresh");
+  assert.equal(T.getHubs().some((h) => h.key === "h_dev"), true, "openDevices() refreshes hubs state");
+
+  // English i18n check for Popover (including returnHub tag).
   registerBehavior = { ok: true, status: 200, body: { ok: true } };
+  T.setHubs([{ key: "h3", name: "evil-hub", url: "javascript:alert(1)", token: "tok-evil" }]);
+  T.writeReturnHub("https://prev.example.com", "Prev Hub");
   i18nCtx.CollieI18n.setLang("en");
   T.renderHubSwitcher();
   T.openHubSwitchPop(btn);
   assert.equal(pop.innerHTML.includes("Switch Hub"), true, "English popover title");
   assert.equal(pop.innerHTML.includes("Manage Hubs"), true, "English popover Manage Hubs link");
+  assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Previous</span>'), true, "English popover shows Previous tag on returnHub row");
   assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Current</span>'), false, "English popover omits redundant Current tag on active row");
   assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Invalid URL</span>'), true, "English popover keeps Invalid URL status tag");
   T.closeHubSwitchPop();
+
+  // ── 11. Follow-up: Cross-origin Back / bfcache pageshow & popstate recovery + boot() pair cleanup ─
+  // 11a. On Hub A, simulate an in-flight switchToHub + open popover + pending pointerdown guard interrupted by pagehide/bfcache restore.
+  sessStorage.clear();
+  setLocUrl("https://devbox.example.com/#/collie");
+  T.setLocalMachines([{ id: "", name: "raw-box", alias: "云端开发机", local: true, online: true }]);
+  T.setHubs([hubHome]);
+  T.setRemoteOnline("h1", true);
+  i18nCtx.CollieI18n.setLang("zh");
+  T.renderHubSwitcher();
+
+  // Start first switch with deferred /api/pair/new so it stays in-flight across pagehide/pageshow.
+  let resolveDeferredPairNew;
+  pairNewDeferred = new Promise((r) => { resolveDeferredPairNew = r; });
+  navHistory.length = 0;
+  fetchLog.length = 0;
+  toasts.length = 0;
+  const staleSwitchP = T.switchToHub(hubHome, { newTab: false });
+  // While in-flight, duplicate click is guarded.
+  const dupWhileBusy = await T.switchToHub(hubHome, { newTab: false });
+  assert.equal(dupWhileBusy.ok, false);
+  assert.equal(dupWhileBusy.reason, "in-flight");
+
+  // Also simulate stale open popover & pending-close pointerdown frozen into bfcache.
+  T.openHubSwitchPop(btn);
+  await btn.dispatch("pointerdown", { isPrimary: true, pointerType: "mouse", button: 0 });
+  assert.equal(T.isHubSwitchPopOpen(), true);
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+
+  // Dispatch pagehide + bfcache pageshow (persisted=true) as browser returns to Hub A via Back.
+  ctx.dispatchEvent({ type: "pagehide", persisted: true });
+  assert.equal(T.isHubSwitchPopOpen(), false, "pagehide closes quick-switch popover");
+  assert.equal(btn.getAttribute("aria-expanded"), "false", "pagehide resets trigger aria-expanded");
+
+  remoteHubsResp = [hubHome];
+  fetchLog.length = 0;
+  ctx.dispatchEvent({ type: "pageshow", persisted: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(T.isHubSwitchPopOpen(), false, "bfcache pageshow keeps popover cleanly closed");
+  assert.equal(btn.hidden, false, "bfcache pageshow keeps #hub-switch-btn visible");
+  assert.equal(btn.disabled, false, "bfcache pageshow keeps #hub-switch-btn enabled");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+
+  // Resolve the stale pre-bfcache /api/pair/new fetch: MUST abort silently (no ghost redirect, no toast).
+  pairNewDeferred = null;
+  resolveDeferredPairNew();
+  const staleRes = await staleSwitchP;
+  assert.equal(staleRes.ok, false);
+  assert.equal(staleRes.reason, "aborted", "pre-bfcache in-flight switchToHub must abort after pageshow restore");
+  assert.equal(navHistory.length, 0, "aborted pre-bfcache switch must not ghost-redirect Hub A");
+  assert.equal(toasts.length, 0, "aborted pre-bfcache switch must not emit stale toast");
+
+  // Second switch attempt after returning to Hub A via browser Back MUST open popover and mint a fresh ?pair= redirect!
+  await btn.dispatch("click", { detail: 1, stopPropagation() {} });
+  assert.equal(T.isHubSwitchPopOpen(), true, "clicking #hub-switch-btn after bfcache Back opens popover immediately");
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  navHistory.length = 0;
+  fetchLog.length = 0;
+  const secondLink = { dataset: { hubSwitch: "h1" }, getAttribute: () => null };
+  const secondSwitch = await T.handleHubSwitchClick({ preventDefault() {} }, secondLink);
+  assert.equal(secondSwitch.ok, true, "second switchToHub after bfcache Back succeeds");
+  assert.equal(secondSwitch.mode, "pair", "second switch mints fresh one-time pair code");
+  assert.equal(fetchLog.some((f) => f.url === "https://home.example.com/api/pair/new"), true);
+  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788&" + expectedFromQS);
+
+  // 11b. popstate on Hub A resets open popover + pending pointerdown so next click opens cleanly.
+  T.openHubSwitchPop(btn);
+  await btn.dispatch("pointerdown", { isPrimary: true, pointerType: "mouse", button: 0 });
+  assert.equal(T.isHubSwitchPopOpen(), true);
+  ctx.dispatchEvent({ type: "popstate" });
+  assert.equal(T.isHubSwitchPopOpen(), false, "popstate closes quick-switch popover");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  await btn.dispatch("click", { detail: 1, stopPropagation() {} });
+  assert.equal(T.isHubSwitchPopOpen(), true, "click after popstate opens popover cleanly without stale pending-close");
+  T.closeHubSwitchPop();
+
+  // 11c. boot() pair-param cleanup scrubs ?pair= & ?from_hub= immediately via replaceState BEFORE awaiting /api/pair,
+  // preserving unrelated params (e.g. ?native=1) and hash so Back/Forward never replays a consumed one-time pair code.
+  sessStorage.clear();
+  replaceStateLog.length = 0;
+  fetchLog.length = 0;
+  let searchAtPairFetch = null;
+  const origFetch = ctx.fetch;
+  ctx.fetch = async (url, init = {}) => {
+    if (String(url) === "/api/pair") searchAtPairFetch = locObj.search;
+    return origFetch(url, init);
+  };
+  setLocUrl("https://home.example.com/?pair=PAIR7788&from_hub=" + encodeURIComponent("https://devbox.example.com") + "&from_name=" + encodeURIComponent("HubA") + "&native=1#/collie");
+  mockStateMachine = { id: "", name: "hub-b", local: true, online: true };
+  remoteHubsResp = [];
+  await T.boot();
+  ctx.fetch = origFetch;
+  assert.equal(searchAtPairFetch, "?native=1", "boot() must strip ?pair= and ?from_hub= via replaceState BEFORE awaiting /api/pair");
+  assert.equal(locObj.search, "?native=1", "final URL keeps unrelated query params and has zero pair/from_hub leftovers");
+  assert.equal(sessStorage.has("collie.returnHub"), true, "boot() preserves returnHub across immediate pair-param cleanup");
+  assert.equal(JSON.parse(sessStorage.get("collie.returnHub")).url, "https://devbox.example.com");
+  assert.equal(btn.hidden, false, "Hub B boot() with hubs=[] + returnHub reveals #hub-switch-btn");
 
   console.log("ALL_QUICK_HUB_SWITCH_TESTS_OK");
 })().catch((err) => { console.error(err); process.exit(1); });

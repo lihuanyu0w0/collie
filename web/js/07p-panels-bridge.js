@@ -7,7 +7,7 @@
     chpCancelSettingsRefresh, chpHandleLiveRouter, chpSyncSettingsBase, cleanUpdateError,
     clearPopoverAnchorStyles, closeDirPick, closePick, COAT_GROUPS, COATS, collieAvatarImgHTML,
     composerDispatchBarEnabled, computeInboxSig, computeSettingsPlgSig, computeSettingsSig, computeTimersSig, copy, copyText,
-    curLang, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
+    curLang, currentHubBaseUrl, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
     delegateDecisionCustomLabel, delegateDecisionDefaultLabel, delegateDecisionEnabled,
     delegateDecisionPrefSig, devRename, drawNextShuffledIdx, EFFORT_LABEL, effectiveAgentLastError,
     effortsFor, ENGINE_OVERRIDE_ROWS, enhanceDirInput, esc, extractPeerInviteCode,

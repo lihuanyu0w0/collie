@@ -3934,10 +3934,10 @@
     const descEl = box.querySelector?.("#boot-offline-desc");
     const retryBtn = box.querySelector?.("#boot-offline-retry");
     const loginBtn = box.querySelector?.("#boot-offline-login");
-    if (titleEl) titleEl.textContent = tx("boot.offlineTitle", "正在重新连接 Collie…");
-    if (descEl) descEl.textContent = detail || tx("boot.offlineDesc", "服务可能正在重启或网络瞬断，稍后将自动恢复，无需重新登录。");
-    if (retryBtn) retryBtn.textContent = tx("boot.retryNow", "立即重试");
-    if (loginBtn) loginBtn.textContent = tx("boot.toLogin", "切换到登录页");
+    if (titleEl) titleEl.textContent = tx("boot.offlineTitle");
+    if (descEl) descEl.textContent = detail || tx("boot.offlineDesc");
+    if (retryBtn) retryBtn.textContent = tx("boot.retryNow");
+    if (loginBtn) loginBtn.textContent = tx("boot.toLogin");
     box.hidden = false;
   }
   function scheduleBootRetry() {
@@ -4150,8 +4150,8 @@
       });
     } catch (err) {
       const e = new Error(err?.name === "TimeoutError" || err?.name === "AbortError"
-        ? tx("login.networkTimeout", "连接超时，请检查网络或 VPN 后重试")
-        : tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"), { cause: err });
+        ? tx("login.networkTimeout")
+        : tx("login.networkError"), { cause: err });
       e.transient = true;
       throw e;
     } finally {
@@ -4178,7 +4178,7 @@
       e.authRevoked = true;
       throw e;
     }
-    const e = new Error(tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"));
+    const e = new Error(tx("login.networkError"));
     e.transient = true;
     throw e;
   }
@@ -4196,7 +4196,7 @@
     const data = body.data;
     if (!res.ok || !body.ok) {
       if (isCollieLoginRevoked401(res)) throw new Error(data.error || tx("login.pairFailed", "配对失败"));
-      const e = new Error(tx("login.networkError", "无法连接到 Collie 服务，请检查网络或 VPN 后重试"));
+      const e = new Error(tx("login.networkError"));
       e.transient = true;
       throw e;
     }
@@ -4247,7 +4247,7 @@
     }
   });
   async function doLogout() {
-    if (!confirm(tx("login.logoutConfirm", "确定退出当前浏览器的登录状态吗？"))) return;
+    if (!confirm(tx("login.logoutConfirm"))) return;
     clearSnapCache();
     authBackup.clear();
     resetSessionRestoreInFlight();
@@ -4336,6 +4336,7 @@
     if (!r) { r = { state: tagState({}, h, false), etag: "" }; remote.set(h.key, r); }
     else if (r.url && r.url !== h.url) { r.online = false; r.etag = ""; r.raw = null; }
     closeRemoteHub(r);
+    if (location?.protocol === "https:" && /^http:\/\//i.test(String(h?.url || "").trim())) { r.online = false; r.etag = ""; return; }
     const es = r.es = createSharedEventSource({
       channelKey: "remote:" + h.key,
       eventTypes: ["ping", "state"],
@@ -4861,7 +4862,7 @@
     connect({ force });
     reconnectActiveAuxStreams(true);
     if (reason === "online" && typeof retryBrokenThumbs === "function") retryBrokenThumbs("online");
-    if (reason === "pageshow" && hubs.length) loadHubs();
+    if (reason === "pageshow") loadHubs();
     silentRevalidateOnResume(reason);
   }
   function receiveSuperSnapshot(rawSup, opts = {}) {
@@ -5578,7 +5579,7 @@
     if (!("Notification" in window)) {
       return {
         supported: false, insecure: false, permission: "unsupported", active: false, warn: true,
-        text: tx("notify.unsupported", "当前浏览器不支持桌面通知（手机上通常需要先添加到主屏幕）"),
+        text: tx("notify.unsupported"),
       };
     }
     const perm = Notification.permission || "default";
@@ -5593,13 +5594,13 @@
       return {
         supported: true, insecure: false, permission: "granted", active, warn: false,
         text: active
-          ? tx("notify.enabled", "已开启：页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知")
-          : tx("notify.disabled", "已关闭：开启后，页面在后台时仅在需要你拍板、确认或出错时弹桌面通知"),
+          ? tx("notify.enabled")
+          : tx("notify.disabled"),
       };
     }
     return {
       supported: true, insecure: false, permission: "default", active: false, warn: false,
-      text: tx("notify.default", "开启后会请求浏览器授权；页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知"),
+      text: tx("notify.default"),
     };
   }
   const canBrowserNotify = () => notifyEnvState().active;
@@ -5643,15 +5644,15 @@
     }
     try {
       const n = new Notification("Collie", {
-        body: tx("notify.testBody", "浏览器通知工作正常，需要你拍板、确认或出错时会这样提醒你。"),
+        body: tx("notify.testBody"),
         icon: COLLIE_ICON_SRC,
         tag: "collie-test",
       });
       n.onclick = () => { try { focus(); } catch {} location.hash = "#/collie"; };
-      toast(tx("notify.testSent", "已发送测试通知"));
+      toast(tx("notify.testSent"));
       return true;
     } catch (err) {
-      toast(tx("notify.testFail", "发送通知失败：{msg}", { msg: err?.message || tx("notify.testRejected", "浏览器拒绝了通知") }), "attn");
+      toast(tx("notify.testFail", "", { msg: err?.message || tx("notify.testRejected") }), "attn");
       return false;
     }
   }
@@ -6119,14 +6120,14 @@
   const clapTitle = (n) => {
     const c = clampClaps(n);
     if (c <= 0) return tx("clap.emptyTitle", "点赞（可连点）");
-    if (c >= MAX_CLAPS) return tx("clap.fullTitle", "已赞满 {n} 次（右键或长按清零）", { n: c });
-    return tx("clap.countTitle", "已赞 {n} 次（可继续连点，右键或长按清零）", { n: c });
+    if (c >= MAX_CLAPS) return tx("clap.fullTitle", "", { n: c });
+    return tx("clap.countTitle", "", { n: c });
   };
   const clapAriaLabel = (n) => {
     const c = clampClaps(n);
     if (c <= 0) return tx("clap.emptyAria", "给这条回复点赞");
-    if (c >= MAX_CLAPS) return tx("clap.fullAria", "已赞满 {n} 次，右键或长按清零", { n: c });
-    return tx("clap.countAria", "已点赞 {n} 次，再次点击可累加，右键或长按清零", { n: c });
+    if (c >= MAX_CLAPS) return tx("clap.fullAria", "", { n: c });
+    return tx("clap.countAria", "", { n: c });
   };
   function entryFeedbackReaction(entry) {
     const rs = entry?.reactions;
@@ -8412,9 +8413,9 @@
     const rawStep = Number(todo.step);
     const step = Number.isFinite(rawStep) && rawStep > 0 ? Math.min(total, rawStep) : done;
     const ratio = step > 0
-      ? tx("worker.todoStepRatio", "第{step}/{total}步", { step, total })
-      : tx("worker.todoSteps", "{done}/{total} 步", { done, total });
-    const cur = String(todo.current || "").trim() || (done >= total ? tx("worker.todoAllDone", "全部步骤已完成") : "");
+      ? tx("worker.todoStepRatio", "", { step, total })
+      : tx("worker.todoSteps", "", { done, total });
+    const cur = String(todo.current || "").trim() || (done >= total ? tx("worker.todoAllDone") : "");
     const text = cur ? `${ratio} · ${cur}` : ratio;
     const html = cur ? `<span class="sub-todo-ratio">${esc(ratio)}</span> · ${esc(cur)}` : `<span class="sub-todo-ratio">${esc(ratio)}</span>`;
     return { text, html };
@@ -8483,9 +8484,9 @@
     if (isTerminalErr) {
       const errCue = retryCount > 0
         ? (retryCount === 1
-          ? tx("side.errExhaustedSubOne", "已重试 1 次仍失败，点开查看")
-          : tx("side.errExhaustedSub", "已重试 {n} 次仍失败，点开查看", { n: retryCount }))
-        : tx("side.errInterruptedSub", "已中断，点开查看");
+          ? tx("side.errExhaustedSubOne")
+          : tx("side.errExhaustedSub", "", { n: retryCount }))
+        : tx("side.errInterruptedSub");
       subCls = "sub";
       subText = errCue;
       subHtml = `<span class="sub-danger">${esc(errCue)}</span>`;
@@ -8746,17 +8747,72 @@
     return foundTarget;
   }
   // ───────────────────────────── quick hub switcher
-  let _hubSwitchSig = "", _hubSwitchPopTrigger = null, _hubSwitchPendingClose = null, _hubSwitchInFlight = null;
+  let _hubSwitchSig = "", _hubSwitchPopTrigger = null, _hubSwitchPendingClose = null, _hubSwitchInFlight = null, _hubSwitchGen = 0;
   let _hubSwitchPopWired = false, _hubSwitchTriggersWired = false;
 
-  function parseSafeHubUrl(raw) {
+  function parseSafeHubUrl(raw, strict = false) {
     const s = String(raw || "").trim();
-    if (!s) return "";
+    if (!s || s.length > 512 || /[\x00-\x1f\x7f]/.test(s)) return "";
     let u;
     try { u = new URL(s); } catch { return ""; }
-    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password) return "";
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password || (strict && (u.search || u.hash))) return "";
     const p = (u.pathname || "").replace(/\/+$/, "");
     return u.origin + (p && p !== "/" ? p : "");
+  }
+  function currentHubBaseUrl() {
+    const o = String(location?.origin || "");
+    return o && o !== "null" ? parseSafeHubUrl(o + String(location?.pathname || "/").replace(/\/index\.html$/i, "")) : "";
+  }
+  function normReturnHub(url, name) {
+    const safe = parseSafeHubUrl(url, true), cur = currentHubBaseUrl();
+    if (!safe || (cur && safe === cur)) return null;
+    const clean = Array.from(String(name || "").replace(/[\x00-\x1f\x7f]/g, "").trim()).slice(0, 30).join("").trim();
+    return { key: "__return__", name: clean || new URL(safe).hostname || safe, url: safe, token: "", isReturn: true };
+  }
+  function readReturnHub() {
+    try {
+      const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("collie.returnHub") : "";
+      if (!raw) return null;
+      const d = JSON.parse(raw);
+      return normReturnHub(d?.url, d?.name);
+    } catch { return null; }
+  }
+  function writeReturnHub(url, name) {
+    const h = normReturnHub(url, name);
+    if (!h) return null;
+    try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem("collie.returnHub", JSON.stringify({ url: h.url, name: h.name })); } catch {}
+    return h;
+  }
+  function clearReturnHub() {
+    try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("collie.returnHub"); } catch {}
+  }
+  function captureReturnHubFromURL() {
+    if (!location?.search) return null;
+    const q = new URLSearchParams(location.search);
+    if (!q.has("from_hub") && !q.has("from_name")) return null;
+    const rawUrl = q.get("from_hub"), rawName = q.get("from_name");
+    q.delete("from_hub"); q.delete("from_name");
+    const rest = q.toString();
+    history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+    const safe = parseSafeHubUrl(rawUrl, true);
+    if (!safe) return null;
+    if (safe === currentHubBaseUrl()) { clearReturnHub(); return null; }
+    return writeReturnHub(safe, rawName);
+  }
+  function appendFromHubParams(targetUrl, fromUrl = currentHubBaseUrl(), fromName = currentHubDisplayName()) {
+    const safeTarget = parseSafeHubUrl(targetUrl), safeFrom = parseSafeHubUrl(fromUrl, true);
+    if (!safeTarget || !safeFrom || safeFrom === safeTarget) return targetUrl;
+    let u;
+    try { u = new URL(targetUrl); } catch { return targetUrl; }
+    u.searchParams.set("from_hub", safeFrom);
+    const clean = Array.from(String(fromName || "").replace(/[\x00-\x1f\x7f]/g, "").trim()).slice(0, 30).join("").trim();
+    if (clean) u.searchParams.set("from_name", clean);
+    return u.toString();
+  }
+  function effectiveSwitchHubs() {
+    const list = Array.isArray(hubs) ? hubs.slice() : [], ret = readReturnHub();
+    if (ret && !list.some((h) => parseSafeHubUrl(h?.url) === ret.url)) list.unshift(ret);
+    return list;
   }
   function localHubMachine() {
     const ms = Array.isArray(localState?.machines) ? localState.machines : [];
@@ -8802,21 +8858,29 @@
     syncHubSwitchTriggerAria(false);
     if (restoreFocus && prev?.isConnected) { try { prev.focus({ preventScroll: true }); } catch { try { prev.focus(); } catch {} } }
   }
+  function resetHubSwitchState() {
+    _hubSwitchGen++;
+    _hubSwitchInFlight = null;
+    closeHubSwitchPop();
+  }
   function renderHubSwitchPopBody() {
     const pop = $("#hub-switch-pop");
     if (!pop) return;
+    const list = effectiveSwitchHubs();
     const curName = currentHubDisplayName(), curOn = currentHubOnline();
-    const curUrl = parseSafeHubUrl(location?.origin) || String(location?.host || "");
+    const curUrl = currentHubBaseUrl() || String(location?.host || "");
     const extSvg = hubSwitchExtSVG(), chkSvg = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`;
     const curRow = `<li class="hsp-item is-cur"><button type="button" class="hsp-row" data-hub-current="1" aria-current="true"><span class="dot ${curOn ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(curName)}</span></span>${curUrl ? `<span class="hsp-url">${esc(curUrl)}</span>` : ""}</span><span class="hsp-chk" aria-hidden="true">${chkSvg}</span></button></li>`;
-    const otherRows = hubs.map((h) => {
-      const on = !!remote.get(h.key)?.online, safeUrl = parseSafeHubUrl(h.url);
-      const dispName = String(h.name || "").trim() || safeUrl || String(h.url || "");
-      if (!safeUrl) return `<li class="hsp-item is-off"><button type="button" class="hsp-row" disabled><span class="dot offline" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span><span class="hsp-tag">${esc(tx("hub.invalidUrl", "链接无效"))}</span></span></span></button></li>`;
-      const openTip = tx("hub.openAria", "切换到 {name}", { name: dispName }), newTabTip = tx("hub.openNewTabAria", "新标签打开 {name}", { name: dispName });
-      return `<li class="hsp-item${on ? "" : " is-off"}"><a class="hsp-row" href="${esc(safeUrl)}" data-hub-switch="${esc(h.key)}" title="${esc(openTip)}" aria-label="${esc(openTip)}"><span class="dot ${on ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span>${on ? "" : `<span class="hsp-tag">${esc(tx("dev.offline", "离线"))}</span>`}</span><span class="hsp-url">${esc(safeUrl)}</span></span></a><a class="hsp-ext" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-hub-switch="${esc(h.key)}" data-hub-newtab="1" title="${esc(newTabTip)}" aria-label="${esc(newTabTip)}">${extSvg}</a></li>`;
+    const otherRows = list.map((h) => {
+      const safeUrl = parseSafeHubUrl(h.url), dispName = String(h.name || "").trim() || safeUrl || String(h.url || "");
+      if (!safeUrl) return `<li class="hsp-item is-off"><button type="button" class="hsp-row" disabled><span class="dot offline" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span><span class="hsp-tag">${esc(tx("hub.invalidUrl"))}</span></span></span></button></li>`;
+      const isRet = !!h.isReturn, on = !isRet && !!remote.get(h.key)?.online;
+      const openTip = isRet ? tx("hub.returnAria", "", { name: dispName }) : tx("hub.openAria", "", { name: dispName });
+      const newTabTip = tx("hub.openNewTabAria", "", { name: dispName });
+      const tag = isRet ? `<span class="hsp-tag">${esc(tx("hub.returnTag"))}</span>` : (on ? "" : `<span class="hsp-tag">${esc(tx("dev.offline"))}</span>`);
+      return `<li class="hsp-item${isRet || on ? "" : " is-off"}"><a class="hsp-row" href="${esc(safeUrl)}" data-hub-switch="${esc(h.key)}" title="${esc(openTip)}" aria-label="${esc(openTip)}"><span class="dot ${isRet ? "unknown" : on ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span>${tag}</span><span class="hsp-url">${esc(safeUrl)}</span></span></a><a class="hsp-ext" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-hub-switch="${esc(h.key)}" data-hub-newtab="1" title="${esc(newTabTip)}" aria-label="${esc(newTabTip)}">${extSvg}</a></li>`;
     }).join("");
-    pop.innerHTML = `<div class="hsp-head"><span>${esc(tx("hub.switchTitle", "切换 Hub"))}</span><span class="hsp-count">${esc(tx("hub.count", "{n} 台", { n: 1 + hubs.length }))}</span></div><ul class="hsp-list" role="list">${curRow}${otherRows}</ul><div class="hsp-foot"><a class="hsp-manage" id="hsp-manage-link" href="#/devices"><span>${esc(tx("hub.manage", "管理 Hub"))}</span><span class="hsp-manage-chev" aria-hidden="true">›</span></a></div>`;
+    pop.innerHTML = `<div class="hsp-head"><span>${esc(tx("hub.switchTitle"))}</span><span class="hsp-count">${esc(tx("hub.count", "", { n: 1 + list.length }))}</span></div><ul class="hsp-list" role="list">${curRow}${otherRows}</ul><div class="hsp-foot"><a class="hsp-manage" id="hsp-manage-link" href="#/devices"><span>${esc(tx("hub.manage"))}</span><span class="hsp-manage-chev" aria-hidden="true">›</span></a></div>`;
   }
   function positionHubSwitchPop(pop, trig) {
     if (!pop?.style) return;
@@ -8884,23 +8948,30 @@
   }
   async function switchToHub(hub, { newTab = false, event = null, nativeLink = false } = {}) {
     const safeUrl = parseSafeHubUrl(hub?.url);
-    if (!safeUrl) { event?.preventDefault?.(); toast(tx("hub.invalidUrl", "链接无效"), "attn"); return { ok: false, reason: "invalid-url", url: "" }; }
+    if (!safeUrl) { event?.preventDefault?.(); toast(tx("hub.invalidUrl"), "attn"); return { ok: false, reason: "invalid-url", url: "" }; }
     const dispName = String(hub?.name || "").trim() || safeUrl, tok = String(hub?.token || "").trim();
-    let sameOrigin = false;
-    try { sameOrigin = new URL(safeUrl).origin === location?.origin; } catch {}
+    const isReturn = !!hub?.isReturn, curBase = currentHubBaseUrl(), sameOrigin = !!curBase && safeUrl === curBase;
+    const isRetSaved = isReturn || readReturnHub()?.url === safeUrl;
+    const goCur = (u, mode, withFrom = true) => {
+      const dest = withFrom ? appendFromHubParams(u) : u;
+      if (isRetSaved) clearReturnHub();
+      navHub(window, dest);
+      return { ok: true, mode, url: dest };
+    };
     closeHubSwitchPop();
     try { drawerShell().closeSidebarOverlay(); } catch {}
-    if (sameOrigin || !tok) {
-      if (!sameOrigin) toast(tx("hub.noTokenFallback", "未保存自动免登凭据，已直接打开 {name}", { name: dispName }), "attn");
-      const mode = sameOrigin ? (nativeLink && newTab ? "native-direct" : "direct") : (nativeLink && newTab ? "no-token-native" : "no-token-fallback");
+    if (sameOrigin || isReturn || !tok) {
+      if (!sameOrigin && !isReturn) toast(tx("hub.noTokenFallback", "", { name: dispName }), "attn");
+      const mode = sameOrigin ? (nativeLink && newTab ? "native-direct" : "direct") : isReturn ? (nativeLink && newTab ? "return-native" : "return") : (nativeLink && newTab ? "no-token-native" : "no-token-fallback");
       if (nativeLink && newTab) return { ok: true, mode, url: safeUrl };
       event?.preventDefault?.();
-      if (newTab) { try { window.open(safeUrl, "_blank", "noopener,noreferrer"); } catch {} } else navHub(window, safeUrl);
-      return { ok: true, mode, url: safeUrl };
+      if (newTab) { try { window.open(safeUrl, "_blank", "noopener,noreferrer"); } catch {} return { ok: true, mode, url: safeUrl }; }
+      return goCur(safeUrl, mode, !sameOrigin && !isReturn);
     }
     event?.preventDefault?.();
     const key = String(hub?.key || safeUrl) + (newTab ? ":tab" : ":cur");
     if (_hubSwitchInFlight === key) return { ok: false, reason: "in-flight", url: safeUrl };
+    const gen = ++_hubSwitchGen;
     _hubSwitchInFlight = key;
     // Synchronously reserve blank tab during user gesture to avoid Safari/WebKit popup blocking.
     let reservedWin = null;
@@ -8910,7 +8981,8 @@
     }
     try {
       const minted = await mintHubPairUrl(hub, safeUrl);
-      if (!minted.paired) toast(tx("hub.pairFallback", "未能自动免登，已直接打开 {name}", { name: dispName }), "attn");
+      if (gen !== _hubSwitchGen) return { ok: false, reason: "aborted", url: "" };
+      if (!minted.paired) toast(tx("hub.pairFallback", "", { name: dispName }), "attn");
       if (newTab) {
         if (reservedWin && !reservedWin.closed) {
           try { reservedWin.opener = null; } catch {}
@@ -8918,14 +8990,12 @@
           return { ok: true, mode: minted.paired ? "pair-newtab" : "fallback-newtab", url: minted.url };
         }
         if (!reservedWin) {
-          toast(tx("hub.popupBlocked", "新标签页被拦截，正在当前页打开 {name}", { name: dispName }), "attn");
-          navHub(window, minted.url);
-          return { ok: true, mode: "popup-blocked-fallback", url: minted.url };
+          toast(tx("hub.popupBlocked", "", { name: dispName }), "attn");
+          return goCur(minted.url, "popup-blocked-fallback");
         }
         return { ok: false, reason: "tab-closed", url: minted.url };
       }
-      navHub(window, minted.url);
-      return { ok: true, mode: minted.paired ? "pair" : "fallback", url: minted.url };
+      return goCur(minted.url, minted.paired ? "pair" : "fallback");
     } finally { if (_hubSwitchInFlight === key) _hubSwitchInFlight = null; }
   }
   function handleHubSwitchClick(ev, linkEl) {
@@ -8934,7 +9004,7 @@
       closeHubSwitchPop();
       return null;
     }
-    const hub = hubs.find((h) => h && h.key === (linkEl.dataset?.hubSwitch || "")) || null;
+    const hub = effectiveSwitchHubs().find((h) => h && h.key === (linkEl.dataset?.hubSwitch || "")) || null;
     if (!hub) { ev?.preventDefault?.(); closeHubSwitchPop(); return null; }
     return switchToHub(hub, { newTab: linkEl.dataset?.hubNewtab === "1" || linkEl.getAttribute?.("target") === "_blank", event: ev, nativeLink: true });
   }
@@ -8984,7 +9054,7 @@
     window.visualViewport?.addEventListener("scroll", repositionHubSwitch);
   }
   function openHubSwitchPop(triggerEl, { fromPointer = false } = {}) {
-    if (!hubs.length) { closeHubSwitchPop(); return; }
+    if (!effectiveSwitchHubs().length) { closeHubSwitchPop(); return; }
     const pop = $("#hub-switch-pop");
     if (!pop || !triggerEl) return;
     wireHubSwitchPop();
@@ -9000,6 +9070,9 @@
     if (_hubSwitchTriggersWired || !btns.length) return;
     _hubSwitchTriggersWired = true;
     window.addEventListener("collie:lang", () => { renderHubSwitcher(); });
+    window.addEventListener("pagehide", resetHubSwitchState);
+    window.addEventListener("pageshow", () => { resetHubSwitchState(); _hubSwitchSig = ""; renderHubSwitcher(); });
+    window.addEventListener("popstate", () => { resetHubSwitchState(); renderHubSwitcher(); });
     for (const btn of btns) {
       btn.addEventListener("pointerdown", (ev) => {
         if (ev.isPrimary === false || (ev.pointerType === "mouse" && ev.button !== 0)) return;
@@ -9020,13 +9093,14 @@
     const btn = $("#hub-switch-btn"), railBtn = $("#rail-hub-btn");
     if (!btn && !railBtn) return;
     wireHubSwitchTriggers();
+    const list = effectiveSwitchHubs();
     const lang = window.CollieI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
     const curName = currentHubDisplayName(), curOn = currentHubOnline();
-    const sig = `${lang}|${curName}|${curOn ? 1 : 0}|${hubs.map((h) => `${h.key}\0${h.name}\0${h.url}\0${remote.get(h.key)?.online ? 1 : 0}`).join("\x1f")}`;
+    const sig = `${lang}|${curName}|${curOn ? 1 : 0}|${list.map((h) => `${h.key}\0${h.name}\0${h.url}\0${h.isReturn ? 2 : (remote.get(h.key)?.online ? 1 : 0)}`).join("\x1f")}`;
     if (sig === _hubSwitchSig) return;
     _hubSwitchSig = sig;
-    if (!hubs.length) { if (btn) btn.hidden = true; if (railBtn) railBtn.hidden = true; closeHubSwitchPop(); return; }
-    const tip = tx("hub.switchBtnTitle", "切换 Hub（当前：{name}）", { name: curName }), st = curOn ? "online" : "offline";
+    if (!list.length) { if (btn) btn.hidden = true; if (railBtn) railBtn.hidden = true; closeHubSwitchPop(); return; }
+    const tip = tx("hub.switchBtnTitle", "", { name: curName }), st = curOn ? "online" : "offline";
     for (const [el, dot, cls] of [[btn, $("#hub-switch-dot"), `dot ${st}`], [railBtn, $("#rail-hub-dot"), `sr-hub-dot ${st}`]]) {
       if (!el) continue;
       el.hidden = false;
@@ -9056,20 +9130,20 @@
     const online = hydratingLocalState ? 1 : machines.filter((m) => m.local ? state.ok : m.online).length;
     setConnDotState(online > 0);
     const devStatusLong = !online
-      ? tx("side.herdrUnavailable", "herdr 不可用")
+      ? tx("side.herdrUnavailable")
       : multi
-        ? tx("side.machinesOnline", "{online}/{total} 台电脑在线", { online, total: machines.length })
-        : (state.agents.length ? tx("side.localOnlineAgents", "本机在线 · {n} 个 agent", { n: state.agents.length }) : tx("side.localOnline", "本机在线"));
+        ? tx("side.machinesOnline", "", { online, total: machines.length })
+        : (state.agents.length ? tx("side.localOnlineAgents", "", { n: state.agents.length }) : tx("side.localOnline"));
     const devLabel = !online
-      ? tx("side.devOffline", "离线")
+      ? tx("side.devOffline")
       : multi
-        ? tx("side.devNOnline", "{n} 在线", { n: online })
-        : tx("side.devLocalOnline", "本机在线");
-    setText($("#herdr-dev-noun"), tx("side.devNoun", "设备"));
+        ? tx("side.devNOnline", "", { n: online })
+        : tx("side.devLocalOnline");
+    setText($("#herdr-dev-noun"), tx("side.devNoun"));
     setText($("#herdr-dev-cnt"), devLabel);
     const herdrStatusEl = $("#herdr-status");
     if (herdrStatusEl && !state.ok && state.error) herdrStatusEl.title = state.error;
-    const devTip = !state.ok && state.error ? tx("side.devTip", "设备与连接 · {text}", { text: state.error }) : tx("side.devTip", "设备与连接 · {text}", { text: devStatusLong });
+    const devTip = !state.ok && state.error ? tx("side.devTip", "", { text: state.error }) : tx("side.devTip", "", { text: devStatusLong });
     for (const el of [$("#nav-devices"), $("#rail-devices")]) {
       if (el && el.title !== devTip) el.title = devTip;
     }
@@ -65798,6 +65872,7 @@
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     stripLarkJumpParams();
     capturePeerInviteFromURL();
+    captureReturnHubFromURL();
     const q = new URLSearchParams(location.search);
     const t = q.get("t"), code = q.get("pair");
     const hasAuthParam = !!(t || code);
@@ -65832,6 +65907,9 @@
     }
 
     if (hasAuthParam) {
+      q.delete("t"); q.delete("pair"); q.delete("from_hub"); q.delete("from_name");
+      const rest = q.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
       const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
       if (isAccountSwitch) clearSnapCache();
       let authRedirect = "";
@@ -65842,9 +65920,6 @@
           $("#login-error").textContent = err.message;
         }
       }
-      q.delete("t"); q.delete("pair");
-      const rest = q.toString();
-      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
       if (maybeRedirectToDefaultPlugin(authRedirect)) return;
     }
 
@@ -66269,7 +66344,7 @@
         chpCancelSettingsRefresh, chpHandleLiveRouter, chpSyncSettingsBase, cleanUpdateError,
         clearPopoverAnchorStyles, closeDirPick, closePick, COAT_GROUPS, COATS, collieAvatarImgHTML,
         composerDispatchBarEnabled, computeInboxSig, computeSettingsPlgSig, computeSettingsSig, computeTimersSig, copy, copyText,
-        curLang, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
+        curLang, currentHubBaseUrl, currentHubDisplayName, daySepLabel, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
         delegateDecisionCustomLabel, delegateDecisionDefaultLabel, delegateDecisionEnabled,
         delegateDecisionPrefSig, devRename, drawNextShuffledIdx, EFFORT_LABEL, effectiveAgentLastError,
         effortsFor, ENGINE_OVERRIDE_ROWS, enhanceDirInput, esc, extractPeerInviteCode,
