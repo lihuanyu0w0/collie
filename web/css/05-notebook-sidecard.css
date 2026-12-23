@@ -657,8 +657,7 @@ html.is-idle .np-skel-bar { animation: none; }
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-collie .composer,
   #v-collie.is-collie-gliding .thread,
   #v-collie.is-collie-gliding .working-row,
-  #v-collie.is-collie-gliding .composer,
-  #v-collie.is-collie-gliding .topic-stage-bar { will-change: transform; }
+  #v-collie.is-collie-gliding .composer { will-change: transform; }
   #v-collie.is-collie-gliding .working-row .wk-t { animation-play-state: paused; }
 }
 @supports (-webkit-touch-callout: none) {
@@ -698,7 +697,7 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-chat-col: var(--drawer-col-cap);
     --notes-chat-comp: var(--drawer-comp-w);
   }
-  #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
+  #v-collie :is(#super-thread, #super-working, #super-composer) {
     --side-w: clamp(268px, calc(108px + 16vw), 300px);
     --notes-canvas: calc(100vw - var(--side-w));
     --notes-free: calc((var(--notes-canvas) - var(--col)) / 2);
@@ -709,18 +708,17 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-shift: calc(-1 * var(--notes-shift-abs));
   }
   @supports (width: round(nearest, 1px, 1px)) {
-    #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
+    #v-collie :is(#super-thread, #super-working, #super-composer) {
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
-  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer, #topic-stage-bar),
-  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer, #topic-stage-bar) {
+  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
+  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer) {
     --side-w: 54px;
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
-  .app:not(.has-drawer) #v-collie #super-working,
-  .app:not(.has-drawer) #v-collie #topic-stage-bar {
+  .app:not(.has-drawer) #v-collie #super-working {
     padding-right: max(20px, calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
   .app:not(.has-drawer) #v-collie #super-composer {
@@ -734,14 +732,12 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   #v-collie.has-notes.is-collie-gliding .thread,
   #v-collie.has-notes.is-collie-gliding .working-row,
-  #v-collie.has-notes.is-collie-gliding .composer,
-  #v-collie.has-notes.is-collie-gliding .topic-stage-bar {
+  #v-collie.has-notes.is-collie-gliding .composer {
     transform: translate3d(var(--notes-shift), 0, 0);
   }
   #v-collie.has-notes:not(.is-collie-gliding) .thread,
   #v-collie.has-notes:not(.is-collie-gliding) .working-row,
-  #v-collie.has-notes:not(.is-collie-gliding) .composer,
-  #v-collie.has-notes:not(.is-collie-gliding) .topic-stage-bar {
+  #v-collie.has-notes:not(.is-collie-gliding) .composer {
     transform: translateX(var(--notes-shift));
   }
   /* When a right drawer opens on wide desktop, Notebook shifts to the left slot with 3-gutter equal breathing (A = B = C) */
@@ -760,7 +756,7 @@ html.is-idle .np-skel-bar { animation: none; }
   #v-collie.notes-left .notepane.is-hidden {
     transform: translate3d(-10px, 0, 0) scale(.988);
   }
-  .app #v-collie.has-notes.notes-left :is(#super-thread, #super-working, #topic-stage-bar) {
+  .app #v-collie.has-notes.notes-left :is(#super-thread, #super-working) {
     padding-left: calc(var(--notes-dock-w) + max(var(--notes-gutter-min), (100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
     padding-right: max(var(--notes-gutter-min), calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
   }
@@ -772,7 +768,7 @@ html.is-idle .np-skel-bar { animation: none; }
     padding-right: max(16px, calc((100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
   }
   .app #v-collie.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
-  .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer, .topic-stage-bar) { transform: none; }
+  .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
      clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */
   .notepane > .np-inner {
@@ -823,8 +819,7 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   #v-collie.is-notes-shifting:not(.no-notes-anim) .thread,
   #v-collie.is-notes-shifting:not(.no-notes-anim) .working-row,
-  #v-collie.is-notes-shifting:not(.no-notes-anim) .composer,
-  #v-collie.is-notes-shifting:not(.no-notes-anim) .topic-stage-bar {
+  #v-collie.is-notes-shifting:not(.no-notes-anim) .composer {
     transition: transform 340ms var(--np-ease);
   }
   #v-collie:not(.no-notes-anim) .notepane.is-slot-exit-right {
@@ -878,8 +873,7 @@ html.is-idle .np-skel-bar { animation: none; }
 #v-collie.no-notes-anim .notepane .np-th-inactive-body-inner,
 #v-collie.no-notes-anim .thread,
 #v-collie.no-notes-anim .working-row,
-#v-collie.no-notes-anim .composer,
-#v-collie.no-notes-anim .topic-stage-bar {
+#v-collie.no-notes-anim .composer {
   transition: none !important;
   animation: none !important;
 }
@@ -1196,7 +1190,7 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
   .np-handle-pill, .np-sec-panel.is-mode-entering, .is-np-reveal, .np-skel-bar, .np-slash-tab,
-  #v-collie .thread, #v-collie .working-row, #v-collie .composer, #v-collie .topic-stage-bar,
+  #v-collie .thread, #v-collie .working-row, #v-collie .composer,
   .np-fold, .np-fold > .np-fold-inner,
   .np-adhoc-body > .np-adhoc-body-inner, .np-adhoc-link, .np-adhoc-toggle,
   .np-more-pill, .np-sec-chev, .notes-scrim, .notes-scrim.is-drag-dismissing,

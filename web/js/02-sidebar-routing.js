@@ -279,14 +279,14 @@
         el.removeAttribute?.("aria-current");
       }
     };
-    syncNavAct($("#nav-collie"), view === "collie");
-    syncNavAct($("#nav-auto"), view === "auto");
-    syncNavAct($("#nav-devices"), view === "devices");
-    syncNavAct($("#nav-prefs"), view === "prefs");
-    syncNavAct($("#rail-collie"), view === "collie");
-    syncNavAct($("#rail-auto"), view === "auto");
-    syncNavAct($("#rail-devices"), view === "devices");
-    syncNavAct($("#rail-prefs"), view === "prefs");
+    for (const k of ["collie", "auto", "devices", "prefs"]) {
+      syncNavAct($("#nav-" + k), view === k);
+      syncNavAct($("#rail-" + k), view === k);
+    }
+    const sub = view === "collie" && !!activeThreadRoot, nc = $("#nav-collie");
+    nc?.classList?.toggle?.("is-topic-sub", sub);
+    $("#rail-collie")?.classList?.toggle?.("is-topic-sub", sub);
+    if (nc) nc.title = sub ? tx("topic.exitFilterAria") : "";
     const wantHref = view === "pane" && current
       ? "#/p/" + encodeURIComponent(current)
       : view === "ext" && extCur
@@ -1913,6 +1913,11 @@
     if (replaceAtRoot) { replaceHash(dest); route(); }
     else location.hash = dest;
   }
+  for (const el of [$("#nav-collie"), $("#rail-collie"), $(".brand-name")]) el?.addEventListener?.("click", (e) => {
+    if (view === "collie" && activeThreadRoot && !e.defaultPrevented && !(e.button > 0) && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault(); exitTopicFilter();
+    }
+  });
   document.addEventListener("click", (e) => {
     if (e.target.closest(".back")) { e.preventDefault(); goBack(); return; }
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

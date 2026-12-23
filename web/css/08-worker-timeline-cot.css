@@ -2021,10 +2021,9 @@ dialog::backdrop {
     padding: 5px 6px;
     border-radius: 22px;
   }
-  .app.is-kb-open #super-composer .cbox:has(> .composer-topic-anchor:not([hidden]), > .re-draft:not([hidden]), > .files:not([hidden])) {
+  .app.is-kb-open #super-composer .cbox:has(> .re-draft:not([hidden]), > .files:not([hidden])) {
     border-radius: 18px;
   }
-  .app.is-kb-open #super-composer .cbox > .composer-topic-anchor,
   .app.is-kb-open #super-composer .cbox > .re-draft,
   .app.is-kb-open #super-composer .cbox > .files {
     flex: 1 0 100%;
@@ -2146,7 +2145,6 @@ dialog::backdrop {
     border-radius: 14px;
     box-shadow: none;
   }
-  .app.is-kb-open #super-composer .cbox > .composer-topic-anchor,
   .app.is-kb-open #super-composer .cbox > .re-draft,
   .app.is-kb-open #super-composer .cbox > .files {
     flex: 1 0 100%;

@@ -1,7 +1,7 @@
 
 /* ── Trigger: two-line decoupled header tracks ── */
-#v-collie .chp-title { display: flex; align-items: center; min-width: 0; overflow: visible; }
-#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale .1s ease-out; }
+#v-collie .chp-title { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: visible; }
+#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; flex: 0 1 auto; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale .1s ease-out; }
 #collie-head-btn:hover:not(:has(.chp-state-hit:is(.is-side-trig, .is-term-trig):hover)), #collie-head-btn[aria-expanded="true"] { background: var(--bg-2); }
 #collie-head-btn:active { scale: .985; }
 #collie-head-btn:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
@@ -1378,6 +1378,10 @@
 
 /* 1) Top hierarchy: 「和 Collie 对话」 stays C-position, weight strengthened */
 .side.is-plan-a .nav-collie .name { font-weight: 600; }
+:is(.nav-collie, .sr-btn).active.is-topic-sub { background: var(--st-tint); }
+:is(.nav-collie, .sr-btn).active.is-topic-sub:hover { background: var(--st-tint-strong); }
+.nav-collie.active.is-topic-sub .nav-right::before { content: "←"; font-size: 11.5px; color: var(--fg-3); opacity: .55; transition: opacity .14s, color .14s; }
+.nav-collie.active.is-topic-sub:hover .nav-right::before { opacity: .92; color: var(--fg-2); }
 
 /* 2) 自动化: same slot / same #nav-auto href, compact single-line slim entry */
 .side.is-plan-a .nav-auto-slim {

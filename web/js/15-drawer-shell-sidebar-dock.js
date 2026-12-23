@@ -896,9 +896,8 @@
     const lockSnap = sc ? (passedSnap || collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const superThreadEl = view === "collie" ? $("#super-thread") : null;
     const superWorkingEl = view === "collie" ? $("#super-working") : null;
-    const tsbInnerEl = (view === "collie" && $("#topic-stage-bar") && !$("#topic-stage-bar").hidden) ? $("#topic-stage-bar .topic-stage-inner") : null;
     const threadEls = view === "collie"
-      ? [superThreadEl, superWorkingEl, tsbInnerEl].filter((e) => e?.style)
+      ? [superThreadEl, superWorkingEl].filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
@@ -3446,7 +3445,7 @@
     const stageCollieClose = want && view === "collie" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "collie" && !!sc?.style;
     const threadEls = view === "collie"
-      ? ((stageCollieClose || planAExpand) ? [sc, $("#topic-stage-bar")] : [$("#topic-stage-bar"), $("#super-thread"), $("#super-working")]).filter((e) => e?.style)
+      ? ((stageCollieClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")]).filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;

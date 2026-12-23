@@ -1989,7 +1989,7 @@
           ? ("t:" + explicitTopicKey)
           : (eRoot && curThObj && curThObj.totalCount >= 2 ? ("r:" + eRoot) : "");
         const rawQi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
-        // In topic-filtered stage, #topic-stage-bar already anchors the current topic; suppress redundant synthesized topic-only bars.
+        // In topic-filtered stage, .topic-crumb already anchors the current topic; suppress redundant synthesized topic-only bars.
         const qi = (topicFiltered && rawQi?.synthesizedTopic && !rawQi.isExcerpt && !rawQi.isExternalQuote && !rawQi.isWorkerQuote)
           ? null
           : rawQi;

@@ -495,12 +495,21 @@
     return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><span class="pq-loading">${esc(tx("collie.askLoading", "读取确认项…"))}</span><button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("collie.askOpen", "打开 →"))}</button></div>${loginHintHtml}</div>`;
   }
 
+  function filterTopicPending(list, e, ti) {
+    if (!activeThreadRoot || !list?.length) return list || [];
+    e ||= allKnownEntries(); ti ||= computeReplyThreads(e);
+    const th = resolveActiveTopicThread(ti), root = th?.rootId || activeThreadRoot, tk = th?.topicKey || normalizeTopicKey(_topicFilterFallbackTopic);
+    const ids = new Set([root, ...(th?.entryIDs || []), ...(th?.list || []).map((m) => m?.id)]), wks = new Set(th?.workers || []);
+    return list.filter((p) => p && (pendingKindOf(p) === "ask" ? wks.has(p.worker?.name || p.agent?.name) || ids.has(p.worker?.origin_entry) || (tk && normalizeTopicKey(p.topic || p.worker?.topic) === tk) : ids.has(p.id) || (ti.allMsgToRoot?.get(p.id) || ti.msgToRoot?.get(p.id)) === root || (tk && normalizeTopicKey(pendingItemMeta(p, e, ti, ti.byId).topic || p.topic) === tk)));
+  }
   function renderPendingBar(opts = {}) {
     renderPinsUI();
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap || !bar || !listEl) return;
     ensureSuperAsksFresh();
-    const pend = unifiedPendingQueue(), total = pend.length;
+    let entries = opts.entries || null, threadInfo = opts.threadInfo || null, pend = unifiedPendingQueue();
+    if (activeThreadRoot && pend.length) { entries ||= allKnownEntries(); threadInfo ||= computeReplyThreads(entries); pend = filterTopicPending(pend, entries, threadInfo); }
+    const total = pend.length;
     if (!total) {
       pendingOpen = false;
       closePendingMoreMenu();
@@ -519,7 +528,7 @@
     wrap.classList.toggle("open", pendingOpen);
 
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
-    const fastHeadKey = `${curLang()}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
+    const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
     if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
       syncPendingToggleExpanded(bar, false);
       closePendingMoreMenu();
@@ -529,12 +538,9 @@
       return;
     }
 
-    const entries = opts.entries || chatEntries();
-    const byId = new Map();
-    for (let i = 0; i < entries.length; i++) {
-      if (entries[i]?.id) byId.set(entries[i].id, entries[i]);
-    }
-    const threadInfo = opts.threadInfo || computeReplyThreads(entries);
+    entries ||= chatEntries();
+    threadInfo ||= computeReplyThreads(entries);
+    const byId = threadInfo.byId || new Map(entries.filter((e) => e?.id).map((e) => [e.id, e]));
     const activeMeta = pendingItemMeta(activeItem, entries, threadInfo, byId);
     const sum = activeItem.summary || "";
     const barSig = `${fastHeadKey}|${activeMeta.topic}:${activeMeta.kind}:${activeMeta.actionLabel}`;
@@ -646,7 +652,7 @@
 
   async function dismissAllPending() {
     if (_pqDismissAllBusy) return;
-    const targets = activePending().map((p) => p.id).filter((id) => id && !dismissedLocal.has(id));
+    const targets = filterTopicPending(activePending()).map((p) => p.id).filter((id) => id && !dismissedLocal.has(id));
     if (!targets.length) return;
     _pqDismissAllBusy = true;
     closePendingMoreMenu();
@@ -666,7 +672,7 @@
     renderSide();
     if (view === "collie") renderSuper(keepSnap ? { restore: keepSnap } : undefined);
     try {
-      await api("/api/super/dismiss-all", { body: { thread: "chat:main" } });
+      await (activeThreadRoot ? Promise.all(targets.map((id) => api("/api/super/dismiss", { body: { id } }))) : api("/api/super/dismiss-all", { body: { thread: "chat:main" } }));
     } catch (err) {
       for (const id of added) { dismissedLocal.delete(id); dismissedAt.delete(id); }
       renderSide();

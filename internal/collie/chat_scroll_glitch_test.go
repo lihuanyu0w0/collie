@@ -196,8 +196,8 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + ": --notes-shift must snap to integer CSS pixels when round() is supported",
   );
   assert.ok(
-    src.includes("#v-collie.has-notes:not(.is-collie-gliding) .thread,\n  #v-collie.has-notes:not(.is-collie-gliding) .working-row,\n  #v-collie.has-notes:not(.is-collie-gliding) .composer,\n  #v-collie.has-notes:not(.is-collie-gliding) .topic-stage-bar {\n    transform: translateX(var(--notes-shift));\n  }"),
-    name + ": resting wide-notes .thread/.working-row/.composer/.topic-stage-bar must all use 2D translateX to avoid permanent 3D composited layers",
+    src.includes("#v-collie.has-notes:not(.is-collie-gliding) .thread,\n  #v-collie.has-notes:not(.is-collie-gliding) .working-row,\n  #v-collie.has-notes:not(.is-collie-gliding) .composer {\n    transform: translateX(var(--notes-shift));\n  }"),
+    name + ": resting wide-notes .thread/.working-row/.composer must all use 2D translateX to avoid permanent 3D composited layers",
   );
 
   // Main-thread scrollbar-color transition must never run on long scrollers.

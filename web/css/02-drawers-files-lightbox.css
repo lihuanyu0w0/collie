@@ -180,7 +180,6 @@ dialog#launch {
   .app.has-drawer:is(.is-drawer-widening, .is-drawer-narrowing) .side-drawer :is(.thread-skel .sk, .dot, .dot::after, .tl-node-live::after, .tl-capsule.is-live .tl-cap-main::after, .tl-step.is-running .tl-line::after) {
     animation-play-state: paused !important;
   }
-  #v-collie.has-drawer-col-cap .topic-stage-bar,
   #v-collie.has-drawer-col-cap .thread,
   #v-collie.has-drawer-col-cap .working-row {
     padding-inline: max(20px, calc((100% - var(--drawer-col-cap, var(--col))) / 2));

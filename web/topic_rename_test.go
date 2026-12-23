@@ -25,7 +25,7 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 
 	// Static DOM, CSS, and i18n guards
 	for _, marker := range []string{
-		`id="topic-stage-bar"`,
+		`id="topic-crumb"`,
 		`id="tsb-title"`,
 		`id="tsb-rename-form"`,
 		`id="tsb-title-input"`,
@@ -37,6 +37,8 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 		}
 	}
 	for _, forbiddenHTML := range []string{
+		`id="topic-stage-bar"`,
+		`id="composer-topic-anchor"`,
 		`id="td-rename-count"`,
 		`id="td-rename-save"`,
 		`id="td-rename-cancel"`,
@@ -231,7 +233,7 @@ const getEl = (id, tag = "DIV") => {
   if (!byId.has(id)) byId.set(id, makeEl(id, tag));
   return byId.get(id);
 };
-const tsbEl = getEl("topic-stage-bar", "DIV");
+const tsbEl = getEl("topic-crumb", "DIV");
 tsbEl.hidden = true;
 const wdDrawer = getEl("worker-drawer", "ASIDE");
 wdDrawer.hidden = true;

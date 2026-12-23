@@ -3466,7 +3466,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   display: flex; align-items: center; min-width: 0;
   width: calc(100% + 12px); max-width: calc(100% + 12px); margin: 0 -6px;
   border-radius: 7px;
-  transition: background-color .12s ease;
+  transition: background-color 140ms ease;
 }
 .th-row-wrap.is-pinned:not(.is-active) { background: transparent; }
 .th-row-wrap.is-active { background: var(--bg-2); }

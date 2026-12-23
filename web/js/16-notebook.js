@@ -212,7 +212,7 @@
     if (colEl?.classList?.contains("is-collie-gliding") || colEl?.classList?.contains("is-notes-shifting")) {
       colEl.classList.remove("is-collie-gliding", "is-notes-shifting");
     }
-    for (const el of [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
+    for (const el of [$("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style && el.style.transform) el.style.transform = "";
   }
   function syncCollieLeftShift(mode, opts = {}) {
     const nextMode = mode === "notes" && isWideNotesViewport() ? "notes" : "none";
@@ -222,7 +222,7 @@
     const prevMode = _collieShiftMode, prevTarget = _collieShiftTarget;
     const wasActive = !!_collieShiftTimer;
     _collieShiftMode = nextMode; _collieShiftTarget = targetX;
-    const colEl = $("#v-collie"), els = [$("#topic-stage-bar"), $("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
+    const colEl = $("#v-collie"), els = [$("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
     const settle = () => {
       stopCollieShiftTransition();
       _collieShiftCur = targetX;
@@ -1500,7 +1500,7 @@
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
     if (!isWideNotesViewport()) { ev.preventDefault(); sidePaneOverlay = ""; syncNotebookVisibility(); }
-    else if (notesExpanded) { ev.preventDefault(); setNotesExpanded(false); }
+    else if (notesExpanded && !activeThreadRoot) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {

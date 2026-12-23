@@ -43,7 +43,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		t.Fatalf("read docs/demo/app.js: %v", err)
 	}
 
-	// 1. Retired /app-thread.js & #thread-drawer must be completely gone.
+	// 1. Retired /app-thread.js, #thread-drawer, #topic-stage-bar & #composer-topic-anchor must be completely gone.
 	if _, err := FS.ReadFile("app-thread.js"); err == nil {
 		t.Fatalf("embedded web.FS must not serve retired app-thread.js")
 	}
@@ -67,14 +67,21 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#thread-scrim",
 			"has-thread",
 			"td-topic-switch-pop",
+			`id="topic-stage-bar"`,
+			`id="composer-topic-anchor"`,
+			".topic-stage-bar",
+			".composer-topic-anchor",
+			"tsb-exit-kbd",
 		} {
 			if strings.Contains(src, forbidden) {
-				t.Fatalf("%s must not retain retired topic-drawer token %q", label, forbidden)
+				t.Fatalf("%s must not retain retired token %q", label, forbidden)
 			}
 		}
 	}
 
-	// 2. Aesthetic Tightening 1: no instructional/repetitive copy anywhere, and concise topic placeholder.
+	// 2. Aesthetic & Motion Contracts: concise placeholder, zero-chrome header breadcrumb, container queries,
+	//    GPU-only #super-thread transitions (non-zero opacity, individual translate, no .viewer.chatbg transform),
+	//    and prefers-reduced-motion guard.
 	for _, pair := range [][2]string{
 		{"web/index.html", htmlSrc},
 		{"web/i18n.js", i18nSrc},
@@ -102,43 +109,71 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
-			".topic-stage-bar::after {",
-			"border-bottom: 1px solid var(--tsb-line, var(--line));",
-			"#v-collie.is-topic-filtered > .viewer.chatbg { scroll-padding-top: var(--tsb-pt); }",
+			".topic-crumb {",
+			".tc-slash {",
+			"@container collie-top (inline-size < 560px)",
+			"@container collie-top (inline-size < 440px)",
+			"#super-thread.is-tf-enter",
+			"#super-thread.is-tf-exit",
+			"#super-thread.is-tf-swap",
+			"@keyframes tf-enter { from { opacity: .18; translate: 0 6px 0; }",
+			"@keyframes tf-exit { from { opacity: .22; translate: 0 -5px 0; }",
+			"@keyframes tf-swap { from { opacity: .28; translate: 0 4px 0; }",
+			".tsb-title-btn.is-tc-swap",
+			".nav-collie.active.is-topic-sub",
+			"@media (prefers-reduced-motion: no-preference)",
+			"@media (prefers-reduced-motion: reduce)",
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing topic-stage bottom hairline/breathing rule %q", label, want)
+				t.Fatalf("%s missing Plan A topic-crumb/motion rule %q", label, want)
+			}
+		}
+		for _, forbidden := range []string{
+			"#v-collie.is-topic-filtered > .collie-top::after",
+			"#v-collie.is-topic-filtered #super-thread { padding-top:",
+		} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s must not alter header fade or thread padding-top on topic filter (%q)", label, forbidden)
 			}
 		}
 	}
 
-	// 3. Aesthetic Tightening 2: #topic-stage-bar must never duplicate right-drawer worker status.
-	tsbStart := strings.Index(htmlSrc, `id="topic-stage-bar"`)
-	if tsbStart < 0 {
-		t.Fatalf("web/index.html missing #topic-stage-bar")
+	// 3. Plan A Header Breadcrumb lives inside #v-collie's single <header class="d-head"> with zero duplicate worker status.
+	collieTopIdx := strings.Index(htmlSrc, `<div class="collie-top">`)
+	if collieTopIdx < 0 {
+		t.Fatalf("web/index.html missing .collie-top")
 	}
-	tsbEnd := strings.Index(htmlSrc[tsbStart:], "</header>")
-	if tsbEnd < 0 {
-		t.Fatalf("web/index.html #topic-stage-bar missing closing </header>")
+	headEnd := strings.Index(htmlSrc[collieTopIdx:], "</header>")
+	if headEnd < 0 {
+		t.Fatalf("web/index.html .collie-top missing closing </header>")
 	}
-	tsbMarkup := htmlSrc[tsbStart : tsbStart+tsbEnd]
-	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip"} {
-		if strings.Contains(tsbMarkup, banned) {
-			t.Fatalf("#topic-stage-bar must not contain duplicate worker status marker %q", banned)
+	dHeadMarkup := htmlSrc[collieTopIdx : collieTopIdx+headEnd]
+	crumbStart := strings.Index(dHeadMarkup, `id="topic-crumb"`)
+	if crumbStart < 0 {
+		t.Fatalf("web/index.html must embed #topic-crumb inside #v-collie .d-head")
+	}
+	crumbMarkup := dHeadMarkup[crumbStart:]
+	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip", "tsb-exit-kbd", `data-i18n="common.back"`} {
+		if strings.Contains(crumbMarkup, banned) {
+			t.Fatalf("#topic-crumb must not contain banned/modal token %q", banned)
 		}
 	}
 
-	// 4. Aesthetic Tightening 3: low-frequency topic actions live inside #tsb-more-menu popover.
+	// 4. Low-frequency topic actions live inside #tsb-more-menu popover; borderless x & mobile back live in #topic-crumb.
 	for _, required := range []string{
+		`class="tc-slash"`,
+		`id="tsb-mob-back"`,
+		`id="tsb-title"`,
 		`id="tsb-more-btn"`,
 		`id="tsb-more-menu"`,
 		`popover="auto"`,
 		`data-tsb-act="pin"`,
 		`data-tsb-act="rename"`,
 		`data-tsb-act="close"`,
+		`id="tsb-exit-btn"`,
 	} {
-		if !strings.Contains(tsbMarkup, required) {
-			t.Fatalf("#topic-stage-bar missing low-frequency menu markup %q", required)
+		if !strings.Contains(crumbMarkup, required) {
+			t.Fatalf("#topic-crumb missing expected markup %q", required)
 		}
 	}
 
@@ -230,6 +265,8 @@ function makeEl(id = "", tag = "DIV") {
       if (sel === ".tsb-more-item[data-tsb-act]") return this.classList.contains("tsb-more-item") && !!this.dataset.tsbAct;
       if (sel === ".tsb-more-item:not([hidden]):not(:disabled)") return this.classList.contains("tsb-more-item") && !this.hidden && !this.disabled;
       if (sel === "[data-topic-page]") return !!this.dataset.topicPage;
+      if (sel === "[data-th-pick]") return Object.prototype.hasOwnProperty.call(this.dataset, "thPick");
+      if (sel === "#nav-collie, #rail-collie, .brand-name") return this.id === "nav-collie" || this.id === "rail-collie" || this.classList.contains("brand-name");
       if (sel.startsWith(".") && this.classList.contains(sel.slice(1))) return true;
       return false;
     },
@@ -270,11 +307,12 @@ function makeEl(id = "", tag = "DIV") {
       const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
       if (m) return getEl(m[1]);
       if (sel === ".super-body" || sel === "#v-collie .super-body") return superBody;
-      if (this.id === "super-thread" || this.id === "topic-stage-bar" || this.id === "tsb-more-list") return null;
+      if (this.id === "super-thread" || this.id === "topic-crumb" || this.id === "tsb-more-list") return null;
       if (!subBySel.has(sel)) subBySel.set(sel, makeEl("", "DIV"));
       return subBySel.get(sel);
     },
     querySelectorAll(sel) {
+      if (!sel || !String(sel).trim()) throw new SyntaxError("Failed to execute 'querySelectorAll' on 'Element': The provided selector is empty.");
       const out = [];
       const walk = (n) => {
         for (const c of n.children || []) {
@@ -324,8 +362,10 @@ const superThread = getEl("super-thread", "DIV");
 superBody.appendChild(superThread);
 vCollie.appendChild(superBody);
 
-const tsb = getEl("topic-stage-bar", "HEADER");
-tsb.hidden = true;
+const collieTop = makeEl("collie-top", "DIV");
+collieTop.className = "collie-top";
+const topicCrumb = getEl("topic-crumb", "DIV");
+topicCrumb.hidden = true;
 const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
 const tsbTitle = getEl("tsb-title", "BUTTON");
 const tsbRenameForm = getEl("tsb-rename-form", "FORM");
@@ -350,25 +390,30 @@ tsbActClose.dataset.tsbAct = "close";
 tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
 const tsbExitBtn = getEl("tsb-exit-btn", "BUTTON");
-tsb.append(tsbMobBack, tsbTitle, tsbRenameForm, tsbRenameErr, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
-vCollie.appendChild(tsb);
+topicCrumb.append(tsbMobBack, tsbTitle, tsbRenameForm, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
+collieTop.append(topicCrumb, tsbRenameErr);
+vCollie.appendChild(collieTop);
 
-const cta = getEl("composer-topic-anchor", "DIV");
-cta.hidden = true;
-const ctaName = getEl("cta-name", "SPAN");
-const ctaExit = getEl("cta-exit", "BUTTON");
-cta.append(ctaName, ctaExit);
+const pendingWrap = getEl("pending-wrap", "DIV");
+pendingWrap.hidden = true;
+const pendingBar = getEl("pending-bar", "DIV");
+const pendingList = getEl("pending-list", "DIV");
+pendingList.hidden = true;
+pendingWrap.append(pendingList, pendingBar);
 const superInput = getEl("super-input", "TEXTAREA");
 const superSend = getEl("super-send", "BUTTON");
 const notesPane = getEl("notes-pane", "ASIDE");
-const thPopList = getEl("th-pop-list", "DIV");
+const thPopList = getEl("collie-threads-list", "DIV");
 notesPane.appendChild(thPopList);
 vCollie.appendChild(notesPane);
 const workerDrawer = getEl("worker-drawer", "ASIDE");
 const fileView = getEl("file-view", "ASIDE");
 fileView.hidden = true;
-const navCollie = getEl("nav-collie", "BUTTON");
-appEl.append(vCollie, workerDrawer, fileView, navCollie);
+const navCollie = getEl("nav-collie", "A");
+const railCollie = getEl("rail-collie", "A");
+const brandName = makeEl("brand-name", "A");
+brandName.className = "brand-name";
+appEl.append(vCollie, workerDrawer, fileView, navCollie, railCollie, brandName, pendingWrap);
 
 // Extra DOM nodes referenced on boot
 for (const id of [
@@ -394,9 +439,9 @@ const doc = {
   getElementById(id) { return getEl(id); },
   querySelector(sel) {
     if (sel === "#v-collie .super-body" || sel === ".super-body") return superBody;
-    if (sel === 'dialog[open], [popover="auto"]:popover-open') {
-      return tsbMoreMenu.matches(":popover-open") ? tsbMoreMenu : null;
-    }
+    if (sel === "#v-collie .collie-top" || sel === ".collie-top") return collieTop;
+    if (sel === ".brand-name") return brandName;
+    if (sel === "dialog[open]") return null;
     if (sel.includes(":focus") || sel.includes(".flash") || sel.includes("[data-id=")) return null;
     const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
     if (m) return getEl(m[1]);
@@ -404,6 +449,7 @@ const doc = {
     return docSubBySel.get(sel);
   },
   querySelectorAll(sel) {
+    if (sel === '[popover="auto"]:popover-open') return tsbMoreMenu.matches(":popover-open") ? [tsbMoreMenu] : [];
     if (sel.includes(".view")) return [vCollie];
     return [];
   },
@@ -428,7 +474,10 @@ const apiCalls = [];
 let nextOrganizeResponse = null;
 let nextCloseError = null;
 let mockWidth = 1440;
-let mockSuperPayload = null;
+const pendingTimers = [];
+let mockReducedMotion = false;
+let historyPushCalls = 0;
+let coldViewGate = null;
 
 const winListeners = new Map();
 const storeMap = new Map();
@@ -437,8 +486,8 @@ const sandbox = {
   console, Math, Date, JSON, Set, Map, WeakMap, WeakSet, RegExp, Error, TypeError, Promise, Number, String, Boolean, Array, Object, Symbol,
   URL, URLSearchParams, encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN, isFinite,
   queueMicrotask,
-  setTimeout: (fn) => { return 1; },
-  clearTimeout: () => {},
+  setTimeout: (fn, ms) => { const entry = { fn, ms: Number(ms) || 0, active: true }; pendingTimers.push(entry); return entry; },
+  clearTimeout: (entry) => { if (entry && typeof entry === "object") entry.active = false; },
   setInterval: () => 1,
   clearInterval: () => {},
   requestAnimationFrame: (fn) => { fn(performance.now()); return 1; },
@@ -453,6 +502,7 @@ const sandbox = {
       loc.hash = idx >= 0 ? String(url).slice(idx) : "";
     },
     pushState(_st, _t, url) {
+      historyPushCalls++;
       const idx = String(url || "").indexOf("#");
       loc.hash = idx >= 0 ? String(url).slice(idx) : "";
     },
@@ -465,7 +515,7 @@ const sandbox = {
   },
   sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   matchMedia: (q) => ({
-    matches: q.includes("max-width: 760px") ? mockWidth <= 760 : false,
+    matches: q.includes("max-width: 760px") ? mockWidth <= 760 : (q.includes("prefers-reduced-motion: reduce") ? mockReducedMotion : false),
     addEventListener: () => {},
     removeEventListener: () => {},
   }),
@@ -489,6 +539,11 @@ const sandbox = {
     apiCalls.push({ url: u, method: init.method || (body ? "POST" : "GET"), body });
 
     if (u.startsWith("/api/super/topics/view")) {
+      if (coldViewGate) {
+        const g = coldViewGate;
+        coldViewGate = null;
+        await g;
+      }
       return {
         ok: true, status: 200,
         text: async () => JSON.stringify({
@@ -556,26 +611,31 @@ vm.runInContext(cacheSrc, ctx);
 // Expose internal hooks for direct verification right before the closing IIFE brace.
 const tailIdx = appSrc.lastIndexOf("})();");
 assert.ok(tailIdx > 0, "app.js must end with IIFE");
+let mockSuperPayload = null;
 const hookCode = [
   "  globalThis.__T = {",
   "    getState: () => ({",
-  "      view, activeThreadRoot, activeThreadAnchor, notesOpen, activeWorkerKey,",
+  "      view, activeThreadRoot, activeThreadAnchor, notesOpen, activeWorkerKey, booted, tdLoadingRoot,",
   "      savedMainPos: _topicFilterSavedMainPos, olderLen: older.length, tdEntriesLen: tdEntries.length,",
   "      supEarlier: sup.earlier, tsbRenameState, topicMergePending, hash: location.hash,",
   "    }),",
   "    setMainData: (data) => {",
+  "      booted = true;",
+  "      cachePreAuth = false;",
   "      view = 'collie';",
   "      sup.chat_revision = data.chat_revision || 1;",
   "      sup.entries = data.entries || [];",
   "      sup.topics = data.topics || [];",
   "      sup.threads = data.threads || [];",
   "      sup.workers = data.workers || [];",
+  "      sup.pending = data.pending || [];",
   "      sup.pinned_topics = data.pinned_topics || [];",
   "      sup.earlier = !!data.earlier;",
   "      older = data.older || [];",
   "      _topicInfoCache = _topicRenderKeyCache = null;",
   "      notesOpen = true;",
   "      $('#v-collie').classList.add('has-notes');",
+  "      if (typeof syncSideActive === 'function') syncSideActive();",
   "    },",
   "    setWorkerOpen: (open) => {",
   "      activeWorkerKey = open ? 'wk-release' : '';",
@@ -585,7 +645,7 @@ const hookCode = [
   "    },",
   "    enterTopicFilter, exitTopicFilter, openTopicByTitle, getActiveTopicSendContext, syncTopicStageUI,",
   "    toggleTopicPin, toggleTopicClosed, startStageTitleRename, submitTopicRename,",
-  "    openTsbMoreMenu, closeTsbMoreMenu, isTsbMoreOpen, renderSuper, route, sendSuper,",
+  "    openTsbMoreMenu, closeTsbMoreMenu, isTsbMoreOpen, renderSuper, renderPendingBar, unifiedPendingCount, route, sendSuper,",
   "  };",
   "})();",
 ].join("\n");
@@ -604,35 +664,51 @@ assert.ok(T, "test hooks must be exposed");
     older: [{ id: "e1", role: "user", text: "历史主总流条目", at: "2026-12-22T10:00:00Z" }],
     entries: [
       { id: "e10", role: "user", text: "准备 v0.5.0 发布清单", topic: "发版规划", at: "2026-12-23T02:00:00Z" },
-      { id: "e11", role: "collie", text: "已整理 3 项发版检查点", topic: "发版规划", re: { entry: "e10" }, at: "2026-12-23T02:01:00Z" },
+      { id: "e11", role: "collie", text: "已整理 3 项发版检查点", topic: "发版规划", re: { entry: "e10" }, options: ["直接发版", "先灰度"], at: "2026-12-23T02:01:00Z" },
       { id: "e12", role: "user", text: "确认首条清单没有遗漏", topic: "发版规划", re: { entry: "e10", text: "准备 v0.5.0 发布清单" }, at: "2026-12-23T02:01:30Z" },
       { id: "e13", role: "collie", text: "已复核首条清单全部就绪", topic: "发版规划", re: { entry: "e10", text: "准备 v0.5.0 发布清单" }, at: "2026-12-23T02:01:45Z" },
       { id: "e20", role: "user", text: "另一个独立话题消息", topic: "设计评审", at: "2026-12-23T02:02:00Z" },
+      { id: "e21", role: "collie", text: "请拍板设计方案", topic: "设计评审", re: { entry: "e20" }, options: ["方案A", "方案B"], at: "2026-12-23T02:02:30Z" },
+      { id: "e30", role: "user", text: "安静的第三话题", topic: "文档整理", at: "2026-12-23T02:03:00Z" },
+    ],
+    pending: [
+      { id: "e11", topic: "发版规划", summary: "确认发版策略", kind: "opt", at: "2026-12-23T02:01:00Z" },
+      { id: "e21", topic: "设计评审", summary: "拍板设计方案", kind: "opt", at: "2026-12-23T02:02:30Z" },
     ],
     topics: [
       { root_id: "e10", topic: "发版规划", title: "发版规划", latest_id: "e13", latest_at: "2026-12-23T02:01:45Z", total_count: 4, entry_ids: ["e10", "e11", "e12", "e13"], parent_ids: { e11: "e10", e12: "e10", e13: "e10" }, workers: ["wk-release"] },
-      { root_id: "e20", topic: "设计评审", title: "设计评审", latest_id: "e20", latest_at: "2026-12-23T02:02:00Z", total_count: 1, entry_ids: ["e20"] },
+      { root_id: "e20", topic: "设计评审", title: "设计评审", latest_id: "e21", latest_at: "2026-12-23T02:02:30Z", total_count: 2, entry_ids: ["e20", "e21"], parent_ids: { e21: "e20" } },
+      { root_id: "e30", topic: "文档整理", title: "文档整理", latest_id: "e30", latest_at: "2026-12-23T02:03:00Z", total_count: 1, entry_ids: ["e30"] },
     ],
     workers: [{ name: "wk-release", label: "发布助手", status: "working", topic: "发版规划" }],
   };
   mockSuperPayload = initData;
   T.setMainData(initData);
+  T.renderPendingBar({ skipJump: true });
+  assert.equal(pendingWrap.hidden, false, "main stream must show #pending-wrap when pending items exist");
+  assert.equal(T.unifiedPendingCount(), 2, "global unified pending count must be 2");
 
-  // ── A. Enter topic filter: Notebook stays right (zero displacement), scroll saved, UI tight ──
+  // ── A. Enter topic filter: single header .topic-crumb, GPU enter class, Notebook right, pending scoped ──
   superBody.scrollTop = 420;
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   let st = T.getState();
   assert.equal(st.activeThreadRoot, "e10", "activeThreadRoot must switch to e10");
   assert.equal(st.hash, "#/collie?topic=e10", "hash must sync to #/collie?topic=e10");
   assert.ok(vCollie.classList.contains("is-topic-filtered"), "#v-collie must have is-topic-filtered class");
+  assert.ok(navCollie.classList.contains("is-topic-sub"), "#nav-collie must carry subtle return hint .is-topic-sub");
+  assert.ok(railCollie.classList.contains("is-topic-sub"), "#rail-collie must carry .is-topic-sub");
+  assert.ok(superThread.classList.contains("is-tf-enter"), "entering topic filter must animate #super-thread with .is-tf-enter");
   assert.ok(!vCollie.classList.contains("notes-left"), "Notebook must remain on right (no notes-left) when no right drawer is open");
   assert.ok(!appEl.classList.contains("has-drawer"), "#app must not set has-drawer for topic filter");
   assert.ok(!appEl.classList.contains("side-collapsed"), "sidebar must not auto-collapse for topic filter alone");
-  assert.equal(tsb.hidden, false, "#topic-stage-bar must be visible");
+  assert.equal(topicCrumb.hidden, false, "#topic-crumb must be visible");
   assert.equal(tsbTitle.textContent, "发版规划", "#tsb-title must show topic title");
-  assert.equal(cta.hidden, false, "#composer-topic-anchor must be visible");
-  assert.equal(ctaName.textContent, "发版规划", "#cta-name must show concise topic title");
   assert.equal(superInput.placeholder, "在此话题里说…", "placeholder must stay concise without repeating topic title");
+  // Topic-scoped #pending-bar: only e11 (发版规划) shown, NOT e21 (设计评审)
+  assert.equal(pendingWrap.hidden, false, "#pending-wrap must show current topic pending item");
+  assert.ok(pendingBar.innerHTML.includes("发版规划") && !pendingBar.innerHTML.includes("设计评审"), "#pending-bar must filter out cross-topic pending items");
+  assert.ok(!pendingBar.innerHTML.includes("pending-more"), "single pending item in active topic must NOT show expand count for other topics");
+  assert.equal(T.unifiedPendingCount(), 2, "global pending count for sidebar/notebook red dots must remain unfiltered (2)");
   sandbox.CollieI18n.setLang("en");
   T.syncTopicStageUI();
   assert.equal(superInput.placeholder, "Message this topic…", "English placeholder must be concise without repeating topic title");
@@ -646,6 +722,58 @@ assert.ok(T, "test hooks must be exposed");
   assert.ok(superThread.innerHTML.includes('data-thread-root="e10"'), "filtered #super-thread must preserve data-thread-root for local plugin message_actions");
   assert.ok(!superThread.innerHTML.includes('<span class="re-topic">发版规划</span>'), "same-topic quotes inside topic filter must omit redundant leading topic name");
   assert.ok(superThread.innerHTML.includes('<span class="re-snip">准备 v0.5.0 发布清单</span><span class="re-tail"'), "same-topic quotes inside topic filter must keep excerpt and jump arrow");
+
+  // ── A2. Topic A <-> Topic B swap & pending-bar empty topic hiding ──
+  T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
+  assert.equal(T.getState().activeThreadRoot, "e30");
+  assert.ok(superThread.classList.contains("is-tf-swap"), "switching topic A -> B must animate #super-thread with .is-tf-swap");
+  assert.ok(tsbTitle.classList.contains("is-tc-swap"), "switching topic A -> B must animate #tsb-title with .is-tc-swap");
+  assert.equal(pendingWrap.hidden, true, "topic with zero pending items must completely hide #pending-wrap");
+  assert.equal(T.unifiedPendingCount(), 2, "global pending count stays 2 even when active topic has 0 pending");
+
+  // ── A3. Four-channel frictionless exit ──
+  // Channel 1: Notebook second-click toggle on active topic row
+  const activeNbRow = makeEl("", "BUTTON");
+  activeNbRow.dataset.thPick = "e30";
+  activeNbRow.dataset.thTopic = "文档整理";
+  thPopList.appendChild(activeNbRow);
+  thPopList.dispatchEvent({ type: "click", target: activeNbRow });
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 1: second-clicking active Notebook topic row must toggle off topic filter");
+  assert.ok(superThread.classList.contains("is-tf-exit"), "exiting topic filter must animate #super-thread with .is-tf-exit");
+  assert.equal(topicCrumb.hidden, true, "#topic-crumb must hide on exit");
+  assert.equal(navCollie.classList.contains("is-topic-sub"), false, "#nav-collie must clear .is-topic-sub on exit");
+  assert.equal(pendingWrap.hidden, false, "exiting to main stream must restore #pending-wrap");
+
+  // Channel 2: Sidebar #nav-collie / #rail-collie / .brand-name click exits without pushing history
+  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+  assert.equal(T.getState().activeThreadRoot, "e20");
+  const pushBefore = historyPushCalls;
+  const navEv = navCollie.dispatchEvent({ type: "click" });
+  assert.equal(navEv.defaultPrevented, true, "Channel 2: clicking #nav-collie in topic filter must preventDefault()");
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 2: clicking #nav-collie must exit topic filter");
+  assert.equal(historyPushCalls, pushBefore, "Channel 2: exiting via #nav-collie must not pollute browser history stack");
+
+  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+  const railEv = railCollie.dispatchEvent({ type: "click" });
+  assert.equal(railEv.defaultPrevented, true, "Channel 2b: clicking #rail-collie must preventDefault()");
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 2b: clicking #rail-collie must exit topic filter");
+
+  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+  const brandEv = brandName.dispatchEvent({ type: "click" });
+  assert.equal(brandEv.defaultPrevented, true, "Channel 2c: clicking .brand-name must preventDefault()");
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 2c: clicking .brand-name must exit topic filter");
+
+  // Channel 3: Header borderless x (#tsb-exit-btn) and Mobile back (#tsb-mob-back)
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+  tsbExitBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 3a: clicking #tsb-exit-btn must exit topic filter");
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+  tsbMobBack.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 3b: clicking #tsb-mob-back must exit topic filter");
+
+  // Re-enter e10 with scrollTop=420 for sections B, C, D
+  superBody.scrollTop = 420;
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
 
   // ── B. Single composer auto-attribution to active topic ──
   const sendCtx = T.getActiveTopicSendContext();
@@ -695,7 +823,6 @@ assert.ok(T, "test hooks must be exposed");
   const okRename = await T.submitTopicRename("stage", { rootId: "e10", fromTopic: "发版规划" }, "v0.5.0 发版");
   assert.equal(okRename, true, "clean rename must succeed");
   assert.equal(tsbTitle.textContent, "v0.5.0 发版", "#tsb-title must update to renamed topic");
-  assert.equal(ctaName.textContent, "v0.5.0 发版", "#cta-name must update to renamed topic");
 
   // Close topic blocked by 409 active_work, then succeed on retry
   nextCloseError = {
@@ -731,13 +858,43 @@ assert.ok(T, "test hooks must be exposed");
   st = T.getState();
   assert.equal(st.activeThreadRoot, null, "activeThreadRoot must clear on exit");
   assert.equal(st.hash, "#/collie", "hash must return to #/collie");
-  assert.equal(tsb.hidden, true, "#topic-stage-bar must hide on exit");
-  assert.equal(cta.hidden, true, "#composer-topic-anchor must hide on exit");
+  assert.equal(topicCrumb.hidden, true, "#topic-crumb must hide on exit");
   assert.equal(superInput.placeholder, "告诉 Collie 你要做什么…", "placeholder must restore to default");
   assert.equal(superBody.scrollTop, 420, "main stream scrollTop must restore to snapshotted 420px");
   assert.ok(superThread.innerHTML.includes('<span class="re-topic">v0.5.0 发版</span><span class="re-snip">准备 v0.5.0 发布清单</span>'), "exiting topic filter back to main stream must restore leading topic name on quote tags");
 
-  // ── E. Cold topic slice fetch isolation (does NOT pollute older[] or sup.earlier) ──
+  // ── E. Cold topic 80ms micro-batching & isolation (does NOT pollute older[] or sup.earlier) ──
+  // E1: Slow cold fetch (>80ms): holds loading state until 80ms timer fires once, then silently patches without re-triggering is-tf-enter
+  let releaseCold = null;
+  coldViewGate = new Promise((r) => { releaseCold = r; });
+  pendingTimers.length = 0;
+  superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap");
+  T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
+  assert.equal(T.getState().tdLoadingRoot, false, "within 80ms cold batch window, must NOT flash loading state immediately");
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "within 80ms cold batch window, must NOT trigger premature displacement");
+  const cold80 = pendingTimers.find((t) => t.active && t.ms === 80);
+  assert.ok(cold80, "cold topic fetch must arm 80ms micro-batch reveal timer");
+  cold80.fn();
+  assert.equal(T.getState().tdLoadingRoot, true, "after 80ms timeout, loading state reveals once");
+  assert.equal(superThread.classList.contains("is-tf-enter"), true, "after 80ms timeout, plays single is-tf-enter transition");
+  superThread.classList.remove("is-tf-enter");
+  releaseCold();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "late cold slice arrival after 80ms must patch silently without replaying displacement");
+  assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "late cold slice must render cleanly");
+  T.exitTopicFilter();
+
+  // E2: Reduced-motion guard skips GPU transition classes completely
+  mockReducedMotion = true;
+  superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap");
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "prefers-reduced-motion: reduce must skip .is-tf-enter");
+  T.exitTopicFilter();
+  assert.equal(superThread.classList.contains("is-tf-exit"), false, "prefers-reduced-motion: reduce must skip .is-tf-exit");
+  mockReducedMotion = false;
+
+  // E3: Cold topic openTopicByTitle isolation
   apiCalls.length = 0;
   await T.openTopicByTitle("冷启动历史话题");
   st = T.getState();

@@ -14,7 +14,7 @@ import (
 //   - Promoted pure topic switches render a borderless OKLab soft-pill
 //     (7.5% light / 11.5% dark, +4% hover) with a 5.5px circular Morandi dot
 //     (--topic-dot-0..5, deterministic topic-name hash via data-topic-tone="0..5")
-//     + 12px medium (500) --fg-2 ink + subtle chevron ›.
+//   - 12px medium (500) --fg-2 ink + subtle chevron ›.
 //   - Topic switches that also carry a quote/snippet (.is-topic-with-quote)
 //     render the exact same soft-pill (.re-topic-pill) inline alongside the
 //     muted snippet (.re-snip) on one flex line with zero left hairline.

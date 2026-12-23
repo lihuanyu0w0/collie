@@ -49,8 +49,8 @@ const demoViewerSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "de
 const demoCSSSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.css"), "utf8");
 
 // ── 1) HTML / CSS / Demo / i18n structural contracts ──────────────────────
-assert.ok(htmlSrc.includes('id="topic-stage-bar"'), "index.html must include #topic-stage-bar");
-assert.ok(htmlSrc.includes('id="composer-topic-anchor"'), "index.html must include #composer-topic-anchor");
+assert.ok(htmlSrc.includes('id="topic-crumb"'), "index.html must include #topic-crumb");
+assert.ok(!htmlSrc.includes('id="topic-stage-bar"') && !htmlSrc.includes('id="composer-topic-anchor"'), "index.html must not include retired #topic-stage-bar or #composer-topic-anchor");
 assert.ok(htmlSrc.includes('data-i18n="notes.todayFiles">近期产物<'), "notebook artifacts title updated to 近期产物");
 
 // P0-3 compact mode must NOT hide .np-task-ring!
@@ -60,7 +60,7 @@ assert.ok(
 );
 assert.ok(cssSrc.includes(".mem-done-steps"), "app.css must include .mem-done-steps rules");
 assert.ok(cssSrc.includes(".np-file.is-cur::before"), "app.css must include current-topic left bar highlight for .np-file.is-cur");
-assert.ok(demoCSSSrc.includes(".topic-stage-bar") && demoCSSSrc.includes(".composer-topic-anchor"), "docs/demo/app.css must be synced");
+assert.ok(demoCSSSrc.includes(".topic-crumb") && !demoCSSSrc.includes(".topic-stage-bar") && !demoCSSSrc.includes(".composer-topic-anchor"), "docs/demo/app.css must be synced");
 assert.ok((demoJSSrc.includes("findSmartProgressAnchor") || demoViewerSrc.includes("findSmartProgressAnchor")) && demoJSSrc.includes("enterTopicFilter"), "docs/demo JS bundles must be synced");
 for (const key of [
   "mem.foldedDoneSteps",

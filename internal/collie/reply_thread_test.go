@@ -573,7 +573,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   });
   T.openThreadDrawer("e10", "e14", "e14");
   assert.equal(T.getActiveThreadRoot(), "e10");
-  assert.equal(getEl("#topic-stage-bar").hidden, false);
+  assert.equal(getEl("#topic-crumb").hidden, false);
   assert.ok(getEl("#v-collie").classList.contains("is-topic-filtered"));
   assert.equal(getEl("#tsb-title").textContent, "话题抽屉精简版怎么设计");
   assert.ok(getEl("#super-thread").innerHTML.includes("话题抽屉精简版怎么设计"), "topic stage renders root message");

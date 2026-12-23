@@ -65,20 +65,19 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", demoHTML}} {
 		label, src := pair[0], pair[1]
 		for _, marker := range []string{
-			`id="topic-stage-bar"`,
+			`id="topic-crumb"`,
 			`id="tsb-title"`,
 			`id="tsb-more-btn"`,
 			`id="tsb-more-menu"`,
 			`popover="auto"`,
 			`id="tsb-exit-btn"`,
-			`id="composer-topic-anchor"`,
 		} {
 			if !strings.Contains(src, marker) {
-				t.Fatalf("%s missing expected topic-stage marker %q", label, marker)
+				t.Fatalf("%s missing expected topic-crumb marker %q", label, marker)
 			}
 		}
-		if strings.Contains(src, `id="thread-drawer"`) || strings.Contains(src, `id="td-topic-switch-pop"`) {
-			t.Fatalf("%s must not retain removed #thread-drawer or #td-topic-switch-pop markup", label)
+		if strings.Contains(src, `id="thread-drawer"`) || strings.Contains(src, `id="td-topic-switch-pop"`) || strings.Contains(src, `id="topic-stage-bar"`) || strings.Contains(src, `id="composer-topic-anchor"`) {
+			t.Fatalf("%s must not retain removed #thread-drawer, #td-topic-switch-pop, #topic-stage-bar, or #composer-topic-anchor markup", label)
 		}
 	}
 
@@ -110,7 +109,7 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			".notepane.is-slot-exit-left",
 			".notepane.is-slot-enter-left",
 			".notepane.is-slot-enter-right",
-			".topic-stage-bar {",
+			".topic-crumb {",
 			".tsb-more-pop[popover]",
 			"@supports (position-area: block-end)",
 			"@supports not (position-area: block-end)",

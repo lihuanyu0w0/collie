@@ -4840,7 +4840,7 @@
     const SEL_EXCLUDE_SEL = [
       "input", "textarea", "select", "button", "[contenteditable]",
       ".xterm", "#screen", "#log",
-      ".composer", ".topic-stage-bar", ".composer-topic-anchor", ".topic-slice-status", ".super-search", "dialog",
+      ".composer", ".topic-crumb", ".tsb-rename-err", ".topic-slice-status", ".super-search", "dialog",
       ".sel-quote-pop", ".sel-quote-bar",
       ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
       ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
