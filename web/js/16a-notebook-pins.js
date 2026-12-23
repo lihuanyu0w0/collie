@@ -12,7 +12,7 @@
     const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     const isZh = curLang() === "zh";
     if (d >= new Date(y, m, day)) return { grp: "today", when: hm };
-    if (d >= new Date(y, m, day - 1)) return { grp: "yday", when: grouped ? hm : tx("notes.pinYesterday", "昨天") };
+    if (d >= new Date(y, m, day - 1)) return { grp: "yday", when: grouped ? hm : tx("notes.pinYesterday") };
     if (d >= new Date(y, m, day - ((now.getDay() + 6) % 7))) {
       const wds = isZh ? ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
       return { grp: "week", when: wds[d.getDay()] };
@@ -22,11 +22,11 @@
   }
   function notebookPinRowHTML(p, grouped) {
     const rawSum = typeof stripNotebookInternalPrefix === "function" ? stripNotebookInternalPrefix(p.summary) : String(p.summary || "").trim();
-    const sum = rawSum || p.summary || tx("collie.pinnedMsg", "书签消息");
+    const sum = rawSum || p.summary || tx("collie.pinnedMsg");
     const ti = pinTimeInfo(p.at, grouped);
     const topic = typeof cleanNotebookTitle === "function" ? cleanNotebookTitle(p.topic) : cleanTopicText(p.topic);
     const tip = topic ? `${sum} · ${topic}` : sum;
-    const unpinLbl = tx("collie.unpin", "取消书签");
+    const unpinLbl = tx("collie.unpin");
     return `<div class="np-pin-row${notesCurPinId === p.id ? " is-cur" : ""}" role="listitem" tabindex="0" data-goto-pin="${esc(p.id)}" title="${esc(tip)}" aria-label="${esc(sum.slice(0, 48))}">${ICON_BOOKMARK_SM}<span class="np-pin-txt">${esc(sum)}</span>${ti.when ? `<span class="np-pin-time">${esc(ti.when)}</span>` : ""}<button type="button" class="np-pin-unpin" data-unpin="${esc(p.id)}" title="${esc(unpinLbl)}" aria-label="${esc(unpinLbl)}">${ICON_X}</button></div>`;
   }
   function syncNotebookPinCurrentMark() {
@@ -63,7 +63,7 @@
       if (extra > 0) {
         const nextMoreTxt = `+${extra}`;
         if (moreEl.textContent !== nextMoreTxt) moreEl.textContent = nextMoreTxt;
-        const nextMoreTitle = tx("notes.morePinsTitle", "展开查看全部 {n} 条书签", { n: total });
+        const nextMoreTitle = tx("notes.morePinsTitle", "", { n: total });
         if (moreEl.title !== nextMoreTitle) moreEl.title = nextMoreTitle;
       }
       const hideMore = !isPins || expanded || extra <= 0;
@@ -84,7 +84,7 @@
     }
     _npPinsSig = sig;
     if (!total) {
-      listEl.innerHTML = `<div class="np-empty" role="status">${esc(tx("notes.pinEmpty", "暂无书签消息。悬停消息点书签即可收藏。"))}</div>`;
+      listEl.innerHTML = `<div class="np-empty" role="status">${esc(tx("notes.pinEmpty"))}</div>`;
       return;
     }
     if (!expanded) {
@@ -94,7 +94,7 @@
     const buckets = { today: [], yday: [], week: [], earlier: [] };
     for (const p of all) (buckets[pinTimeInfo(p.at, true).grp] || buckets.earlier).push(p);
     let html = "";
-    for (const [key, label] of [["today", tx("notes.pinToday", "今天")], ["yday", tx("notes.pinYesterday", "昨天")], ["week", tx("notes.pinWeek", "本周")], ["earlier", tx("notes.pinEarlier", "更早")]]) {
+    for (const [key, label] of [["today", tx("notes.pinToday")], ["yday", tx("notes.pinYesterday")], ["week", tx("notes.pinWeek")], ["earlier", tx("notes.pinEarlier")]]) {
       const rows = buckets[key];
       if (!rows.length) continue;
       html += `<div class="np-pin-grp"><span>${esc(label)}</span></div>` +

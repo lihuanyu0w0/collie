@@ -52,7 +52,20 @@
     const ms = Date.parse(s);
     return Number.isFinite(ms) && ms > 0 ? s : "";
   }
-  var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null;
+  var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null, _nbWkExpRoot = "";
+  const wkCreatedMs = (w, a) => (a && typeof liveCreatedMs === "function" ? liveCreatedMs(a) : 0) || toValidTs(w?.created_at);
+  function notebookWorkerMetaText(wk, now = Date.now()) {
+    if (!wk) return { text: "", isStuck: false };
+    const st = String(wk.status || ""), el = wk.createdAt ? formatCompactElapsed(wk.createdAt, now) : "";
+    if (isWorkerStuckStatus(wk)) return { text: STATUS_LABEL[st === "blocked" ? "blocked" : "error"] || tx("notes.stuckCue"), isStuck: true };
+    const td = wk.todo;
+    if (td?.total > 0) {
+      const r = `${td.step > 0 ? Math.min(td.total, td.step) : Math.min(td.total, td.done)}/${td.total}`;
+      return { text: el ? `${r} · ${el}` : r, isStuck: false };
+    }
+    if (st === "retrying") { const rl = STATUS_LABEL.retrying || tx("st.retrying"); return { text: el ? `${rl} · ${el}` : rl, isStuck: false }; }
+    return { text: el, isStuck: false };
+  }
   function syncNotebookPendingIndicators(unifiedTotalOverride = null, blockedCountOverride = null) {
     const total = unifiedTotalOverride === null ? unifiedPendingCount() : Math.max(0, Number(unifiedTotalOverride) || 0);
     const stuckAgents = blockedCountOverride === null
@@ -84,13 +97,14 @@
     }
   }
   function collectNotebookTopicRows(now = Date.now(), pre = null) {
-    const recentMs = 30 * 60 * 1000;
-    const topics = pre?.topics || sup.topics || [];
-    const workerByName = pre?.workerByName || getWorkerLookup().byName;
-    const agentByName = pre?.agentByName || getAgentByName();
+    const recentMs = 30 * 60 * 1000, rawTopics = pre?.topics || sup.topics || [];
+    const curRoot = activeThreadRoot || "", curKey = curRoot ? normalizeTopicKey(typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") : "";
+    const det = curRoot && !rawTopics.some((t) => t?.root_id === curRoot) && typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    const topics = det?.root_id === curRoot ? [...rawTopics, det] : rawTopics;
+    const workerByName = pre?.workerByName || getWorkerLookup().byName, agentByName = pre?.agentByName || getAgentByName();
     const resolveTopicActiveWorkers = (names) => (names || []).map((raw) => String(raw || "").trim()).filter(Boolean).map((name) => {
       const w = workerByName.get(name), a = agentByName.get(name);
-      return { name, label: w?.label || a?.label || "", status: a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "working"), ended: false };
+      return { name, label: w?.label || a?.label || "", status: a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "working"), ended: false, createdAt: wkCreatedMs(w, a), todo: a?.todo?.total > 0 ? a.todo : null, note: w?.note || "" };
     });
     const pendingById = pre?.pendingById || new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const supPendingIds = new Set((sup.pending || []).map((p) => p?.id).filter(Boolean));
@@ -118,7 +132,8 @@
       const hasWaitingTimer = !!topic.has_waiting_timer && !!waitingTimerNextRun;
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
       const progress = topic.progress, isStub = th.totalCount < 3 && !inProgress && !progress;
-      if (isStub && !unread && !th.topic && !isPinned) continue;
+      const isCur = !!curRoot && (topic.root_id === curRoot || (curKey && th.topicKey === curKey));
+      if (isStub && !unread && !th.topic && !isPinned && !isCur) continue;
       const latestAt = toValidTs(th.latest?.at), recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
       if (recent) nextExpireAt = Math.min(nextExpireAt || (latestAt + recentMs), latestAt + recentMs);
       const tier = hasBlockedWorker ? 0 : pending ? 1 : hasActiveWorker || hasCollieBusy ? 2
@@ -141,9 +156,14 @@
     const isActive = (r) => r.isPinned || r.inProgress || r.progress || r.unread || r.isRecentlyActive;
     const isActiveOpen = (r) => !r.isClosed && isActive(r);
     const activeRows = allRows.filter(isActiveOpen), inactiveRows = allRows.filter((r) => !isActiveOpen(r));
-    const shownActive = [...activeRows.filter((r) => r.isPinned), ...activeRows.filter((r) => !r.isPinned).slice(0, 20)];
-    const shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
-    return { allRows, activeRows, inactiveRows, shownActive, shownInactive, routerHealthKey, nextExpireAt };
+    let shownActive = [...activeRows.filter((r) => r.isPinned), ...activeRows.filter((r) => !r.isPinned).slice(0, 20)];
+    let shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
+    const focusedRow = curRoot ? (allRows.find((r) => r.th.rootId === curRoot) || (curKey ? allRows.find((r) => r.th.topicKey === curKey) : null)) : null;
+    if (focusedRow) {
+      shownActive = [focusedRow, ...shownActive.filter((r) => r !== focusedRow)];
+      shownInactive = shownInactive.filter((r) => r !== focusedRow);
+    }
+    return { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, routerHealthKey, nextExpireAt };
   }
   function notebookTopicRowVisual(r, routerHealthKey = "") {
     const th = r?.th || {}, stuck = !!r?.hasBlockedWorker, pending = !!r?.pending, unread = !!r?.unread;
@@ -161,7 +181,9 @@
   }
   function renderCollieThreadsMenu(threadInfo, allEntries) {
     if (!thPopList) return;
-    const now = Date.now();
+    const now = Date.now(), curRoot = activeThreadRoot || "";
+    if (_nbWkExpRoot && _nbWkExpRoot !== curRoot) _nbWkExpRoot = "";
+    const wkExp = !!(curRoot && _nbWkExpRoot === curRoot);
     const topics = sup.topics || [], { byName: workerByName } = getWorkerLookup(), agentByName = getAgentByName();
     const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
@@ -170,21 +192,26 @@
     const input = [
       topicRenderKey(),
       [...pendingById].map(([id, k]) => id + ":" + k).join(",") + "|" + [[...dismissedLocal].join(","), [...pickedReplyOpts.keys()].join(","), pendingSays.length ? String(pendingSays.at(-1)?._localId || pendingSays.length) : ""].join(";"),
-      topics.map((t) => (t?.active_workers || []).map((n) => { const w = workerByName.get(n), a = agentByName.get(n); return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}`; }).join(",")).join(";"),
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, _sessionReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      topics.map((t) => (t?.active_workers || []).map((n) => {
+        const w = workerByName.get(n), a = agentByName.get(n), td = a?.todo;
+        return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
+      }).join(",")).join(";"),
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, _sessionReadGen, curRoot, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
 
-    const { allRows, activeRows, inactiveRows, shownActive, shownInactive, nextExpireAt } = collectNotebookTopicRows(now, { topics, workerByName, agentByName, pendingById, routerHealthKey });
+    const { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, nextExpireAt } = collectNotebookTopicRows(now, { topics, workerByName, agentByName, pendingById, routerHealthKey });
     _nextTopicRecentExpireAt = nextExpireAt;
+    const hasFocused = !!focusedRow;
     const cntEl = $("#np-threads-cnt"), cntTxt = activeRows.length ? String(activeRows.length) : "";
     _nbTopicStuckRows = activeRows.filter((r) => r.hasBlockedWorker).length;
     _nbTopicPendingRows = activeRows.filter((r) => r.pending).length;
     _nbTopicUnreadRows = activeRows.filter((r) => r.unread).length;
     _hasAnyTopicUnread = _nbTopicUnreadRows > 0;
+    const focusedMeta = focusedRow?.activeWorkers?.map((wk) => `${wk.name}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), activeThreadRoot || "",
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -192,11 +219,12 @@
       if (nbRenameState.input && nbRenameState.input.isConnected === false) nbRenameState = null;
       else { syncMeta(true); return; }
     }
-    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map((r) => `${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`).join(",")}`;
+    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${hasFocused ? (focusedRow.activeWorkers?.length || 0) : -1}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map((r) => `${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`).join(",")}`;
     const done = !!thPopSig && layoutSig !== _lastThPopLayoutSig && sidePaneActiveMode === "threads" && gmNotes();
     _lastThPopLayoutSig = layoutSig;
     syncMeta(false);
     thPopSig = sig;
+    thPopList.classList?.toggle?.("is-topic-focused", hasFocused);
     const searchIconSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>';
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
     if (!allRows.length) {
@@ -211,7 +239,8 @@
       const { th, isClosed, isPinned, isStub, pending, pendingKind, urgentTargetId, unread,
         hasActiveWorker, activeWorkers, hasBlockedWorker, hasCollieBusy, hasWaitingTimer, waitingTimerNextRun,
         inProgress, pinnedFallback, progress } = r;
-      const isAct = !!th.rootId && activeThreadRoot === th.rootId, stuck = !!hasBlockedWorker;
+      const isFocused = hasFocused && r === focusedRow;
+      const isAct = isFocused || (!!th.rootId && curRoot === th.rootId), stuck = !!hasBlockedWorker;
       const waitingNextText = hasWaitingTimer && waitingTimerNextRun ? when(waitingTimerNextRun) : "";
       const { dotCls, collieBusyTone, urgentCue, unreadCueActive, waitingCueActive, cleanRowTopic, dispTitle, cue: baseCue } = notebookTopicRowVisual(r, routerHealthKey);
       const cue = baseCue || (waitingCueActive ? { kind: "waiting", label: waitingNextText ? tx("notes.waitingAtCue", "", { time: waitingNextText }) : tx("notes.waitingCue") } : null);
@@ -230,16 +259,32 @@
       ].filter(Boolean);
       const cueHtml = tail.length > 1 ? `<span class="th-tail">${tail.join("")}</span>` : (tail[0] || "");
       let workerSubHtml = "";
-      const pw = activeWorkers?.length ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0]) : null;
-      if (pw?.name) {
-        const extra = Math.max(0, activeWorkers.length - 1), wkLabel = cleanNotebookTitle(pw.label), wkDisp = wkLabel || stripNotebookInternalPrefix(pw.name) || pw.name;
-        const wkTitle = `${wkLabel && wkLabel !== pw.name ? `${wkLabel} (${pw.name})` : wkDisp}${extra ? ` (+${extra})` : ""} · ${tx("notes.workerRunDetailsTitle")}`;
-        workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(wkTitle)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(wkDisp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
+      const wkInfo = (wk) => {
+        const lbl = cleanNotebookTitle(wk.label), disp = lbl || stripNotebookInternalPrefix(wk.name) || wk.name;
+        return { disp, head: lbl && lbl !== wk.name ? `${lbl} (${wk.name})` : disp };
+      };
+      if (isFocused && activeWorkers?.length) {
+        const wks = [...activeWorkers].sort((a, b) => (isWorkerStuckStatus(b) ? 1 : 0) - (isWorkerStuckStatus(a) ? 1 : 0));
+        const over = wks.length > 6, vis = over && !wkExp ? wks.slice(0, 5) : wks;
+        const items = vis.map((wk) => {
+          const st = isWorkerStuckStatus(wk), { disp, head } = wkInfo(wk), meta = notebookWorkerMetaText(wk, now);
+          const tip = [head, wk.todo?.current || wk.note, meta.text, tx("notes.workerRunDetailsTitle")].filter(Boolean).join(" · ");
+          return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}" title="${esc(tip)}"><span class="th-wk-dot${st ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? " is-stuck" : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
+        }).join("");
+        const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(th.rootId || curRoot)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
+        workerSubHtml = `<ul class="th-wk-list" role="list">${items}${more}</ul>`;
+      } else if (!hasFocused) {
+        const pw = activeWorkers?.length ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0]) : null;
+        if (pw?.name) {
+          const extra = Math.max(0, activeWorkers.length - 1), { disp, head } = wkInfo(pw);
+          workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(`${head}${extra ? ` (+${extra})` : ""} · ${tx("notes.workerRunDetailsTitle")}`)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
+        }
       }
-      const showPreview = (stuck || pending) && !!th.preview, progCurrent = (!showPreview && !isClosed && progress?.current) ? String(progress.current).trim() : "";
+      const allowPreview = !hasFocused || isFocused;
+      const showPreview = allowPreview && (stuck || pending) && !!th.preview, progCurrent = (allowPreview && !showPreview && !isClosed && progress?.current) ? String(progress.current).trim() : "";
       const previewInner = showPreview ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>`
         : progCurrent ? `<div class="th-pop-preview is-progress" title="${esc(progCurrent)}">${esc(progCurrent)}</div>` : "";
-      const previewHtml = previewInner ? (foldPreview ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";
+      const previewHtml = previewInner ? (foldPreview && !isFocused ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";
       const canPin = !!cleanRowTopic, canRename = !globalThis.__collieDemo && (canPin || /^e\d+$/.test(th.rootId || ""));
       const pinBtnHtml = canPin
         ? `<button type="button" class="th-pin-btn${isPinned ? " is-pinned" : ""}" data-th-pin="${esc(normalizePinnedTopicKey(cleanRowTopic))}" data-th-pin-root="${esc(th.rootId || "")}" data-th-pin-topic="${esc(cleanRowTopic)}" data-th-pin-title="${esc(dispTitle)}" aria-pressed="${isPinned ? "true" : "false"}" title="${esc(tx(isPinned ? "notes.unpinTopicTitle" : "notes.pinTopicTitle"))}" aria-label="${esc(tx(isPinned ? "notes.unpinTopic" : "notes.pinTopic"))}">${isPinned ? ICON_TOPIC_PIN_FILLED : ICON_TOPIC_PIN}</button>`
@@ -253,7 +298,7 @@
       const cls = `th-pop-item${isAct ? " active" : ""}${stuck ? " is-stuck" : ""}${pending ? ` is-pending is-pending-${pendingKind}` : ""}${hasCollieBusy && !pending && !stuck ? " is-collie-busy" : ""}${unread && !pending && !stuck ? " is-unread" : ""}${waitingCueActive && !unread ? " is-waiting" : ""}${(!isClosed && (isPinned || inProgress || progress || unread)) ? " is-active" : " is-inactive"}${progress ? " has-task" : ""}`;
       const baseTip = (pinnedFallback && !th.rootId) ? tx("notes.pinnedFallbackTip", "", { title: dispTitle }) : dispFullTitle;
       const tip = crossDayDate && fullDateTip ? `${baseTip} · ${fullDateTip}` : baseTip;
-      return `<div class="th-card${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>${previewHtml}</button>${renameBtnHtml}${pinBtnHtml}</div>${workerSubHtml}</div>`;
+      return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>${previewHtml}</button>${renameBtnHtml}${pinBtnHtml}</div>${workerSubHtml}</div>`;
     };
     const extraActive = shownActive.slice(THREADS_COMPACT_ACTIVE);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
@@ -263,8 +308,8 @@
         ? (inactiveRows.length ? tx("notes.moreThreadsActiveWithHistTitle", "", { active: activeRows.length, hist: inactiveRows.length }) : tx("notes.moreThreadsActiveTitle", "", { n: activeRows.length }))
         : tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length });
     }
-    const calmSplitIdx = shownActive.findIndex((r) => !r.isPinned && r.tier >= 5);
-    const renderActiveSlice = (slice, off) => slice.map((r, i) => (calmSplitIdx > 0 && off + i === calmSplitIdx ? '<div class="np-th-calm-sep" role="separator" aria-hidden="true"></div>' : "") + renderRow(r, true)).join("");
+    const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
+    const renderActiveSlice = (slice, off) => slice.map((r, i) => ((hasFocused && off + i === 1) || (calmSplitIdx > 0 && off + i === calmSplitIdx) ? '<div class="np-th-calm-sep" role="separator" aria-hidden="true"></div>' : "") + renderRow(r, true)).join("");
     const activeRowsHtml = shownActive.length
       ? renderActiveSlice(shownActive.slice(0, THREADS_COMPACT_ACTIVE), 0)
         + (extraActive.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>` : "")
@@ -310,6 +355,14 @@
       stopEv(e);
       const worker = wkSubBtn.dataset.thWorker || "";
       if (worker) openFromNotebook((ret) => openWorkerDrawer({ worker, title: wkSubBtn.dataset.npTitle || "", ...(ret ? { returnTo: ret } : {}) }));
+      return;
+    }
+    const wkMoreBtn = hit("[data-th-wk-more]");
+    if (wkMoreBtn) {
+      stopEv(e);
+      const root = wkMoreBtn.dataset.thWkMore || "", open = _nbWkExpRoot !== root;
+      const run = () => { _nbWkExpRoot = open ? root : ""; invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); };
+      typeof runNotebookTransition === "function" ? runNotebookTransition(run, { isCollapse: !open }) : run();
       return;
     }
     const item = hit("[data-th-pick]");
