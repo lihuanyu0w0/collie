@@ -55646,7 +55646,8 @@
   function collectNotebookTopicRows(now = Date.now(), pre = null) {
     const recentMs = 30 * 60 * 1000, rawTopics = pre?.topics || sup.topics || [];
     const curRoot = activeThreadRoot || "", curKey = curRoot ? normalizeTopicKey(typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") : "";
-    const det = curRoot && !rawTopics.some((t) => t?.root_id === curRoot) && typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    const curMatch = curRoot ? (rawTopics.find((t) => t?.root_id === curRoot) || (curKey ? rawTopics.find((t) => normalizeTopicKey(t?.topic || "") === curKey) : null)) : null;
+    const det = curRoot && !curMatch && typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
     const topics = det?.root_id === curRoot ? [...rawTopics, det] : rawTopics;
     const workerByName = pre?.workerByName || getWorkerLookup().byName, agentByName = pre?.agentByName || getAgentByName();
     const resolveTopicActiveWorkers = (names) => (names || []).map((raw) => String(raw || "").trim()).filter(Boolean).map((name) => {
@@ -55821,7 +55822,7 @@
           const tip = [head, wk.todo?.current || wk.note, meta.text, tx("notes.workerRunDetailsTitle")].filter(Boolean).join(" · ");
           return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}" title="${esc(tip)}"><span class="th-wk-dot${st ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? " is-stuck" : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
         }).join("");
-        const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(th.rootId || curRoot)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
+        const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(curRoot || th.rootId)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
         workerSubHtml = `<ul class="th-wk-list" role="list">${items}${more}</ul>`;
       } else if (!hasFocused) {
         const pw = activeWorkers?.length ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0]) : null;
@@ -55919,7 +55920,7 @@
     if (!item) return;
     e.stopPropagation();
     const rootId = item.dataset.thPick, rowTopic = topicDisp(item.dataset.thTopic || "");
-    if (activeThreadRoot && (rootId ? rootId === activeThreadRoot : (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
+    if (activeThreadRoot && ((rootId && rootId === activeThreadRoot) || (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
     if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false }); return; }
     const latestId = item.dataset.thLatest || "", coexist = isWideNotesViewport();
     if (!coexist) DrawerShell.clearNotesOverlay({ sync: true });

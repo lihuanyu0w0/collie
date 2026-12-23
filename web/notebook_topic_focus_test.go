@@ -439,6 +439,21 @@ async function runRuntimeSuite(label, appSrc) {
   const exitFilesOrder = [...filesList.innerHTML.matchAll(/data-np-file="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(exitFilesOrder, ["~/reports/global-1.md", "~/reports/global-2.md", "~/reports/bench-a.html"], label + ": exit restores global artifact order");
   assert.ok(!filesList.innerHTML.includes("is-cur") && !timersList.innerHTML.includes("is-cur"), label + ": exit clears all .is-cur marks");
+
+  // ── Case 7: Historical canonical root_id differs from recent sup.topics root_id -> keeps live workers & avoids duplicate card ──
+  T.setup(baseData);
+  T.enterTopicFilter("e1000", "", "e11", { defaultBottom: true, immediate: true, fallbackTopic: "渲染引擎压测" });
+  const histHtml = thPopList.innerHTML;
+  const histPicks = [...histHtml.matchAll(/data-th-pick="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(histPicks[0], "e10", label + ": historical canonical root_id matches live sup.topics row by topicKey");
+  assert.equal(histPicks.filter((id) => id === "e10" || id === "e1000").length, 1, label + ": must not duplicate topic card when canonical root differs");
+  assert.deepEqual([...histHtml.matchAll(/data-th-worker="([^"]+)"/g)].map((m) => m[1]), ["wk-alpha-2", "wk-alpha-1", "wk-alpha-3", "wk-alpha-4"], label + ": preserves & expands all 4 live workers for historical-root topic");
+  const toggleHist = makeEl("", "BUTTON");
+  toggleHist.dataset.thPick = "e10";
+  toggleHist.dataset.thTopic = "渲染引擎压测";
+  thPopList.appendChild(toggleHist);
+  thPopList.dispatchEvent({ type: "click", target: toggleHist });
+  assert.equal(T.getState().activeThreadRoot, null, label + ": clicking focused topic card with recent root_id toggles off historical-root topic");
 }
 
 (async () => {
