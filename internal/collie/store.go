@@ -1099,10 +1099,12 @@ type State struct {
 	Dismissed       map[string]bool    `json:"dismissed,omitempty"`
 	Pinned          []string           `json:"pinned,omitempty"`
 	PinnedTopics    []string           `json:"pinned_topics,omitempty"`
-	ClosedTopics    map[string]string  `json:"closed_topics,omitempty"`
-	PendingIDs      []string           `json:"pending_ids,omitempty"`
-	LastReadEntryID string             `json:"last_read_entry_id,omitempty"`
-	Timers          []*Timer           `json:"timers"`
+	ClosedTopics     map[string]string  `json:"closed_topics,omitempty"`
+	PendingIDs       []string           `json:"pending_ids,omitempty"`
+	LastReadEntryID  string             `json:"last_read_entry_id,omitempty"`
+	TopicReadFloor   string             `json:"topic_read_floor,omitempty"`
+	TopicReadCursors map[string]string  `json:"topic_read_cursors,omitempty"`
+	Timers           []*Timer           `json:"timers"`
 	BuiltinTimers   map[string]*Timer  `json:"builtin_timers,omitempty"`
 	Settings        Settings           `json:"settings"`
 }
@@ -1206,10 +1208,12 @@ func (st *State) nextID(prefix string) string {
 }
 
 const (
-	maxPinned         = 200
-	maxPinnedTopics   = 50
-	maxClosedTopics   = 500
-	maxTrackedPending = 200
+	maxPinned             = 200
+	maxPinnedTopics       = 50
+	maxClosedTopics       = 500
+	maxTopicReadCursors   = 200
+	topicReadCursorMaxAge = 7 * 24 * time.Hour
+	maxTrackedPending     = 200
 )
 
 // cleanPinnedTopicName trims whitespace, strips legacy topic prefixes ("t:",
@@ -1274,6 +1278,141 @@ func normalizePinnedTopics(raw []string) []string {
 // cleanPinnedTopicName.
 func cleanClosedTopicKey(raw string) string {
 	return normalizeTopicKey(cleanPinnedTopicName(raw))
+}
+
+// cleanTopicReadKey normalizes a topic title or root entry ID into the
+// canonical case-insensitive key stored in kv.topic_read_cursors.
+func cleanTopicReadKey(raw string) string {
+	return cleanClosedTopicKey(raw)
+}
+
+// effectiveTopicReadFloor returns the baseline watermark below which topics
+// without an explicit per-topic cursor are treated as read. When neither
+// TopicReadFloor nor TopicReadCursors has ever been populated (legacy state or
+// legacy tests), it falls back to LastReadEntryID for backward compatibility.
+func effectiveTopicReadFloor(st *State) int64 {
+	if st == nil {
+		return 0
+	}
+	if n := idNum(st.TopicReadFloor); n > 0 {
+		return n
+	}
+	if len(st.TopicReadCursors) > 0 {
+		return 0
+	}
+	return idNum(st.LastReadEntryID)
+}
+
+// lookupTopicReadCursorNum returns the highest read cursor entry number stored
+// for a topic across its canonical topic key and root entry ID.
+func lookupTopicReadCursorNum(cursors map[string]string, topic, rootID string) int64 {
+	if len(cursors) == 0 {
+		return 0
+	}
+	var best int64
+	if tk := cleanTopicReadKey(topic); tk != "" {
+		if eid, ok := cursors[tk]; ok {
+			if n := idNum(eid); n > best {
+				best = n
+			}
+		}
+	}
+	if rk := cleanTopicReadKey(rootID); rk != "" {
+		if eid, ok := cursors[rk]; ok {
+			if n := idNum(eid); n > best {
+				best = n
+			}
+		}
+	}
+	return best
+}
+
+// normalizeTopicReadCursors trims/normalizes keys via cleanTopicReadKey, keeps
+// only valid entry IDs, resolves case collisions to the higher entry_id, and
+// caps the map at maxTopicReadCursors (200) newest entries.
+func normalizeTopicReadCursors(raw map[string]string) map[string]string {
+	if len(raw) == 0 {
+		return map[string]string{}
+	}
+	out := make(map[string]string, min(len(raw), maxTopicReadCursors))
+	for k, v := range raw {
+		ck := cleanTopicReadKey(k)
+		if ck == "" {
+			continue
+		}
+		eid := normalizeEntryIDToken(v)
+		if !isValidEntryID(eid) {
+			continue
+		}
+		if prev, ok := out[ck]; ok {
+			out[ck] = maxEntryID(prev, eid)
+		} else {
+			out[ck] = eid
+		}
+	}
+	if len(out) > maxTopicReadCursors {
+		keys := make([]string, 0, len(out))
+		for k := range out {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, func(a, b string) int {
+			na, nb := idNum(out[a]), idNum(out[b])
+			if na != nb {
+				if na > nb {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a, b)
+		})
+		trimmed := make(map[string]string, maxTopicReadCursors)
+		for _, k := range keys[:maxTopicReadCursors] {
+			trimmed[k] = out[k]
+		}
+		out = trimmed
+	}
+	return out
+}
+
+// pruneTopicReadCursorsMap drops cursors that are superseded by floorID, belong
+// to an archived topic in closedTopics (at or below the archive entry_id), or
+// predate minEntryNum (the 7-day retention cutoff), then normalizes and caps
+// the map at maxTopicReadCursors.
+func pruneTopicReadCursorsMap(raw, closedTopics map[string]string, floorID string, minEntryNum int64) map[string]string {
+	if len(raw) == 0 {
+		return map[string]string{}
+	}
+	floorN := idNum(floorID)
+	closed := normalizeClosedTopics(closedTopics)
+	filtered := make(map[string]string, len(raw))
+	for k, v := range raw {
+		ck := cleanTopicReadKey(k)
+		if ck == "" {
+			continue
+		}
+		eid := normalizeEntryIDToken(v)
+		if !isValidEntryID(eid) {
+			continue
+		}
+		en := idNum(eid)
+		if floorN > 0 && en <= floorN {
+			continue
+		}
+		if minEntryNum > 0 && en < minEntryNum {
+			continue
+		}
+		if closedID, isClosed := closed[ck]; isClosed {
+			if closedID == "" || en <= idNum(closedID) {
+				continue
+			}
+		}
+		if prev, ok := filtered[ck]; ok {
+			filtered[ck] = maxEntryID(prev, eid)
+		} else {
+			filtered[ck] = eid
+		}
+	}
+	return normalizeTopicReadCursors(filtered)
 }
 
 func maxEntryID(a, b string) string {
@@ -1370,6 +1509,9 @@ func (st *State) trim() {
 	}
 	if len(st.ClosedTopics) > 0 {
 		st.ClosedTopics = normalizeClosedTopics(st.ClosedTopics)
+	}
+	if len(st.TopicReadCursors) > 0 {
+		st.TopicReadCursors = pruneTopicReadCursorsMap(st.TopicReadCursors, st.ClosedTopics, st.TopicReadFloor, 0)
 	}
 	if n := len(st.PendingIDs); n > maxTrackedPending {
 		st.PendingIDs = append([]string(nil), st.PendingIDs[n-maxTrackedPending:]...)

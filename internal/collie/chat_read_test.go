@@ -618,8 +618,9 @@ const ctx = vm.createContext({
       const id = p.entry_id || p.last_read_entry_id || "";
       const n = parseInt(id.replace(/^e/, ""), 10) || 0;
       const curN = parseInt(serverLastRead.replace(/^e/, ""), 10) || 0;
-      if (n > curN) serverLastRead = id;
-      return okJSON({ ok: true, last_read_entry_id: serverLastRead, changed: n > curN });
+      const isGlobal = !p.topic_keys?.length || !!p.advance_global || !!p.timeline_only;
+      if (isGlobal && n > curN) serverLastRead = id;
+      return okJSON({ ok: true, last_read_entry_id: serverLastRead, changed: isGlobal ? n > curN : n > 0 });
     }
     if (u === "/api/super/say") {
       if (sayFail) {
@@ -752,7 +753,13 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.openThreadDrawer("e7", "e7", "e7");
   T.closeThreadDrawer({ immediate: true });
   assert.equal(scroller.scrollTop, scrollBeforeDrawer, "exiting topic filter must restore exact main scroll position with 0px drift");
-  assert.equal(fetchCalls.filter((c) => c.url === "/api/chat/read").length, 0, "topic filter toggle must not prematurely advance read cursor");
+  const globalReadCallsAfterFilter = fetchCalls.filter((c) => {
+    if (c.url !== "/api/chat/read") return false;
+    const b = JSON.parse(c.body || "{}");
+    return !b.topic_keys?.length || !!b.advance_global || !!b.timeline_only;
+  });
+  assert.equal(globalReadCallsAfterFilter.length, 0, "topic filter toggle must not prematurely advance global main read cursor");
+  assert.equal(serverLastRead, "e4", "topic filter toggle keeps global main read cursor at e4");
 
   // 4) Clicking jump button (Stage 2) scrolls to bottom and immediately advances server + local cursor.
   getEl("#super-jump").dispatch("click");

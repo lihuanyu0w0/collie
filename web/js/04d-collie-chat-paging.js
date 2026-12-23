@@ -382,7 +382,7 @@
     if (!hasPreDist && (!sc || sc.clientHeight <= 0)) return;
     const dist = hasPreDist ? opts.dist : (sc.scrollHeight - sc.scrollTop - sc.clientHeight);
     if (dist > AT_BOTTOM_PX && (!opts?.allowVisibleTail || !isCollieInVisibleTailReadZone(sc))) return;
-    commitChatRead(latestId, opts);
+    commitChatRead(latestId, { timelineOnly: true, ...opts });
     if (!opts?.skipJump) updateSuperJump(hasPreDist ? { dist } : undefined);
   }
   let olderGuardUntil = 0, collieScrollDir = 0;
@@ -451,7 +451,7 @@
       }
     }
     if (!advanceId) return;
-    commitChatRead(advanceId);
+    commitChatRead(advanceId, { timelineOnly: true });
     updateSuperJump();
     renderSide();
   }

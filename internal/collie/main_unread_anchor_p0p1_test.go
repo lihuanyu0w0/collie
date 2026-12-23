@@ -413,7 +413,7 @@ function createHarness(label, appSrc) {
       if (url === "/api/chat/read") {
         const body = init.body ? JSON.parse(init.body) : {};
         readCalls.push(body);
-        if (body.entry_id) serverLastRead = body.entry_id;
+        if (body.entry_id && (!body.topic_keys?.length || body.advance_global || body.timeline_only)) serverLastRead = body.entry_id;
         return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true, last_read_entry_id: serverLastRead }), text: async () => JSON.stringify({ ok: true, last_read_entry_id: serverLastRead }) };
       }
       if (fetchHandler) return fetchHandler(url, init);
@@ -461,7 +461,7 @@ function createHarness(label, appSrc) {
     "  syncReadCursorFromServer: (id, es) => syncReadCursorFromServer(id, es),",
     "  clearProgScroll: () => { programmaticScrollUntil = 0; },",
     "  getState: () => ({ readCursorId, serverReadCursorId, sessionUnreadMarkerId, unreadAnchorApplied, pendingUnreadAnchorOnVisible, pendingResumeAnchor, superJumpHiding, collieStickBottom, olderLen: older.length, collieScrollDir }),",
-    "  reset: (srv = '') => { localState = { agents: [], shells: [], workspaces: [], panes: [], machines: [], ok: true }; state = mergedState(); older = []; olderMore = false; sup = { router: { status: 'idle', alive: true }, entries: [], workers: [], pending: [], pinned: [] }; readCursorId = srv; serverReadCursorId = srv; _sessionReadEntryIds.clear(); sessionUnreadMarkerId = ''; unreadAnchorApplied = false; pendingUnreadAnchorOnVisible = false; pendingResumeAnchor = false; superJumpHiding = false; hydratedFromCache = false; liveSuperSynced = true; userScrolledSinceCacheHydrate = false; cachedUnreadFirstId = ''; activeThreadRoot = null; activeWorkerKey = null; sidePaneOverlay = ''; notesOpen = false; activeCollieRestore = null; cancelInitialAnchor(); cancelActiveJump(); clearScrollReadTimer(); cancelPendingChatRead(); programmaticScrollUntil = 0; olderGuardUntil = 0; collieScrollDir = 0; collieLastST = 0; localStorage.removeItem('collie.chatReadEntryId'); if (srv) localStorage.setItem('collie.chatReadEntryId', JSON.stringify(srv)); },",
+    "  reset: (srv = '') => { localState = { agents: [], shells: [], workspaces: [], panes: [], machines: [], ok: true }; state = mergedState(); older = []; olderMore = false; sup = { router: { status: 'idle', alive: true }, entries: [], workers: [], pending: [], pinned: [] }; readCursorId = srv; serverReadCursorId = srv; trCur = Object.create(null); trSrv = Object.create(null); trFl = ''; trSrvFl = ''; _topicReadGen++; sessionUnreadMarkerId = ''; unreadAnchorApplied = false; pendingUnreadAnchorOnVisible = false; pendingResumeAnchor = false; superJumpHiding = false; hydratedFromCache = false; liveSuperSynced = true; userScrolledSinceCacheHydrate = false; cachedUnreadFirstId = ''; activeThreadRoot = null; activeWorkerKey = null; sidePaneOverlay = ''; notesOpen = false; activeCollieRestore = null; cancelInitialAnchor(); cancelActiveJump(); clearScrollReadTimer(); cancelPendingChatRead(); programmaticScrollUntil = 0; olderGuardUntil = 0; collieScrollDir = 0; collieLastST = 0; localStorage.removeItem('collie.chatReadEntryId'); if (srv) localStorage.setItem('collie.chatReadEntryId', JSON.stringify(srv)); },",
     "};",
   ].join("\n");
   const idx = appSrc.lastIndexOf("})();");

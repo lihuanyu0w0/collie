@@ -1378,8 +1378,20 @@
     }
     if (shouldCommitRead) {
       const latestBeforeSend = latestPersistedEntryId();
-      if (latestBeforeSend) commitChatRead(latestBeforeSend, { immediate: false });
+      if (latestBeforeSend) commitChatRead(latestBeforeSend, { immediate: false, timelineOnly: true });
     }
+    const advanceSentTopicRead = (sentId) => {
+      const rid = String(sentId || "").trim() || latestPersistedEntryId();
+      if (!rid) return;
+      const es = allKnownEntries(), info = computeReplyThreads(es), opts = { skipRender: true, skipWatermarkAdvance: true, skipNetwork: true, readEntryId: rid, topic: effTopic, entries: es, threadInfo: info };
+      if (normRe?.entry) markTopicReadByEntryId(normRe.entry, es, opts);
+      else if (activeThreadRoot && info.allThreads?.has(activeThreadRoot)) markTopicRead(info.allThreads.get(activeThreadRoot), { id: rid }, opts);
+      else if (effTopic) {
+        const tk = cleanTopicReadKey(effTopic), hit = tk && [...(info.allThreads?.values() || [])].find((th) => cleanTopicReadKey(th.topic) === tk);
+        if (hit) markTopicRead(hit, { id: rid }, opts);
+        else if (tk) markTopicReadByEntryId(rid, es, opts);
+      }
+    };
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
@@ -1455,12 +1467,18 @@
     if (mine) {
       mine.id = r?.entry || mine.id || "";
       if (mine.id) rememberPromotedPending(mine.id, mine._localId);
+    }
+    const sentId = mine?.id || r?.entry || "";
+    if (sentId) {
+      advanceSentTopicRead(sentId);
+      if (shouldCommitRead) commitChatRead(sentId, { immediate: true, timelineOnly: true });
+    }
+    if (mine) {
       const idx = pendingSays.indexOf(mine);
       const inSup = !mine.id || sup.entries.some((e) => e.id === mine.id);
       if (idx >= 0 && inSup) {
         mine.pending = false;
         clearPendingSayTimer(mine._localId);
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
         pendingSays.splice(idx, 1);
         renderSuper();
         if (narrow() && view === "collie" && !!document.body?.classList?.contains("show-main")) {
@@ -1472,7 +1490,6 @@
         // Keep mine.pending active across the brief HTTP->SSE handoff so the
         // breathing green paw transitions seamlessly into is-processing / is-queued
         // without an intermediate blink; clear automatically if SSE lags.
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
         clearPendingSayTimer(mine._localId);
         const lk = mine._localId;
         if (lk) {
@@ -1487,10 +1504,7 @@
         renderSuper();
       } else {
         mine.pending = false;
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
       }
-    } else if (r?.entry && shouldCommitRead) {
-      commitChatRead(r.entry, { immediate: true });
     }
     if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
@@ -1824,7 +1838,7 @@
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
       markDecisionJustSettled(id);
     }
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead, skipNetwork: true });
     const reWho = e?.role === "user" ? tx("common.you", "你") : identityDisplayName();
     const reObj = prevQuote
       ? { entry: e ? e.id : id, who: reWho, text: prevQuote, excerpt: true }
@@ -2056,8 +2070,8 @@
     const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
     const switchIdxRaw = b.dataset.switchOptIdx;
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead, skipNetwork: switchIdxRaw === undefined || switchIdxRaw === "" });
     if (switchIdxRaw !== undefined && switchIdxRaw !== "") {
       const switchIdx = Number(switchIdxRaw);
       renderSuper({ force: true });

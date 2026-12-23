@@ -1040,11 +1040,11 @@ function createEnv(opts = {}) {
   const uOneGap2 = { id: "u1g2", role: "user", text: "顺便看下对齐", at: t0 };
   const cOneGap = { id: "c1g", role: "collie", text: "好，收到，马上改。", re: { entry: "u1g", who: "你", text: uOneGap.text }, at: t0 };
 
-  // Case 5.3: Burst 2 user messages + 2 replies in same/no topic (2 interspersed: u2 -> u3 -> c2 -> c3) -> ZERO jump
+  // Case 5.3: Burst 2 user messages + 2 replies in same/no topic (2 interspersed: u2 -> u3 -> c2 -> c3) -> SHOW jump under Plan B (CROSS_FLOOR_REPLY_GAP = 2)
   const uBurst1 = { id: "u2", role: "user", text: "连发问题 A", at: t0 };
   const uBurst2 = { id: "u3", role: "user", text: "连发问题 B", at: t0 };
   const cBurst2 = { id: "c2", role: "collie", text: "先回问题 B（紧跟 u3）。", topic: "日常打磨", re: { entry: "u3", who: "你", text: uBurst2.text }, at: t0 };
-  const cBurst1 = { id: "c3", role: "collie", text: "再回问题 A（只夹了 2 条同话题消息）。", topic: "日常打磨", re: { entry: "u2", who: "你", text: uBurst1.text }, at: t0 };
+  const cBurst1 = { id: "c3", role: "collie", text: "再回问题 A（夹了 2 条同话题消息）。", topic: "日常打磨", re: { entry: "u2", who: "你", text: uBurst1.text }, at: t0 };
 
   // Case 5.4: >=3 interspersed visible talk messages (uLong -> m1, m2, m3 -> cLong) -> SHOW jump
   const uLong = { id: "uLong", role: "user", text: "远楼层问题（中间穿插 3 条消息）", at: t0 };
@@ -1053,7 +1053,7 @@ function createEnv(opts = {}) {
   const m3 = { id: "m3", role: "collie", text: "穿插同步 3", at: t0 };
   const cLong = { id: "cLong", role: "collie", text: "远楼层问题回复来了。", re: { entry: "uLong", who: "你", text: uLong.text }, at: t0 };
 
-  // Case 5.5: 1 or 2 interspersed messages even from a clearly different explicit topic -> ZERO jump (reply is right nearby)
+  // Case 5.5: 1 interspersed message even from a different explicit topic -> ZERO jump; 2 interspersed messages -> SHOW jump
   const uTopicA = { id: "uTopA", role: "user", text: "发版节奏怎么定", at: t0 };
   const cTopicB = { id: "cTopB", role: "collie", text: "另一话题的进展同步。", topic: "监控告警", at: t0 };
   const cTopicA = { id: "cTopA", role: "collie", text: "发版走两段式灰度。", topic: "发版计划", re: { entry: "uTopA", who: "你", text: uTopicA.text }, at: t0 };
@@ -1092,9 +1092,9 @@ function createEnv(opts = {}) {
   assert.equal(mineOf("u1").querySelector(".mine-reply-jump") === null, true, "adjacent reply separated only by spawn event has ZERO jump");
   assert.equal(mineOf("u1g").querySelector(".mine-reply-jump") === null, true, "1 interspersed message (burst 2 msgs) has ZERO jump");
   assert.equal(mineOf("u3").querySelector(".mine-reply-jump") === null, true, "u3 immediately followed by c2 has ZERO jump");
-  assert.equal(mineOf("u2").querySelector(".mine-reply-jump") === null, true, "2 interspersed messages in same topic has ZERO jump");
+  assert.equal(mineOf("u2").querySelector("a.mine-reply-jump")?.getAttribute("data-goto"), "c3", "2 interspersed messages mounts jump targeting c3 (CROSS_FLOOR_REPLY_GAP=2)");
   assert.equal(mineOf("uTopA").querySelector(".mine-reply-jump") === null, true, "1 interspersed message from a different explicit topic must NOT trigger jump");
-  assert.equal(mineOf("uTop2A").querySelector(".mine-reply-jump") === null, true, "2 interspersed messages from a different explicit topic must NOT trigger jump");
+  assert.equal(mineOf("uTop2A").querySelector("a.mine-reply-jump")?.getAttribute("data-goto"), "cTop2A", "2 interspersed messages across topics mounts jump targeting cTop2A");
 
   const jumpLong = mineOf("uLong").querySelector("a.mine-reply-jump");
   assert.equal(Boolean(jumpLong), true, ">=3 interspersed visible talk messages mounts neutral a.mine-reply-jump capsule");
@@ -1124,7 +1124,7 @@ function createEnv(opts = {}) {
     const crossMap = E.T.computeCrossFloorReplyMap(renderedWin, knownAll);
     assert.equal(crossMap.get("wU1")?.replyId, "wC1", "cross-window reply outside rendered window triggers jump");
     assert.equal(crossMap.get("wU3")?.replyId, "wC3", "reply immediately outside rendered window edge triggers jump");
-    assert.equal(crossMap.has("wU2"), false, "user msg whose first reply is adjacent inside rendered window does NOT jump to later outside reply");
+    assert.equal(crossMap.get("wU2")?.replyId, "wC2b", "user msg with an adjacent transitional reply unlocks to jump to its later final reply outside rendered window");
 
     // Disjoint knownEntries (only reply present in newer slice)
     const disjointMap = E.T.computeCrossFloorReplyMap([uWinEdge], [cWinEdgeReply]);

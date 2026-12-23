@@ -610,22 +610,32 @@ func TestTopicProjectionFixture(t *testing.T) {
 	out := json.NewEncoder(os.Stdout)
 	for input.Scan() {
 		var f struct {
-			Entries    []*Entry
-			Workers    []*Worker
-			Pending    *[]PendingItem
-			Pins       []string
-			Closed     map[string]string
-			Timers     []WaitingTimerView
-			Processing map[string]bool
-			Read       string
-			Tasks      []notebookTask
-			NowMillis  int64
+			Entries          []*Entry
+			Workers          []*Worker
+			Pending          *[]PendingItem
+			Pins             []string
+			Closed           map[string]string
+			Timers           []WaitingTimerView
+			Processing       map[string]bool
+			Read             string
+			TopicReadFloor   string            `json:"topic_read_floor"`
+			TopicReadCursors map[string]string `json:"topic_read_cursors"`
+			Tasks            []notebookTask
+			NowMillis        int64
 		}
 		if err := json.Unmarshal(input.Bytes(), &f); err != nil {
 			t.Fatal(err)
 		}
 		now := time.UnixMilli(f.NowMillis)
-		st := &State{Entries: f.Entries, Workers: map[string]*Worker{}, PinnedTopics: f.Pins, ClosedTopics: f.Closed, LastReadEntryID: f.Read}
+		st := &State{
+			Entries:          f.Entries,
+			Workers:          map[string]*Worker{},
+			PinnedTopics:     f.Pins,
+			ClosedTopics:     f.Closed,
+			LastReadEntryID:  f.Read,
+			TopicReadFloor:   f.TopicReadFloor,
+			TopicReadCursors: f.TopicReadCursors,
+		}
 		for _, w := range f.Workers {
 			if w != nil {
 				st.Workers[w.Name] = w

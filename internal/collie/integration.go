@@ -1483,8 +1483,15 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	if src == feishuKind && ev.ChatType != "" {
 		t.Meta = map[string]string{triggerMetaChannelTag: ev.ChatType}
 	}
-	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
-		next.st.LastReadEntryID = entryID
+	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) {
+		readEnt := next.findEntryLocked(entryID)
+		if readEnt == nil {
+			readEnt = pickTarget
+		}
+		if readEnt == nil {
+			readEnt = reTarget
+		}
+		next.advanceTopicReadForEntryLocked(readEnt, entryID, true)
 	}
 	var afterPending []PendingItem
 	if thread == mainThread {

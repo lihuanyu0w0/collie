@@ -130,8 +130,12 @@ func (s *Server) superTopicPin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superMarkRead(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		EntryID         string `json:"entry_id"`
-		LastReadEntryID string `json:"last_read_entry_id"`
+		EntryID         string   `json:"entry_id"`
+		LastReadEntryID string   `json:"last_read_entry_id"`
+		TopicKey        string   `json:"topic_key"`
+		TopicKeys       []string `json:"topic_keys"`
+		TimelineOnly    bool     `json:"timeline_only"`
+		AdvanceGlobal   bool     `json:"advance_global"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -144,12 +148,37 @@ func (s *Server) superMarkRead(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "entry_id is required"})
 		return
 	}
-	cur, changed, err := s.sup.MarkChatRead(id)
+	var keys []string
+	if tk := strings.TrimSpace(body.TopicKey); tk != "" {
+		keys = append(keys, tk)
+	}
+	for _, tk := range body.TopicKeys {
+		if s := strings.TrimSpace(tk); s != "" {
+			keys = append(keys, s)
+		}
+	}
+	res, err := s.sup.MarkChatReadWithOptions(MarkChatReadOpts{
+		EntryID:       id,
+		TopicKeys:     keys,
+		TimelineOnly:  body.TimelineOnly,
+		AdvanceGlobal: body.AdvanceGlobal,
+	})
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "last_read_entry_id": cur, "changed": changed})
+	resp := map[string]any{
+		"ok":                 true,
+		"last_read_entry_id": res.LastReadEntryID,
+		"changed":            res.Changed,
+	}
+	if res.TopicReadFloor != "" {
+		resp["topic_read_floor"] = res.TopicReadFloor
+	}
+	if len(res.TopicReadCursors) > 0 {
+		resp["topic_read_cursors"] = res.TopicReadCursors
+	}
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) superClap(w http.ResponseWriter, r *http.Request) {

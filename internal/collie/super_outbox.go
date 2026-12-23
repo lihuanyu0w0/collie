@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"path"
 	"regexp"
@@ -780,30 +781,285 @@ func (sp *Super) LastReadEntryID() string {
 	return sp.st.LastReadEntryID
 }
 
-// MarkChatRead monotonically advances the persisted chat:main read cursor and
-// writes it straight to SQLite kv without a full state rewrite.
-func (sp *Super) MarkChatRead(entryID string) (string, bool, error) {
-	id := strings.TrimSpace(entryID)
+// MarkChatReadOpts configures a POST /api/chat/read request. When TopicKeys is
+// empty and TimelineOnly is false, it preserves legacy global mark-all-read
+// semantics (advancing both LastReadEntryID and TopicReadFloor). When TopicKeys
+// is non-empty, only those topic cursors advance; LastReadEntryID also advances
+// only if AdvanceGlobal or TimelineOnly is true, without moving TopicReadFloor.
+type MarkChatReadOpts struct {
+	EntryID       string
+	TopicKeys     []string
+	TimelineOnly  bool
+	AdvanceGlobal bool
+}
+
+// MarkChatReadResult reports the resulting read cursors after MarkChatReadWithOptions.
+type MarkChatReadResult struct {
+	LastReadEntryID  string
+	TopicReadFloor   string
+	TopicReadCursors map[string]string
+	Changed          bool
+}
+
+// minRecentEntryNum7dLocked returns the earliest entry number within the 7-day
+// retention window when backed by SQLite (or 0 when unavailable).
+func (sp *Super) minRecentEntryNum7dLocked() int64 {
+	if sp == nil || sp.db == nil {
+		return 0
+	}
+	var minN int64
+	cutoff := sp.now().Add(-topicReadCursorMaxAge).Unix()
+	_ = sp.db.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff).Scan(&minN)
+	return minN
+}
+
+// topicReadKeysForEntryLocked resolves the canonical topic_read_cursors keys
+// (normalized topic title and/or reply-chain root ID) for entry e.
+func (sp *Super) topicReadKeysForEntryLocked(e *Entry) []string {
+	if sp == nil || e == nil || e.ID == "" {
+		return nil
+	}
+	var keys []string
+	add := func(raw string) {
+		k := cleanTopicReadKey(raw)
+		if k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	add(sp.effectiveEntryTopicDisplayLocked(e))
+	rootID := e.ID
+	seen := map[string]bool{e.ID: true}
+	cur := e
+	for step := 0; step < 64 && cur != nil && cur.Re != nil && cur.Re.Entry != ""; step++ {
+		pid := cur.Re.Entry
+		if seen[pid] {
+			break
+		}
+		seen[pid] = true
+		rootID = pid
+		cur = sp.findEntryLocked(pid)
+	}
+	add(rootID)
+	return keys
+}
+
+// advanceTopicReadForEntryLocked advances only the topic read cursor(s) for e
+// (and optionally LastReadEntryID for the main timeline divider) while freezing
+// TopicReadFloor so other concurrent topics never lose their unread state.
+func (sp *Super) advanceTopicReadForEntryLocked(e *Entry, readID string, advanceGlobal bool) bool {
+	if sp == nil || sp.st == nil {
+		return false
+	}
+	id := normalizeEntryIDToken(readID)
 	if !isValidEntryID(id) {
-		return "", false, errors.New("invalid entry_id")
+		return false
+	}
+	keys := sp.topicReadKeysForEntryLocked(e)
+	if len(keys) == 0 && e != nil && e.ID != "" {
+		if ck := cleanTopicReadKey(e.ID); ck != "" {
+			keys = []string{ck}
+		}
+	}
+	changed := false
+	if sp.st.TopicReadFloor == "" && sp.st.LastReadEntryID != "" {
+		sp.st.TopicReadFloor = sp.st.LastReadEntryID
+	}
+	floorN := idNum(sp.st.TopicReadFloor)
+	if len(keys) > 0 && idNum(id) > floorN {
+		if sp.st.TopicReadCursors == nil {
+			sp.st.TopicReadCursors = make(map[string]string, len(keys))
+		}
+		for _, k := range keys {
+			if idNum(id) > idNum(sp.st.TopicReadCursors[k]) {
+				sp.st.TopicReadCursors[k] = id
+				changed = true
+			}
+		}
+		if changed {
+			sp.st.TopicReadCursors = pruneTopicReadCursorsMap(sp.st.TopicReadCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, 0)
+		}
+	}
+	if advanceGlobal && idNum(id) > idNum(sp.st.LastReadEntryID) {
+		sp.st.LastReadEntryID = id
+		changed = true
+	}
+	return changed
+}
+
+// MarkChatRead monotonically advances the persisted global chat:main read
+// cursor and topic read floor (backward-compatible global mark-all behavior).
+func (sp *Super) MarkChatRead(entryID string) (string, bool, error) {
+	res, err := sp.MarkChatReadWithOptions(MarkChatReadOpts{EntryID: entryID})
+	return res.LastReadEntryID, res.Changed, err
+}
+
+// MarkTopicReadForEntry advances the per-topic read cursor for the topic owning
+// entryID (and optionally the global timeline divider) without swallowing
+// unread state on other concurrent topics.
+func (sp *Super) MarkTopicReadForEntry(entryID string, advanceGlobal bool) (MarkChatReadResult, error) {
+	id := normalizeEntryIDToken(entryID)
+	if !isValidEntryID(id) {
+		return MarkChatReadResult{}, errors.New("invalid entry_id")
+	}
+	sp.mu.Lock()
+	var keys []string
+	if e := sp.findEntryLocked(id); e != nil {
+		keys = sp.topicReadKeysForEntryLocked(e)
+	}
+	sp.mu.Unlock()
+	if len(keys) == 0 {
+		if ck := cleanTopicReadKey(id); ck != "" {
+			keys = []string{ck}
+		}
+	}
+	return sp.MarkChatReadWithOptions(MarkChatReadOpts{
+		EntryID:       id,
+		TopicKeys:     keys,
+		AdvanceGlobal: advanceGlobal,
+	})
+}
+
+// MarkChatReadWithOptions monotonically advances per-topic and/or global
+// chat:main read cursors and persists only the changed KV rows to SQLite.
+func (sp *Super) MarkChatReadWithOptions(opts MarkChatReadOpts) (MarkChatReadResult, error) {
+	id := normalizeEntryIDToken(opts.EntryID)
+	if !isValidEntryID(id) {
+		return MarkChatReadResult{}, errors.New("invalid entry_id")
+	}
+	var cleanKeys []string
+	if len(opts.TopicKeys) > 0 {
+		cleanKeys = make([]string, 0, len(opts.TopicKeys))
+		for _, raw := range opts.TopicKeys {
+			ck := cleanTopicReadKey(raw)
+			if ck != "" && !slices.Contains(cleanKeys, ck) {
+				cleanKeys = append(cleanKeys, ck)
+			}
+		}
+		if len(cleanKeys) == 0 {
+			return MarkChatReadResult{}, errors.New("invalid topic_key")
+		}
 	}
 	unlock := sp.lockHumanWrite()
 	defer unlock()
-	cur := sp.st.LastReadEntryID
-	if idNum(id) <= idNum(cur) {
-		return cur, false, nil
+
+	curLast := sp.st.LastReadEntryID
+	curFloor := sp.st.TopicReadFloor
+	curCursors := normalizeTopicReadCursors(sp.st.TopicReadCursors)
+
+	nextLast := curLast
+	nextFloor := curFloor
+	nextCursors := maps.Clone(curCursors)
+	if nextCursors == nil {
+		nextCursors = map[string]string{}
+	}
+	changed := false
+	if len(cleanKeys) == 0 && !opts.TimelineOnly {
+		// Backward-compatible global mark-all read: advances both global
+		// timeline divider and topic floor, pruning superseded topic keys.
+		if idNum(id) > idNum(nextLast) {
+			nextLast = id
+			changed = true
+		}
+		if idNum(id) > idNum(nextFloor) {
+			nextFloor = id
+			changed = true
+		}
+		if changed {
+			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, sp.minRecentEntryNum7dLocked())
+		}
+	} else {
+		// Scoped topic read and/or timeline-only divider advance: freeze
+		// pre-existing global watermark as floor so older topics stay read
+		// while unrelated concurrent topics are never swallowed.
+		if nextFloor == "" && nextLast != "" {
+			nextFloor = nextLast
+		}
+		floorN := idNum(nextFloor)
+		for _, ck := range cleanKeys {
+			if idNum(id) > floorN && idNum(id) > idNum(nextCursors[ck]) {
+				nextCursors[ck] = id
+				changed = true
+			}
+		}
+		if (opts.TimelineOnly || opts.AdvanceGlobal) && idNum(id) > idNum(nextLast) {
+			nextLast = id
+			changed = true
+		}
+		if changed {
+			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, sp.minRecentEntryNum7dLocked())
+		}
+	}
+	if !changed {
+		return MarkChatReadResult{
+			LastReadEntryID:  curLast,
+			TopicReadFloor:   curFloor,
+			TopicReadCursors: cloneStringMap(curCursors),
+			Changed:          false,
+		}, nil
+	}
+	lastChanged := nextLast != curLast
+	floorChanged := nextFloor != curFloor
+	cursorsChanged := !maps.Equal(nextCursors, curCursors)
+	var cursorsJSON string
+	if cursorsChanged {
+		b, err := json.Marshal(nextCursors)
+		if err != nil {
+			return MarkChatReadResult{}, err
+		}
+		cursorsJSON = string(b)
 	}
 	if sp.db != nil {
-		if _, err := sp.db.Exec(upsertKVSQL, "last_read_entry_id", id); err != nil {
-			return cur, false, err
+		ctx, cancel := context.WithTimeout(context.Background(), humanWriteTimeout)
+		_, err := withSQLiteWrite(ctx, sp.db, humanWriteTimeout, func(tx sqlExecer) (bool, error) {
+			if lastChanged {
+				if _, err := tx.Exec(upsertKVSQL, "last_read_entry_id", nextLast); err != nil {
+					return false, err
+				}
+			}
+			if floorChanged {
+				if _, err := tx.Exec(upsertKVSQL, "topic_read_floor", nextFloor); err != nil {
+					return false, err
+				}
+			}
+			if cursorsChanged {
+				if _, err := tx.Exec(upsertKVSQL, "topic_read_cursors", cursorsJSON); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
+		})
+		cancel()
+		if err != nil {
+			return MarkChatReadResult{
+				LastReadEntryID:  curLast,
+				TopicReadFloor:   curFloor,
+				TopicReadCursors: cloneStringMap(curCursors),
+				Changed:          false,
+			}, err
 		}
 		if sp.saved != nil {
-			sp.saved.kv["last_read_entry_id"] = id
+			if lastChanged {
+				sp.saved.kv["last_read_entry_id"] = nextLast
+			}
+			if floorChanged {
+				sp.saved.kv["topic_read_floor"] = nextFloor
+			}
+			if cursorsChanged {
+				sp.saved.kv["topic_read_cursors"] = cursorsJSON
+			}
 		}
 	}
-	sp.st.LastReadEntryID = id
+	sp.st.LastReadEntryID = nextLast
+	sp.st.TopicReadFloor = nextFloor
+	sp.st.TopicReadCursors = nextCursors
+	sp.dirtyGen++
 	sp.broadcastSSELocked()
-	return id, true, nil
+	return MarkChatReadResult{
+		LastReadEntryID:  nextLast,
+		TopicReadFloor:   nextFloor,
+		TopicReadCursors: cloneStringMap(nextCursors),
+		Changed:          true,
+	}, nil
 }
 
 var (

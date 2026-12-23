@@ -108,13 +108,20 @@ func TestLegacyChatterTriggerSemanticallyHiddenDespiteVisibleSpawn(t *testing.T)
 		t.Fatalf("resolveReplyQuoteLocked(%s) = (%+v, %q), want Entry=e-human", legacy.ID, q, warn)
 	}
 
-	// A report is visible and must keep its own quote rather than dereferencing.
+	// Raw worker report events are also hidden from the main timeline (matching
+	// frontend isHiddenSuperEntry), so report triggers dereference to the human
+	// origin while preserving worker provenance metadata.
 	if !workerTriggerSemanticallyHidden(legacy, "img-fix") {
 		t.Fatal("finished-turn trigger should be semantically hidden")
 	}
 	report := &Trigger{ID: "t-report", Source: "worker", Thread: mainThread, From: "img-fix", Ref: "img-fix",
-		Text: "report from img-fix:\n修好了"}
-	if workerTriggerSemanticallyHidden(report, "img-fix") {
-		t.Fatal("report trigger must not be semantically hidden")
+		Text: "report from img-fix:\n修好了", At: now.Add(-30 * time.Second)}
+	sp.st.Triggers = append(sp.st.Triggers, report)
+	if !workerTriggerSemanticallyHidden(report, "img-fix") {
+		t.Fatal("report trigger must be semantically hidden to dereference to human origin")
+	}
+	rq, _, rwarn := sp.resolveReplyQuoteLocked(report.ID, "")
+	if rq == nil || rwarn != "" || rq.Entry != "e-human" || rq.Who != "你" || rq.Worker != "img-fix" {
+		t.Fatalf("resolveReplyQuoteLocked(report) = (%+v, %q), want deref Entry=e-human Worker=img-fix", rq, rwarn)
 	}
 }

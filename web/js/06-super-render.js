@@ -340,7 +340,7 @@
         && prevMarkerStale && (!hydratedFromCache || liveSuperSynced)) {
         const latestLiveId = latestPersistedEntryId(liveEntries);
         if (latestLiveId && entryIdNum(latestLiveId) > prevCurN) {
-          commitChatRead(latestLiveId, { immediate: false, skipThreadsRender: true });
+          commitChatRead(latestLiveId, { immediate: false, timelineOnly: true, skipThreadsRender: true });
         }
       }
       const unreadNow = computeUnreadInfo(liveEntries, readCursorId);
@@ -427,6 +427,8 @@
       superThreadWorkerFingerprint(),
       spawnAttributionFingerprint(allEntries),
       superAsksGen,
+      _topicReadGen,
+      trFl || "",
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
       routerRegionErr ? `${routerRegionErr.code}:${routerRegionErr.kind || ""}:${routerRegionErr.at || ""}` : "",
@@ -535,9 +537,8 @@
         if (!c || c.role !== "collie" || !c.id || isHiddenSuperEntry(c)) continue;
         if (c.tone === "quota-switch" || c.tone === "peer-note") continue;
         if (Array.isArray(c.switch_options) && c.switch_options.length > 0) continue;
-        if (typeof c.re?.worker === "string" && c.re.worker.trim()) continue;
         const targetId = typeof c.re?.entry === "string" ? c.re.entry.trim() : "";
-        if (!targetId || targetId === c.id) continue;
+        if (!targetId || targetId === c.id || (c.re?.worker && String(c.re.who || "").trim() === String(c.re.worker).trim())) continue;
         if (seen.has(c.id)) continue;
         seen.add(c.id);
         const summary = inPlaceReplySummaryText(c);
@@ -727,8 +728,9 @@
       };
     }
     const targetId = q.entry || (q.worker ? findWorkerEventBeforeEntry(allEntries, q.worker, idx) : "");
-    const isWorkerQuote = !synthesizedTopic && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k)
-      || (targetId && (threadInfo.byId.get(targetId)?.role === "event" || knownThreadInfo.byId.get(targetId)?.role === "event")));
+    const tEnt = targetId ? (threadInfo.byId.get(targetId) || knownThreadInfo.byId.get(targetId)) : null;
+    const isHumanTarget = !!(targetId && (tEnt?.role === "user" || (tEnt?.role === "collie" && tEnt.pick) || /^(?:你|你选择了|You|You picked)$/.test(String(q.who || "").trim())));
+    const isWorkerQuote = !synthesizedTopic && !isHumanTarget && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k) || tEnt?.role === "event");
     const hasNamedTopic = !!(trTh && trTh.topic);
     const openRoot = trTh && (
       (trTh.totalCount >= 2 && (!isWorkerQuote || hasNamedTopic))
@@ -1107,7 +1109,13 @@
     const isSilentAck = ms?.kind === "silent_ack";
     const hasReaction = !!(ms && (ms.kind === "reaction" || (ms.kind === "silent_ack" && Array.isArray(ms.reactions) && ms.reactions.some((r) => !r.implicitSilentAck))));
     const isMsgState = !!ms && ms.kind !== "silent_ack" && ms.kind !== "reaction";
-    const replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    let replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    if (replyJump?.replyId) {
+      const jr = st.knownThreadInfo?.allMsgToRoot?.get(replyJump.replyId) || st.threadInfo?.allMsgToRoot?.get(replyJump.replyId) || eRoot || "";
+      const jTh = jr && (st.knownThreadInfo?.allThreads?.get(jr) || st.threadInfo?.allThreads?.get(jr));
+      const jTp = jr && st.topicByRoot?.get(jr);
+      if (jTh && !jTp?.closed && isTopicVisuallyUnread(jTh, jTp)) replyJump = { ...replyJump, unread: true };
+    }
     const rjSig = replyJumpSig(replyJump);
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtHasBody = !!(e.id && (getInlineDraft(e.id).trim() || getInlineFiles(e.id).length));
@@ -1880,11 +1888,16 @@
         if (allEntries[i]?.id) entryById.set(allEntries[i].id, allEntries[i]);
       }
       const adjacentInPlaceKeys = computeAdjacentInPlaceKeys(allEntries, [knownEntries, anchorWin?.inPlaceEntries]);
+      const topicByRoot = new Map();
+      for (const t of sup.topics || []) {
+        if (t?.root_id) topicByRoot.set(t.root_id, t);
+      }
       const st = {
         allEntries,
         adjacentInPlaceKeys,
         threadInfo: curThreadInfo,
         knownThreadInfo,
+        topicByRoot,
         entryById,
         inPlaceByTarget: indexSuperInPlaceReceipts(allEntries, [knownEntries, anchorWin?.inPlaceEntries], adjacentInPlaceKeys),
         inPlaceCollieReplies: indexInPlaceCollieReplies(allEntries, knownEntries),

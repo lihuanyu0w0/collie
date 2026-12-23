@@ -2052,7 +2052,10 @@ func buildTopicGroups(es []*Entry, workers map[string]*Worker) []SuperTopicView 
 			return ""
 		}
 		if m.Re.Worker != "" {
-			return ""
+			who := strings.TrimSpace(m.Re.Who)
+			if who != "你" && who != "你选择了" && who != "You" && who != "You picked" {
+				return ""
+			}
 		}
 		if knownWorkers[strings.TrimSpace(m.Re.Who)] {
 			return ""
@@ -2825,7 +2828,8 @@ func projectTopicsWithBusy(groups []SuperTopicView, now time.Time, st *State, pe
 	timerByTopic := activeWaitingTimersByTopic(st)
 	pins := normalizePinnedTopics(st.PinnedTopics)
 	closedTopics := normalizeClosedTopics(st.ClosedTopics)
-	read := idNum(st.LastReadEntryID)
+	topicReadFloor := effectiveTopicReadFloor(st)
+	hasReadState := topicReadFloor > 0 || idNum(st.LastReadEntryID) > 0
 	for _, g := range groups {
 		tk := normalizeTopicKey(g.Topic)
 		g.Progress = progress[g.RootID]
@@ -2893,7 +2897,10 @@ func projectTopicsWithBusy(groups []SuperTopicView, now time.Time, st *State, pe
 			sinceCopy := busySince
 			g.RouterBusySince = &sinceCopy
 		}
-		g.Unread = g.LatestRole == "collie" && read > 0 && idNum(g.LatestID) > read
+		topicReadCur := lookupTopicReadCursorNum(st.TopicReadCursors, g.Topic, g.RootID)
+		effRead := max(topicReadCur, topicReadFloor)
+		inReadAge := g.LatestAt.IsZero() || now.IsZero() || now.Sub(g.LatestAt) <= topicReadCursorMaxAge
+		g.Unread = g.LatestRole == "collie" && hasReadState && inReadAge && idNum(g.LatestID) > effRead
 		g.Closed = isTopicClosed(g, closedTopics)
 		if g.Closed {
 			g.PendingIDs = nil
