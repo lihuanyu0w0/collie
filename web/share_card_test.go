@@ -223,6 +223,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
       },
       closest(sel) {
         if (sel === "[data-sc-ctx]" && this.dataset.scCtx) return this;
+        if (sel === "button[data-sc-width]" && this.tagName === "BUTTON" && this.dataset.scWidth) return this;
+        if (sel === "#sc-theme-toggle" && this.id === "sc-theme-toggle") return this;
         if (sel === "[data-sc-pick]" && this.dataset.scPick) return this;
         if (sel === "#sc-live-card [data-rid]" && this.dataset.rid) return this;
         return null;
@@ -240,10 +242,14 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
   function matchSel(el, sel) {
     if (!el || !sel) return false;
     if (sel.startsWith("#")) return el.id === sel.slice(1);
+    if (sel === ".sc-stage") return el.classList?.contains?.("sc-stage");
     if (sel === "span") return el.tagName === "SPAN";
     if (sel === "[data-sc-ctx]") return Boolean(el.dataset?.scCtx);
+    if (sel === "[data-sc-width]") return Boolean(el.dataset?.scWidth);
     const attrM = sel.match(/^\[data-sc-ctx="([^"]+)"\]$/);
     if (attrM) return el.dataset?.scCtx === attrM[1];
+    const wAttrM = sel.match(/^\[data-sc-width="([^"]+)"\]$/);
+    if (wAttrM) return el.dataset?.scWidth === wAttrM[1];
     return false;
   }
   function queryAll(root, sel, out = []) {
@@ -261,7 +267,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
   // Build lightweight modal DOM tree
   const modal = makeNode("DIALOG", "share-card-modal");
   const ids = [
-    "sc-theme-pill", "sc-modal-close", "sc-multi-box", "sc-multi-hint", "sc-multi-list",
+    "sc-theme-pill", "sc-theme-toggle", "sc-modal-close", "sc-stage", "sc-multi-box", "sc-multi-hint", "sc-multi-list",
     "sc-opt-eyebrow", "sc-opt-hide-user", "sc-opt-sanitize", "sc-opt-stamp",
     "sc-redact-counter", "sc-redact-reset", "sc-stage-tip-text",
     "sc-live-card", "sc-png-view", "sc-png-notice", "sc-png-img", "sc-png-meta",
@@ -269,8 +275,9 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
   ];
   const byId = new Map([["share-card-modal", modal]]);
   for (const id of ids) {
-    const tag = id.startsWith("sc-opt-") ? "INPUT" : (id === "sc-png-img" ? "IMG" : (id.endsWith("-btn") ? "BUTTON" : "DIV"));
+    const tag = id.startsWith("sc-opt-") ? "INPUT" : (id === "sc-png-img" ? "IMG" : ((id.endsWith("-btn") || id === "sc-theme-toggle") ? "BUTTON" : "DIV"));
     const n = makeNode(tag, id);
+    if (id === "sc-stage") n.classList.add("sc-stage");
     if (id === "sc-copy-btn") {
       const lbl = makeNode("SPAN", "sc-copy-btn-label");
       lbl.textContent = lang === "en" ? "Copy image" : "复制图片";
@@ -283,6 +290,11 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
   for (const mode of ["with-q", "reply-only", "multi"]) {
     const b = makeNode("BUTTON", "");
     b.setAttribute("data-sc-ctx", mode);
+    modal.appendChild(b);
+  }
+  for (const wm of ["standard", "wide"]) {
+    const b = makeNode("BUTTON", "");
+    b.setAttribute("data-sc-width", wm);
     modal.appendChild(b);
   }
 
@@ -672,7 +684,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
   const qrBoxCssStart = shareCss.indexOf(".sc-qr-box {");
   const qrBoxCssBlock = shareCss.slice(qrBoxCssStart, shareCss.indexOf("}", qrBoxCssStart) + 1);
   assert.equal(qrBoxCssBlock.includes("flex-shrink: 0;"), true, ".sc-qr-box enforces flex-shrink: 0");
-  assert.equal(qrBoxCssBlock.includes("width: 52px;") && qrBoxCssBlock.includes("height: 52px;") && qrBoxCssBlock.includes("border-radius: 0;"), true, ".sc-qr-box reserves exact 52px sharp square frame for Plan B");
+  assert.equal(qrBoxCssBlock.includes("width: 48px;") && qrBoxCssBlock.includes("height: 48px;") && qrBoxCssBlock.includes("border-radius: 6px;"), true, ".sc-qr-box reserves 48px micro-rounded (6px) scannable QR frame");
   const colRightStart = shareCss.indexOf(".sc-colophon-right {");
   const colRightBlock = shareCss.slice(colRightStart, shareCss.indexOf("}", colRightStart) + 1);
   assert.equal(colRightBlock.includes("flex-shrink: 0;") && /gap:\s*1[2-9]px;/.test(colRightBlock), true, ".sc-colophon-right sets flex-shrink: 0 and >=12px gap to prevent QR/URL overlap");
@@ -776,8 +788,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
 
   env.canvasDrawLogs.length = 0;
   const rendered = renderShareCanvas(model);
-  assert.equal(rendered.scale, 2, "normal card renders at 2x Retina");
-  assert.equal(rendered.width > 1200 && rendered.height > 800, true, "2x canvas dimensions are crisp Retina");
+  assert.equal(rendered.scale, 3, "normal card renders at 3x HD");
+  assert.equal(rendered.width === 760 * 3 && rendered.height > 1200, true, "3x HD canvas dimensions are 2280px wide");
 
   const paintLog = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
   const allCanvasText = paintLog.texts.join("\n");
@@ -1030,8 +1042,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     assert.equal(env.byId.get("sc-png-view").hidden, false, "real <img> preview container is visible on open");
     assert.equal(env.byId.get("sc-live-card").hidden, true, "DOM redact card stays hidden by default");
     await flushMicrotasks();
-    assert.equal(env.byId.get("sc-png-img").src.startsWith("blob:share-"), true, "default preview <img> receives rendered 2x PNG blob URL");
-    assert.equal(env.byId.get("sc-png-meta").textContent.includes("2× Retina"), true, "PNG metadata displays 2x Retina dimensions");
+    assert.equal(env.byId.get("sc-png-img").src.startsWith("blob:share-"), true, "default preview <img> receives rendered 3x HD PNG blob URL");
+    assert.equal(env.byId.get("sc-png-meta").textContent.includes("3× HD"), true, "PNG metadata displays 3x HD dimensions");
     assert.equal(env.byId.get("sc-png-notice").hidden, true, "no fallback notice is shown before any clipboard failure");
 
     // Standalone single message disables with-q and multi
@@ -2029,21 +2041,19 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     assert.equal(redSvgEnv.imageLoads.length, 0, "redacted SVG loads zero data URLs");
   }
 
-  // ─── 7e. Plan B Swiss Newspaper Broadsheet: full-bleed sheet, double-rule masthead, "问/Q" seal, short pullquote, 3 bug fixes & WCAG >=4.5:1 ───
+  // ─── 7e. Plan A Native HD Card: Collie native colors, 3x HD, 760px width, micro-rounded UI, amber WARNING & WCAG >=4.5:1 ───
   {
-    // 1) CSS contracts: full-bleed broadsheet sharp edges, editorial Q seal, amber WARNING callout, 52px square QR
-    assert.equal(shareCss.includes(".sc-q-seal {") && shareCss.includes("border: 1px solid var(--sc-accent);"), true, "share-card.css styles sharp vermilion .sc-q-seal");
+    assert.equal(shareCss.includes(".sc-q-seal {") && shareCss.includes("border-radius: 6px;"), true, "share-card.css styles micro-rounded neutral .sc-q-seal");
     assert.equal(shareCss.includes(".sc-callout.is-warning { border-left-color: var(--sc-attn); }"), true, "CSS WARNING callout uses amber --sc-attn");
     assert.equal(shareCss.includes(".sc-callout.is-warning .sc-callout-head { color: var(--sc-attn); }"), true, "CSS WARNING callout head uses amber --sc-attn");
     assert.equal(shareCss.includes(".sc-pullquote {"), true, "share-card.css styles short-quote .sc-pullquote monograph mode");
     const scCardStart = shareCss.indexOf(".sc-card {");
     const scCardBlock = shareCss.slice(scCardStart, shareCss.indexOf("}", scCardStart) + 1);
-    assert.equal(scCardBlock.includes("border-radius: 0;"), true, ".sc-card uses full-bleed sharp print edges");
+    assert.equal(scCardBlock.includes("border-radius: 10px;"), true, ".sc-card uses restrained 10px micro-rounded corners");
     const pngImgStart = shareCss.indexOf(".sc-png-img {");
     const pngImgBlock = shareCss.slice(pngImgStart, shareCss.indexOf("}", pngImgStart) + 1);
-    assert.equal(pngImgBlock.includes("border-radius: 0;"), true, ".sc-png-img uses sharp broadsheet edges");
+    assert.equal(pngImgBlock.includes("border: 0;") && pngImgBlock.includes("outline: 1px solid var(--sc-line);"), true, ".sc-png-img uses border:0 + outline to prevent border-box resampling blur");
 
-    // 2) Full-bleed Q&A broadsheet layout, single authoritative timestamp, NO "已连选 N 条", editorial "问" seal & "Collie · 答" byline
     const env = createShareEnv({ lang: "zh", theme: "light", coat: "border-collie" });
     const {
       resolveContextBundle, buildRenderModel, buildDomCardHtml,
@@ -2051,8 +2061,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     } = env.api._test;
     const lightPal = resolvePalette();
     const mCtx = env.ctx.document.createElement("canvas").getContext("2d");
-    assert.equal(lightPal.cardBg, "#f7f5f0", "border-collie light uses warm archival paper #f7f5f0");
-    assert.equal(lightPal.accent, "#b8332a", "border-collie light uses restrained Swiss vermilion #b8332a");
+    assert.equal(lightPal.cardBg, "#ffffff", "border-collie light uses Collie pure white #ffffff");
+    assert.equal(lightPal.accent, "#111111", "border-collie light uses Collie ink #111111");
 
     const BT = "\x60";
     const FENCE = BT + BT + BT;
@@ -2071,7 +2081,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
         "> 同步确认上游 max_conns 配置。",
       ].join("\n"),
     };
-    const qaBundle = resolveContextBundle({ target: qaReply, entries: [qaUser, qaReply], topic: "排查网关 P99 延迟", userLabel: "我", assistantName: "Collie" });
+    const qaBundle = resolveContextBundle({ target: qaReply, entries: [qaUser, qaReply], topic: "排查网关 P99 延迟", assistantName: "Collie" });
     const qaModel = buildRenderModel(qaBundle, {
       contextMode: "with-q", showEyebrow: true, hideUser: false, sanitize: false, showStamp: true, redactedIds: new Set(),
     });
@@ -2080,41 +2090,37 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     assert.equal(qaModel.eyebrowMeta.endsWith("· 问答"), true, "ZH Q&A masthead dateline ends with · 问答");
 
     const qaLayout = layoutCardCanvas(mCtx, qaModel, lightPal);
-    assert.equal(qaLayout.outerPad, 0, "Plan B full-bleed broadsheet has outerPad === 0");
-    assert.equal(qaLayout.totalW, 640, "Plan B broadsheet logical width is 640px");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "masthead"), true, "emits double-rule masthead op");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "editorial-q"), true, "emits left-aligned editorial-q op");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "broadsheet-byline"), true, "emits broadsheet-byline op");
+    assert.equal(qaLayout.outerPad, 0, "full-bleed native card has outerPad === 0");
+    assert.equal(qaLayout.totalW, 760, "standard logical width is 760px");
+    assert.equal(qaLayout.scale, 3, "default export scale is 3x HD");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "masthead"), true, "emits single-rule masthead op");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "editorial-q"), true, "emits rounded question block op");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "broadsheet-byline"), true, "emits 24px avatar byline op");
 
     env.canvasDrawLogs.length = 0;
     renderShareCanvas(qaModel, lightPal);
     const qaPaint = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
     const qaText = qaPaint.texts.join("\n");
-    assert.equal(qaPaint.rectCalls[0].x === 0 && qaPaint.rectCalls[0].y === 0 && qaPaint.rectCalls[0].w === 640 && qaPaint.rectCalls[0].fillStyle === "#f7f5f0", true, "first paint op fills full-bleed #f7f5f0 archival sheet");
-    assert.equal(qaPaint.texts.includes("问"), true, "Canvas renders editorial 问 seal");
+    assert.equal(qaPaint.rectCalls[0].x === 0 && qaPaint.rectCalls[0].y === 0 && qaPaint.rectCalls[0].w === 760 && qaPaint.rectCalls[0].fillStyle === "#ffffff", true, "first paint op fills full-bleed #ffffff sheet");
+    assert.equal(qaPaint.texts.includes("问"), true, "Canvas renders question badge");
     assert.equal(qaPaint.texts.includes("答"), true, "Canvas renders Collie · 答 micro-tag");
     assert.equal(qaText.includes("已连选"), false, "Canvas never renders 已连选 N 条");
     const expectedHHMM = new Date(qaUser.at).toTimeString().slice(0, 5);
-    const timeMatches = qaPaint.texts.filter((t) => t.includes(expectedHHMM));
-    assert.equal(timeMatches.length, 1, "timestamp appears exactly once on the entire card (in top masthead dateline only)");
-    // Bug fix #2: WARNING callout uses pal.attn (amber), NOT pal.accent (vermilion)
-    const warnBarRect = qaPaint.rectCalls.find((rc) => rc.w === 2.5 && rc.fillStyle === lightPal.attn);
-    assert.equal(Boolean(warnBarRect), true, "WARNING callout draws amber left rule using pal.attn (" + lightPal.attn + ")");
-    // Bug fix #3: steps colon has NO leading space before '：'
-    assert.equal(qaText.includes(" ："), false, "steps block never emits stray space before full-width colon");
-    assert.equal(qaText.includes("：捕获短连接风暴"), true, "steps block joins title and note directly with full-width colon");
+    assert.equal(qaPaint.texts.filter((t) => t.includes(expectedHHMM)).length, 1, "timestamp appears once in top masthead dateline");
+    assert.equal(Boolean(qaPaint.rectCalls.find((rc) => rc.w === 3 && rc.fillStyle === lightPal.attn)), true, "WARNING callout draws amber left bar");
+    assert.equal(qaText.includes(" ："), false, "steps block never emits stray space before colon");
+    assert.equal(qaText.includes("：捕获短连接风暴"), true, "steps block joins title and note directly with colon");
 
-    // 3) Dark mode special edition (#111113): lifted table header / code / quote surfaces + soft stone QR pad
     env.docEl.dataset.theme = "dark";
     const darkPal = resolvePalette();
-    assert.equal(darkPal.cardBg, "#111113", "border-collie dark uses #111113 dark-ink special edition");
-    assert.equal(darkPal.bg2 !== darkPal.cardBg && darkPal.tableHead !== darkPal.cardBg && darkPal.codeHead !== darkPal.codeBg, true, "dark mode lifts bg2/tableHead/codeHead clearly above cardBg");
-    assert.equal(darkPal.qrBg, "#c6c2b8", "dark mode QR uses muted warm stone quiet pad #c6c2b8 instead of blinding white");
+    assert.equal(darkPal.cardBg, "#111113", "border-collie dark uses #111113");
+    assert.equal(darkPal.bg2 !== darkPal.cardBg && darkPal.tableHead !== darkPal.cardBg && darkPal.codeHead !== darkPal.codeBg, true, "dark mode lifts surfaces above cardBg");
+    assert.equal(darkPal.qrBg, "#f7f7f6", "dark mode QR uses soft pure-white inner pad #f7f7f6");
     env.canvasDrawLogs.length = 0;
     renderShareCanvas(qaModel, darkPal);
     const darkPaint = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
-    assert.equal(darkPaint.rectCalls[0].fillStyle === "#111113", true, "dark broadsheet fills full-bleed #111113");
-    assert.equal(Boolean(darkPaint.rectCalls.find((rc) => rc.w === 2.5 && rc.fillStyle === darkPal.attn)), true, "dark WARNING callout uses warm amber pal.attn (" + darkPal.attn + ")");
+    assert.equal(darkPaint.rectCalls[0].fillStyle === "#111113", true, "dark card fills full-bleed #111113");
+    assert.equal(Boolean(darkPaint.rectCalls.find((rc) => rc.w === 3 && rc.fillStyle === darkPal.attn)), true, "dark WARNING callout uses warm amber pal.attn");
     env.docEl.dataset.theme = "light";
 
     // 4) Short quote automatic monograph pull-quote mode (20.5px/36px, 84% measure, golden-ratio breath, attribution)
@@ -2405,7 +2411,7 @@ for (const cell of row0.cells) {
 // 5) Single-line gentle font-size step-down (24 -> 22/20/18/16/15) before wrapping
 const stepText = [
   FENCE + "metrics",
-  "Throughput | 407.3K / 40.1 TB | steady",
+  "Throughput | 407.3K items / 40.1 TB | steady",
   "Errors | 0 | clean",
   "Latency | 42 ms | fast",
   FENCE,
@@ -2419,13 +2425,13 @@ const stepOp = layoutCardCanvas(mCtx, stepModel, pal).ops.find((o) => o.kind ===
 const stepC0 = stepOp.rows[0].cells[0];
 assert.equal(stepC0.valueLines.length === 1 && stepC0.valueSize >= 15 && stepC0.valueSize < 24, true, "moderately long value steps down gently (22/20/18/16/15px) on 1 line before wrapping (got size=" + stepC0.valueSize + ", lines=" + stepC0.valueLines.length + ")");
 
-// 6) 4-item 2x2 grid & 5-item 3-col (2 rows): independent row heights & zero stray left/orphan dividers
+// 6) 4-item single-row 4-col grid at >=688px innerW (+ 2x2 narrow fallback) & 5-item 3-col (2 rows)
 const m4Text = [
   FENCE + "metrics",
-  "Total Records | 420K | +12%",
-  "P99 Latency | 42 ms | -18%",
-  "Error Budget | 0.00% / 18h clean | zero alerts",
-  "Artifact Tag | BUILD_2026_12_10_LONG_TOKEN_ALPHA_BETA_GAMMA | checksum verified cleanly across shards",
+  "首屏包体积 | 840 KiB | -34.2%",
+  "FCP 耗时 | 410 ms | -185 ms",
+  "主线程阻塞 | 38 ms | -61%",
+  "离线命中 | 98.4% | +6.1%",
   FENCE,
 ].join("\n");
 const m4Entry = { id: "m-4col", role: "collie", at: "2026-12-10T06:27:00.000Z", text: m4Text };
@@ -2433,13 +2439,26 @@ const m4Bundle = resolveContextBundle({ target: m4Entry, entries: [m4Entry] });
 const m4Model = buildRenderModel(m4Bundle, {
   contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
 });
-assert.equal(buildDomCardHtml(m4Model).includes('data-cols="2"'), true, "DOM 4-item metrics emits data-cols=2 for 2x2 grid");
+assert.equal(buildDomCardHtml(m4Model).includes('data-cols="4"'), true, "DOM 4-item metrics emits data-cols=4 for single-row 4-col strip");
 const m4Op = layoutCardCanvas(mCtx, m4Model, pal).ops.find((o) => o.kind === "metrics");
-assert.equal(m4Op.cols, 2, "4 items lay out as 2x2 grid");
-assert.equal(m4Op.rows.length, 2, "4 items form 2 rows");
-assert.equal(m4Op.rows[0].h === 76 && m4Op.rows[1].h > m4Op.rows[0].h, true, "row 1 stays compact 76px while wrapped row 2 expands independently");
-assert.equal(m4Op.rows[0].sepY !== null && m4Op.rows[1].sepY === null, true, "draws row separator only between rows");
-assert.equal(m4Op.rows[1].cells[0].col === 0 && m4Op.rows[1].cells[0].xOff === 0, true, "row 2 col 1 starts flush-left with zero stray divider");
+assert.equal(m4Op.cols, 4, "4 items lay out on a single 4-col row at 688px inner width");
+assert.equal(m4Op.rows.length, 1, "4 items occupy 1 compact row");
+assert.equal(m4Op.rows[0].cells.length, 4, "all 4 cells sit side by side on row 1");
+assert.equal(m4Op.rows[0].cells[0].tone, "", "'-34.2%' delta uses neutral tone (not red)");
+assert.equal(m4Op.rows[0].cells[3].tone, "pos", "'+6.1%' delta uses positive tone");
+
+// Nested inside <details> (availW = 670 < 688), 4-item metrics gracefully folds back to 2x2
+const m4NestedText = "<details><summary>展开</summary>\n\n" + m4Text + "\n</details>";
+const m4NestedEntry = { id: "m-4col-det", role: "collie", at: "2026-12-10T06:27:30.000Z", text: m4NestedText };
+const m4NestedBundle = resolveContextBundle({ target: m4NestedEntry, entries: [m4NestedEntry] });
+const m4NestedModel = buildRenderModel(m4NestedBundle, {
+  contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
+});
+const m4NestedDetOp = layoutCardCanvas(mCtx, m4NestedModel, pal).ops.find((o) => o.kind === "details");
+const m4NestedOp = m4NestedDetOp.children.find((o) => o.kind === "metrics");
+assert.equal(m4NestedOp.cols === 2 && m4NestedOp.rows.length === 2, true, "4-item metrics folds cleanly to 2x2 when availW < 688");
+assert.equal(m4NestedOp.rows[0].sepY !== null && m4NestedOp.rows[1].sepY === null, true, "draws row separator only between rows");
+assert.equal(m4NestedOp.rows[1].cells[0].col === 0 && m4NestedOp.rows[1].cells[0].xOff === 0, true, "row 2 col 1 starts flush-left with zero stray divider");
 
 const m5Text = [
   FENCE + "metrics",
@@ -2462,5 +2481,253 @@ assert.equal(m5Op.rows[0].cells.length === 3 && m5Op.rows[1].cells.length === 2,
 
 	if out, err := runNodeScript(t, "", script); err != nil {
 		t.Fatalf("share card metrics overflow tests failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestShareCardPlanANativeHDAndWide(t *testing.T) {
+	t.Parallel()
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+
+// 1) Static CSS/HTML contracts for Plan A
+assert.equal(shareCss.includes(".sc-turn-user {") && shareCss.includes("border-radius: 10px;") && shareCss.includes("background: var(--sc-q-bg);"), true, "question section renders as soft micro-gray rounded block");
+assert.equal(shareCss.includes(".sc-colophon-paw {"), true, "colophon renders forest-green paw beside left emblem");
+const pngImgStart = shareCss.indexOf(".sc-png-img {");
+const pngImgBlock = shareCss.slice(pngImgStart, shareCss.indexOf("}", pngImgStart) + 1);
+assert.equal(pngImgBlock.includes("border: 0;") && pngImgBlock.includes("outline: 1px solid var(--sc-line);") && pngImgBlock.includes("box-sizing: content-box;"), true, ".sc-png-img fixes 2px border-box blur");
+const pngMetaStart = shareCss.indexOf(".sc-png-meta {");
+const pngMetaBlock = shareCss.slice(pngMetaStart, shareCss.indexOf("}", pngMetaStart) + 1);
+assert.equal(pngMetaBlock.includes("position: sticky"), false, ".sc-png-meta no longer overlays preview scroll");
+assert.equal(shareSrc.includes('<span class="sc-png-meta" id="sc-png-meta">—</span>'), true, "modal footer hosts #sc-png-meta");
+assert.equal(shareSrc.includes('"share.optHideUser": "隐藏时间"') && shareSrc.includes('"share.optHideUser": "Hide timestamp"'), true, "toggle copy accurately reads Hide timestamp");
+assert.equal(shareSrc.includes("share.anonUser") || shareSrc.includes("userLabel"), false, "dead userLabel/anonUser code removed");
+
+// 2) Lightweight modal + Canvas sandbox
+function makeClassList(el) {
+  const s = new Set();
+  const sync = () => { el._cls = [...s].join(" "); };
+  return {
+    add: (...cs) => { cs.forEach((c) => c && s.add(c)); sync(); },
+    remove: (...cs) => { cs.forEach((c) => s.delete(c)); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !s.has(c) : !!f; if (on) s.add(c); else s.delete(c); sync(); return on; },
+    contains: (c) => s.has(c),
+  };
+}
+function makeNode(tag, id = "") {
+  const attrs = new Map();
+  const listeners = new Map();
+  const el = {
+    tagName: tag.toUpperCase(), id, children: [], dataset: {}, style: {}, hidden: false, disabled: false, checked: false, open: false, src: "",
+    textContent: "", innerHTML: "",
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[camel] = String(v);
+      }
+    },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    hasAttribute(k) { return attrs.has(k); },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      if (ev.bubbles && this.parentNode) this.parentNode.dispatchEvent(ev);
+    },
+    appendChild(c) {
+      Object.defineProperty(c, "parentNode", { value: this, configurable: true, enumerable: false, writable: true });
+      this.children.push(c);
+      return c;
+    },
+    click() { this.dispatchEvent({ type: "click", target: this, bubbles: true, preventDefault() {} }); },
+    showModal() { this.open = true; },
+    close() { if (!this.open) return; this.open = false; this.dispatchEvent({ type: "close", target: this }); },
+    closest(sel) {
+      if (sel === "[data-sc-ctx]" && this.dataset.scCtx) return this;
+      if (sel === "button[data-sc-width]" && this.tagName === "BUTTON" && this.dataset.scWidth) return this;
+      if (sel === "#sc-theme-toggle" && this.id === "sc-theme-toggle") return this;
+      return null;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const ch of n.children || []) {
+          const hit = (sel.startsWith("#") && ch.id === sel.slice(1))
+            || (sel === ".sc-stage" && ch.classList.contains("sc-stage"))
+            || (sel === "[data-sc-ctx]" && Boolean(ch.dataset.scCtx))
+            || (sel === "[data-sc-width]" && Boolean(ch.dataset.scWidth))
+            || (sel.startsWith('[data-sc-width="') && ch.dataset.scWidth === sel.slice(16, -2))
+            || (sel.startsWith('[data-sc-ctx="') && ch.dataset.scCtx === sel.slice(14, -2));
+          if (hit) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, configurable: true, enumerable: false, writable: true });
+  el.classList = makeClassList(el);
+  return el;
+}
+
+const modal = makeNode("DIALOG", "share-card-modal");
+const byId = new Map([["share-card-modal", modal]]);
+for (const [tag, id] of [
+  ["SPAN", "sc-theme-pill"], ["BUTTON", "sc-theme-toggle"], ["BUTTON", "sc-modal-close"],
+  ["DIV", "sc-stage"], ["DIV", "sc-multi-box"], ["P", "sc-multi-hint"], ["DIV", "sc-multi-list"],
+  ["INPUT", "sc-opt-eyebrow"], ["INPUT", "sc-opt-hide-user"], ["INPUT", "sc-opt-sanitize"], ["INPUT", "sc-opt-stamp"],
+  ["SPAN", "sc-redact-counter"], ["BUTTON", "sc-redact-reset"], ["SPAN", "sc-stage-tip-text"],
+  ["ARTICLE", "sc-live-card"], ["DIV", "sc-png-view"], ["P", "sc-png-notice"], ["IMG", "sc-png-img"],
+  ["SPAN", "sc-png-meta"], ["BUTTON", "sc-preview-toggle"], ["BUTTON", "sc-copy-btn"], ["BUTTON", "sc-download-btn"],
+]) {
+  const n = makeNode(tag, id);
+  if (id === "sc-stage") n.classList.add("sc-stage");
+  modal.appendChild(n);
+  byId.set(id, n);
+}
+for (const m of ["with-q", "reply-only", "multi"]) {
+  const b = makeNode("BUTTON"); b.setAttribute("data-sc-ctx", m); modal.appendChild(b);
+}
+for (const w of ["standard", "wide"]) {
+  const b = makeNode("BUTTON"); b.setAttribute("data-sc-width", w); modal.appendChild(b);
+}
+
+const drawLogs = [];
+function makeCanvas() {
+  const ops = { fillStyles: [], rectCalls: [], texts: [] };
+  drawLogs.push(ops);
+  const ctx2d = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+    globalAlpha: 1, textAlign: "left", textBaseline: "alphabetic",
+    save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arcTo() {}, arc() {}, ellipse() {},
+    bezierCurveTo() {}, quadraticCurveTo() {}, clip() {}, stroke() {},
+    fill() { ops.fillStyles.push(this.fillStyle); },
+    fillRect(x, y, w, h) { ops.fillStyles.push(this.fillStyle); ops.rectCalls.push({ x, y, w, h, fillStyle: this.fillStyle }); },
+    fillText(s) { ops.texts.push(String(s)); ops.fillStyles.push(this.fillStyle); },
+    measureText(s) {
+      let w = 0;
+      for (const ch of String(s || "")) w += /[\u2e80-\uffff]/.test(ch) ? 13 : 7;
+      return { width: w };
+    },
+  };
+  return {
+    width: 0, height: 0,
+    getContext: () => ctx2d,
+    toBlob: (cb) => Promise.resolve().then(() => cb({ size: 64 * 1024, type: "image/png" })),
+    toDataURL: () => "data:image/png;base64,AA==",
+  };
+}
+
+const docEl = { lang: "zh-CN", dataset: { theme: "dark", coat: "border-collie", font: "sans" }, getAttribute: () => "zh-CN", setAttribute() {} };
+const downloads = [];
+const ctx = {
+  Math, Number, String, Boolean, Object, Array, Set, Map, Uint8Array, Promise, Date, RegExp, Error,
+  TextEncoder, encodeURIComponent, decodeURIComponent,
+  setTimeout: () => 1, clearTimeout() {},
+  navigator: { language: "zh-CN", languages: ["zh-CN"], userAgent: "Mozilla/5.0", platform: "Linux" },
+  matchMedia: (q) => ({ matches: q.includes("dark") ? docEl.dataset.theme === "dark" : false, addEventListener() {} }),
+  localStorage: { getItem: () => null, setItem() {} },
+  URL: { createObjectURL: () => "blob:plan-a", revokeObjectURL() {} },
+  addEventListener() {}, dispatchEvent() {},
+  document: {
+    documentElement: docEl,
+    body: { appendChild(el) { if (el.tagName === "A") downloads.push(el.download); } },
+    querySelector: (s) => (s === "#share-card-modal" ? modal : modal.querySelector(s)),
+    querySelectorAll: (s) => modal.querySelectorAll(s),
+    createElement: (tag) => {
+      if (String(tag).toLowerCase() === "canvas") return makeCanvas();
+      const a = makeNode(tag);
+      a.click = () => { if (a.tagName === "A") downloads.push(a.download); };
+      a.remove = () => {};
+      return a;
+    },
+  },
+};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+vm.runInNewContext(shareSrc, ctx, { filename: "web/share-card.js" });
+
+const SC = ctx.__collieShareCard;
+const T = SC._test;
+const mCtx = ctx.document.createElement("canvas").getContext("2d");
+
+// 3) Collie native tokens, integer scale step-down, non-red '-' metrics, table right->left gutter
+const lightPal = T.resolvePalette("light");
+const darkPal = T.resolvePalette("dark");
+assert.equal(lightPal.cardBg === "#ffffff" && lightPal.bg2 === "#f7f7f6" && lightPal.fg === "#111111" && lightPal.line === "#e9e9e6" && lightPal.paw === "#1f7a4d", true, "border-collie light aligns with Collie native palette");
+assert.equal(darkPal.cardBg === "#111113" && darkPal.bg2 === "#151518" && darkPal.fg === "#ededeb" && darkPal.line === "#26262b" && darkPal.paw === "#5ec48c" && darkPal.qrBg === "#f7f7f6", true, "border-collie dark aligns with Collie native palette + white QR pad");
+assert.equal(T.pickSafeExportScale(760, 1200), 3, "standard card exports at 3x HD");
+assert.equal(T.pickSafeExportScale(920, 1200), 3, "wide card exports at 3x HD");
+assert.equal(T.pickSafeExportScale(760, 3200), 2, "tall card steps cleanly to integer 2x");
+assert.equal(T.pickSafeExportScale(760, 6200), 1, "ultra-tall card steps cleanly to integer 1x");
+
+const metrics = T.parseMetricsBlock("首屏包体积 | 840 KiB | -34.2%\nFCP 耗时 | 410 ms | -185 ms\n离线命中 | 98.4% | +6.1%\n错误率 | 3.2% | +2.1% | danger");
+assert.equal(metrics[0].tone === "" && metrics[1].tone === "", true, "'-' deltas default to neutral gray instead of red");
+assert.equal(metrics[2].tone === "pos" && metrics[3].tone === "neg", true, "'+' and explicit 'danger' keep semantic tones");
+
+const colPads = T.computeTableColPads(4, ["left", "right", "right", "left"]);
+assert.equal(colPads[2].right + colPads[3].left, 36, "right-to-left adjacent columns get 36px separation gutter");
+
+// 4) Go code syntax highlighting + word-boundary wrapping
+const goLines = [
+  "ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
+  "if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {",
+];
+const hlGo = T.tokenizeCodeBlock(goLines, "go");
+assert.equal(hlGo[1].some((t) => t.text === "if" && t.cls === "k"), true, "Go keyword highlighted");
+assert.equal(hlGo[0].some((t) => t.text === "NotifyContext" && t.cls === "fn"), true, "Go function call highlighted");
+assert.equal(hlGo[0].some((t) => t.text === "SIGTERM" && t.cls === "ty"), true, "Go type/const highlighted");
+const w0 = T.wrapCodeTokenLine(mCtx, hlGo[0], 450, "400 11.5px monospace").map((l) => l.segs.map((s) => s.text).join(""));
+assert.equal(w0.length >= 2 && w0.some((ln) => ln.includes("syscall.SIGTERM")) && w0.every((ln) => !/^\s*,/.test(ln)), true, "syscall.SIGTERM stays intact without leading comma: " + JSON.stringify(w0));
+const w1 = T.wrapCodeTokenLine(mCtx, hlGo[1], 450, "400 11.5px monospace").map((l) => l.segs.map((s) => s.text).join(""));
+assert.equal(w1.some((ln) => ln.includes("http.ErrServerClosed")), true, "http.ErrServerClosed stays intact: " + JSON.stringify(w1));
+
+// 5) Interactive modal: temporary light/dark export toggle + 760/920px width switch + forest-green paw + zero 0.5px rules
+const BT = "\x60";
+const FENCE = BT + BT + BT;
+const u1 = { id: "u1", role: "user", at: "2026-12-23T02:05:00Z", text: "Go 优雅退出怎么写？" };
+const a1 = { id: "a1", role: "collie", at: "2026-12-23T02:06:00Z", re: { entry: "u1" }, text: FENCE + "go\n" + goLines.join("\n") + "\n" + FENCE };
+SC.init({ getContext: () => ({ target: a1, entries: [u1, a1], topic: "Go 优雅退出", assistantName: "Collie" }), toast() {} });
+assert.equal(SC.open("a1"), true, "opens modal in dark Collie theme");
+assert.equal(docEl.dataset.theme, "dark", "global theme is dark");
+assert.equal(byId.get("sc-stage").getAttribute("data-sc-theme"), "dark", "stage starts dark");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes("#5ec48c"), true, "dark card paints dark forest-green paw #5ec48c");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes(T.HL_PALETTES.dark.k), true, "dark code block uses dark --hl-k highlight");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls.some((rc) => rc.h === 0.5 || rc.w === 0.5), false, "zero blurry 0.5px lines on canvas");
+
+// Toggle export card temporarily to light -> global theme stays dark!
+byId.get("sc-theme-toggle").click();
+assert.equal(docEl.dataset.theme, "dark", "global Collie theme NEVER mutated");
+assert.equal(T.state.themeOverride, "light", "themeOverride switched to light");
+assert.equal(byId.get("sc-theme-pill").textContent.includes("浅色"), true, "header pill updates to light");
+assert.equal(byId.get("sc-stage").getAttribute("data-sc-theme"), "light", "stage updates to light");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls[0].fillStyle, "#ffffff", "re-rendered canvas uses pure white #ffffff");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes("#1f7a4d"), true, "light card paints forest-green paw #1f7a4d");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes(T.HL_PALETTES.light.k), true, "light code block uses light --hl-k highlight");
+
+// Toggle width to 920px wide
+modal.querySelector('[data-sc-width="wide"]').click();
+assert.equal(T.state.widthMode, "wide", "widthMode switches to wide");
+assert.equal(modal.getAttribute("data-card-width"), "wide", "modal marks data-card-width=wide");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls[0].w, 920, "canvas widens to 920px");
+
+// Close resets temporary override cleanly
+SC.close();
+assert.equal(T.state.themeOverride, "", "closing modal clears temporary theme override");
+`
+
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("Plan A native HD & wide tests failed: %v\n%s", err, string(out))
 	}
 }
