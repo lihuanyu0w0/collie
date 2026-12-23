@@ -7632,11 +7632,12 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 
 /* ─── topic filter header (.topic-crumb) ─── */
 .topic-crumb {
-  --tc-x: 50%; --tc-s: 0px; --tc-l: 204px; --tc-r: 172px;
-  position: absolute; top: 50%; left: var(--tc-x); z-index: 2;
+  --tc-x: calc((100% - var(--col)) / 2); --tc-s: 0px; --tc-l: 224px; --tc-r: 160px;
+  --tc-rx: max(var(--tc-r), var(--tc-x));
+  position: absolute; top: 50%; right: var(--tc-rx); z-index: 2;
   display: inline-flex; align-items: center; gap: 6px; min-width: 0;
-  max-width: clamp(0px, 2 * min(var(--tc-x) + var(--tc-s) - var(--tc-l), 100% - var(--tc-r) - var(--tc-x) - var(--tc-s)), var(--col));
-  transform: translate(calc(-50% + var(--tc-s)), -50%);
+  max-width: clamp(0px, 100% - var(--tc-rx) + var(--tc-s) - var(--tc-l), var(--col));
+  transform: translate(var(--tc-s), -50%);
 }
 .topic-crumb[hidden], .tsb-title-btn[hidden], .tsb-rename-form[hidden], .tsb-rename-err[hidden],
 .tsb-more-item[hidden], .tsb-more-sep[hidden], .tsb-mob-back { display: none; }
@@ -18367,9 +18368,9 @@ html.is-idle .np-skel-bar { animation: none; }
     left: calc(50% + (var(--comp-pl) - var(--comp-pr)) / 2);
   }
   .app:not(.has-drawer) #v-collie .topic-crumb {
-    --tc-x: calc(50% + min(0px, ((100% - var(--col)) / 2 - (var(--notes-safe-right) - var(--notes-shift-abs))) / 2));
+    --tc-x: max(calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
-  #v-collie.has-notes .topic-crumb { --tc-s: var(--notes-shift); --tc-r: 108px; }
+  #v-collie.has-notes .topic-crumb { --tc-s: var(--notes-shift); --tc-r: 96px; }
   #v-collie.has-notes.is-collie-gliding .thread,
   #v-collie.has-notes.is-collie-gliding .working-row,
   #v-collie.has-notes.is-collie-gliding .composer {
@@ -18409,7 +18410,7 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .app #v-collie.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
   .app #v-collie.has-notes.notes-left .topic-crumb {
-    --tc-x: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); --tc-s: 0px; --tc-l: calc(var(--notes-dock-w) + 12px);
+    --tc-x: calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2); --tc-s: 0px; --tc-l: calc(var(--notes-dock-w) + 12px);
   }
   .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;

@@ -734,9 +734,9 @@ html.is-idle .np-skel-bar { animation: none; }
     left: calc(50% + (var(--comp-pl) - var(--comp-pr)) / 2);
   }
   .app:not(.has-drawer) #v-collie .topic-crumb {
-    --tc-x: calc(50% + min(0px, ((100% - var(--col)) / 2 - (var(--notes-safe-right) - var(--notes-shift-abs))) / 2));
+    --tc-x: max(calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
-  #v-collie.has-notes .topic-crumb { --tc-s: var(--notes-shift); --tc-r: 108px; }
+  #v-collie.has-notes .topic-crumb { --tc-s: var(--notes-shift); --tc-r: 96px; }
   #v-collie.has-notes.is-collie-gliding .thread,
   #v-collie.has-notes.is-collie-gliding .working-row,
   #v-collie.has-notes.is-collie-gliding .composer {
@@ -776,7 +776,7 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .app #v-collie.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
   .app #v-collie.has-notes.notes-left .topic-crumb {
-    --tc-x: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); --tc-s: 0px; --tc-l: calc(var(--notes-dock-w) + 12px);
+    --tc-x: calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2); --tc-s: 0px; --tc-l: calc(var(--notes-dock-w) + 12px);
   }
   .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;

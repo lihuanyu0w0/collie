@@ -112,7 +112,10 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		for _, want := range []string{
 			".topic-crumb {",
 			"--tc-x",
+			"--tc-rx",
 			"--tc-s",
+			"right: var(--tc-rx);",
+			"transform: translate(var(--tc-s), -50%);",
 			".app #v-collie.has-notes.notes-left .topic-crumb",
 			"#super-thread.is-tf-enter",
 			"#super-thread.is-tf-exit",
@@ -126,7 +129,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"@media (prefers-reduced-motion: reduce)",
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing Option 1 centered topic-crumb/motion rule %q", label, want)
+				t.Fatalf("%s missing right-aligned topic-crumb/motion rule %q", label, want)
 			}
 		}
 		for _, forbidden := range []string{
@@ -134,14 +137,16 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#v-collie.is-topic-filtered #super-thread { padding-top:",
 			"#v-collie.is-topic-filtered #collie-head-human { display: none; }",
 			"#v-collie.is-topic-filtered #collie-head-btn .chp-sub { display: none; }",
+			"left: var(--tc-x);",
+			"translate(calc(-50% + var(--tc-s)), -50%)",
 		} {
 			if strings.Contains(src, forbidden) {
-				t.Fatalf("%s must not alter header fade, thread padding-top, or left Collie title on topic filter (%q)", label, forbidden)
+				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain centered topic-crumb rule (%q)", label, forbidden)
 			}
 		}
 	}
 
-	// 3. Option 1 centered topic title lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">.
+	// 3. Right-aligned topic title lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">.
 	collieTopIdx := strings.Index(htmlSrc, `<div class="collie-top">`)
 	if collieTopIdx < 0 {
 		t.Fatalf("web/index.html missing .collie-top")
