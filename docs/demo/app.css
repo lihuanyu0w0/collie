@@ -2176,8 +2176,12 @@ html.is-idle .working-row .wk-t {
 .chatbg .thread { overflow: visible; min-height: 100%; }
 .chatbg .thread:has(+ .working-row:not([hidden])) { min-height: 0; }
 #v-collie > .viewer.chatbg {
+  display: flex;
+  flex-direction: column;
   overflow-anchor: none;
 }
+#super-thread { flex: 1 0 auto; }
+#super-working { flex: none; }
 /* Compact tail clearance kept independent of #super-jump so jump-button visibility never shifts scroll geometry. */
 #v-collie > .viewer.chatbg:has(> #super-thread > :is(.say, .mine, .event)) {
   --super-tail-clearance: 10px;
