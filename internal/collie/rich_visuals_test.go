@@ -1061,6 +1061,42 @@ async function testSvgSafeDirectRender() {
   const darkInk = R.sanitizeSvgElement('<svg viewBox="0 0 100 40"><path d="M0 20 L100 20" stroke="#111111" fill="none"/></svg>');
   assert.ok(darkInk && darkInk.lightCanvas === true, "dark-ink-only SVG enables lightCanvas for dark-mode legibility");
 
+  // Regression: CSS custom properties (--*) and @media (prefers-color-scheme: dark) must survive sanitization
+  const varThemeSvg = [
+    '<svg viewBox="0 0 240 80">',
+    '  <style>',
+    '    svg { --bg: var(--collie-bg, #faf9f6); --ink: var(--collie-ink, #1c212b); }',
+    '    @media (prefers-color-scheme: dark) { svg { --bg: #111113; --ink: #ededeb; } }',
+    '    .bg { fill: var(--bg); } .lbl { fill: var(--ink); }',
+    '  </style>',
+    '  <rect class="bg" width="240" height="80"/>',
+    '  <text class="lbl" x="12" y="40">Dark Mode</text>',
+    '</svg>',
+  ].join("\n");
+  const varRes = R.sanitizeSvgElement(varThemeSvg);
+  assert.ok(varRes && varRes.node, "var-based dark-mode SVG sanitizes cleanly");
+  const varOut = varRes.node.outerHTML;
+  assert.ok(varOut.includes("--bg:var(--collie-bg, #faf9f6)"), "custom --bg var with --collie-bg fallback preserved: " + varOut);
+  assert.ok(varOut.includes("--ink:var(--collie-ink, #1c212b)"), "custom --ink var with --collie-ink fallback preserved: " + varOut);
+  assert.ok(varOut.includes("@media (prefers-color-scheme:dark)") && varOut.includes("--bg:#111113") && varOut.includes("--ink:#ededeb"), "@media (prefers-color-scheme: dark) custom var overrides preserved: " + varOut);
+  assert.equal(varRes.lightCanvas, false, "adaptive custom-var SVG must NOT trigger lightCanvas");
+
+  // Regression: malicious values inside CSS custom properties must still be strictly stripped
+  const evilVarSvg = [
+    '<svg viewBox="0 0 120 40">',
+    '  <style>',
+    '    svg { --ok: #15803d; --u: url(https://evil.example/x.png); --j: javascript:alert(1); --e: expression(alert(2)); }',
+    '    .box { fill: var(--ok); }',
+    '  </style>',
+    '  <rect class="box" width="120" height="40"/>',
+    '</svg>',
+  ].join("\n");
+  const evilVarRes = R.sanitizeSvgElement(evilVarSvg);
+  assert.ok(evilVarRes && evilVarRes.node, "evil-var SVG still sanitizes safely");
+  const evilVarOut = evilVarRes.node.outerHTML;
+  assert.ok(evilVarOut.includes("--ok:#15803d"), "safe custom var value preserved");
+  assert.ok(!/evil\.example|javascript:|expression\(|--u:|--j:|--e:/i.test(evilVarOut), "malicious custom var values strictly stripped: " + evilVarOut);
+
   // Non-<svg> root & malformed XML must return null and silently fall back to plain code block
   assert.equal(R.sanitizeSvgElement("<div>not svg</div>"), null, "non-svg root rejected");
   assert.equal(R.sanitizeSvgElement("<svg><rect></svg>"), null, "malformed XML rejected");
@@ -1137,6 +1173,13 @@ async function testSvgSafeDirectRender() {
   assert.equal(animSvgCard.icoPause.hidden, false);
   assert.equal(animSvgCard.icoPlay.hidden, true);
   assert.equal(animSvgCard.stage.querySelector("svg")._animPaused, false, "resuming calls svg.unpauseAnimations()");
+
+  // Adaptive custom-var SVG card does NOT set .is-light-canvas or data-rv-light-canvas="1"
+  const varThemeCard = makeSvgCardDom(varThemeSvg, "svg-var-dark-1");
+  R.renderSvgCard(varThemeCard.card);
+  assert.ok(varThemeCard.card.classList.contains("is-ready"), "adaptive var SVG card renders ready");
+  assert.equal(varThemeCard.stage.classList.contains("is-light-canvas"), false, "adaptive var SVG stage must NOT get .is-light-canvas");
+  assert.equal(varThemeCard.card.getAttribute("data-rv-light-canvas"), null, "adaptive var SVG card must NOT get data-rv-light-canvas");
 
   const badSvgCard = makeSvgCardDom("<div>not an svg</div>", "svg-bad-1");
   R.renderSvgCard(badSvgCard.card);

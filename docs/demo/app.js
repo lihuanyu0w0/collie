@@ -58258,7 +58258,7 @@
       const idx = part.indexOf(":");
       if (idx <= 0) continue;
       const prop = part.slice(0, idx).trim().toLowerCase();
-      if (!allowed.has(prop)) continue;
+      if (!allowed.has(prop) && (isKeyframe || !/^--[a-z0-9-]+$/.test(prop))) continue;
       let val = part.slice(idx + 1).trim().replace(/\s*!important\s*$/i, "").trim();
       if (!val) continue;
       if (/(?:https?|javascript|vbscript|data|file)\s*:|expression\s*\(|(?:behavior|-moz-binding)\b|(?:image-set|cross-fade|element)\s*\(|@import|[{};<>]/i.test(val)) continue;
