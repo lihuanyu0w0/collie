@@ -2660,7 +2660,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   max-height: min(46vh, 380px);
   max-height: min(46dvh, 380px);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 .compact-sep-body > :first-child { margin-top: 0; }
 .compact-sep-body > :last-child { margin-bottom: 0; }

@@ -468,7 +468,7 @@
   min-width: 0;
   max-height: 360px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
 }
@@ -1152,7 +1152,7 @@ a.msg-worker-row:focus-visible {
   max-height: min(calc(var(--vh, 100dvh) * 0.38), 320px);
   padding-bottom: 22px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
 }
 .msg.user.is-task-fold.is-startup-open > .wd-task-fold-shell > .wd-task-fold-clip::after {

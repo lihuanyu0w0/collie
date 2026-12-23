@@ -57,14 +57,26 @@ func TestPeerDetailSafeBasicMarkdownVM(t *testing.T) {
 				t.Fatalf("%s missing expected compact peer markdown CSS %q", pair.name, needle)
 			}
 		}
-		bodyRuleStart := strings.Index(pair.css, ".ev-peer-detail-body {")
-		if bodyRuleStart >= 0 {
-			bodyRuleEnd := strings.Index(pair.css[bodyRuleStart:], "}")
-			if bodyRuleEnd > 0 {
-				bodyRule := pair.css[bodyRuleStart : bodyRuleStart+bodyRuleEnd+1]
-				if strings.Contains(bodyRule, "overscroll-behavior: contain") {
-					t.Fatalf("%s .ev-peer-detail-body must not trap scroll chaining with overscroll-behavior: contain", pair.name)
-				}
+		for _, sel := range []string{
+			".ev-peer-detail-body {",
+			".compact-sep-body {",
+			".cot-box {",
+			".msg.user.is-task-fold.is-startup-open > .wd-task-fold-shell .wd-task-fold-body {",
+		} {
+			ruleStart := strings.Index(pair.css, sel)
+			if ruleStart < 0 {
+				t.Fatalf("%s missing expected timeline fold selector %q", pair.name, sel)
+			}
+			ruleEnd := strings.Index(pair.css[ruleStart:], "}")
+			if ruleEnd <= 0 {
+				t.Fatalf("%s unclosed CSS rule for %q", pair.name, sel)
+			}
+			rule := pair.css[ruleStart : ruleStart+ruleEnd+1]
+			if strings.Contains(rule, "overscroll-behavior: contain") {
+				t.Fatalf("%s %s must not trap scroll chaining with overscroll-behavior: contain", pair.name, sel)
+			}
+			if !strings.Contains(rule, "overscroll-behavior: auto;") {
+				t.Fatalf("%s %s must explicitly allow scroll chaining with overscroll-behavior: auto;", pair.name, sel)
 			}
 		}
 	}
