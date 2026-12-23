@@ -74,7 +74,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		}
 	}
 
-	// 2. Aesthetic Tightening 1: no instructional/repetitive copy anywhere.
+	// 2. Aesthetic Tightening 1: no instructional/repetitive copy anywhere, and concise topic placeholder.
 	for _, pair := range [][2]string{
 		{"web/index.html", htmlSrc},
 		{"web/i18n.js", i18nSrc},
@@ -86,9 +86,28 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"当前话题：",
 			"Auto-assigned to this topic",
 			"Current topic:",
+			"在「{topic}」里说",
+			`Message in "{topic}"`,
 		} {
 			if strings.Contains(src, banned) {
-				t.Fatalf("%s must not contain instructional copy %q", label, banned)
+				t.Fatalf("%s must not contain instructional/repetitive copy %q", label, banned)
+			}
+		}
+	}
+	for _, want := range []string{`"topic.inputPh": "在此话题里说…"`, `"topic.inputPh": "Message this topic…"`} {
+		if !strings.Contains(i18nSrc, want) {
+			t.Fatalf("web/i18n.js missing concise topic placeholder %q", want)
+		}
+	}
+	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
+		label, src := pair[0], pair[1]
+		for _, want := range []string{
+			".topic-stage-bar::after {",
+			"border-bottom: 1px solid var(--tsb-line, var(--line));",
+			"#v-collie.is-topic-filtered > .viewer.chatbg { scroll-padding-top: var(--tsb-pt); }",
+		} {
+			if !strings.Contains(src, want) {
+				t.Fatalf("%s missing topic-stage bottom hairline/breathing rule %q", label, want)
 			}
 		}
 	}
@@ -564,7 +583,7 @@ const hookCode = [
   "      $('#app').classList.toggle('has-drawer', !!open);",
   "      if (typeof syncNotebookPlacement === 'function') syncNotebookPlacement();",
   "    },",
-  "    enterTopicFilter, exitTopicFilter, openTopicByTitle, getActiveTopicSendContext,",
+  "    enterTopicFilter, exitTopicFilter, openTopicByTitle, getActiveTopicSendContext, syncTopicStageUI,",
   "    toggleTopicPin, toggleTopicClosed, startStageTitleRename, submitTopicRename,",
   "    openTsbMoreMenu, closeTsbMoreMenu, isTsbMoreOpen, renderSuper, route, sendSuper,",
   "  };",
@@ -586,10 +605,12 @@ assert.ok(T, "test hooks must be exposed");
     entries: [
       { id: "e10", role: "user", text: "准备 v0.5.0 发布清单", topic: "发版规划", at: "2026-12-23T02:00:00Z" },
       { id: "e11", role: "collie", text: "已整理 3 项发版检查点", topic: "发版规划", re: { entry: "e10" }, at: "2026-12-23T02:01:00Z" },
+      { id: "e12", role: "user", text: "确认首条清单没有遗漏", topic: "发版规划", re: { entry: "e10", text: "准备 v0.5.0 发布清单" }, at: "2026-12-23T02:01:30Z" },
+      { id: "e13", role: "collie", text: "已复核首条清单全部就绪", topic: "发版规划", re: { entry: "e10", text: "准备 v0.5.0 发布清单" }, at: "2026-12-23T02:01:45Z" },
       { id: "e20", role: "user", text: "另一个独立话题消息", topic: "设计评审", at: "2026-12-23T02:02:00Z" },
     ],
     topics: [
-      { root_id: "e10", topic: "发版规划", title: "发版规划", latest_id: "e11", latest_at: "2026-12-23T02:01:00Z", total_count: 2, entry_ids: ["e10", "e11"], parent_ids: { e11: "e10" }, workers: ["wk-release"] },
+      { root_id: "e10", topic: "发版规划", title: "发版规划", latest_id: "e13", latest_at: "2026-12-23T02:01:45Z", total_count: 4, entry_ids: ["e10", "e11", "e12", "e13"], parent_ids: { e11: "e10", e12: "e10", e13: "e10" }, workers: ["wk-release"] },
       { root_id: "e20", topic: "设计评审", title: "设计评审", latest_id: "e20", latest_at: "2026-12-23T02:02:00Z", total_count: 1, entry_ids: ["e20"] },
     ],
     workers: [{ name: "wk-release", label: "发布助手", status: "working", topic: "发版规划" }],
@@ -599,7 +620,7 @@ assert.ok(T, "test hooks must be exposed");
 
   // ── A. Enter topic filter: Notebook stays right (zero displacement), scroll saved, UI tight ──
   superBody.scrollTop = 420;
-  T.enterTopicFilter("e10", "", "e11", { defaultBottom: true });
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   let st = T.getState();
   assert.equal(st.activeThreadRoot, "e10", "activeThreadRoot must switch to e10");
   assert.equal(st.hash, "#/collie?topic=e10", "hash must sync to #/collie?topic=e10");
@@ -611,18 +632,26 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(tsbTitle.textContent, "发版规划", "#tsb-title must show topic title");
   assert.equal(cta.hidden, false, "#composer-topic-anchor must be visible");
   assert.equal(ctaName.textContent, "发版规划", "#cta-name must show concise topic title");
-  assert.equal(superInput.placeholder, "在「发版规划」里说…", "placeholder must be restrained without instructional sentence");
+  assert.equal(superInput.placeholder, "在此话题里说…", "placeholder must stay concise without repeating topic title");
+  sandbox.CollieI18n.setLang("en");
+  T.syncTopicStageUI();
+  assert.equal(superInput.placeholder, "Message this topic…", "English placeholder must be concise without repeating topic title");
+  sandbox.CollieI18n.setLang("zh");
+  T.syncTopicStageUI();
+  assert.equal(superInput.placeholder, "在此话题里说…", "Chinese placeholder must restore after lang toggle");
   assert.ok(st.savedMainPos && st.savedMainPos.scrollTop === 420, "main stream scroll position must be snapshotted before filtering");
   assert.ok(superThread.innerHTML.includes("准备 v0.5.0 发布清单"), "filtered #super-thread must render topic entry e10");
   assert.ok(superThread.innerHTML.includes("已整理 3 项发版检查点"), "filtered #super-thread must render topic entry e11");
   assert.ok(!superThread.innerHTML.includes("另一个独立话题消息"), "filtered #super-thread must exclude other topic e20");
   assert.ok(superThread.innerHTML.includes('data-thread-root="e10"'), "filtered #super-thread must preserve data-thread-root for local plugin message_actions");
+  assert.ok(!superThread.innerHTML.includes('<span class="re-topic">发版规划</span>'), "same-topic quotes inside topic filter must omit redundant leading topic name");
+  assert.ok(superThread.innerHTML.includes('<span class="re-snip">准备 v0.5.0 发布清单</span><span class="re-tail"'), "same-topic quotes inside topic filter must keep excerpt and jump arrow");
 
   // ── B. Single composer auto-attribution to active topic ──
   const sendCtx = T.getActiveTopicSendContext();
   assert.equal(sendCtx.rootId, "e10");
   assert.equal(sendCtx.topic, "发版规划");
-  assert.equal(sendCtx.replyTo, "e11");
+  assert.equal(sendCtx.replyTo, "e13");
   apiCalls.length = 0;
   superInput.value = "补充一条回归验证";
   getEl("super-composer").dispatchEvent({ type: "submit" });
@@ -630,8 +659,8 @@ assert.ok(T, "test hooks must be exposed");
   await new Promise((r) => setImmediate(r));
   const sayCall = apiCalls.find((c) => c.url === "/api/super/say");
   assert.ok(sayCall, "submitting #super-composer must POST /api/super/say");
-  assert.equal(sayCall.body.re, "e11", "message sent in topic filter must auto-attach re of active topic");
-  assert.equal(sayCall.body.reply_to, "e11", "message sent in topic filter must auto-attach reply_to of active topic");
+  assert.equal(sayCall.body.re, "e13", "message sent in topic filter must auto-attach re of active topic");
+  assert.equal(sayCall.body.reply_to, "e13", "message sent in topic filter must auto-attach reply_to of active topic");
   assert.equal(sayCall.body.topic, "发版规划", "message sent in topic filter must auto-attach active topic");
 
   // ── C. Tightening 3: Pin, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
@@ -706,6 +735,7 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(cta.hidden, true, "#composer-topic-anchor must hide on exit");
   assert.equal(superInput.placeholder, "告诉 Collie 你要做什么…", "placeholder must restore to default");
   assert.equal(superBody.scrollTop, 420, "main stream scrollTop must restore to snapshotted 420px");
+  assert.ok(superThread.innerHTML.includes('<span class="re-topic">v0.5.0 发版</span><span class="re-snip">准备 v0.5.0 发布清单</span>'), "exiting topic filter back to main stream must restore leading topic name on quote tags");
 
   // ── E. Cold topic slice fetch isolation (does NOT pollute older[] or sup.earlier) ──
   apiCalls.length = 0;

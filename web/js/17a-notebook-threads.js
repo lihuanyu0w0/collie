@@ -593,43 +593,12 @@
   }
 
   // ───────────────────────────── In-place Topic Stage Filter (#topic-stage-bar + #composer-topic-anchor)
-  const tsbEl = $("#topic-stage-bar");
-  const tsbMobBackBtn = $("#tsb-mob-back");
-  const tsbTitleBtn = $("#tsb-title");
-  const tsbRenameForm = $("#tsb-rename-form");
-  const tsbTitleInput = $("#tsb-title-input");
-  const tsbRenameErrEl = $("#tsb-rename-err");
-  const tsbMoreBtn = $("#tsb-more-btn");
-  const tsbMoreMenu = $("#tsb-more-menu");
-  const tsbMoreList = $("#tsb-more-list");
-  const tsbActPinBtn = $("#tsb-act-pin");
-  const tsbActRenameBtn = $("#tsb-act-rename");
-  const tsbActSep = $("#tsb-act-sep");
-  const tsbActCloseBtn = $("#tsb-act-close");
-  const tsbExitBtn = $("#tsb-exit-btn");
-  const ctaEl = $("#composer-topic-anchor");
-  const ctaNameEl = $("#cta-name");
-  const ctaExitBtn = $("#cta-exit");
-
-  const TOPIC_RENAME_MAX_RUNES = 40;
-  const TD_AUTO_PAGE_COOLDOWN_MS = 350;
-
-  var _threadTopicDetail = null;
-  var _topicFilterSavedMainPos = null;
-  var _topicFilterFallbackTopic = "";
-  var tdOpenSeq = 0;
-  var tdLoadingRoot = false;
-  var tdPageBusy = "";
-  var tdPageError = "";
-  var tdPageNoProgress = "";
-  var tdPageLastTriggerAt = 0;
-  var tdTopicRevisionReload = null;
-  var tdTopicRevisionReloadGen = 0;
-  var tsbRenameState = null;
-  var topicMergePending = null;
-  var topicMergeHintEl = null;
-  var topicRenameBusy = false;
-  var topicCloseBusy = false;
+  const [tsbEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn, tsbExitBtn, ctaEl, ctaNameEl, ctaExitBtn] = [
+    "topic-stage-bar", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close", "tsb-exit-btn", "composer-topic-anchor", "cta-name", "cta-exit",
+  ].map((id) => $("#" + id));
+  const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350;
+  var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
+  const focusNS = (el) => el?.focus?.({ preventScroll: true });
 
   const _tsbHasNativeFocusGroup = typeof HTMLElement !== "undefined" && "focusGroup" in HTMLElement.prototype;
   const _tsbSupportsAnchorCSS = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("position-area", "block-end");
@@ -676,7 +645,7 @@
     tsbMoreMenu.classList?.remove?.("is-open");
     clearPopoverAnchorStyles?.(tsbMoreMenu);
     tsbMoreBtn?.setAttribute?.("aria-expanded", "false");
-    if (wasOpen && opts.restoreFocus) tsbMoreBtn?.focus?.({ preventScroll: true });
+    if (wasOpen && opts.restoreFocus) focusNS(tsbMoreBtn);
   }
   function openTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu || !tsbMoreBtn) return;
@@ -686,7 +655,7 @@
     }
     if (!tsbMoreMenu.matches?.(":popover-open")) { tsbMoreMenu.classList?.add?.("is-open"); tsbMoreBtn.setAttribute("aria-expanded", "true"); }
     positionTsbMoreFallback();
-    if (opts.focusFirst) tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)")?.focus?.({ preventScroll: true });
+    if (opts.focusFirst) focusNS(tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)"));
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -735,7 +704,7 @@
     }
     if (ctaEl) { ctaEl.hidden = false; ctaEl.style?.setProperty?.("--topic-dot", dotVal); setItem(ctaNameEl, false, meta.title); }
     if (superInp && superInp.dataset?.onbGated !== "1") {
-      const p = meta.isNamed ? tx("topic.inputPh", "", { topic: meta.title }) : tx("topic.inputPhUnnamed");
+      const p = tx("topic.inputPh");
       if (superInp.placeholder !== p) superInp.placeholder = p;
     }
   }
@@ -1019,7 +988,7 @@
       }
     }
     ensureTopicSliceLoaded(canonRoot, focusMsgId, activeThreadAnchor, seq, opts);
-    if (opts.focusInput && shouldAutoFocusInput()) $("#super-input")?.focus?.({ preventScroll: true });
+    if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
   function exitTopicFilter(opts = {}) {
     if (!activeThreadRoot) return;
@@ -1237,8 +1206,8 @@
     const prev = topicMergePending;
     hideTopicMergeBar("all");
     if (!opts.restoreFocus || !prev) return;
-    if (prev.surface === "stage") (tsbRenameState && tsbTitleInput ? tsbTitleInput : tsbTitleBtn)?.focus?.({ preventScroll: true });
-    else if (prev.surface === "notes") nbRenameState?.input?.focus?.({ preventScroll: true });
+    if (prev.surface === "stage") focusNS(tsbRenameState && tsbTitleInput ? tsbTitleInput : tsbTitleBtn);
+    else if (prev.surface === "notes") focusNS(nbRenameState?.input);
   }
   function applyOptimisticTopicRenameLocal(ctx, nextTopic, res) {
     const from = String(ctx.fromTopic || ""), to = cleanTopicText(res?.to || nextTopic || "");
@@ -1330,7 +1299,7 @@
     tsbTitleInput.placeholder = tx(fromTopic ? "topic.renamePlaceholder" : "topic.unnamedPlaceholder");
     if (tsbRenameErrEl) { tsbRenameErrEl.textContent = ""; tsbRenameErrEl.hidden = true; }
     syncTopicStageUI();
-    tsbTitleInput.focus?.({ preventScroll: true });
+    focusNS(tsbTitleInput);
     if (initialVal) { try { tsbTitleInput.select?.(); } catch {} }
   }
   function cancelStageTitleRename(opts = {}) {
@@ -1339,7 +1308,7 @@
     if (!opts.keepMergeBar) hideTopicMergeBar("stage");
     if (tsbRenameErrEl) { tsbRenameErrEl.textContent = ""; tsbRenameErrEl.hidden = true; }
     if (!opts.skipSync) syncTopicStageUI();
-    if (had && opts.restoreFocus) tsbTitleBtn?.focus?.({ preventScroll: true });
+    if (had && opts.restoreFocus) focusNS(tsbTitleBtn);
   }
   function cancelNotesTopicRename(opts = {}) {
     const st = nbRenameState;
@@ -1355,7 +1324,7 @@
     }
     renderCollieThreadsMenu();
     if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") {
-      thPopList?.querySelector?.(`.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`)?.focus?.({ preventScroll: true });
+      focusNS(thPopList?.querySelector?.(`.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`));
     }
   }
   function startNotesTopicRename(triggerBtn, opts = {}) {
@@ -1384,7 +1353,7 @@
       isActive: () => !!(nbRenameState && nbRenameState.input === input),
       onCancel: cancelNotesTopicRename,
     });
-    input.focus?.({ preventScroll: true });
+    focusNS(input);
     if (initialVal) { try { input.select?.(); } catch {} }
   }
   async function submitTopicRename(surface, ctx, rawInput, opts = {}) {
@@ -1512,7 +1481,7 @@
       if (!items.length) return;
       e.preventDefault();
       const idx = items.indexOf(document.activeElement);
-      items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (idx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus?.({ preventScroll: true });
+      focusNS(items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (idx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]);
     });
   }
   tsbMoreBtn?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); isTsbMoreOpen() ? closeTsbMoreMenu() : openTsbMoreMenu({ focusFirst: e.detail === 0 }); });
