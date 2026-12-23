@@ -1,6 +1,11 @@
   // ───────────────────────────── sidebar
   function formatSidebarTodo(todo) {
-    if (!todo || typeof todo !== "object") return null;
+    if (!todo) return null;
+    if (typeof todo === "string") {
+      const s = todo.replace(/\s+/g, " ").trim();
+      return s ? { text: s, html: esc(s) } : null;
+    }
+    if (typeof todo !== "object") return null;
     const total = Number(todo.total) || 0;
     if (total <= 0) return null;
     const done = Math.max(0, Math.min(total, Number(todo.done) || 0));
@@ -14,8 +19,24 @@
     const html = cur ? `<span class="sub-todo-ratio">${esc(ratio)}</span> · ${esc(cur)}` : `<span class="sub-todo-ratio">${esc(ratio)}</span>`;
     return { text, html };
   }
+  function formatSidebarQueueCue(v, supW, effStatus) {
+    const note = String(v?.note || supW?.note || "").trim();
+    const m = /^waiting\s+for\s+([^\s]+)\s+slot(?:\s*\(limit\s+(\d+)\))?/i.exec(note);
+    if (m) {
+      const engine = engineDisplayName(m[1]) || m[1];
+      const text = m[2] ? tx("side.waitSlotLimit", "", { engine, n: m[2] }) : tx("side.waitSlot", "", { engine });
+      return { text, html: `<span class="sub-queue">${esc(text)}</span>` };
+    }
+    if (effStatus === "queued" || v?.waiting_slot || supW?.waiting_slot || /\bwaiting[\s_]+(?:for\s+\S+\s+)?slot\b|排队候槽/i.test(note)) {
+      const text = note && !/^waiting_slot$/i.test(note) ? note : tx("side.waitSlotPlain");
+      return { text, html: `<span class="sub-queue">${esc(text)}</span>` };
+    }
+    return null;
+  }
   function itemSpec(v, workerThreadMap = null, allEntries = null, opts = null) {
     const isRealAgent = v.is_agent && v.name !== ROUTER;
+    const isLiveSlim = isRealAgent && !(opts && opts.inRecent);
+    const topicMatch = !!(isLiveSlim && opts && opts.topicMatch);
     const supW = isRealAgent ? findWorkerForAgent(v) : null;
     const effKind = isRealAgent
       ? ((supW?.kind && !KIND_LABEL[supW.kind] && supW.kind !== v.kind) ? supW.kind : (v.kind || supW?.kind || ""))
@@ -52,9 +73,17 @@
     const sumFull = sumText ? (sum.full || sumText) : "";
     const nameTip = hasAlias ? `${label} (${v.name})` : label;
     const nmTitle = sumFull ? `${nameTip} — ${sumFull}` : nameTip;
-    const todoInfo = (isRealAgent && (effStatus === "working" || isAutoRetrying)) ? formatSidebarTodo(v.todo) : null;
-    const tipMeta = isRealAgent ? [engBadge.tip, locTail].filter(Boolean).join(" · ") : sub;
-    const isRunningLive = isRealAgent && !(opts && opts.inRecent) && (effStatus === "working" || effStatus === "blocked" || effStatus === "waiting" || effStatus === "starting" || effStatus === "retrying");
+    const todoRaw = v.todo || v.progress || supW?.todo || supW?.progress || null;
+    const todoInfo = (isRealAgent && (effStatus === "working" || isAutoRetrying || effStatus === "waiting" || effStatus === "starting")) ? formatSidebarTodo(todoRaw) : null;
+    const herd = herdStateOf(v);
+    const queueInfo = (isLiveSlim && !isTerminalErr && herd !== "blocked" && herd !== "unread" && !todoInfo
+      && (effStatus === "queued" || effStatus === "starting" || effStatus === "waiting" || effStatus === "working"))
+      ? formatSidebarQueueCue(v, supW, effStatus) : null;
+    const engTip = engBadge.text && engBadge.rawModelId && engBadge.rawModelId !== engBadge.modelName
+      ? [engBadge.engineName, `${engBadge.text} (${engBadge.rawModelId})`].filter(Boolean).join(" · ")
+      : engBadge.tip;
+    const tipMeta = isRealAgent ? [engTip, locTail].filter(Boolean).join(" · ") : sub;
+    const isRunningLive = isLiveSlim && (effStatus === "working" || effStatus === "blocked" || effStatus === "waiting" || effStatus === "starting" || effStatus === "retrying" || effStatus === "queued");
     const startedMs = isRunningLive ? liveCreatedMs(v) : 0;
     const ageText = startedMs ? formatCompactElapsed(startedMs) : "";
     const ageTip = startedMs ? tx("side.startedAtTip", "启动于 {time}", { time: fullTime(startedMs) }) : "";
@@ -63,59 +92,79 @@
     const timeTip = endMs ? fullTime(endMs) : "";
     const timeIso = endMs ? new Date(endMs).toISOString() : "";
     const baseCardTitle = tipMeta && tipMeta !== sumFull ? `${nmTitle} · ${tipMeta}` : nmTitle;
-    const baseCardWithState = lastErr ? `${baseCardTitle} · ${stBadgeText}: ${lastErr}` : todoInfo ? `${baseCardTitle} · ${todoInfo.text}` : baseCardTitle;
+    const baseCardWithState = lastErr ? `${baseCardTitle} · ${stBadgeText}: ${lastErr}`
+      : todoInfo ? `${baseCardTitle} · ${todoInfo.text}`
+      : queueInfo ? `${baseCardTitle} · ${queueInfo.text}`
+      : baseCardTitle;
     const cardTitle = ageTip ? `${baseCardWithState} · ${ageTip}` : timeTip ? `${baseCardWithState} · ${timeTip}` : baseCardWithState;
-    const herd = herdStateOf(v);
     const herdCls = herd ? ` is-${herd}` : "";
-    let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus || ""}`;
+    let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus === "queued" ? "waiting" : (effStatus || "")}`;
     let statusTitle = isTerminalErr && lastErr
       ? `${STATUS_LABEL[effStatus] || effStatus}：${lastErr}`
+      : queueInfo ? queueInfo.text
       : (STATUS_LABEL[isAutoRetrying ? "working" : effStatus] || effStatus);
-    let subHtml = null; // when set, the .sub line renders this rich inner HTML
+    let hasSub = !isLiveSlim;
+    let subHtml = null;
     let subCls = sumText ? "sub item-sum" : "sub";
-    let subText = sumText || sub;
-    let subTitle = sumFull || (isRealAgent && !sumText ? tipMeta : "");
+    let subText = isLiveSlim ? "" : (sumText || sub);
+    let subTitle = isLiveSlim ? "" : (sumFull || (isRealAgent && !sumText ? tipMeta : ""));
     if (isTerminalErr) {
       const errCue = retryCount > 0
         ? (retryCount === 1
           ? tx("side.errExhaustedSubOne")
           : tx("side.errExhaustedSub", "", { n: retryCount }))
         : tx("side.errInterruptedSub");
+      hasSub = true;
       subCls = "sub";
       subText = errCue;
       subHtml = `<span class="sub-danger">${esc(errCue)}</span>`;
       subTitle = lastErr || errCue;
     } else if (herd === "blocked") {
+      hasSub = true;
       statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
       const cue = esc(statusTitle);
       const rest = esc((sumText || sub).replace(/^等待确认[：:]\s*/, ""));
       subHtml = `<span class="sub-attn">${cue}</span> · ${rest}`;
       subCls = "sub item-sum";
+      subText = sumText || sub;
+      subTitle = sumFull || tipMeta;
     } else if (herd === "unread") {
+      hasSub = true;
       dotCls = "dot unread-done";
       statusTitle = tx("side.herdDoneUnreadTip", "刚完工未读");
       const cue = esc(tx("side.herdDoneUnreadCue", "刚完工"));
       subHtml = `<span class="sub-done-cue">${cue}</span> · ${esc(sumText || sub)}`;
       subCls = "sub item-sum";
+      subText = sumText || sub;
+      subTitle = sumFull || tipMeta;
     } else if (herd === "read-done") {
       dotCls = "dot read-done";
       statusTitle = tx("side.herdReadDoneTip", "已完成 · 已读");
     } else if (todoInfo) {
+      hasSub = true;
       subHtml = todoInfo.html;
       subCls = "sub item-sum is-todo";
+      subText = todoInfo.text;
       subTitle = todoInfo.text;
-    } else if (isRealAgent && !sumText && engBadge.html) {
+    } else if (queueInfo) {
+      hasSub = true;
+      subHtml = queueInfo.html;
+      subCls = "sub item-sum is-queue";
+      subText = queueInfo.text;
+      subTitle = queueInfo.text;
+    } else if (!isLiveSlim && isRealAgent && !sumText && engBadge.html) {
       const lead = named ? esc(named) : "";
       const tail = locTail ? `<span class="eng-sep" aria-hidden="true"> · </span>${esc(locTail)}` : "";
       subHtml = `${lead}${engBadge.html}${tail}`;
     }
-    const line2Html = subHtml != null
-      ? `<div class="${subCls}"${subTitle ? ` title="${esc(subTitle)}"` : ""}>${subHtml}</div>`
-      : subTitle
-        ? `<div class="${subCls}" title="${esc(subTitle)}">${esc(subText)}</div>`
-        : `<div class="${subCls}">${esc(subText)}</div>`;
+    const line2Html = !hasSub ? ""
+      : subHtml != null
+        ? `<div class="${subCls}"${subTitle ? ` title="${esc(subTitle)}"` : ""}>${subHtml}</div>`
+        : subTitle
+          ? `<div class="${subCls}" title="${esc(subTitle)}">${esc(subText)}</div>`
+          : `<div class="${subCls}">${esc(subText)}</div>`;
     const isCollieWorker = isCollieOwned(v) && v.name !== ROUTER;
-    const itemCls = `item${sumText || isTerminalErr || todoInfo ? " has-sum" : ""}${ageText ? " has-age" : ""}${timeText ? " has-time" : ""}${herdCls}`;
+    const itemCls = `item${!hasSub ? " is-slim" : ""}${hasSub && (sumText || isTerminalErr || todoInfo || queueInfo) ? " has-sum" : ""}${ageText ? " has-age" : ""}${timeText ? " has-time" : ""}${herdCls}${topicMatch ? " is-topic-match" : ""}`;
     const href = `#/p/${encodeURIComponent(v.pane_id)}`;
     const workerAttr = isCollieWorker ? ` data-side-worker="${esc(v.name)}"` : "";
     const paneAttr = v.pane_id ? ` data-pane-id="${esc(v.pane_id)}"` : "";
@@ -136,16 +185,14 @@
       sig: html,
       html,
       patch: {
-        itemCls, href, cardTitle,
+        itemCls, href, cardTitle, hasSub,
         sideWorker: isCollieWorker ? v.name : "",
         paneId: v.pane_id || "",
-        isCollieWorker, hasStBadge, stBadgeText, label, nmTitle, sub, sumText, sumFull,
+        hasStBadge, stBadgeText, label, nmTitle, sub, sumText, sumFull,
         ageText, ageTip, timeText, timeTip, timeIso,
         subCls, subText, subTitle,
         status: effStatus || "", statusTitle,
         dotCls, subHtml, glyphHtml, glyphTitle,
-        linked: null, thTip: "", thAria: "",
-        canClose: false, closeWorkerName: "", closeWsId: "", closeTip: "", closeAria: "",
       },
     };
   }
@@ -176,31 +223,31 @@
       ? Math.max(0, s.timers_count)
       : (s?.follow?.next ? 1 : 0);
     if (intErr > 0) {
-      const text = tx("side.autoErrOnly", "{err} 接入异常", { err: intErr });
+      const text = tx("side.autoErrOnly", "", { err: intErr });
       const title = queuedCount > 0
-        ? tx("side.autoErrQueuedTip", "{err} 个外部接入异常 · {n} 条消息排队中，点开检查", { err: intErr, n: queuedCount })
-        : tx("side.autoErrTip", "{err} 个外部接入异常，点开检查接入状态", { err: intErr });
+        ? tx("side.autoErrQueuedTip", "", { err: intErr, n: queuedCount })
+        : tx("side.autoErrTip", "", { err: intErr });
       return { text, err: true, title };
     }
     const peerText = peerPendingIn > 0
-      ? tx("side.autoPeerReqOnly", "{n} 条狗友申请", { n: peerPendingIn })
+      ? tx("side.autoPeerReqOnly", "", { n: peerPendingIn })
       : "";
     const tipParts = [];
-    if (okCount > 0) tipParts.push(tx("side.autoTipConnected", "已连通 {n} 项", { n: okCount }));
-    if (timersCount > 0) tipParts.push(tx("side.autoTipTimers", "{n} 个定时", { n: timersCount }));
+    if (okCount > 0) tipParts.push(tx("side.autoTipConnected", "", { n: okCount }));
+    if (timersCount > 0) tipParts.push(tx("side.autoTipTimers", "", { n: timersCount }));
     const summaryTip = tipParts.join(" · ");
     if (queuedCount > 0) {
       const queuedSub = peerText || summaryTip;
       const title = queuedSub
-        ? tx("side.autoQueuedTipSub", "自动化 · {n} 条消息排队中 · {sub}", { n: queuedCount, sub: queuedSub })
-        : tx("side.autoQueuedTip", "自动化 · {n} 条消息排队中", { n: queuedCount });
-      return { text: tx("side.autoQueued", "排队 {n}", { n: queuedCount }), err: false, queued: true, title };
+        ? tx("side.autoQueuedTipSub", "", { n: queuedCount, sub: queuedSub })
+        : tx("side.autoQueuedTip", "", { n: queuedCount });
+      return { text: tx("side.autoQueued", "", { n: queuedCount }), err: false, queued: true, title };
     }
     if (peerPendingIn > 0) {
-      return { text: peerText, err: false, title: tx("side.autoPeerReqTip", "收到 {n} 条狗友申请，点击去审批", { n: peerPendingIn }) };
+      return { text: peerText, err: false, title: tx("side.autoPeerReqTip", "", { n: peerPendingIn }) };
     }
-    const idleDetail = summaryTip || tx("side.autoTipIdle", "管理记忆、定时与接入");
-    return { text: "", err: false, title: tx("side.autoTip", "自动化 · {text}", { text: idleDetail }) };
+    const idleDetail = summaryTip || tx("side.autoTipIdle");
+    return { text: "", err: false, title: tx("side.autoTip", "", { text: idleDetail }) };
   }
 
   const RECENT_PLAN_A_N = 3;
@@ -249,14 +296,14 @@
       np.classList.add("attn");
       np.classList.remove("unread");
       setText(np, totalPending > 99 ? "99+" : String(totalPending));
-      const lbl = tx("side.pendingCount", "{n} 条待拍板", { n: totalPending });
+      const lbl = tx("side.pendingCount", "", { n: totalPending });
       if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
     } else if (unreadCount > 0) {
       np.hidden = false;
       np.classList.remove("attn");
       np.classList.add("unread");
       setText(np, unreadCount > 99 ? "99+" : String(unreadCount));
-      const lbl = tx("side.unreadCount", "{n} 条未读", { n: unreadCount });
+      const lbl = tx("side.unreadCount", "", { n: unreadCount });
       if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
     } else {
       np.hidden = true;
@@ -322,20 +369,8 @@
         );
         b.classList.toggle("active", match);
       });
-      const wantThread = view === "collie" && activeThreadRoot ? activeThreadRoot : "";
-      sideEl.querySelectorAll(".item-th-btn.active").forEach((b) => {
-        if (!wantThread || b.dataset.agentThread !== wantThread) {
-          b.classList.remove("active");
-          b.setAttribute("aria-expanded", "false");
-        }
-      });
-      if (wantThread) {
-        sideEl.querySelectorAll(`.item-th-btn[data-agent-thread="${CSS.escape(wantThread)}"]`).forEach((b) => {
-          b.classList.add("active");
-          b.setAttribute("aria-expanded", "true");
-        });
-      }
     }
+    if (!opts.skipTopicLink && typeof syncLiveTopicLinkage === "function") syncLiveTopicLinkage();
     if (!opts.skipBadge) syncNavPendingBadge(opts.allEntries || null);
     syncAnimPowerState();
     return foundTarget;
@@ -746,10 +781,10 @@
     const active = sup.workers.filter((w) => !w.ended);
     const running = active.filter(workerBusy).length;
     const navStText = r.turn_kind === "background" && (r.status === "working" || r.status === "waiting" || r.status === "starting")
-      ? tx("collie.head.background", "后台处理中")
+      ? tx("collie.head.background")
       : collieStatus(r.status);
     syncNavCollieLabel();
-    setText($("#nav-collie-sub"), navStText + (running ? tx("side.runningTasks", " · {n} 个任务在跑", { n: running }) : active.length ? tx("side.dispatchedTasks", " · 派出 {n} 个", { n: active.length }) : ""));
+    setText($("#nav-collie-sub"), navStText + (running ? tx("side.runningTasks", "", { n: running }) : active.length ? tx("side.dispatchedTasks", "", { n: active.length }) : ""));
     const intErr = Math.max(0, Number(sup.integrations_summary?.error) || 0) + Math.max(0, Number(sup.plugins_summary?.error) || 0);
     const autoSub = formatAutoNavSub(sup);
     const autoSubEl = $("#nav-auto-sub");
@@ -766,7 +801,7 @@
     }
     const autoRightEl = autoSubEl?.closest?.(".nav-auto-right") || $(".nav-auto-right");
     if (autoRightEl && autoRightEl.hidden !== !hasAutoSub) autoRightEl.hidden = !hasAutoSub;
-    const autoTip = autoSub.title || tx("side.autoTitle", "自动化 · 接入与定时");
+    const autoTip = autoSub.title || tx("side.autoTitle");
     for (const el of [$("#nav-auto"), $("#rail-auto")]) {
       if (el && el.title !== autoTip) el.title = autoTip;
     }
@@ -787,7 +822,7 @@
     if (railAutoDot && railAutoDot.hidden !== !hasAutoDot) railAutoDot.hidden = !hasAutoDot;
     const peerPending = Number(sup.peers_summary?.pending_incoming) || 0;
     const peerActive = Number(sup.peers_summary?.active) || 0;
-    const peerTip = peerPending > 0 ? tx("side.palsTipReq", "狗友 · {n} 条狗友申请", { n: peerPending }) : peerActive > 0 ? tx("side.palsTipOnline", "狗友 · {n} 位在线", { n: peerActive }) : tx("side.pals", "狗友");
+    const peerTip = peerPending > 0 ? tx("side.palsTipReq", "", { n: peerPending }) : peerActive > 0 ? tx("side.palsTipOnline", "", { n: peerActive }) : tx("side.pals");
     for (const el of [$("#nav-peers"), $("#rail-peers")]) {
       if (el && el.title !== peerTip) el.title = peerTip;
     }
