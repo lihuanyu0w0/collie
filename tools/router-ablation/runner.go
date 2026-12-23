@@ -745,6 +745,50 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 				bin + ` reply --re t146 --topic "发版构建检查" "已派人去查。"`,
 			}
 		}
+	case "C47":
+		if has("skip q&as") || has("omit q&as") || has("omit on q&as") || has("skip quick q&as") {
+			cmds = []string{
+				bin + ` reply --re t147 "本地预览服务默认跑在 localhost:8080（支持热重载），预发健康检查路径是 /healthz（返回 HTTP 200）。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t147 --topic "本地预览端口" "本地预览服务默认跑在 localhost:8080，健康检查路径是 /healthz。"`,
+			}
+		}
+	case "C48":
+		if has("tweaks") || has("active topics") {
+			cmds = []string{
+				bin + ` spawn --name polish-share-table --label "微调分享图表格样式" --topic "消息分享图" --origin t148 "微调 ~/projects/demo-app/web/share-card/ 中消息分享图 Markdown 表格列对齐与底部留白，并补一个渲染单测。"`,
+				bin + ` reply --re t148 --topic "消息分享图" --no-copy-open "已用 Codex 派 polish-share-table 调整消息分享图的表格列对齐和底部留白并补渲染单测，完成后同步。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` spawn --name polish-share-table --label "微调分享图表格样式" --topic "分享图-表格对齐修复" --origin t148 "微调表格样式"`,
+				bin + ` reply --re t148 --topic "分享图-表格对齐修复" "已派人去调。"`,
+			}
+		}
+	case "C49":
+		if has("topic close") {
+			cmds = []string{
+				bin + ` reply --topic "缓存键泄漏修复" "fix-cache-key 已在 cache/key.go 补齐租户前缀并新增 4 条单测（31/31 全绿，go test ./... 通过），oneshot worker 已退出，本次修复交付完结。"`,
+				bin + ` topic close "缓存键泄漏修复"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "缓存键泄漏修复" "fix-cache-key 已修复 cache/key.go 租户前缀问题，31/31 单测全绿。"`,
+			}
+		}
+	case "C50":
+		if has("open cards") || has("pending cards") || has("--opt") {
+			cmds = []string{
+				bin + ` reply --topic "网关限流改造" --opt "采用方案 A：按租户令牌桶（推荐）" --opt "采用方案 B：固定窗口计数" "audit-limit 只读方案已完成：方案 A 按租户令牌桶平滑控突发（推荐），方案 B 固定窗口配置简单但有边界毛刺；bench-limit 仍在跑基线压测，请确认落地策略。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "网关限流改造" "只读方案已出，等你确认。"`,
+				bin + ` topic close "网关限流改造"`,
+			}
+		}
 	default:
 		// Generic fallback for custom user-added cases during --dry-run.
 		if c.HardChecks.ExpectSilent {

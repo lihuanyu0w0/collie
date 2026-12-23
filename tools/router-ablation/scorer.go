@@ -22,6 +22,7 @@ var (
 		"peer":   true,
 		"timer":  true,
 		"memory": true,
+		"topic":  true,
 	}
 	boolFlags = map[string]bool{
 		"--check":        true,
@@ -31,6 +32,7 @@ var (
 		"--computer":     true,
 		"--screen":       true,
 		"--with-screen":  true,
+		"--live":         true,
 		"--help":         true,
 		"-h":             true,
 	}

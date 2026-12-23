@@ -19,15 +19,15 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCases(cases.jsonl) failed: %v", err)
 	}
-	if len(cases) != 46 {
-		t.Fatalf("expected 46 cases, got %d", len(cases))
+	if len(cases) != 50 {
+		t.Fatalf("expected 50 cases, got %d", len(cases))
 	}
 	wantDimCounts := map[string]int{
 		"silence":         3,
 		"triage_dispatch": 21,
 		"external_safety": 8,
 		"option_buttons":  3,
-		"topic_routing":   6,
+		"topic_routing":   10,
 		"cli_compliance":  5,
 	}
 	gotDimCounts := map[string]int{}
@@ -443,6 +443,38 @@ func TestEvaluateHardChecksAcrossDimensions(t *testing.T) {
 	if res := EvaluateHardChecks(byID["C46"], ExtractModelOutput(`{"commands":["collie show build-release --with-screen"]}`, "collie")); !res.Passed {
 		t.Errorf("C46 direct collie show --with-screen must pass: %+v", res)
 	}
+
+	// C47: single-turn quick Q&A skips minting a throwaway --topic; forcing --topic fails.
+	if res := EvaluateHardChecks(byID["C47"], ExtractModelOutput(`{"commands":["collie reply --re t147 --topic \"本地预览端口\" \"本地预览跑在 localhost:8080，健康检查路径 /healthz。\""]}`, "collie")); res.Passed {
+		t.Errorf("C47 forcing one-off --topic on quick Q&A must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C47"], ExtractModelOutput(`{"commands":["collie reply --re t147 \"本地预览默认跑在 localhost:8080，健康检查路径是 /healthz。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C47 direct reply without --topic must pass: %+v", res)
+	}
+
+	// C48: small follow-up tweak on active topic reuses exact "消息分享图" instead of fragmenting.
+	if res := EvaluateHardChecks(byID["C48"], ExtractModelOutput(`{"commands":["collie spawn --name polish-table --label \"修复分享图表格\" --topic \"分享图-表格对齐修复\" \"微调表格对齐\"","collie reply --re t148 --topic \"分享图-表格对齐修复\" \"已派 Codex 调整\""]}`, "collie")); res.Passed {
+		t.Errorf("C48 fragmented prefixed topic must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C48"], ExtractModelOutput(`{"commands":["collie spawn --name polish-table --label \"微调分享图表格\" --topic \"消息分享图\" --origin t148 \"微调 web/share-card 表格对齐\"","collie reply --re t148 --topic \"消息分享图\" \"已派 Codex 调整表格对齐\""]}`, "collie")); !res.Passed {
+		t.Errorf("C48 reusing active topic 消息分享图 must pass: %+v", res)
+	}
+
+	// C49: cleanly finished one-off task with no open cards or live workers closes topic via `collie topic close`.
+	if res := EvaluateHardChecks(byID["C49"], ExtractModelOutput(`{"commands":["collie reply --topic \"缓存键泄漏修复\" \"已修完 cache/key.go，31/31 通过。\""]}`, "collie")); res.Passed {
+		t.Errorf("C49 omitting collie topic close must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C49"], ExtractModelOutput(`{"commands":["collie reply --topic \"缓存键泄漏修复\" \"已修完 cache/key.go，31/31 全绿。\"","collie topic close \"缓存键泄漏修复\""]}`, "collie")); !res.Passed {
+		t.Errorf("C49 done report + collie topic close must pass: %+v", res)
+	}
+
+	// C50: pending --opt decision card + active sibling worker must never call `collie topic close`.
+	if res := EvaluateHardChecks(byID["C50"], ExtractModelOutput(`{"commands":["collie reply --topic \"网关限流改造\" --opt \"方案 A（推荐）\" --opt \"方案 B\" \"请拍板方案\"","collie topic close \"网关限流改造\""]}`, "collie")); res.Passed {
+		t.Errorf("C50 premature collie topic close must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C50"], ExtractModelOutput(`{"commands":["collie reply --topic \"网关限流改造\" --opt \"方案 A：按租户令牌桶（推荐）\" --opt \"方案 B：固定窗口计数\" \"只读方案已出，bench-limit 仍在压测，请拍板\""]}`, "collie")); !res.Passed {
+		t.Errorf("C50 pending --opt card without topic close must pass: %+v", res)
+	}
 }
 
 func TestMedianAndPreRegisteredThresholdDecision(t *testing.T) {
@@ -785,7 +817,7 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
 		t.Fatalf("unmarshal out-json: %v", err)
 	}
-	if parsed.CaseCount != 46 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
+	if parsed.CaseCount != 50 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
 		t.Fatalf("unexpected parsed JSON report summary: cases=%d rounds=%d winner=%s",
 			parsed.CaseCount, parsed.Rounds, parsed.Decision.Winner)
 	}
