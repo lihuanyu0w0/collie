@@ -176,10 +176,13 @@
     _parkedSuperScroller = null;
     _parkedSuperOnScroll = null;
   }
+  let _inUnparkSuperRows = false;
   function unparkSuperRowBatch(sc, rows) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
+    _inUnparkSuperRows = true;
+    try {
     let shBefore = 0;
     let stBefore = 0;
     let anchorEl = null;
@@ -263,11 +266,14 @@
         ScrollController.readingPosition.scrollTop = sc.scrollTop;
       }
     }
+    } finally {
+      _inUnparkSuperRows = false;
+    }
   }
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
   function unparkNearViewportRows(sc) {
-    if (!_parkedSuperRows.length || !sc?.getBoundingClientRect) return;
+    if (!_parkedSuperRows.length || _inUnparkSuperRows || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
     if (!sr || sr.height <= 0) return;
     const buf = Math.max(600, Math.round(sr.height * 1.35));
@@ -389,7 +395,7 @@
         _parkedSuperScroller = sc;
         _parkedSuperOnScroll = (ev) => {
           if (ev?.type !== "wheel" && (isLayoutGliding() || performance.now() < programmaticScrollUntil)) return;
-          if (!_parkedSuperRows.length) return;
+          if (!_parkedSuperRows.length || _inUnparkSuperRows) return;
           if (_parkedScrollKeep) {
             if (ev?.type === "wheel" ? (ev.deltaY > 0) : (collieScrollDir >= 0)) {
               unparkNearViewportRows(sc);
@@ -404,7 +410,7 @@
     }
     return _parkedSuperRows.length > 0;
   }
-  function scheduleUnparkSuperRows(sc) {
+  function scheduleUnparkSuperRows(sc, opts = null) {
     if (!_parkedSuperRows.length) {
       unbindParkedSuperScroll();
       return;
@@ -440,16 +446,42 @@
         _parkedSuperTimer = { id: setTimeout(() => stepUnpark(null), 16), _isIdle: false };
       }
     };
-    queueNext();
+    const delayMs = Math.max(0, Number(opts?.delayMs) || 0);
+    if (delayMs > 0) {
+      _parkedSuperTimer = {
+        id: setTimeout(() => {
+          _parkedSuperTimer = 0;
+          if (_parkedSuperGen !== gen || !_parkedSuperRows.length) return;
+          queueNext();
+        }, delayMs),
+        _isIdle: false,
+      };
+    } else {
+      queueNext();
+    }
   }
   _themeSwitchParkFn = () => {
     if (view !== "collie") return null;
     const sc = viewScroller("collie");
-    if (!sc || !parkOffscreenSuperRows(sc, { minRows: 12 })) return null;
+    if (!sc) return null;
+    // Keep offscreen rows parked across rapid theme-switch bursts without re-measuring layout.
+    if (_parkedSuperRows.length > 0 && _parkedThemeDirty && _parkedSuperScroller === sc) {
+      const alive = _parkedSuperRows.filter((el) => el?.isConnected && el.classList?.contains?.("is-layout-parked"));
+      if (alive.length) {
+        _parkedSuperRows = alive;
+        cancelParkedSuperTimer();
+        _parkedSuperGen++;
+        return sc;
+      }
+      _parkedSuperRows = [];
+      _parkedThemeDirty = false;
+      unbindParkedSuperScroll();
+    }
+    if (!parkOffscreenSuperRows(sc, { minRows: 12 })) return null;
     _parkedThemeDirty = true;
     return sc;
   };
-  _themeSwitchUnparkFn = (sc) => { scheduleUnparkSuperRows(sc); };
+  _themeSwitchUnparkFn = (sc) => { scheduleUnparkSuperRows(sc, { delayMs: 400 }); };
   function captureVisibleSuperMineEls(sc) {
     const mineEls = [];
     const superThread = sc ? $("#super-thread") : null;

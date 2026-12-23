@@ -495,7 +495,8 @@
     __S.fvLastReqPath = primaryPath;
     __S.fvLastMachine = opts.machine || "";
     body.classList.remove("is-code", "is-html", "is-csv");
-    const initMachine = opts.machine || fileContextMachine() || "";
+    const tries = fileTries(opts.machine !== undefined ? opts.machine : null, primaryPath);
+    const initMachine = opts.machine || tries[0] || fileContextMachine() || "";
     const isHtml = HTML_EXT.test(primaryPath);
     const isVideo = VIDEO_EXT.test(primaryPath);
     const vExt = isVideo ? (cleanAttachName(primaryPath).split(".").pop() || "mp4").toUpperCase() : "";
@@ -511,7 +512,6 @@
     }
     body.innerHTML = `<p class="fv-note muted">${esc(tx("common.reading", "读取中…"))}</p>`;
     showFilePane(opts);
-    const tries = fileTries(opts.machine !== undefined ? opts.machine : null);
     if (isVideo) {
       let hit = null;
       try {
@@ -668,7 +668,7 @@
       return;
     }
     body.innerHTML = `<p class="fv-note muted">${esc(tx("common.reading", "读取中…"))}</p>`;
-    const tries = fileTries(machineHint || null);
+    const tries = fileTries(machineHint || null, primaryPath);
     if (VIDEO_EXT.test(primaryPath)) {
       let hit = null;
       try {
@@ -1310,7 +1310,7 @@
     }
 
     // 3. Cross-machine fetch via `findFile` (hub / node / remote hub Bearer).
-    const tries = cachedMeta?.machine ? fileTries(cachedMeta.machine) : fileTries();
+    const tries = cachedMeta?.machine ? fileTries(cachedMeta.machine, item.path) : fileTries(null, item.path);
     if (cached && cachedMeta?.isThumb) {
       const dim = (cachedMeta.origW > 0 && cachedMeta.origH > 0)
         ? { w: cachedMeta.origW, h: cachedMeta.origH }
@@ -1612,7 +1612,7 @@
 
   async function openSandboxedHtmlRemote(path, win) {
     try {
-      const tries = fileTries();
+      const tries = fileTries(null, path);
       let htmlText = null;
       for (const m of tries) {
         const q = `/api/file?path=${encodeURIComponent(path)}${m ? "&machine=" + encodeURIComponent(m) : ""}&as=html`;
