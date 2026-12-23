@@ -8379,31 +8379,31 @@
       ? Math.max(0, s.timers_count)
       : (s?.follow?.next ? 1 : 0);
     if (intErr > 0) {
-      const text = tx("side.autoErrOnly", "", { err: intErr });
+      const text = tx("side.autoErrOnly", "{err} 接入异常", { err: intErr });
       const title = queuedCount > 0
-        ? tx("side.autoErrQueuedTip", "", { err: intErr, n: queuedCount })
-        : tx("side.autoErrTip", "", { err: intErr });
+        ? tx("side.autoErrQueuedTip", "{err} 个外部接入异常 · {n} 条消息排队中，点开检查", { err: intErr, n: queuedCount })
+        : tx("side.autoErrTip", "{err} 个外部接入异常，点开检查接入状态", { err: intErr });
       return { text, err: true, title };
     }
     const peerText = peerPendingIn > 0
-      ? tx("side.autoPeerReqOnly", "", { n: peerPendingIn })
+      ? tx("side.autoPeerReqOnly", "{n} 条狗友申请", { n: peerPendingIn })
       : "";
     const tipParts = [];
-    if (okCount > 0) tipParts.push(tx("side.autoTipConnected", "", { n: okCount }));
-    if (timersCount > 0) tipParts.push(tx("side.autoTipTimers", "", { n: timersCount }));
+    if (okCount > 0) tipParts.push(tx("side.autoTipConnected", "已连通 {n} 项", { n: okCount }));
+    if (timersCount > 0) tipParts.push(tx("side.autoTipTimers", "{n} 个定时", { n: timersCount }));
     const summaryTip = tipParts.join(" · ");
     if (queuedCount > 0) {
       const queuedSub = peerText || summaryTip;
       const title = queuedSub
-        ? tx("side.autoQueuedTipSub", "", { n: queuedCount, sub: queuedSub })
-        : tx("side.autoQueuedTip", "", { n: queuedCount });
-      return { text: tx("side.autoQueued", "", { n: queuedCount }), err: false, queued: true, title };
+        ? tx("side.autoQueuedTipSub", "自动化 · {n} 条消息排队中 · {sub}", { n: queuedCount, sub: queuedSub })
+        : tx("side.autoQueuedTip", "自动化 · {n} 条消息排队中", { n: queuedCount });
+      return { text: tx("side.autoQueued", "排队 {n}", { n: queuedCount }), err: false, queued: true, title };
     }
     if (peerPendingIn > 0) {
-      return { text: peerText, err: false, title: tx("side.autoPeerReqTip", "", { n: peerPendingIn }) };
+      return { text: peerText, err: false, title: tx("side.autoPeerReqTip", "收到 {n} 条狗友申请，点击去审批", { n: peerPendingIn }) };
     }
-    const idleDetail = summaryTip || tx("side.autoTipIdle");
-    return { text: "", err: false, title: tx("side.autoTip", "", { text: idleDetail }) };
+    const idleDetail = summaryTip || tx("side.autoTipIdle", "管理记忆、定时与接入");
+    return { text: "", err: false, title: tx("side.autoTip", "自动化 · {text}", { text: idleDetail }) };
   }
 
   const RECENT_PLAN_A_N = 3;
@@ -8452,14 +8452,14 @@
       np.classList.add("attn");
       np.classList.remove("unread");
       setText(np, totalPending > 99 ? "99+" : String(totalPending));
-      const lbl = tx("side.pendingCount", "", { n: totalPending });
+      const lbl = tx("side.pendingCount", "{n} 条待拍板", { n: totalPending });
       if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
     } else if (unreadCount > 0) {
       np.hidden = false;
       np.classList.remove("attn");
       np.classList.add("unread");
       setText(np, unreadCount > 99 ? "99+" : String(unreadCount));
-      const lbl = tx("side.unreadCount", "", { n: unreadCount });
+      const lbl = tx("side.unreadCount", "{n} 条未读", { n: unreadCount });
       if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
     } else {
       np.hidden = true;
@@ -17941,7 +17941,7 @@
     return isLastUnreadBottomVisible(sc, unreadInfo, { box, pad: UNREAD_SCROLL_BOTTOM_PAD });
   }
   function maybeScheduleReadAtBottom(opts = {}) {
-    if (anchorWin || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
+    if (anchorWin || activeThreadRoot || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
     if (!opts?.fromUserAction && !isUserRecentlyActive()) return;
     if ((!unreadAnchorApplied && computeUnreadInfo().count > 0) || collieInitialAnchor?.mode === "unread") return;
     const latestId = latestPersistedEntryId();
@@ -56408,11 +56408,12 @@
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info });
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const pillSwapEl = prev && prev !== canonRoot && !opts.immediate ? (tsbPillEl || tsbTitleBtn) : null;
+    const deferMenu = !opts.immediate;
     if (view === "collie") {
       flushParkedSuperRows(true);
-      if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
-      else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true, deferMenu: true }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true }); }
-      else renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true });
+      if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
+      else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
+      else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       if (!opts.immediate && cls) {
         const box = $("#super-thread");
         gmIn(box, cls, box?._gmI?.[0] === cls ? 1 : 0, dur);
@@ -56420,7 +56421,8 @@
       if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
     } else {
       if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
-      scheduleDeferredThreadsMenuRender();
+      if (deferMenu) scheduleDeferredThreadsMenuRender();
+      else renderCollieThreadsMenu(info);
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
@@ -56487,7 +56489,7 @@
     tdOpenSeq++;
     clearStageTransient();
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
-    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";
+    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = _nbWkExpRoot = "";
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
@@ -56495,14 +56497,16 @@
     const savedMain = _topicFilterSavedMainPos; _topicFilterSavedMainPos = null;
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
+    const deferMenu = !opts.immediate;
     if (opts.rerender !== false && view === "collie") {
       flushParkedSuperRows(true);
-      renderSuper({ force: true, noEnterAnim: true, deferMenu: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
+      renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
       if (!opts.immediate) {
         const box = $("#super-thread");
         gmIn(box, "is-tf-exit", box?._gmI?.[0] === "is-tf-exit" ? 1 : 0, 180);
       }
-    } else scheduleDeferredThreadsMenuRender();
+    } else if (deferMenu) scheduleDeferredThreadsMenuRender();
+    else renderCollieThreadsMenu();
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }

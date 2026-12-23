@@ -861,11 +861,12 @@
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info });
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const pillSwapEl = prev && prev !== canonRoot && !opts.immediate ? (tsbPillEl || tsbTitleBtn) : null;
+    const deferMenu = !opts.immediate;
     if (view === "collie") {
       flushParkedSuperRows(true);
-      if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
-      else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true, deferMenu: true }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true }); }
-      else renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true });
+      if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
+      else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
+      else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       if (!opts.immediate && cls) {
         const box = $("#super-thread");
         gmIn(box, cls, box?._gmI?.[0] === cls ? 1 : 0, dur);
@@ -873,7 +874,8 @@
       if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
     } else {
       if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
-      scheduleDeferredThreadsMenuRender();
+      if (deferMenu) scheduleDeferredThreadsMenuRender();
+      else renderCollieThreadsMenu(info);
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
@@ -940,7 +942,7 @@
     tdOpenSeq++;
     clearStageTransient();
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
-    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";
+    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = _nbWkExpRoot = "";
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
@@ -948,14 +950,16 @@
     const savedMain = _topicFilterSavedMainPos; _topicFilterSavedMainPos = null;
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
+    const deferMenu = !opts.immediate;
     if (opts.rerender !== false && view === "collie") {
       flushParkedSuperRows(true);
-      renderSuper({ force: true, noEnterAnim: true, deferMenu: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
+      renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
       if (!opts.immediate) {
         const box = $("#super-thread");
         gmIn(box, "is-tf-exit", box?._gmI?.[0] === "is-tf-exit" ? 1 : 0, 180);
       }
-    } else scheduleDeferredThreadsMenuRender();
+    } else if (deferMenu) scheduleDeferredThreadsMenuRender();
+    else renderCollieThreadsMenu();
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }

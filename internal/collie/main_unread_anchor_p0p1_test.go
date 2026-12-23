@@ -682,7 +682,7 @@ async function runSuite(label, appSrc) {
 
   // Verify video loadedmetadata marks card ready via withCollieStreamScrollAnchor
   const vidCard = { classList: (() => { const s = new Set(); return { add: (c) => s.add(c), contains: (c) => s.has(c) }; })() };
-  const fakeVid = { tagName: "VIDEO", classList: { contains: (c) => c === "att-video-el" }, dataset: { videoPath: "/tmp/demo.mp4" }, videoWidth: 640, videoHeight: 360, closest: (sel) => (sel === ".att-video-card" ? vidCard : null) };
+  const fakeVid = { tagName: "VIDEO", classList: { contains: (c) => c === "att-video-el" }, dataset: { videoPath: "/tmp/demo.mp4" }, videoWidth: 640, videoHeight: 360, closest: (sel) => (String(sel || "").includes(".att-video-card") ? vidCard : null) };
   doc.dispatch("loadedmetadata", { target: fakeVid });
   assert.equal(vidCard.classList.contains("is-ready"), true, label + " [P1-5]: loadedmetadata marks .att-video-card.is-ready");
   assert.equal(fakeVid.width, 640, label + " [P1-5]: loadedmetadata sets video width");

@@ -316,7 +316,7 @@ async function runRuntimeSuite(label, appSrc) {
   assert.equal(thPopList.classList.contains("is-topic-focused"), false, label + ": main chat must not set .is-topic-focused");
   const mainHtml = thPopList.innerHTML;
   const mainPicks = [...mainHtml.matchAll(/data-th-pick="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(mainPicks, ["e1", "e30", "e10", "e20"], label + ": main chat preserves pinned > pending > running > unread order");
+  assert.deepEqual(mainPicks, ["e1", "e30", "e20", "e10"], label + ": main chat preserves pinned > pending > unread > running order");
   assert.ok(!mainHtml.includes('class="th-wk-list"'), label + ": main chat must not render expanded .th-wk-list");
   assert.ok(mainHtml.includes('>+3<'), label + ": main chat keeps compact +3 summary for 4-worker topic");
   const mainFilesOrder = [...filesList.innerHTML.matchAll(/data-np-file="([^"]+)"/g)].map((m) => m[1]);

@@ -269,11 +269,11 @@ type superView struct {
 	// TopicReadFloor: baseline watermark below which topics without an explicit cursor are read.
 	TopicReadFloor string `json:"topic_read_floor,omitempty"`
 	// TopicReadCursors: per-topic read cursors (topicKey | rootID -> last_read_entry_id).
-	TopicReadCursors map[string]string `json:"topic_read_cursors,omitempty"`
-	EndedWorkersTotal     int    `json:"ended_workers_total,omitempty"`
-	EndedWorkersOmitted   int    `json:"ended_workers_omitted,omitempty"`
-	EndedWorkersTruncated bool   `json:"ended_workers_truncated,omitempty"`
-	Queued                int    `json:"queued"`
+	TopicReadCursors      map[string]string `json:"topic_read_cursors,omitempty"`
+	EndedWorkersTotal     int               `json:"ended_workers_total,omitempty"`
+	EndedWorkersOmitted   int               `json:"ended_workers_omitted,omitempty"`
+	EndedWorkersTruncated bool              `json:"ended_workers_truncated,omitempty"`
+	Queued                int               `json:"queued"`
 	// QueuedRouter: those waiting for Collie itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
 	Paused       bool `json:"paused"`

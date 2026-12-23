@@ -371,7 +371,7 @@
     return isLastUnreadBottomVisible(sc, unreadInfo, { box, pad: UNREAD_SCROLL_BOTTOM_PAD });
   }
   function maybeScheduleReadAtBottom(opts = {}) {
-    if (anchorWin || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
+    if (anchorWin || activeThreadRoot || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
     if (!opts?.fromUserAction && !isUserRecentlyActive()) return;
     if ((!unreadAnchorApplied && computeUnreadInfo().count > 0) || collieInitialAnchor?.mode === "unread") return;
     const latestId = latestPersistedEntryId();

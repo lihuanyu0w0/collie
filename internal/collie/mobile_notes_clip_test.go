@@ -101,7 +101,7 @@ for (const [name, src] of [
   // 4) Mobile (<= 760px) drawer reading typography calibration (#file-view, #worker-drawer)
   assert.match(
     src,
-    /\.filepane \.fv-body:not\(\.is-code\):not\(\.is-html\):not\(\.is-csv\)\s*\{[\s\S]*?overflow-x:\s*hidden;/,
+    /\.filepane \.fv-body:not\(\.is-code\):not\(\.is-html\):not\(\.is-csv\)(?::not\(\.is-video\))?(?::not\(\.is-audio\))?\s*\{[\s\S]*?overflow-x:\s*hidden;/,
     name + " mobile file preview markdown body must prevent horizontal overflow and keep safe-area horizontal padding",
   );
   assert.ok(

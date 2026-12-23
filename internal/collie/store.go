@@ -1090,23 +1090,23 @@ type State struct {
 	offWindowAcks map[string]bool       // pending SilentAck changes on entries outside the working set
 	flushDelta    *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
 
-	ChatRevision    int                `json:"chat_revision,omitempty"`
-	Seq             int                `json:"seq"`
-	Triggers        []*Trigger         `json:"triggers"`
-	Threads         map[string]*Thread `json:"threads"`
-	Workers         map[string]*Worker `json:"workers"`
-	Entries         []*Entry           `json:"entries"`
-	Dismissed       map[string]bool    `json:"dismissed,omitempty"`
-	Pinned          []string           `json:"pinned,omitempty"`
-	PinnedTopics    []string           `json:"pinned_topics,omitempty"`
+	ChatRevision     int                `json:"chat_revision,omitempty"`
+	Seq              int                `json:"seq"`
+	Triggers         []*Trigger         `json:"triggers"`
+	Threads          map[string]*Thread `json:"threads"`
+	Workers          map[string]*Worker `json:"workers"`
+	Entries          []*Entry           `json:"entries"`
+	Dismissed        map[string]bool    `json:"dismissed,omitempty"`
+	Pinned           []string           `json:"pinned,omitempty"`
+	PinnedTopics     []string           `json:"pinned_topics,omitempty"`
 	ClosedTopics     map[string]string  `json:"closed_topics,omitempty"`
 	PendingIDs       []string           `json:"pending_ids,omitempty"`
 	LastReadEntryID  string             `json:"last_read_entry_id,omitempty"`
 	TopicReadFloor   string             `json:"topic_read_floor,omitempty"`
 	TopicReadCursors map[string]string  `json:"topic_read_cursors,omitempty"`
 	Timers           []*Timer           `json:"timers"`
-	BuiltinTimers   map[string]*Timer  `json:"builtin_timers,omitempty"`
-	Settings        Settings           `json:"settings"`
+	BuiltinTimers    map[string]*Timer  `json:"builtin_timers,omitempty"`
+	Settings         Settings           `json:"settings"`
 }
 
 const (

@@ -134,10 +134,16 @@ func AssembleAppJS(fsys fs.FS) ([]byte, error) {
 }
 
 // AssembleServedAppJS concatenates AppJSFiles from fsys inside AppJSHeader/AppJSFooter
-// while safely stripping comments, blank lines, leading/trailing indentation, and
+// while safely stripping comments, blank lines, leading/trailing indentation,
 // unambiguous separator whitespace outside strings, regex literals, and template
-// bodies to cut HTTP transfer and JS parse cost.
+// bodies, and redundant tx("key", "exact_zh") fallback literals already present
+// in the synchronously preloaded i18n.js dictionary to cut HTTP transfer and JS
+// parse cost.
 func AssembleServedAppJS(fsys fs.FS) ([]byte, error) {
+	var zhMap map[string]string
+	if i18nRaw, err := fs.ReadFile(fsys, "i18n.js"); err == nil {
+		zhMap = parseI18nDuplicateZhMap(i18nRaw)
+	}
 	var buf bytes.Buffer
 	buf.Write(stripJSCommentLines([]byte(AppJSHeader)))
 	for _, name := range AppJSFiles {
@@ -145,7 +151,11 @@ func AssembleServedAppJS(fsys fs.FS) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		buf.Write(stripJSCommentLines(part))
+		stripped := stripJSCommentLines(part)
+		if len(zhMap) > 0 {
+			stripped = stripServedI18nFallbacks(stripped, zhMap)
+		}
+		buf.Write(stripped)
 	}
 	buf.WriteString(AppJSFooter)
 	return buf.Bytes(), nil
@@ -1134,6 +1144,458 @@ func stripJSCommentLines(src []byte) []byte {
 	trimTrailingHSpace()
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
+	}
+	return out
+}
+
+// scanDoubleQuotedRaw parses a double-quoted JS string literal starting at
+// src[pos] == '"' and returns its raw unquoted interior (preserving escapes)
+// plus the index immediately after the closing '"'.
+func scanDoubleQuotedRaw(src []byte, pos int) (string, int, bool) {
+	n := len(src)
+	if pos >= n || src[pos] != '"' {
+		return "", pos, false
+	}
+	i := pos + 1
+	for i < n {
+		c := src[i]
+		if c == '\\' && i+1 < n {
+			i += 2
+			continue
+		}
+		if c == '"' {
+			return string(src[pos+1 : i]), i + 1, true
+		}
+		if c == '\n' || c == '\r' {
+			return "", pos, false
+		}
+		i++
+	}
+	return "", pos, false
+}
+
+// parseI18nObjectSection parses top-level "key": "value" string entries inside
+// a `{ ... }` dictionary literal starting at src[openBrace] == '{'.
+func parseI18nObjectSection(src []byte, openBrace int) (map[string]string, int) {
+	n := len(src)
+	if openBrace < 0 || openBrace >= n || src[openBrace] != '{' {
+		return nil, openBrace
+	}
+	res := make(map[string]string, 2048)
+	depth := 1
+	i := openBrace + 1
+	for i < n && depth > 0 {
+		c := src[i]
+		if c == '/' && i+1 < n && src[i+1] == '/' {
+			for i < n && src[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if c == '/' && i+1 < n && src[i+1] == '*' {
+			i += 2
+			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			}
+			continue
+		}
+		if c == '{' {
+			depth++
+			i++
+			continue
+		}
+		if c == '}' {
+			depth--
+			i++
+			continue
+		}
+		if depth == 1 && c == '"' {
+			key, next, ok := scanDoubleQuotedRaw(src, i)
+			if !ok {
+				i++
+				continue
+			}
+			p := next
+			for p < n && (src[p] == ' ' || src[p] == '\t' || src[p] == '\r' || src[p] == '\n') {
+				p++
+			}
+			if p < n && src[p] == ':' {
+				p++
+				for p < n && (src[p] == ' ' || src[p] == '\t' || src[p] == '\r' || src[p] == '\n') {
+					p++
+				}
+				if val, afterVal, okVal := scanDoubleQuotedRaw(src, p); okVal {
+					res[key] = val
+					i = afterVal
+					continue
+				}
+			}
+			i = next
+			continue
+		}
+		if c == '"' || c == '\'' {
+			q := c
+			i++
+			for i < n {
+				if src[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if src[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return res, i
+}
+
+// parseI18nDuplicateZhMap extracts key -> rawZhString entries present in both
+// D.zh and D.en of web/i18n.js. Only non-empty entries present in both locales
+// are eligible for redundant fallback elision in served /app.js.
+func parseI18nDuplicateZhMap(i18nSrc []byte) map[string]string {
+	dIdx := bytes.Index(i18nSrc, []byte("const D = {"))
+	if dIdx < 0 {
+		dIdx = bytes.Index(i18nSrc, []byte("const D={"))
+	}
+	if dIdx < 0 {
+		return nil
+	}
+	findSection := func(start int, label string) (map[string]string, int) {
+		p := start
+		needle := []byte(label + ":")
+		for p < len(i18nSrc) {
+			idx := bytes.Index(i18nSrc[p:], needle)
+			if idx < 0 {
+				return nil, p
+			}
+			pos := p + idx
+			if pos > 0 && ((i18nSrc[pos-1] >= 'a' && i18nSrc[pos-1] <= 'z') || (i18nSrc[pos-1] >= 'A' && i18nSrc[pos-1] <= 'Z') || i18nSrc[pos-1] == '_') {
+				p = pos + len(needle)
+				continue
+			}
+			q := pos + len(needle)
+			for q < len(i18nSrc) && (i18nSrc[q] == ' ' || i18nSrc[q] == '\t' || i18nSrc[q] == '\r' || i18nSrc[q] == '\n') {
+				q++
+			}
+			if q < len(i18nSrc) && i18nSrc[q] == '{' {
+				return parseI18nObjectSection(i18nSrc, q)
+			}
+			p = pos + len(needle)
+		}
+		return nil, start
+	}
+	zhMap, afterZh := findSection(dIdx, "zh")
+	if len(zhMap) == 0 {
+		return nil
+	}
+	enMap, _ := findSection(afterZh, "en")
+	if len(enMap) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(zhMap))
+	for k, v := range zhMap {
+		if v == "" {
+			continue
+		}
+		if _, hasEn := enMap[k]; hasEn {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// stripServedI18nFallbacks removes redundant second-argument Chinese fallback
+// literals from `tx("key","exact_zh")` and `tx("key","exact_zh",vars)` calls in
+// already-stripped served JS when `key` exists in both locales of i18n.js with
+// the exact same Chinese string. It tracks strings, template literals, regex
+// literals, and member access (`.tx`) so non-call text is never altered.
+func stripServedI18nFallbacks(src []byte, zhMap map[string]string) []byte {
+	if len(zhMap) == 0 || len(src) == 0 {
+		return src
+	}
+	n := len(src)
+	out := make([]byte, 0, n)
+	var tmplStack []int
+	var parenStack []byte
+	var inStr byte
+	exprAllowed := true
+	afterDot := false
+	var lastKwParen byte
+
+	isIdentStart := func(c byte) bool {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 0x80
+	}
+	isIdentPart := func(c byte) bool {
+		return isIdentStart(c) || (c >= '0' && c <= '9')
+	}
+	isRegexKw := func(w []byte) bool {
+		switch string(w) {
+		case "return", "typeof", "void", "delete", "in", "instanceof", "new",
+			"throw", "case", "of", "yield", "await", "else", "do",
+			"export", "default", "extends":
+			return true
+		}
+		return false
+	}
+	inTemplateBody := func() bool {
+		return len(tmplStack) > 0 && tmplStack[len(tmplStack)-1] == 0
+	}
+
+	i := 0
+	for i < n {
+		c := src[i]
+		if inStr != 0 {
+			out = append(out, c)
+			if c == '\\' && i+1 < n {
+				out = append(out, src[i+1])
+				i += 2
+				continue
+			}
+			if c == inStr || c == '\n' {
+				inStr = 0
+				exprAllowed = false
+				afterDot = false
+				lastKwParen = 0
+			}
+			i++
+			continue
+		}
+		if inTemplateBody() {
+			if c == '\\' && i+1 < n {
+				out = append(out, c, src[i+1])
+				i += 2
+				continue
+			}
+			if c == '`' {
+				out = append(out, c)
+				tmplStack = tmplStack[:len(tmplStack)-1]
+				exprAllowed = false
+				afterDot = false
+				lastKwParen = 0
+				i++
+				continue
+			}
+			if c == '$' && i+1 < n && src[i+1] == '{' {
+				out = append(out, '$', '{')
+				tmplStack[len(tmplStack)-1] = 1
+				exprAllowed = true
+				afterDot = false
+				lastKwParen = 0
+				i += 2
+				continue
+			}
+			out = append(out, c)
+			i++
+			continue
+		}
+		if c == '/' && exprAllowed {
+			out = append(out, '/')
+			i++
+			inClass := false
+			for i < n && src[i] != '\n' {
+				rc := src[i]
+				out = append(out, rc)
+				if rc == '\\' && i+1 < n && src[i+1] != '\n' {
+					out = append(out, src[i+1])
+					i += 2
+					continue
+				}
+				if rc == '[' {
+					inClass = true
+				} else if rc == ']' {
+					inClass = false
+				} else if rc == '/' && !inClass {
+					i++
+					break
+				}
+				i++
+			}
+			for i < n && isIdentPart(src[i]) {
+				out = append(out, src[i])
+				i++
+			}
+			exprAllowed = false
+			afterDot = false
+			lastKwParen = 0
+			continue
+		}
+		if c == '\'' || c == '"' {
+			inStr = c
+			out = append(out, c)
+			afterDot = false
+			lastKwParen = 0
+			i++
+			continue
+		}
+		if c == '`' {
+			tmplStack = append(tmplStack, 0)
+			out = append(out, c)
+			afterDot = false
+			lastKwParen = 0
+			i++
+			continue
+		}
+		if c == '{' {
+			if len(tmplStack) > 0 && tmplStack[len(tmplStack)-1] > 0 {
+				tmplStack[len(tmplStack)-1]++
+			}
+			out = append(out, c)
+			exprAllowed = true
+			afterDot = false
+			lastKwParen = 0
+			i++
+			continue
+		}
+		if c == '}' {
+			if len(tmplStack) > 0 && tmplStack[len(tmplStack)-1] > 0 {
+				tmplStack[len(tmplStack)-1]--
+			}
+			out = append(out, c)
+			exprAllowed = true
+			afterDot = false
+			lastKwParen = 0
+			i++
+			continue
+		}
+		if c == '(' {
+			parenStack = append(parenStack, lastKwParen)
+			lastKwParen = 0
+			exprAllowed = true
+			afterDot = false
+			out = append(out, c)
+			i++
+			continue
+		}
+		if c == ')' {
+			var pk byte
+			if len(parenStack) > 0 {
+				pk = parenStack[len(parenStack)-1]
+				parenStack = parenStack[:len(parenStack)-1]
+			}
+			exprAllowed = pk == 1
+			afterDot = false
+			lastKwParen = 0
+			out = append(out, c)
+			i++
+			continue
+		}
+		if isIdentStart(c) {
+			start := i
+			for i < n && isIdentPart(src[i]) {
+				i++
+			}
+			word := src[start:i]
+			if !afterDot && len(word) == 2 && word[0] == 't' && word[1] == 'x' {
+				p := i
+				for p < n && (src[p] == ' ' || src[p] == '\t') {
+					p++
+				}
+				if p < n && src[p] == '(' {
+					p++
+					for p < n && (src[p] == ' ' || src[p] == '\t') {
+						p++
+					}
+					if key, afterKey, okK := scanDoubleQuotedRaw(src, p); okK {
+						if wantZh, has := zhMap[key]; has {
+							q := afterKey
+							for q < n && (src[q] == ' ' || src[q] == '\t') {
+								q++
+							}
+							if q < n && src[q] == ',' {
+								q++
+								for q < n && (src[q] == ' ' || src[q] == '\t') {
+									q++
+								}
+								if fb, afterFb, okFb := scanDoubleQuotedRaw(src, q); okFb && fb == wantZh {
+									r := afterFb
+									for r < n && (src[r] == ' ' || src[r] == '\t') {
+										r++
+									}
+									if r < n && src[r] == ')' {
+										out = append(out, "tx(\""...)
+										out = append(out, key...)
+										out = append(out, "\")"...)
+										i = r + 1
+										exprAllowed = false
+										afterDot = false
+										lastKwParen = 0
+										continue
+									}
+									if r < n && src[r] == ',' {
+										out = append(out, "tx(\""...)
+										out = append(out, key...)
+										out = append(out, "\",\"\","...)
+										parenStack = append(parenStack, 0)
+										i = r + 1
+										exprAllowed = true
+										afterDot = false
+										lastKwParen = 0
+										continue
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			out = append(out, word...)
+			if afterDot {
+				exprAllowed = false
+				lastKwParen = 0
+				afterDot = false
+			} else {
+				exprAllowed = isRegexKw(word)
+				switch string(word) {
+				case "if", "while", "for", "with":
+					lastKwParen = 1
+				case "await":
+					// keep lastKwParen across `for await (...)`
+				default:
+					lastKwParen = 0
+				}
+			}
+			continue
+		}
+		if c == '.' {
+			out = append(out, c)
+			afterDot = !(i+2 < n && src[i+1] == '.' && src[i+2] == '.')
+			exprAllowed = !afterDot
+			lastKwParen = 0
+			i++
+			continue
+		}
+		if c == '?' && i+1 < n && src[i+1] == '.' && (i+2 >= n || src[i+2] < '0' || src[i+2] > '9') {
+			out = append(out, '?', '.')
+			afterDot = true
+			exprAllowed = false
+			lastKwParen = 0
+			i += 2
+			continue
+		}
+		out = append(out, c)
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			afterDot = false
+			lastKwParen = 0
+			switch c {
+			case '[', ',', ';', ':', '?', '=', '!', '&', '|', '^', '~', '+', '-', '*', '%', '<', '>':
+				exprAllowed = true
+			case ']':
+				exprAllowed = false
+			default:
+				if c >= '0' && c <= '9' {
+					exprAllowed = false
+				}
+			}
+		}
+		i++
 	}
 	return out
 }

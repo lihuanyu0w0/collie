@@ -1006,12 +1006,12 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		return nil
 	}
 	cp := &State{
-		routerKV:        cloneStringMap(st.routerKV),
-		offWindowAcks:   maps.Clone(st.offWindowAcks),
-		Seq:             st.Seq,
-		ChatRevision:    st.ChatRevision,
-		Pinned:          slices.Clone(st.Pinned),
-		PinnedTopics:    slices.Clone(st.PinnedTopics),
+		routerKV:         cloneStringMap(st.routerKV),
+		offWindowAcks:    maps.Clone(st.offWindowAcks),
+		Seq:              st.Seq,
+		ChatRevision:     st.ChatRevision,
+		Pinned:           slices.Clone(st.Pinned),
+		PinnedTopics:     slices.Clone(st.PinnedTopics),
 		ClosedTopics:     cloneStringMap(st.ClosedTopics),
 		PendingIDs:       slices.Clone(st.PendingIDs),
 		LastReadEntryID:  st.LastReadEntryID,
@@ -1133,12 +1133,12 @@ func cloneStateForFlush(st *State) *State {
 		return nil
 	}
 	cp := &State{
-		routerKV:        cloneStringMap(st.routerKV),
-		offWindowAcks:   maps.Clone(st.offWindowAcks),
-		Seq:             st.Seq,
-		ChatRevision:    st.ChatRevision,
-		Pinned:          slices.Clone(st.Pinned),
-		PinnedTopics:    slices.Clone(st.PinnedTopics),
+		routerKV:         cloneStringMap(st.routerKV),
+		offWindowAcks:    maps.Clone(st.offWindowAcks),
+		Seq:              st.Seq,
+		ChatRevision:     st.ChatRevision,
+		Pinned:           slices.Clone(st.Pinned),
+		PinnedTopics:     slices.Clone(st.PinnedTopics),
 		ClosedTopics:     cloneStringMap(st.ClosedTopics),
 		PendingIDs:       slices.Clone(st.PendingIDs),
 		LastReadEntryID:  st.LastReadEntryID,

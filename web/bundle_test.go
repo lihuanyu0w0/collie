@@ -807,9 +807,88 @@ func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 		}
 		t.Logf("lazy   %-22s raw=%7d B | gzBest=%7.2f KiB", lazy, len(b), float64(gzLen(b, gzip.BestCompression))/1024)
 	}
-	t.Logf("FIRST-5 TOTAL: gzBest=%.2f KiB (headroom vs 845: %.2f KiB | vs 885: %.2f KiB) | gzDef=%.2f KiB",
-		float64(totalBest)/1024, 845.0-float64(totalBest)/1024, 885.0-float64(totalBest)/1024, float64(totalDef)/1024)
-	if totalBest > 845*1024 {
-		t.Fatalf("first-5 served gzip (BestCompression) = %.2f KiB, want <= 845.00 KiB", float64(totalBest)/1024)
+	t.Logf("FIRST-5 TOTAL: gzBest=%.2f KiB (headroom vs 840: %.2f KiB | vs 885: %.2f KiB) | gzDef=%.2f KiB",
+		float64(totalBest)/1024, 840.0-float64(totalBest)/1024, 885.0-float64(totalBest)/1024, float64(totalDef)/1024)
+	if totalBest > 840*1024 {
+		t.Fatalf("first-5 served gzip (BestCompression) = %.2f KiB, want <= 840.00 KiB", float64(totalBest)/1024)
+	}
+}
+
+func TestStripServedI18nFallbacksEquivalence(t *testing.T) {
+	t.Parallel()
+	i18nRaw, err := rawFS.ReadFile("i18n.js")
+	if err != nil {
+		t.Fatalf("read i18n.js: %v", err)
+	}
+	zhMap := parseI18nDuplicateZhMap(i18nRaw)
+	if len(zhMap) < 500 {
+		t.Fatalf("expected >= 500 dual-locale keys in i18n.js, got %d", len(zhMap))
+	}
+	if zhMap["common.retry"] != "重试" {
+		t.Fatalf("common.retry = %q, want %q", zhMap["common.retry"], "重试")
+	}
+	sample := strings.Join([]string{
+		`const a = tx("common.retry", "重试");`,
+		`const b = tx("side.unreadCount", "{n} 条未读", { n: 6 });`,
+		`const c = tx("common.retry", "不同的兜底文案");`,
+		`const d = tx("unknown.key", "自定义兜底");`,
+		`const e = obj.tx("common.retry", "重试");`,
+		`const f = "tx(\"common.retry\",\"重试\")";`,
+		"const g = `literal tx(\"common.retry\",\"重试\") ${tx(\"common.retry\", \"重试\")}`;",
+		`const h = /tx\("common\.retry","重试"\)/;`,
+	}, "\n")
+	stripped := stripJSCommentLines([]byte(sample))
+	deduped := stripServedI18nFallbacks(stripped, zhMap)
+	got := string(deduped)
+	for _, want := range []string{
+		`a=tx("common.retry")`,
+		`b=tx("side.unreadCount","",{n:6})`,
+		`c=tx("common.retry","不同的兜底文案")`,
+		`d=tx("unknown.key","自定义兜底")`,
+		`e=obj.tx("common.retry","重试")`,
+		`f="tx(\"common.retry\",\"重试\")"`,
+		"g=`literal tx(\"common.retry\",\"重试\") ${tx(\"common.retry\")}`",
+		`h=/tx\("common\.retry","重试"\)/`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("stripServedI18nFallbacks missing expected %q in:\n%s", want, got)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	rawPath := filepath.Join(tmpDir, "raw.js")
+	dedupPath := filepath.Join(tmpDir, "dedup.js")
+	if err := os.WriteFile(rawPath, stripped, 0o600); err != nil {
+		t.Fatalf("write raw.js: %v", err)
+	}
+	if err := os.WriteFile(dedupPath, deduped, 0o600); err != nil {
+		t.Fatalf("write dedup.js: %v", err)
+	}
+	evalScript := `
+const fs = require("fs");
+const vm = require("vm");
+const i18nSrc = fs.readFileSync(process.argv[1], "utf8");
+function run(file, lang) {
+  const ctx = { window: null, globalThis: null, localStorage: { getItem: () => null, setItem() {} }, navigator: { language: lang, languages: [lang] } };
+  ctx.window = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(i18nSrc, ctx);
+  ctx.CollieI18n.setLang(lang, { persist: false });
+  const src = 'const tx=(k,zh,v)=>window.CollieI18n.t(k,v,zh);const obj={tx:(k,zh)=>"m:"+k+":"+zh};\n'
+    + fs.readFileSync(file, "utf8")
+    + '\nJSON.stringify({a,b,c,d,e,f,g,h:h.source});';
+  return vm.runInContext(src, ctx);
+}
+for (const lang of ["zh", "en"]) {
+  const r1 = run(process.argv[2], lang);
+  const r2 = run(process.argv[3], lang);
+  if (r1 !== r2) {
+    console.error("MISMATCH for", lang, "\nRAW:", r1, "\nDEDUP:", r2);
+    process.exit(1);
+  }
+}
+`
+	if out, err := runNodeScript(t, "", evalScript, "i18n.js", rawPath, dedupPath); err != nil {
+		t.Fatalf("Node VM equivalence failed: %v\n%s", err, string(out))
 	}
 }
