@@ -840,19 +840,34 @@ func (sm *approvalCardSM) HumanPickOption(rt *rapid.T) {
 	afterTriggers := len(sm.sp.st.Triggers)
 	sm.sp.mu.Unlock()
 
-	// Only an open card transitions; an already-terminal card MUST be rejected
-	// with 409 Conflict, leave Pick and approval token immutable (I1/I2/I4/I5),
-	// and dispatch zero new Router triggers.
-	if card.phase == oraclePhaseOpen {
+	// Only an open card — or a non-approval card settled only by quoted text
+	// reply (custom) — transitions. Picked, dismissed, superseded, and
+	// approval-scoped custom cards MUST be rejected with 409 Conflict, leave
+	// Pick and approval token immutable (I1/I2/I4/I5), and dispatch zero new
+	// Router triggers.
+	isRepickCustom := card.phase == oraclePhaseCustom &&
+		strings.TrimSpace(card.action) == "" &&
+		strings.TrimSpace(card.target) == "" &&
+		strings.TrimSpace(card.payloadSHA256) == "" &&
+		len(card.approveOpts) == 0
+	if isRepickCustom && card.parentID != "" {
+		if parent := sm.byID[card.parentID]; parent != nil &&
+			(strings.TrimSpace(parent.action) != "" || strings.TrimSpace(parent.target) != "" ||
+				strings.TrimSpace(parent.payloadSHA256) != "" || len(parent.approveOpts) > 0) {
+			isRepickCustom = false
+		}
+	}
+	if card.phase == oraclePhaseOpen || isRepickCustom {
 		if code != http.StatusOK {
-			rt.Fatalf("open card %s pick (%q) rejected: HTTP %d %s", card.id, chosen, code, raw)
+			rt.Fatalf("pickable card %s (phase=%s) pick (%q) rejected: HTTP %d %s", card.id, card.phase, chosen, code, raw)
 		}
 		if afterTriggers != beforeTriggers+1 {
-			rt.Fatalf("open card %s pick trigger delta=%d, want 1", card.id, afterTriggers-beforeTriggers)
+			rt.Fatalf("pickable card %s pick trigger delta=%d, want 1", card.id, afterTriggers-beforeTriggers)
 		}
+		wasOpen := card.phase == oraclePhaseOpen
 		card.phase = oraclePhasePicked
 		card.pickedText = chosen
-		if card.hasToken {
+		if wasOpen && card.hasToken {
 			if card.isApprovingLabel(chosen) {
 				card.tokenStatus = approvalStatusActive
 			} else {

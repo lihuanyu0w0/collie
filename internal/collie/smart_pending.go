@@ -472,6 +472,27 @@ func (sp *Super) resolveQuotedPendingLocked(target *Entry, thread, text string, 
 	return true
 }
 
+// canRepickCustomDecisionLocked reports whether a decision card that was only
+// settled via quoted/text reply (Pick.State == "custom") still allows clicking
+// one of its original candidate options. Cards that were explicitly picked,
+// dismissed, superseded, or carry any external approval scope remain locked.
+// Caller holds sp.mu.
+func (sp *Super) canRepickCustomDecisionLocked(e *Entry) bool {
+	if sp == nil || e == nil || e.Role != "collie" || len(cleanOptions(e.Options)) == 0 {
+		return false
+	}
+	if len(e.SwitchOptions) > 0 || e.Tone == "quota-switch" || e.Tone == "peer-note" {
+		return false
+	}
+	if e.Pick == nil || e.Pick.State != "custom" {
+		return false
+	}
+	if sp.entryHasExternalApprovalLocked(e) {
+		return false
+	}
+	return true
+}
+
 // isExternalUserFollow reports whether a user entry originated from an external
 // channel, bridge, or forwarded message (Feishu, SourceLabel/SourceURL, or an
 // external structured quote). External messages without an explicit reference

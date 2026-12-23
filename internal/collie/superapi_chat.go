@@ -279,7 +279,16 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if isSilentPick && (next.st.Dismissed[pickTarget.ID] || (pickTarget.Pick != nil && pickTarget.Pick.State != PickStateReceded)) {
+	canPickTarget := func(e *Entry) bool {
+		if e == nil {
+			return false
+		}
+		if !next.st.Dismissed[e.ID] && (e.Pick == nil || e.Pick.State == PickStateReceded) {
+			return true
+		}
+		return next.canRepickCustomDecisionLocked(e)
+	}
+	if isSilentPick && !canPickTarget(pickTarget) {
 		unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"code":  "card_already_resolved",

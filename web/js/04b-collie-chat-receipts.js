@@ -271,6 +271,8 @@
       && oldR.getAttribute?.("data-just-settled") === "1") {
       oldR.setAttribute?.("data-paw-breathed", "1");
     }
+    const dis = newR.classList.contains("is-sending");
+    oldR.querySelectorAll?.(".rr-orig-opt").forEach((b) => { if (b.tagName === "BUTTON") b.disabled = dis; });
     for (const attr of ["data-msg-state", "data-msg-reason"]) {
       const nv = newR.getAttribute?.(attr);
       if (nv != null && nv !== "") oldR.setAttribute?.(attr, nv);
@@ -2037,6 +2039,9 @@
     }
     return false;
   }
+  function canRepick(e, res, allEntries) {
+    return !!(e && res?.state === "custom" && !e.switch_options?.length && e.tone !== "quota-switch" && e.tone !== "peer-note" && !hasExternalApprovalContext(e, allEntries));
+  }
   function shouldShowDelegateDecisionBtn(e, optList, allEntries = null) {
     if (!delegateDecisionEnabled()) return false;
     if (!e || e.role !== "collie" || !e.id) return false;
@@ -2092,7 +2097,8 @@
         const colReplySig = colReply ? `${colReply.id}:${colReply.replyFor || ""}:${colReply.at || ""}:${colReply.summary}` : "";
         const rrMedia = (res.state === "custom" && res.inPlace) ? extractReceiptMedia(res) : null;
         const attSig = rrMedia?.hasAny ? [...rrMedia.imgs, ...rrMedia.videos, ...rrMedia.files].join("\x1f") : "";
-        return `rec|${curLang()}|${e.id}|${res.state}|${res.text || ""}|${atStr}|${res.sending ? 1 : 0}|${res.inPlace ? 1 : 0}|${e.pick?.by || ""}|ms:${slotSig}|rx:${rxSig}|cr:${colReplySig}|att:${attSig}|${optList.join("\x1e")}`;
+        const allowRepick = canRepick(e, res, allEntries);
+        return `rec|${curLang()}|${e.id}|${res.state}|${res.text || ""}|${atStr}|${res.sending ? 1 : 0}|${res.inPlace ? 1 : 0}|${allowRepick ? 1 : 0}|${e.pick?.by || ""}|ms:${slotSig}|rx:${rxSig}|cr:${colReplySig}|att:${attSig}|${optList.join("\x1e")}`;
       }
       return "";
     }
@@ -2152,10 +2158,13 @@
           : isInPlaceCustom ? receiptSummaryText(summarySrc) : isCustom ? "" : (res.text || "");
         const val = (e.tone === "quota-switch" && curLang() === "en" && rawVal && !isDismissed && !isSuperseded && !isCustom) ? locEv(rawVal) : rawVal;
         const atStr = res.at ? hhmm(res.at) : "";
+        const allowRepick = canRepick(e, res, allEntries);
         const origHtml = optList.map((o) => {
           const hit = !isDismissed && !isSuperseded && !isCustom && o === res.text;
           const oDisp = (e.tone === "quota-switch" && curLang() === "en") ? locEv(o) : o;
-          return `<span class="rr-orig-opt${hit ? " is-picked" : ""}">${hit ? "✓ " : ""}${esc(oDisp)}</span>`;
+          return allowRepick
+            ? `<button type="button" class="rr-orig-opt is-clickable" data-opt="${esc(o)}"${res.sending ? " disabled" : ""}>${esc(oDisp)}</button>`
+            : `<span class="rr-orig-opt${hit ? " is-picked" : ""}">${hit ? "✓ " : ""}${esc(oDisp)}</span>`;
         }).join("");
         const lblHtml = lbl ? `<span class="rr-lbl">${esc(lbl)}</span>` : "";
         const valHtml = val ? `<span class="rr-val">${esc(val)}</span>` : "";

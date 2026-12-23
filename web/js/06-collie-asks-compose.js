@@ -2028,20 +2028,21 @@
       else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
-    const b = ev.target.closest(".reply-opt[data-opt]");
+    const b = ev.target.closest(".reply-opt[data-opt]") || ev.target.closest(".rr-orig-opt.is-clickable[data-opt]");
     if (!b) return false;
-    const grp = b.closest(".reply-opts[data-entry]");
+    const isRepick = !!b.classList?.contains?.("rr-orig-opt");
+    const grp = b.closest(".reply-opts[data-entry]") || b.closest(".reply-receipt[data-entry]");
     const id = grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
     grp.dataset.busy = "1";
-    grp.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = true; });
     const text = b.dataset.opt;
     clearInlineDraft(id);
     if (openInlineDecisionId === id) openInlineDecisionId = null;
     if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
     if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
-    const canPlayOptSettle = !prefersReducedMotion() && !document.hidden
+    const canPlayOptSettle = !isRepick && !prefersReducedMotion() && !document.hidden
       && typeof grp.getAnimations === "function" && !!grp.classList && !!b.classList;
     if (canPlayOptSettle) {
       b.classList.add("is-chosen");

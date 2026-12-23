@@ -1535,6 +1535,18 @@ const T = sandbox.__test;
 
   const optZh = T.replyOptsMarkup(optEntry, 0, [optEntry], new Set());
   assert.ok(optZh.includes("is-replied") && optZh.includes("已文字回复"), "zh --opt custom receipt shows 已文字回复: " + optZh);
+  assert.ok(optZh.includes('<button type="button" class="rr-orig-opt is-clickable" data-opt="发布">发布</button>'), "non-approval custom receipt keeps original options clickable: " + optZh);
+  const pickedEntry = { id: "e13", role: "collie", text: "已选卡", at: iso(-60000), options: ["发布", "暂缓"], pick: { state: "picked", text: "发布", at: iso(-5000) } };
+  const pickedHtml = T.replyOptsMarkup(pickedEntry, 0, [pickedEntry], new Set());
+  assert.ok(!pickedHtml.includes("rr-orig-opt is-clickable") && !pickedHtml.includes("<button"), "picked receipt locks original options as static spans: " + pickedHtml);
+  const dismissedEntry = { id: "e14", role: "collie", text: "已划掉卡", at: iso(-60000), options: ["发布", "暂缓"], pick: { state: "dismissed", at: iso(-5000) } };
+  assert.ok(!T.replyOptsMarkup(dismissedEntry, 0, [dismissedEntry], new Set()).includes("is-clickable"), "dismissed receipt stays locked");
+  const supersededEntry = { id: "e15", role: "collie", text: "被顶替卡", at: iso(-60000), options: ["发布", "暂缓"], pick: { state: "superseded", at: iso(-5000), by: "e16" } };
+  assert.ok(!T.replyOptsMarkup(supersededEntry, 0, [supersededEntry], new Set()).includes("is-clickable"), "superseded receipt stays locked");
+  const approvalCustomEntry = { id: "e17", role: "collie", text: "外发草稿", at: iso(-60000), options: ["确认发送", "取消"], approval_action: "external", pick: { state: "custom", text: "先改一下", at: iso(-5000) } };
+  assert.ok(!T.replyOptsMarkup(approvalCustomEntry, 0, [approvalCustomEntry], new Set()).includes("is-clickable"), "approval-scoped custom receipt stays locked");
+  const approvalChildEntry = { id: "e18", role: "collie", text: "子追问", at: iso(-50000), re: { entry: "e17" }, options: ["继续", "算了"], pick: { state: "custom", text: "等等", at: iso(-4000) } };
+  assert.ok(!T.replyOptsMarkup(approvalChildEntry, 1, [approvalCustomEntry, approvalChildEntry], new Set()).includes("is-clickable"), "custom card referencing approval parent stays locked");
   const chkRepliedZh = T.replyOptsMarkup(chkReplied, 0, [chkReplied], new Set());
   assert.ok(chkRepliedZh.includes("reply-ack-done") && chkRepliedZh.includes("is-replied") && chkRepliedZh.includes("已文字回复"), "zh --check quoted receipt shows 已文字回复: " + chkRepliedZh);
   const chkDismissedZh = T.replyOptsMarkup(chkDismissed, 0, [chkDismissed], new Set());
@@ -1655,5 +1667,140 @@ const T = sandbox.__test;
 	out, err := runNodeTest(t, filepath.Join("..", ".."), script)
 	if err != nil {
 		t.Fatalf("smart pending web UI test failed: %v\n%s", err, out)
+	}
+}
+
+func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+
+	// 1) Plain non-approval --opt card quoted with text reply exits pending
+	// (Rule 1 preserved) and allows re-picking an original option into "picked".
+	opt1, _ := sp.Reply(mainThread, "要不要切到方案 A？", "", []string{"方案 A", "方案 B"})
+	recQuote := call("POST", "/api/super/say", map[string]any{
+		"text": "等一下，先问个细节",
+		"re":   opt1.ID,
+	})
+	if recQuote.Code != http.StatusOK {
+		t.Fatalf("quote reply status = %d: %s", recQuote.Code, recQuote.Body.String())
+	}
+	if got := pendingIDs(t, call); len(got) != 0 {
+		t.Fatalf("pending after quote reply = %v, want empty", got)
+	}
+	sp.mu.Lock()
+	e1 := sp.findEntryLocked(opt1.ID)
+	trigBefore := len(sp.st.Triggers)
+	tokBefore := sp.findApprovalByEntryLocked(opt1.ID)
+	tokStatusBefore := ""
+	if tokBefore != nil {
+		tokStatusBefore = tokBefore.Status
+	}
+	sp.mu.Unlock()
+	if e1 == nil || e1.Pick == nil || e1.Pick.State != "custom" {
+		t.Fatalf("opt1.Pick after quote = %+v, want custom", e1)
+	}
+	if tokStatusBefore != approvalStatusRevoked {
+		t.Fatalf("non-approval token status after quote = %q, want revoked", tokStatusBefore)
+	}
+
+	recRepick := call("POST", "/api/super/say", map[string]any{
+		"text": "方案 A",
+		"re":   opt1.ID,
+		"pick": true,
+	})
+	if recRepick.Code != http.StatusOK {
+		t.Fatalf("repick custom non-approval card status = %d: %s", recRepick.Code, recRepick.Body.String())
+	}
+	sp.mu.Lock()
+	e1After := sp.findEntryLocked(opt1.ID)
+	trigAfter := len(sp.st.Triggers)
+	tokAfter := sp.findApprovalByEntryLocked(opt1.ID)
+	tokStatusAfter := ""
+	if tokAfter != nil {
+		tokStatusAfter = tokAfter.Status
+	}
+	var lastTrig *Trigger
+	if len(sp.st.Triggers) > 0 {
+		lastTrig = sp.st.Triggers[len(sp.st.Triggers)-1]
+	}
+	sp.mu.Unlock()
+	if e1After == nil || e1After.Pick == nil || e1After.Pick.State != "picked" || e1After.Pick.Text != "方案 A" {
+		t.Fatalf("opt1.Pick after repick = %+v, want picked 方案 A", e1After)
+	}
+	if trigAfter != trigBefore+1 {
+		t.Fatalf("repick trigger delta = %d, want 1", trigAfter-trigBefore)
+	}
+	if tokStatusAfter != approvalStatusRevoked {
+		t.Fatalf("repick must NOT reactivate revoked token, got %q", tokStatusAfter)
+	}
+	if lastTrig != nil && lastTrig.ApprovalToken != "" {
+		t.Fatalf("repick must NOT attach ApprovalToken to trigger, got %q", lastTrig.ApprovalToken)
+	}
+
+	// 2) Once picked, a second pick MUST return 409 card_already_resolved.
+	recSecond := call("POST", "/api/super/say", map[string]any{
+		"text": "方案 B",
+		"re":   opt1.ID,
+		"pick": true,
+	})
+	if recSecond.Code != http.StatusConflict || !strings.Contains(recSecond.Body.String(), `"code":"card_already_resolved"`) {
+		t.Fatalf("second pick on picked card = %d %s, want 409 card_already_resolved", recSecond.Code, recSecond.Body.String())
+	}
+
+	// 3) Explicitly dismissed card MUST stay locked (409).
+	disCard, _ := sp.Reply(mainThread, "忽略这张？", "", []string{"是", "否"})
+	if r := call("POST", "/api/super/dismiss", map[string]any{"id": disCard.ID}); r.Code != http.StatusOK {
+		t.Fatalf("dismiss status = %d: %s", r.Code, r.Body.String())
+	}
+	recDis := call("POST", "/api/super/say", map[string]any{"text": "是", "re": disCard.ID, "pick": true})
+	if recDis.Code != http.StatusConflict || !strings.Contains(recDis.Body.String(), `"code":"card_already_resolved"`) {
+		t.Fatalf("pick on dismissed card = %d %s, want 409 card_already_resolved", recDis.Code, recDis.Body.String())
+	}
+
+	// 4) Superseded card MUST stay locked (409).
+	oldCard, _ := sp.Reply(mainThread, "旧选项", "", []string{"继续", "取消"})
+	sp.mu.Lock()
+	oldCard.Pick = &DecisionPick{State: "superseded", At: time.Now(), By: "e999"}
+	sp.st.Dismissed[oldCard.ID] = true
+	sp.persistEntryMutationLocked(oldCard)
+	sp.mu.Unlock()
+	recSup := call("POST", "/api/super/say", map[string]any{"text": "继续", "re": oldCard.ID, "pick": true})
+	if recSup.Code != http.StatusConflict || !strings.Contains(recSup.Body.String(), `"code":"card_already_resolved"`) {
+		t.Fatalf("pick on superseded card = %d %s, want 409 card_already_resolved", recSup.Code, recSup.Body.String())
+	}
+
+	// 5) Approval-scoped card quoted with text reply (token revoked) MUST stay locked (409).
+	recReplyApp := call("POST", "/api/super/reply", map[string]any{
+		"text":            "确认外发草稿？",
+		"options":         []string{"确认发送", "取消"},
+		"approval_action": approvalActionFeishuReply,
+		"approval_target": "chat:demo",
+	})
+	if recReplyApp.Code != http.StatusOK {
+		t.Fatalf("reply approval card = %d: %s", recReplyApp.Code, recReplyApp.Body.String())
+	}
+	var appResp struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.Unmarshal(recReplyApp.Body.Bytes(), &appResp); err != nil || appResp.Entry == "" {
+		t.Fatalf("decode approval card resp: %v body=%s", err, recReplyApp.Body.String())
+	}
+	appCardID := appResp.Entry
+	if r := call("POST", "/api/super/say", map[string]any{"text": "先别发，改一句话", "re": appCardID}); r.Code != http.StatusOK {
+		t.Fatalf("quote reply on approval card = %d: %s", r.Code, r.Body.String())
+	}
+	recApp := call("POST", "/api/super/say", map[string]any{"text": "确认发送", "re": appCardID, "pick": true})
+	if recApp.Code != http.StatusConflict || !strings.Contains(recApp.Body.String(), `"code":"card_already_resolved"`) {
+		t.Fatalf("pick on quoted approval card = %d %s, want 409 card_already_resolved", recApp.Code, recApp.Body.String())
+	}
+	sp.mu.Lock()
+	appTok := sp.findApprovalByEntryLocked(appCardID)
+	appTokStatus := ""
+	if appTok != nil {
+		appTokStatus = appTok.Status
+	}
+	sp.mu.Unlock()
+	if appTokStatus != approvalStatusRevoked {
+		t.Fatalf("approval card token after blocked repick = %q, want revoked", appTokStatus)
 	}
 }
