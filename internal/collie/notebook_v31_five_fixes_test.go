@@ -357,7 +357,7 @@ function createHarness(label, src) {
     "    getSuperSearchOpen: () => superSearchOpen,",
     "    openSuperSearchWithQuery: (q, data) => openSuperSearchWithQueryFn?.(q, data),",
     "    setSidePaneOverlay: (m) => { sidePaneOverlay = m; },",
-    "    clearTdCache: () => { tdEntries = []; invalidateEntryCaches(); },",
+    "    clearTdCache: () => { tdEntries = []; if (typeof clearTopicSliceLRU === 'function') clearTopicSliceLRU(); invalidateEntryCaches(); },",
     "  };",
     "})();",
   ].join("\n");

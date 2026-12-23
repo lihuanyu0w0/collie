@@ -4661,19 +4661,22 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 }
 
 .side :is(.item,.nav-item,.more-row,.name,.sub,.dot,.sr-dot,.item-st-badge,.count),.tabs button,.sdot,.int-status-txt,.np-dot,.th-pop-dot{transition:color .16s,opacity .16s,background-color .16s,box-shadow .16s}
+#super-thread.is-tf-pending { opacity: .68; transition: opacity 140ms ease-out; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   #auto-body.is-gm-panel-in > *, .is-gm-in { animation: gm-in .17s var(--ease-out-expo); }
   .is-gm-item-in { --gm-y: -4px; animation: gm-in .19s var(--ease-out-expo) backwards; }
   .is-gm-swap { animation: gm-swap .16s ease-out; }
-  #super-thread.is-tf-enter { animation: tf-enter 170ms var(--ease-out-expo) both; }
+  #super-thread.is-tf-enter { animation: tf-enter 180ms var(--ease-out-expo) both; }
   #super-thread.is-tf-exit { animation: tf-exit 160ms var(--ease-out-expo) both; }
-  #super-thread.is-tf-swap { animation: tf-swap 140ms var(--ease-out-expo) both; }
+  #super-thread.is-tf-swap { animation: tf-swap 150ms var(--ease-out-expo) both; }
+  .th-pop-item.is-loading .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
 }
 @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
 @keyframes gm-in { from { opacity: 0; transform: translate3d(0, var(--gm-y, 4px), 0); } }
 @keyframes gm-swap { from { opacity: .5; } }
-@keyframes tf-enter { from { opacity: .18; translate: 0 6px 0; } }
-@keyframes tf-exit { from { opacity: .22; translate: 0 -5px 0; } }
-@keyframes tf-swap { from { opacity: .28; translate: 0 4px 0; } }
+@keyframes tf-enter { from { opacity: .58; translate: 4px 0 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes tf-exit { from { opacity: .62; translate: -4px 0 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes tf-swap { from { opacity: .62; translate: 3px 0 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes th-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .32; } }
 
 

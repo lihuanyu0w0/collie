@@ -376,7 +376,7 @@
     return `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}&as=html${relQS}`;
   };
   const videoFileURL = (path, machine = "", relQS = "") => `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}&as=video${relQS}`;
-  async function probeVideoFile(path, tries = fileTries(), relQS = "") {
+  async function probeVideoFile(path, tries = fileTries(null, path), relQS = "") {
     for (const m of tries) {
       const q = videoFileURL(path, m, relQS);
       const r = routeReq(q);
@@ -567,7 +567,7 @@
     });
     return { headers, rows, colCount, capped };
   }
-  async function fetchHtmlFile(path, tries = fileTries(), relQS = "", opts = null) {
+  async function fetchHtmlFile(path, tries = fileTries(null, path), relQS = "", opts = null) {
     const maxAutoBytes = opts && opts.maxAutoBytes > 0 ? opts.maxAutoBytes : 0;
     for (const m of tries) {
       const q = `/api/file?path=${encodeURIComponent(path)}${m ? "&machine=" + encodeURIComponent(m) : ""}&as=html${relQS}`;
@@ -865,17 +865,28 @@
       isThumb, thumbMime, origW, origH,
       blob: await res.blob(), machine };
   }
-  // Where the message came from first, then the hub, then every other computer.
-  const fileTries = (preferMachine = null) => {
-    const ms = (state.machines || []).filter((m) => !m.hub && (m.local || m.online)).map((m) => m.local ? "" : m.id);
-    const head = preferMachine !== null && preferMachine !== undefined ? [preferMachine] : [];
-    return [...new Set([...head, fileContextMachine() ?? "", "", ...ms])];
+  // Prefer explicit machine, or online machine matching path's home prefix, then context/hub/others.
+  const fileTries = (preferMachine = null, filePath = "") => {
+    const ms = (state.machines || []).filter((m) => !m.hub && (m.local || m.online));
+    const head = [];
+    if (preferMachine) head.push(preferMachine);
+    else {
+      const p = String(filePath || "").trim();
+      let best = null, bl = 0;
+      if (p[0] === "/") for (const m of ms) {
+        const h = String(m.home || "").replace(/\/+$/, "");
+        if (h.length > 1 && (p === h || p.startsWith(h + "/")) && h.length > bl) { best = m; bl = h.length; }
+      }
+      if (best) head.push(best.local ? "" : best.id);
+      if (preferMachine === "") head.push("");
+    }
+    return [...new Set([...head, fileContextMachine() ?? "", "", ...ms.map((m) => m.local ? "" : m.id)])];
   };
-  async function findFile(path, tries = fileTries(), relQS = "", opts = null) {
+  async function findFile(path, tries = fileTries(null, path), relQS = "", opts = null) {
     for (const m of tries) { const f = await fetchFile(path, m, relQS, opts); if (f) return f; }
     return null;
   }
-  async function findFileCandidates(candidates, tries = fileTries(), relQS = "") {
+  async function findFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
     for (const m of tries) {
       for (const p of candidates) {
         const f = await fetchFile(p, m, relQS);
@@ -884,7 +895,7 @@
     }
     return null;
   }
-  async function fetchHtmlFileCandidates(candidates, tries = fileTries(), relQS = "") {
+  async function fetchHtmlFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
     for (const m of tries) {
       for (const p of candidates) {
         const hf = await fetchHtmlFile(p, [m], relQS);
@@ -893,7 +904,7 @@
     }
     return null;
   }
-  async function probeVideoFileCandidates(candidates, tries = fileTries(), relQS = "") {
+  async function probeVideoFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
     for (const m of tries) {
       for (const p of candidates) {
         const vf = await probeVideoFile(p, [m], relQS);
@@ -960,7 +971,7 @@
   const decodedThumbs = new Set(); // path or URL already decoded -> zero fade delay on redraws
   const observedGalleries = new WeakSet();
   const pendingGalleryRelayout = new Set();
-  let galleryRO = null, galleryRelayoutRAF = 0, cachedCollieGalleryW = 0;
+  let galleryRO = null, galleryRelayoutRAF = 0, cachedCollieGalleryW = 0, cachedCollieGalleryVW = 0;
 
   function galleryItemAspect(key, fw = 0, fh = 0) {
     const d = key ? thumbDims.get(key) : null;
@@ -973,6 +984,7 @@
   function estimateGalleryWidth(kind = "file") {
     const vw = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 1440;
     if (kind === "mine") return vw <= 760 ? Math.max(220, Math.min(340, Math.round(vw * 0.86))) : Math.min(560, Math.max(360, Math.round(vw * 0.42)));
+    if (cachedCollieGalleryW >= 200 && cachedCollieGalleryW <= 740 && cachedCollieGalleryVW === vw) return cachedCollieGalleryW;
     if (vw <= 760) return Math.max(240, vw - 32);
     if (cachedCollieGalleryW >= 320 && cachedCollieGalleryW <= 740) return cachedCollieGalleryW;
     return Math.min(740, Math.max(480, Math.round(Math.min(880, Math.max(780, 480 + vw * 0.208333)) - 44)));
@@ -1120,7 +1132,10 @@
       if (!gal?.isConnected || gal.hidden || gal.dataset?.justified !== "1" || gal.closest?.(".is-layout-parked")) continue;
       const info = galleryHostAndTiles(gal), w = info.host?.clientWidth || 0;
       if (!(w > 120) || info.tiles.length < 2) continue;
-      if (!info.isMine && gal.closest?.("#super-thread") && w >= 320 && w <= 740) cachedCollieGalleryW = Math.round(w);
+      if (!info.isMine && gal.closest?.("#super-thread") && w >= 200 && w <= 740) {
+        cachedCollieGalleryW = Math.round(w);
+        cachedCollieGalleryVW = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 0;
+      }
       const prevW = Number(gal.dataset?.galW || 0);
       if (prevW > 0 && Math.abs(w - prevW) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending"))) continue;
       const aspects = info.tiles.map((b) => { const im = b.querySelector?.("img"); return galleryItemAspect(b.dataset?.img || b.dataset?.imgUrl || "", im?.naturalWidth || 0, im?.naturalHeight || 0); });
@@ -1156,8 +1171,16 @@
       if (!Array.isArray(list)) continue;
       for (const m of list) {
         const w = Number(m?.w), h = Number(m?.h);
-        if (m?.path && w > 0 && h > 0 && !thumbDims.has(m.path)) {
-          thumbDims.set(m.path, { w, h });
+        if (!m?.path || !(w > 0) || !(h > 0)) continue;
+        const dim = { w, h };
+        if (!thumbDims.has(m.path)) {
+          thumbDims.set(m.path, dim);
+          invalidateMdCacheForImage(m.path);
+        }
+        const norm = typeof normalizeLocalPath === "function" ? normalizeLocalPath(m.path, "") : "";
+        if (norm && norm !== m.path && !thumbDims.has(norm)) {
+          thumbDims.set(norm, dim);
+          invalidateMdCacheForImage(norm);
         }
       }
     }
@@ -1448,7 +1471,7 @@
     if (thumbs.has(p)) return; // on its way; it fills every copy when it lands
     thumbs.set(p, "");
     try {
-      const f = await findFile(p, fileTries(), "", { thumbW: thumbRequestWidth() });
+      const f = await findFile(p, fileTries(null, p), "", { thumbW: thumbRequestWidth() });
       if (!f || f.kind !== "image") throw 0;
       const mime = (f.isThumb && f.thumbMime) ? f.thumbMime : imgMime(p);
       const u = URL.createObjectURL(new Blob([f.blob], { type: mime }));
@@ -1533,6 +1556,7 @@
     pendingOlderCommit = null;
     stickyRenderedQuotes.clear();
     _lastRenderedSuperEntries = null;
+    if (typeof clearTopicSliceLRU === "function") clearTopicSliceLRU();
     const hasDeletes = Array.isArray(s.deleted_entries) && s.deleted_entries.length > 0;
     const contiguous = (sup.chat_revision || 0) + 1 === s.chat_revision && hasDeletes;
     const gone = new Set(s.deleted_entries || []);
@@ -3186,7 +3210,7 @@
     }
     return btn;
   }
-  function syncCodeHeightFolds(blocks) {
+  function syncCodeHeightFolds(blocks, opts = null) {
     if (!blocks || !blocks.length) return;
     // Strict 2-phase read-then-write prevents O(N) forced reflow across code blocks.
     const measured = [];
@@ -3240,7 +3264,46 @@
         changed = true;
       }
     }
-    if (changed) reconcileActiveThreadScrollPins();
+    if (changed && !opts?.skipScrollPin) reconcileActiveThreadScrollPins();
+  }
+  function syncVisibleRichLayoutInSuperThread(box, scroller, preferTail = false, onlyNodes = null) {
+    const kids = box?.children;
+    if (!kids?.length || !scroller) return;
+    let rows = [];
+    if (Array.isArray(onlyNodes)) {
+      const src = preferTail && onlyNodes.length > 8 ? onlyNodes.slice(-8) : onlyNodes;
+      for (const el of src) if (el?.nodeType === 1 && el.isConnected !== false) rows.push(el);
+    } else if (preferTail) {
+      for (let i = Math.max(0, kids.length - 8); i < kids.length; i++) if (kids[i]?.nodeType === 1) rows.push(kids[i]);
+    } else {
+      if (!(scroller.clientHeight > 0)) return;
+      const sr = scroller.getBoundingClientRect?.();
+      if (sr) for (let i = kids.length - 1; i >= 0 && rows.length < 12; i--) {
+        const el = kids[i], r = el?.nodeType === 1 && !el.classList?.contains?.("is-layout-parked") && el.getBoundingClientRect?.();
+        if (r && r.height > 0 && r.bottom >= sr.top - 160 && r.top <= sr.bottom + 160) rows.push(el);
+      }
+    }
+    if (!rows.length) return;
+    const cbs = [], gals = [];
+    for (const row of rows) {
+      if (!row.querySelectorAll) continue;
+      for (const cb of row.querySelectorAll("[data-code-block]")) if (!cb.hasAttribute?.("data-stream-open-fence")) cbs.push(cb);
+      for (const g of row.querySelectorAll('[data-justified="1"]')) gals.push(g);
+    }
+    if (!cbs.length && !gals.length) return;
+    if (!(scroller.clientHeight > 0)) return;
+    if (cbs.length) syncCodeHeightFolds(cbs, { skipScrollPin: true });
+    const vw = typeof window !== "undefined" ? (window.innerWidth || 0) : 0;
+    for (const g of gals) {
+      if (!g.isConnected || g.hidden || g.closest?.(".is-layout-parked")) continue;
+      const info = galleryHostAndTiles(g), w = info.host?.clientWidth || 0;
+      if (!(w > 120) || info.tiles.length < 2) continue;
+      if (!info.isMine && w >= 200 && w <= 740) { cachedCollieGalleryW = Math.round(w); cachedCollieGalleryVW = vw; }
+      const pw = Number(g.dataset?.galW || 0);
+      if (pw > 0 && Math.abs(w - pw) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending") && thumbDims.has(t.dataset?.img || t.dataset?.imgUrl || ""))) continue;
+      relayoutJustifiedGallery(g, w);
+      pendingGalleryRelayout.delete(g);
+    }
   }
   function scheduleCodeHeightSync(blocks) {
     if (!blocks || !blocks.length) return;

@@ -120,10 +120,16 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#super-thread.is-tf-enter",
 			"#super-thread.is-tf-exit",
 			"#super-thread.is-tf-swap",
-			"@keyframes tf-enter { from { opacity: .18; translate: 0 6px 0; }",
-			"@keyframes tf-exit { from { opacity: .22; translate: 0 -5px 0; }",
-			"@keyframes tf-swap { from { opacity: .28; translate: 0 4px 0; }",
-			".tsb-title-btn.is-tc-swap",
+			"#super-thread.is-tf-pending",
+			"@keyframes tf-enter { from { opacity: .58; translate: 4px 0 0; }",
+			"@keyframes tf-exit { from { opacity: .62; translate: -4px 0 0; }",
+			"@keyframes tf-swap { from { opacity: .62; translate: 3px 0 0; }",
+			".tsb-pill {",
+			"var(--topic-pill-mix)",
+			"var(--topic-pill-hover-mix)",
+			":is(.tsb-pill, .tsb-title-btn).is-tc-swap",
+			"transition: opacity 90ms ease-out 0ms",
+			"transition: opacity 150ms var(--ease-out-expo) 65ms",
 			".nav-collie.active.is-topic-sub",
 			"@media (prefers-reduced-motion: no-preference)",
 			"@media (prefers-reduced-motion: reduce)",
@@ -171,9 +177,10 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		}
 	}
 
-	// 4. Low-frequency topic actions live inside #tsb-more-menu popover; borderless x & mobile back live in #topic-crumb.
+	// 4. Low-frequency topic actions live inside #tsb-more-menu popover; borderless x & mobile back live outside .tsb-pill.
 	for _, required := range []string{
 		`id="tsb-mob-back"`,
+		`<span class="tsb-pill" id="tsb-pill">`,
 		`id="tsb-title"`,
 		`id="tsb-more-btn"`,
 		`id="tsb-more-menu"`,
@@ -185,6 +192,27 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	} {
 		if !strings.Contains(crumbMarkup, required) {
 			t.Fatalf("#topic-crumb missing expected markup %q", required)
+		}
+	}
+	pillStart := strings.Index(crumbMarkup, `<span class="tsb-pill" id="tsb-pill">`)
+	firstDotClose := -1
+	secondClose := -1
+	if pillStart >= 0 {
+		firstDotClose = strings.Index(crumbMarkup[pillStart:], `</span>`)
+		if firstDotClose >= 0 {
+			secondClose = strings.Index(crumbMarkup[pillStart+firstDotClose+7:], `</span>`)
+		}
+	}
+	if pillStart < 0 || firstDotClose < 0 || secondClose < 0 {
+		t.Fatalf(".tsb-pill must wrap .tsb-dot and #tsb-title cleanly")
+	}
+	pillInner := crumbMarkup[pillStart : pillStart+firstDotClose+7+secondClose+7]
+	if !strings.Contains(pillInner, `class="tsb-dot"`) || !strings.Contains(pillInner, `id="tsb-title"`) {
+		t.Fatalf(".tsb-pill must wrap .tsb-dot and #tsb-title, got: %s", pillInner)
+	}
+	for _, mustStayOutside := range []string{`id="tsb-mob-back"`, `id="tsb-more-btn"`, `id="tsb-exit-btn"`, `class="tc-acts"`} {
+		if strings.Contains(pillInner, mustStayOutside) {
+			t.Fatalf(".tsb-pill must NEVER wrap %q", mustStayOutside)
 		}
 	}
 
@@ -378,7 +406,12 @@ collieTop.className = "collie-top";
 const topicCrumb = getEl("topic-crumb", "DIV");
 topicCrumb.hidden = true;
 const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
+const tsbPill = getEl("tsb-pill", "SPAN");
+tsbPill.className = "tsb-pill";
+const tsbDot = makeEl("", "SPAN");
+tsbDot.className = "tsb-dot";
 const tsbTitle = getEl("tsb-title", "BUTTON");
+tsbPill.append(tsbDot, tsbTitle);
 const tsbRenameForm = getEl("tsb-rename-form", "FORM");
 tsbRenameForm.hidden = true;
 const tsbTitleInput = getEl("tsb-title-input", "INPUT");
@@ -401,7 +434,7 @@ tsbActClose.dataset.tsbAct = "close";
 tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
 const tsbExitBtn = getEl("tsb-exit-btn", "BUTTON");
-topicCrumb.append(tsbMobBack, tsbTitle, tsbRenameForm, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
+topicCrumb.append(tsbMobBack, tsbPill, tsbRenameForm, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
 collieTop.append(topicCrumb, tsbRenameErr);
 vCollie.appendChild(collieTop);
 
@@ -555,6 +588,41 @@ const sandbox = {
         coldViewGate = null;
         await g;
       }
+      if (u.includes("entry=e500") || u.includes("entry=e544")) {
+        const longIds = [];
+        const longEntries = [];
+        const parents = {};
+        for (let i = 0; i < 45; i++) {
+          const id = "e" + (500 + i);
+          longIds.push(id);
+          if (i > 0) parents[id] = "e" + (500 + i - 1);
+          longEntries.push({
+            id,
+            role: i % 2 === 0 ? "user" : "collie",
+            text: "长话题消息 #" + i,
+            topic: "超长对话话题",
+            at: "2026-12-23T01:" + String(i).padStart(2, "0") + ":00Z",
+          });
+        }
+        return {
+          ok: true, status: 200,
+          text: async () => JSON.stringify({
+            topic: {
+              root_id: "e500",
+              topic: "超长对话话题",
+              title: "超长对话话题",
+              latest_id: "e544",
+              latest_at: "2026-12-23T01:44:00Z",
+              total_count: 45,
+              entry_ids: longIds,
+              parent_ids: parents,
+            },
+            entries: longEntries,
+            has_older: false,
+            has_newer: false,
+          }),
+        };
+      }
       return {
         ok: true, status: 200,
         text: async () => JSON.stringify({
@@ -627,9 +695,17 @@ const hookCode = [
   "  globalThis.__T = {",
   "    getState: () => ({",
   "      view, activeThreadRoot, activeThreadAnchor, notesOpen, activeWorkerKey, booted, tdLoadingRoot,",
+  "      pendingTopicSwitch, topicHiddenHead: _topicHiddenHead, lruSize: _topicSliceLRU.size,",
   "      savedMainPos: _topicFilterSavedMainPos, olderLen: older.length, tdEntriesLen: tdEntries.length,",
   "      supEarlier: sup.earlier, tsbRenameState, topicMergePending, hash: location.hash,",
+  "      forceBottomActive: ScrollController.isForceBottomActive(),",
+  "      stickyBottom: ScrollController.isStickyBottom(),",
   "    }),",
+  "    setMachines: (ms) => { state.machines = ms || []; },",
+  "    fileTries: (prefer, p) => fileTries(prefer, p),",
+  "    seedParkedRow: (el) => { _parkedSuperRows = [el]; _parkedThemeDirty = true; },",
+  "    themeSwitchUnpark: (sc) => _themeSwitchUnparkFn && _themeSwitchUnparkFn(sc),",
+  "    ScrollController, maybeAutoLoadTopicPage, clearTopicSliceLRU,",
   "    setMainData: (data) => {",
   "      booted = true;",
   "      cachePreAuth = false;",
@@ -738,7 +814,7 @@ assert.ok(T, "test hooks must be exposed");
   T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
   assert.equal(T.getState().activeThreadRoot, "e30");
   assert.ok(superThread.classList.contains("is-tf-swap"), "switching topic A -> B must animate #super-thread with .is-tf-swap");
-  assert.ok(tsbTitle.classList.contains("is-tc-swap"), "switching topic A -> B must animate #tsb-title with .is-tc-swap");
+  assert.ok(tsbPill.classList.contains("is-tc-swap"), "switching topic A -> B must animate .tsb-pill with .is-tc-swap");
   assert.equal(pendingWrap.hidden, true, "topic with zero pending items must completely hide #pending-wrap");
   assert.equal(T.unifiedPendingCount(), 2, "global pending count stays 2 even when active topic has 0 pending");
 
@@ -811,6 +887,7 @@ assert.ok(T, "test hooks must be exposed");
 
   // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
   T.startStageTitleRename();
+  assert.equal(tsbPill.hidden, true, "#tsb-pill must hide while inline rename form is open");
   assert.equal(tsbTitle.hidden, true, "#tsb-title must hide while inline rename form is open");
   assert.equal(tsbRenameForm.hidden, false, "#tsb-rename-form must open inline");
   nextOrganizeResponse = {
@@ -874,26 +951,48 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(superBody.scrollTop, 420, "main stream scrollTop must restore to snapshotted 420px");
   assert.ok(superThread.innerHTML.includes('<span class="re-topic">v0.5.0 发版</span><span class="re-snip">准备 v0.5.0 发布清单</span>'), "exiting topic filter back to main stream must restore leading topic name on quote tags");
 
-  // ── E. Cold topic 80ms micro-batching & isolation (does NOT pollute older[] or sup.earlier) ──
-  // E1: Slow cold fetch (>80ms): holds loading state until 80ms timer fires once, then silently patches without re-triggering is-tf-enter
+  // ── E. Atomic pendingTopicSwitch (>120ms soft dim, zero premature clear/SSE leak) + 8-topic LRU + 20-row tail window ──
+  // E1: Slow cold fetch (>120ms): keeps activeThreadRoot untouched, SSE renders keep old view, dims at 120ms, commits atomically on resolve
   let releaseCold = null;
   coldViewGate = new Promise((r) => { releaseCold = r; });
   pendingTimers.length = 0;
-  superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap");
+  apiCalls.length = 0;
+  superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap", "is-tf-pending");
   T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
-  assert.equal(T.getState().tdLoadingRoot, false, "within 80ms cold batch window, must NOT flash loading state immediately");
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "within 80ms cold batch window, must NOT trigger premature displacement");
-  const cold80 = pendingTimers.find((t) => t.active && t.ms === 80);
-  assert.ok(cold80, "cold topic fetch must arm 80ms micro-batch reveal timer");
-  cold80.fn();
-  assert.equal(T.getState().tdLoadingRoot, true, "after 80ms timeout, loading state reveals once");
-  assert.equal(superThread.classList.contains("is-tf-enter"), true, "after 80ms timeout, plays single is-tf-enter transition");
-  superThread.classList.remove("is-tf-enter");
+  assert.equal(T.getState().activeThreadRoot, null, "atomic switch must NOT mutate activeThreadRoot before cold slice arrives");
+  assert.equal(topicCrumb.hidden, true, "atomic switch must NOT reveal #topic-crumb before cold slice arrives");
+  assert.equal(T.getState().tdLoadingRoot, false, "atomic switch must NOT flash blank loading state");
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "within 120ms pending window, must NOT play premature enter transition");
+  assert.equal(superThread.classList.contains("is-tf-pending"), false, "within 120ms pending window, must NOT dim screen yet");
+  // Simulate mid-flight SSE renderSuper: must preserve old main stream content cleanly
+  T.renderSuper({ force: true });
+  assert.ok(superThread.innerHTML.includes("准备 v0.5.0 发布清单"), "SSE render during pendingTopicSwitch must keep previous view intact");
+  const soft120 = pendingTimers.find((t) => t.active && t.ms === 120);
+  assert.ok(soft120, "cold topic fetch must arm 120ms soft-dim timer");
+  soft120.fn();
+  assert.equal(superThread.classList.contains("is-tf-pending"), true, "after 120ms pending timeout, must apply .is-tf-pending soft dim");
+  assert.equal(T.getState().activeThreadRoot, null, "after 120ms pending timeout, activeThreadRoot must still remain unchanged");
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "pending dim must NOT prematurely consume .is-tf-enter");
   releaseCold();
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "late cold slice arrival after 80ms must patch silently without replaying displacement");
-  assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "late cold slice must render cleanly");
+  assert.equal(superThread.classList.contains("is-tf-pending"), false, "arrival must clear .is-tf-pending immediately");
+  assert.equal(T.getState().activeThreadRoot, "e5", "arrival must atomically commit activeThreadRoot");
+  assert.equal(topicCrumb.hidden, false, "arrival must atomically reveal #topic-crumb in same frame");
+  assert.equal(superThread.classList.contains("is-tf-enter"), true, "atomic arrival must play single .is-tf-enter transition");
+  assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold slice must render cleanly on atomic commit");
+  assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 1, "first cold open must fetch once");
+
+  // E1b: Exit & revisit hits 8-topic frontend LRU cache with 0 network latency
+  T.exitTopicFilter();
+  assert.equal(T.getState().tdEntriesLen, 0, "exiting topic filter must clear active tdEntries buffer");
+  assert.ok(T.getState().lruSize >= 1, "exiting loaded cold topic must keep it in frontend LRU cache");
+  apiCalls.length = 0;
+  superThread.classList.remove("is-tf-enter", "is-tf-pending");
+  T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
+  assert.equal(T.getState().activeThreadRoot, "e5", "LRU cache hit must commit synchronously with 0ms delay");
+  assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 0, "LRU cache hit must issue 0 network fetches");
+  assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "LRU cache hit must render cached slice immediately");
   T.exitTopicFilter();
 
   // E2: Reduced-motion guard skips GPU transition classes completely
@@ -905,7 +1004,8 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(superThread.classList.contains("is-tf-exit"), false, "prefers-reduced-motion: reduce must skip .is-tf-exit");
   mockReducedMotion = false;
 
-  // E3: Cold topic openTopicByTitle isolation
+  // E3: Cold topic openTopicByTitle isolation (clear LRU first to exercise cold path)
+  T.clearTopicSliceLRU();
   apiCalls.length = 0;
   await T.openTopicByTitle("冷启动历史话题");
   st = T.getState();
@@ -914,8 +1014,69 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(st.supEarlier, true, "cold topic slice must NOT clobber sup.earlier");
   assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold topic slice entries must render in #super-thread");
   assert.ok(apiCalls.some((c) => c.url.startsWith("/api/super/topics/view?topic=")), "cold topic must fetch /api/super/topics/view");
+  T.exitTopicFilter();
+
+  // E4: Long topic (45 messages) mounts only tail 20 rows on first frame, then prepends 20 on scroll-up from memory slice
+  apiCalls.length = 0;
+  T.enterTopicFilter("e500", "", "e544", { defaultBottom: true, fallbackTopic: "超长对话话题" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().activeThreadRoot, "e500", "long topic must commit atomically");
+  assert.equal(T.getState().topicHiddenHead, 25, "45-message long topic must initially defer first 25 entries and mount tail 20");
+  assert.ok(superThread.innerHTML.includes("长话题消息 #44"), "tail 20 mount must include newest message #44");
+  assert.ok(superThread.innerHTML.includes("长话题消息 #25"), "tail 20 mount must include boundary message #25");
+  assert.ok(!superThread.innerHTML.includes("长话题消息 #0"), "tail 20 mount must defer oldest message #0 in memory");
+  const viewsBeforeReveal = apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length;
+  const revealed = T.maybeAutoLoadTopicPage({ direction: "before", st: 0, sh: 1600, ch: 600, ignoreCooldown: true });
+  assert.equal(revealed, true, "scrolling to top must reveal deferred memory slice");
+  assert.equal(T.getState().topicHiddenHead, 5, "first upward reveal must step hidden head from 25 down to 5");
+  assert.ok(superThread.innerHTML.includes("长话题消息 #5"), "first upward reveal must mount message #5");
+  assert.ok(!superThread.innerHTML.includes("is-earlier-entering"), "silent in-memory reveal must not fade prepended rows from opacity 0");
+  assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, viewsBeforeReveal, "revealing memory slice must make 0 extra network requests");
+  T.exitTopicFilter();
+
+  // E5: Non-programmatic scroll away from bottom & PageUp clear 4000ms forceBottomUntil
+  T.ScrollController.armBottomStick({ forceMs: 4000 });
+  assert.equal(T.getState().forceBottomActive, true, "forceBottom must be armed");
+  superBody.scrollTop = 200;
+  superBody.dispatchEvent({ type: "scroll" });
+  assert.equal(T.getState().forceBottomActive, false, "non-programmatic scroll away from bottom must clear 4000ms forceBottomUntil");
+  assert.equal(T.getState().stickyBottom, false, "non-programmatic scroll away from bottom must clear stickyBottom");
+  T.ScrollController.armBottomStick({ forceMs: 4000 });
+  doc.dispatchEvent({ type: "keydown", key: "PageUp" });
+  assert.equal(T.getState().forceBottomActive, false, "PageUp key must release 4000ms forceBottomUntil");
+
+  // E6: P2 fileTries routes paths matching online remote machine home prefix before local hub
+  T.setMachines([
+    { id: "hub-box", local: true, online: true, home: "/home/dev" },
+    { id: "laptop", local: false, online: true, home: "/Users/alice" },
+    { id: "offline-box", local: false, online: false, home: "/Users/bob" },
+  ]);
+  const remoteTries = T.fileTries(null, "/Users/alice/work/script.py");
+  assert.equal(remoteTries[0], "laptop", "path under online remote machine home must try remote machine first");
+  assert.ok(remoteTries.includes(""), "local hub remains as fallback after matched remote machine");
+  const localTries = T.fileTries(null, "/home/dev/work/app.go");
+  assert.equal(localTries[0], "", "path under local hub home must try local hub first");
+  const offlineTries = T.fileTries(null, "/Users/bob/work/old.py");
+  assert.equal(offlineTries[0], "", "offline machine home must not hijack routing");
+  const explicitTries = T.fileTries("laptop", "/home/dev/work/app.go");
+  assert.equal(explicitTries[0], "laptop", "explicit preferMachine override must still win");
+
+  // E7: P2 theme switch unpark debounces by 400ms across rapid toggles
+  pendingTimers.length = 0;
+  const dummyRow = makeEl("", "DIV");
+  dummyRow.classList.add("is-layout-parked");
+  T.seedParkedRow(dummyRow);
+  T.themeSwitchUnpark(superBody);
+  const debounce1 = pendingTimers.find((t) => t.active && t.ms === 400);
+  assert.ok(debounce1, "themeSwitchUnpark must arm 400ms debounce timer");
+  T.themeSwitchUnpark(superBody);
+  assert.equal(debounce1.active, false, "rapid second theme switch must cancel previous 400ms unpark timer");
+  const debounce2 = pendingTimers.filter((t) => t.active && t.ms === 400);
+  assert.equal(debounce2.length, 1, "rapid second theme switch must keep exactly one fresh 400ms debounce timer");
 
   // Clicking bare #/collie route exits topic filter cleanly
+  T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   loc.hash = "#/collie";
   T.route();
   assert.equal(T.getState().activeThreadRoot, null, "routing to bare #/collie must exit topic filter");

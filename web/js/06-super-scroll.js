@@ -23,10 +23,14 @@
       rememberUserPosition();
     };
 
+    const isTopicStageAnimating = (el) => !!(el?.classList && (
+      el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
+    ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
       if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;
       if (isLayoutGliding() || isKbFlipActive() || _inRenderSuper || _collieStreamAnchorDepth > 0) return false;
       if (collieInitialAnchor || activeJump || collieLayoutLock || ScrollController.smoothScrolling || sc._foldRevealDriving) return false;
+      if (!viewportChanged && isTopicStageAnimating(box)) return false;
       if (collieScrolling || collieTouchActive || (!viewportChanged && (vvTransitioning || olderBusy || newerBusy || isSuperRowFlipActive()))) return false;
 
       const restore = ScrollController.activeRestore();
@@ -76,7 +80,7 @@
       const widthChanged = w !== collieResizeW;
       const heightChanged = h !== collieResizeH;
       if (!forceWidth && !initializing && !widthChanged && !heightChanged
-        && (_inRenderSuper || _collieStreamAnchorDepth > 0 || collieScrolling || collieTouchActive || ScrollController.smoothScrolling)) {
+        && (_inRenderSuper || _collieStreamAnchorDepth > 0 || collieScrolling || collieTouchActive || ScrollController.smoothScrolling || isTopicStageAnimating(box))) {
         return false;
       }
       const top = sc.getBoundingClientRect?.().top ?? collieResizeTop;
@@ -161,7 +165,7 @@
         if (view !== "collie" || isLayoutGliding() || isKbFlipActive()) return;
         const scResized = !Array.isArray(entries) || entries.some((e) => e?.target === sc);
         if (!scResized && (_inRenderSuper || _collieStreamAnchorDepth > 0 || collieScrolling || collieTouchActive
-          || ScrollController.smoothScrolling || sc._foldRevealDriving || isSuperRowFlipActive()
+          || ScrollController.smoothScrolling || sc._foldRevealDriving || isSuperRowFlipActive() || isTopicStageAnimating(box)
           || olderBusy || newerBusy || vvTransitioning)) {
           return;
         }
@@ -333,7 +337,8 @@
         collieResizeGraceUntil = 0;
         ScrollController.readingPosition = null;
         abortJumpOnUserScroll();
-        ScrollController.setBottomStick(nearBottom && !lockActive);
+        if (nearBottom && !lockActive) ScrollController.setBottomStick(true);
+        else ScrollController.releaseBottomStick();
         if (collieDeferredNewCount > 0 && !anchorWin) {
           if (distNow <= 4 || (nearBottom && !lockActive)) clearCollieDeferredNew();
         }
@@ -426,6 +431,7 @@
       if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable || isMainOverlayBlocked()) return;
+      if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home") ScrollController.releaseBottomStick();
       clearCollieAuto(true, false);
     };
     document.addEventListener("keydown", onScrollKey);

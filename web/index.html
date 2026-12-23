@@ -290,9 +290,12 @@
         </div>
         <div class="topic-crumb" id="topic-crumb" role="region" data-i18n-aria="topic.stageBarAria" aria-label="当前话题" hidden>
           <button type="button" class="icon-btn tsb-mob-back" id="tsb-mob-back" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-          <span class="tsb-dot" aria-hidden="true"></span>
-          <button type="button" class="tsb-title-btn" id="tsb-title" data-i18n-title="topic.clickRenameTitle" title="点击重命名话题"></button>
+          <span class="tsb-pill" id="tsb-pill">
+            <span class="tsb-dot" aria-hidden="true"></span>
+            <button type="button" class="tsb-title-btn" id="tsb-title" data-i18n-title="topic.clickRenameTitle" title="点击重命名话题"></button>
+          </span>
           <form class="tsb-rename-form" id="tsb-rename-form" hidden>
+            <span class="tsb-dot" aria-hidden="true"></span>
             <input type="text" class="tsb-title-input" id="tsb-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
           </form>
           <span class="tc-acts">

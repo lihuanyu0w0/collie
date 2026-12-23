@@ -2134,6 +2134,7 @@
     }
     const needScrollWork = ctx.busyChanged || ctx.topBarChanged || ctx.shouldApplyUnreadAnchor || ctx.holdRestore || ctx.forceBottom;
     if (domMutated) {
+      let hydratedNodes = null;
       if (!patchFullRebuild && box._collieNodes instanceof Map) {
         const changedNodes = [];
         for (const el of box._collieNodes.values()) {
@@ -2146,6 +2147,7 @@
         }
         hydrateRichNodes(box, changedNodes);
         if (typeof messageActions !== "undefined") messageActions.hydrate(changedNodes);
+        hydratedNodes = changedNodes;
       } else {
         hydrateRichContent(box);
         if (typeof messageActions !== "undefined") messageActions.hydrate(box.children);
@@ -2175,6 +2177,9 @@
         }
       }
       if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
+      if (typeof syncVisibleRichLayoutInSuperThread === "function") {
+        syncVisibleRichLayoutInSuperThread(box, scroller, !!(ctx.forceBottom || ctx.atBottom), hydratedNodes);
+      }
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -2515,7 +2520,7 @@
       }
     }
     const topicFilterKey = topicFiltered
-      ? `tf:${activeThreadRoot}:${tdLoadingRoot ? 1 : 0}:${tdPageBusy}:${tdPageError}:${activeTopicTh?.hasOlder ? 1 : 0}:${activeTopicTh?.hasNewer ? 1 : 0}`
+      ? `tf:${activeThreadRoot}:${tdLoadingRoot ? 1 : 0}:${tdPageBusy}:${tdPageError}:${activeTopicTh?.hasOlder ? 1 : 0}:${activeTopicTh?.hasNewer ? 1 : 0}:${topicSlice?.memOlderCount || 0}`
       : "";
     return { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey };
   }
@@ -2546,7 +2551,9 @@
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
       && !forceBottom && !holdRestore && !activeThreadRoot && !activeJumping && !scrolling && !anchorWin && !scrollLock && view === "collie";
     const needDistRead = !forceBottom && !drawerFreezeMain && !anchorWin && !holdRestore && !initialBottomLock && !stickBottomLock && !shouldApplyUnreadAnchor;
-    const pre = readSuperScrollerMetrics(scroller);
+    const pre = (force && forceBottom)
+      ? { ch: 0, st: 0, dist: 0, nearBottom: true }
+      : readSuperScrollerMetrics(scroller);
     const distBefore = needDistRead ? pre.dist : 0;
     const atBottom = forceBottom ? true : (drawerFreezeMain || anchorWin) ? false : holdRestore ? !!holdRestore.atBottom
       : (initialBottomLock || stickBottomLock || shouldApplyUnreadAnchor || distBefore <= AT_BOTTOM_PX || ScrollController.isAtTrackedBottom(scroller));
@@ -2582,6 +2589,7 @@
     const prevBusy = wasWorking ? (wk.querySelector?.(".wk-t")?.textContent ?? wk.textContent) : "";
     const r = sup.router || {};
     const { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey } = resolveSuperEntriesForRender();
+    ingestEntryFileMeta(allEntries);
 
     const wasWkHidden = !!wk.hidden;
     const wasWkCollapsing = !wasWkHidden && (superSilentAckCollapsing || !!wk.classList?.contains?.("is-ack-collapsing"));
@@ -2720,7 +2728,11 @@
       }
       _inRenderSuper = prevInRenderSuper;
       if (!prevInRenderSuper) syncCollieInlineFocus();
-      renderCollieThreadsMenu(knownThreadInfo, knownEntries);
+      if (opts?.deferMenu && typeof scheduleDeferredThreadsMenuRender === "function") {
+        scheduleDeferredThreadsMenuRender();
+      } else {
+        renderCollieThreadsMenu(knownThreadInfo, knownEntries);
+      }
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }

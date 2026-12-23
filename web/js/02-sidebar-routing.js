@@ -1062,6 +1062,9 @@
       else sc.scrollTop = top;
       if (seq !== null && (behavior !== "smooth" || !nativeScroll)) {
         noteCollieProgScrollPos(sc, atBottom, knownTop);
+        if (view === "collie" && typeof unparkNearViewportRows === "function" && !isLayoutGliding()) {
+          unparkNearViewportRows(sc);
+        }
       }
       return result;
     },

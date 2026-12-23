@@ -2632,7 +2632,7 @@
     const inflightKey = (maxAutoBytes > 0 ? "auto:" : "full:") + path;
     let p = htmlFileInflight.get(inflightKey);
     if (!p) {
-      p = fetchHtmlFile(path, fileTries(), "", maxAutoBytes > 0 ? { maxAutoBytes } : null).then((data) => {
+      p = fetchHtmlFile(path, fileTries(null, path), "", maxAutoBytes > 0 ? { maxAutoBytes } : null).then((data) => {
         htmlFileInflight.delete(inflightKey);
         if (data?.deferred) {
           rememberDeferredHtmlSize(path, data.size);

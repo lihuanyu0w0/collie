@@ -605,6 +605,7 @@
     older = patchArr(older);
     if (anchorWin) anchorWin.entries = patchArr(anchorWin.entries);
     tdEntries = patchArr(tdEntries);
+    if (typeof patchTopicSliceLRUEntry === "function") patchTopicSliceLRUEntry(id, patch);
     if (changed) invalidateEntryCaches();
   }
   function mergeTdEntries(batch, pageIds = []) {
