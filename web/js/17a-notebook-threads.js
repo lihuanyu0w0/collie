@@ -768,7 +768,7 @@
     tdRootFetchTried.add(triedKey);
     const cur = () => seq === tdOpenSeq && activeThreadRoot === rootId;
     tdLoadingRoot = true;
-    if (view === "collie") renderSuper({ noEnterAnim: true });
+    if (view === "collie") { flushParkedSuperRows(true); renderSuper({ noEnterAnim: true }); }
     (async () => {
       try {
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
@@ -806,6 +806,7 @@
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const pillSwapEl = prev && prev !== canonRoot && !opts.immediate ? (tsbPillEl || tsbTitleBtn) : null;
     if (view === "collie") {
+      flushParkedSuperRows(true);
       if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
       else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true, deferMenu: true }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu: true, scrollBottom: true });
@@ -892,6 +893,7 @@
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
     if (opts.rerender !== false && view === "collie") {
+      flushParkedSuperRows(true);
       renderSuper({ force: true, noEnterAnim: true, deferMenu: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
       if (!opts.immediate) {
         const box = $("#super-thread");
