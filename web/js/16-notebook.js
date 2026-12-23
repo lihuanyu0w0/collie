@@ -90,9 +90,9 @@
     return st === "blocked" || st === "error";
   }
   function notebookUrgentCue(stuck, pendingKind) {
-    if (stuck) return { kind: "stuck", label: tx("notes.stuckCue", "卡住"), prefix: tx("notes.stuckPrefix", "卡住，") };
-    if (pendingKind === "opt") return { kind: "opt", label: tx("collie.needsDecision", "待拍板"), prefix: tx("notes.decisionPrefix", "待拍板，") };
-    if (pendingKind === "check") return { kind: "check", label: tx("collie.todoCue", "待处理"), prefix: tx("notes.pendingPrefix", "待处理，") };
+    if (stuck) return { kind: "stuck", label: tx("notes.stuckCue"), prefix: tx("notes.stuckPrefix") };
+    if (pendingKind === "opt") return { kind: "opt", label: tx("collie.needsDecision"), prefix: tx("notes.decisionPrefix") };
+    if (pendingKind === "check") return { kind: "check", label: tx("collie.todoCue"), prefix: tx("notes.pendingPrefix") };
     return null;
   }
   function notebookTasksFingerprint(data = notebookData) {
@@ -137,28 +137,45 @@
   }
   function activeNotebookTopicMatchContext() {
     const curRoot = activeThreadRoot || "";
-    if (!curRoot) return { curRoot: "", curTopicKey: "" };
+    if (!curRoot) return { curRoot: "", curTopicKey: "", curWorkers: null, waitingNextMs: 0 };
     const t = (sup?.topics || []).find((x) => x?.root_id === curRoot)
-      || (sup?.threads || []).find((x) => x?.root_id === curRoot);
-    const curTopicKey = normalizeTopicKey(t?.topic || "");
-    return { curRoot, curTopicKey };
+      || (sup?.threads || []).find((x) => x?.root_id === curRoot)
+      || (typeof activeThreadTopic === "function" ? activeThreadTopic() : null);
+    const curTopicKey = normalizeTopicKey(t?.topic || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") || "");
+    const curWorkers = new Set([...(t?.workers || []), ...(t?.active_workers || [])].filter(Boolean).map(String));
+    for (const w of sup?.workers || []) {
+      if (w?.name && ((curTopicKey && normalizeTopicKey(w.topic || "") === curTopicKey) || (w.origin_entry && t?.entry_ids?.includes?.(w.origin_entry)))) curWorkers.add(String(w.name));
+    }
+    const wt = !toValidTs(t?.waiting_timer_next_run) && curTopicKey ? (sup?.waiting_timers || []).find((x) => x && normalizeTopicKey(x.topic || "") === curTopicKey) : null;
+    return { curRoot, curTopicKey, curWorkers, waitingNextMs: toValidTs(t?.waiting_timer_next_run) || toValidTs(wt?.next_run) };
+  }
+  const matchNotebookTopicText = (raw, key) => !!(raw && key && normalizeTopicKey(cleanNotebookTitle(raw)) === key);
+  const isNotebookArtifactInTopic = (f, ctx) => !!(f && ctx?.curRoot && ((f.root_id && f.root_id === ctx.curRoot) || matchNotebookTopicText(f.topic, ctx.curTopicKey)));
+  const isNotebookTimerInTopic = (tm, ctx) => !!(tm && ctx?.curRoot && (
+    (tm.root_id && tm.root_id === ctx.curRoot)
+    || matchNotebookTopicText(tm.topic, ctx.curTopicKey)
+    || (tm.target && ctx.curWorkers?.has(String(tm.target)))
+    || (ctx.waitingNextMs > 0 && /^(?:in|at)\s+/i.test(String(tm.spec || "").trim()) && Math.abs((toValidTs(tm.next_run) || 0) - ctx.waitingNextMs) <= 1000)
+  ));
+  function prioritizeNotebookTopicItems(items, fn) {
+    if (!Array.isArray(items) || items.length < 2) return items || [];
+    const hit = [], rest = [];
+    for (const it of items) (fn(it) ? hit : rest).push(it);
+    return hit.length ? hit.concat(rest) : items;
   }
   function syncNotebookActiveArtifactMarks() {
-    const listEl = $("#np-files-list");
-    if (!listEl) return;
+    if (notebookData && notesPane) { renderNotebook({ noMorph: true, skipTasks: true }); return; }
     const { curRoot, curTopicKey } = activeNotebookTopicMatchContext();
-    for (const el of listEl.querySelectorAll?.(".np-file") || []) {
-      const r = el.dataset?.npRoot || "";
-      const tp = el.dataset?.npTopic || "";
-      const isCur = !!curRoot && ((r && r === curRoot) || (!r && tp && curTopicKey && normalizeTopicKey(tp) === curTopicKey));
-      if (el.classList?.contains("is-cur") !== isCur) el.classList?.toggle("is-cur", isCur);
+    for (const el of $("#np-files-list")?.querySelectorAll?.(".np-file") || []) {
+      const r = el.dataset?.npRoot || "", tp = el.dataset?.npTopic || "";
+      nbSetCls(el, "is-cur", !!curRoot && ((r && r === curRoot) || (!r && matchNotebookTopicText(tp, curTopicKey))));
     }
   }
   function notebookTimersFingerprint(data = notebookData) {
     const timers = Array.isArray(data?.timers) ? data.timers : [];
     const dayKey = typeof dayBounds === "function" ? dayBounds() : "";
     if (!timers.length) return `0|${dayKey}`;
-    return `${dayKey}|${timers.map((tm) => [tm?.id || "", tm?.spec || "", tm?.text || "", tm?.next_run || ""].join("|")).join("\x1e")}`;
+    return `${dayKey}|${timers.map((tm) => [tm?.id || "", tm?.spec || "", tm?.text || "", tm?.next_run || "", tm?.topic || "", tm?.root_id || "", tm?.target || ""].join("|")).join("\x1e")}`;
   }
   function notebookPinnedTopicsSig(list) {
     if (!Array.isArray(list) || !list.length) return "";
@@ -277,7 +294,7 @@
   }
   function formatNotebookDate(isoDate) {
     const d = isoDate ? new Date(isoDate + "T00:00:00") : new Date();
-    return Number.isNaN(d.getTime()) ? "" : tx("common.monthDay", "{m} 月 {d} 日", { m: d.getMonth() + 1, d: d.getDate() });
+    return Number.isNaN(d.getTime()) ? "" : tx("common.monthDay", "", { m: d.getMonth() + 1, d: d.getDate() });
   }
   function formatNotebookTimerClock(nextRunIso) {
     const d = new Date(nextRunIso);
@@ -285,12 +302,12 @@
     const now = new Date(), hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return hm;
     const tmr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    if (d.getFullYear() === tmr.getFullYear() && d.getMonth() === tmr.getMonth() && d.getDate() === tmr.getDate()) return tx("common.tomorrowShort", "明 {hm}", { hm });
+    if (d.getFullYear() === tmr.getFullYear() && d.getMonth() === tmr.getMonth() && d.getDate() === tmr.getDate()) return tx("common.tomorrowShort", "", { hm });
     return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
   }
   function formatNotebookTimerFreq(spec) {
     const k = String(spec || "").trim().split(/\s+/)[0];
-    return k === "daily" ? tx("timer.modeDaily", "每天") : k === "weekdays" ? tx("timer.modeWeekdays", "工作日") : k === "weekly" ? tx("timer.modeWeekly", "每周") : k === "every" ? tx("timer.badgeEvery", "循环") : (k === "in" || k === "at") ? tx("timer.badgeOnce", "单次") : "";
+    return k === "daily" ? tx("timer.modeDaily") : k === "weekdays" ? tx("timer.modeWeekdays") : k === "weekly" ? tx("timer.modeWeekly") : k === "every" ? tx("timer.badgeEvery") : (k === "in" || k === "at") ? tx("timer.badgeOnce") : "";
   }
   var _inNotebookColdReveal = false;
   var _inNotebookSilentUpdate = false;
@@ -428,56 +445,46 @@
       if (!ran) _npScrollEdgeRAF = id;
     } else syncNotebookScrollEdge();
   }
+  const nbSetAttr = (el, k, v) => { if (el && el.getAttribute?.(k) !== v) el.setAttribute?.(k, v); };
+  const nbSetProp = (el, k, v) => { if (el && el[k] !== v) el[k] = v; };
+  const nbSetCls = (el, c, v) => { if (el?.classList && el.classList.contains(c) !== v) el.classList.toggle(c, v); };
+  const nbSetTabHidden = (el, hide) => { nbSetProp(el, "tabIndex", hide ? -1 : 0); nbSetAttr(el, "aria-hidden", hide ? "true" : "false"); };
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded();
-    const plansTotal = (notebookData?.plans || []).length;
-    const filesTotal = (notebookData?.artifacts || []).length;
-    const timersTotal = (notebookData?.timers || []).length;
+    const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
     const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
     _lastNpRefSig = refSig;
-    for (const [key, sec, moreBtn, total, titleKey, titleDef] of [
-      ["plans", npSecPlansEl, npPlansMoreEl, plansTotal, "notes.morePlansTitle", "展开查看全部 {n} 项目标"],
-      ["files", $("#np-sec-files"), $("#np-files-more"), filesTotal, "notes.moreFilesTitle", "展开查看全部 {n} 个产物"],
-      ["timers", $("#np-sec-timers"), $("#np-timers-more"), timersTotal, "notes.moreTimersTitle", "展开查看全部 {n} 条定时"],
+    for (const [key, sec, moreBtn, total, titleKey] of [
+      ["plans", npSecPlansEl, npPlansMoreEl, plansTotal, "notes.morePlansTitle"],
+      ["files", $("#np-sec-files"), $("#np-files-more"), filesTotal, "notes.moreFilesTitle"],
+      ["timers", $("#np-sec-timers"), $("#np-timers-more"), timersTotal, "notes.moreTimersTitle"],
     ]) {
       if (!sec) continue;
       const folded = notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key);
-      if (sec.classList.contains("is-folded") !== folded) sec.classList.toggle("is-folded", folded);
-      const wantRefOpen = refOpen && !folded;
-      if (sec.classList.contains("is-ref-open") !== wantRefOpen) sec.classList.toggle("is-ref-open", wantRefOpen);
-      const foldEl = sec.querySelector?.(`[data-np-fold="${key}"]`);
-      const nextAriaExp = folded ? "false" : "true";
-      if (foldEl && foldEl.getAttribute("aria-expanded") !== nextAriaExp) foldEl.setAttribute("aria-expanded", nextAriaExp);
+      nbSetCls(sec, "is-folded", folded);
+      nbSetCls(sec, "is-ref-open", refOpen && !folded);
+      nbSetAttr(sec.querySelector?.(`[data-np-fold="${key}"]`), "aria-expanded", folded ? "false" : "true");
       if (key === "plans") {
         const showTree = !sec.hidden && refOpen && !folded;
-        if (npPlansListEl && npPlansListEl.hidden !== showTree) npPlansListEl.hidden = showTree;
-        if (npPlansTreeEl && npPlansTreeEl.hidden !== !showTree) npPlansTreeEl.hidden = !showTree;
+        nbSetProp(npPlansListEl, "hidden", showTree);
+        nbSetProp(npPlansTreeEl, "hidden", !showTree);
       }
       const rem = _npRefExtras[key] || 0;
       if (moreBtn) {
         const hideMore = allOpen || folded || rem <= 0;
-        if (moreBtn.hidden !== hideMore) moreBtn.hidden = hideMore;
-        const nextTab = hideMore ? -1 : 0;
-        if (moreBtn.tabIndex !== nextTab) moreBtn.tabIndex = nextTab;
-        const nextAh = hideMore ? "true" : "false";
-        if (moreBtn.getAttribute("aria-hidden") !== nextAh) moreBtn.setAttribute("aria-hidden", nextAh);
-        const nextAe = refOpen ? "true" : "false";
-        if (moreBtn.getAttribute("aria-expanded") !== nextAe) moreBtn.setAttribute("aria-expanded", nextAe);
+        nbSetProp(moreBtn, "hidden", hideMore);
+        nbSetTabHidden(moreBtn, hideMore);
+        nbSetAttr(moreBtn, "aria-expanded", refOpen ? "true" : "false");
         if (!hideMore) {
-          const nextTxt = refOpen
-            ? tx("notes.shrink", "收起")
-            : (key === "plans" && _npPlansMoreDoneOnly ? tx("notes.morePlansDone", "+{n} 已完成", { n: rem }) : `+${rem}`);
-          if (moreBtn.textContent !== nextTxt) moreBtn.textContent = nextTxt;
-          const nextTitle = refOpen ? tx("notes.shrink", "收起") : tx(titleKey, titleDef, { n: total });
-          if (moreBtn.title !== nextTitle) moreBtn.title = nextTitle;
+          nbSetProp(moreBtn, "textContent", refOpen ? tx("notes.shrink") : (key === "plans" && _npPlansMoreDoneOnly ? tx("notes.morePlansDone", "", { n: rem }) : `+${rem}`));
+          nbSetProp(moreBtn, "title", refOpen ? tx("notes.shrink") : tx(titleKey, "", { n: total }));
         }
       }
       const inertVal = folded || !refOpen;
-      const nextInertAh = inertVal ? "true" : "false";
       for (const el of sec.querySelectorAll?.(".np-fold-more") || []) {
-        if ("inert" in el && el.inert !== inertVal) el.inert = inertVal;
-        if (el.getAttribute?.("aria-hidden") !== nextInertAh) el.setAttribute?.("aria-hidden", nextInertAh);
+        if ("inert" in el) nbSetProp(el, "inert", inertVal);
+        nbSetAttr(el, "aria-hidden", inertVal ? "true" : "false");
       }
     }
     scheduleNotebookScrollEdge();
@@ -486,54 +493,35 @@
     if (!notesPane) return;
     const drawer = isNotesDrawerMode(), exp = drawer || !!notesExpanded;
     const expSig = `${_npDomGen}|${drawer ? 1 : 0}|${exp ? 1 : 0}|${sidePaneActiveMode}|${_npHasExtraThreads ? 1 : 0}|${_npHasExtraPins ? 1 : 0}|${curLang()}`;
-    if (expSig === _lastNpExpandedSig) {
-      syncNotebookRefSections();
-      return;
-    }
+    if (expSig === _lastNpExpandedSig) { syncNotebookRefSections(); return; }
     _lastNpExpandedSig = expSig;
-    if (notesPane.classList.contains("is-expanded") !== exp) notesPane.classList.toggle("is-expanded", exp);
+    nbSetCls(notesPane, "is-expanded", exp);
     const nextExpAttr = exp ? "true" : "false";
-    if (notesPane.getAttribute("data-expanded") !== nextExpAttr) notesPane.setAttribute("data-expanded", nextExpAttr);
+    nbSetAttr(notesPane, "data-expanded", nextExpAttr);
     if (npHeadEl) {
-      if (drawer) {
-        if (npHeadEl.hasAttribute?.("title")) npHeadEl.removeAttribute?.("title");
-        else if (npHeadEl.title) npHeadEl.title = "";
-      } else {
-        const headTitle = tx("notes.headTitle", "点击空白处切换紧凑或展开");
-        if (npHeadEl.title !== headTitle) npHeadEl.title = headTitle;
-      }
+      if (drawer) { if (npHeadEl.hasAttribute?.("title")) npHeadEl.removeAttribute?.("title"); else if (npHeadEl.title) npHeadEl.title = ""; }
+      else nbSetProp(npHeadEl, "title", tx("notes.headTitle"));
     }
     if (npExpBtn) {
-      if (drawer && document.activeElement === npExpBtn && typeof npExpBtn.blur === "function") npExpBtn.blur();
-      if (npExpBtn.hidden !== drawer) npExpBtn.hidden = drawer;
-      const nextExpTab = drawer ? -1 : 0;
-      if (npExpBtn.tabIndex !== nextExpTab) npExpBtn.tabIndex = nextExpTab;
-      const nextExpAh = drawer ? "true" : "false";
-      if (npExpBtn.getAttribute("aria-hidden") !== nextExpAh) npExpBtn.setAttribute("aria-hidden", nextExpAh);
+      if (drawer && document.activeElement === npExpBtn) npExpBtn.blur?.();
+      nbSetProp(npExpBtn, "hidden", drawer);
+      nbSetTabHidden(npExpBtn, drawer);
       if (!drawer) {
-        const lbl = exp ? tx("notes.shrink", "收起") : tx("notes.expand", "展开");
-        if (npExpBtn._npExpIcon !== exp) {
-          npExpBtn._npExpIcon = exp;
-          npExpBtn.innerHTML = exp ? NP_ICON_SHRINK : NP_ICON_EXPAND;
-        }
-        if (npExpBtn.title !== lbl) npExpBtn.title = lbl;
-        if (npExpBtn.getAttribute("aria-label") !== lbl) npExpBtn.setAttribute("aria-label", lbl);
-        if (npExpBtn.getAttribute("aria-pressed") !== nextExpAttr) npExpBtn.setAttribute("aria-pressed", nextExpAttr);
+        const lbl = tx(exp ? "notes.shrink" : "notes.expand");
+        if (npExpBtn._npExpIcon !== exp) { npExpBtn._npExpIcon = exp; npExpBtn.innerHTML = exp ? NP_ICON_SHRINK : NP_ICON_EXPAND; }
+        nbSetProp(npExpBtn, "title", lbl);
+        nbSetAttr(npExpBtn, "aria-label", lbl);
+        nbSetAttr(npExpBtn, "aria-pressed", nextExpAttr);
       }
     }
     for (const el of npSecTasksEl?.querySelectorAll?.(".np-fold-more") || []) {
-      if ("inert" in el && el.inert !== !exp) el.inert = !exp;
-      if (el.getAttribute?.("aria-hidden") !== (exp ? "false" : "true")) el.setAttribute?.("aria-hidden", exp ? "false" : "true");
+      if ("inert" in el) nbSetProp(el, "inert", !exp);
+      nbSetAttr(el, "aria-hidden", exp ? "false" : "true");
     }
     syncSection1MorePills();
     for (const [id, active] of [["#np-threads-more", sidePaneActiveMode === "threads"], ["#np-pins-more", sidePaneActiveMode === "pins"]]) {
       const pill = $(id);
-      if (!pill) continue;
-      const hiddenState = !active || exp || pill.hidden;
-      const nextPillTab = hiddenState ? -1 : 0;
-      if (pill.tabIndex !== nextPillTab) pill.tabIndex = nextPillTab;
-      const nextPillAh = hiddenState ? "true" : "false";
-      if (pill.getAttribute("aria-hidden") !== nextPillAh) pill.setAttribute("aria-hidden", nextPillAh);
+      if (pill) nbSetTabHidden(pill, !active || exp || pill.hidden);
     }
     syncNotebookRefSections();
   }
@@ -615,7 +603,7 @@
   function planCueText(p) {
     if (!p) return "";
     if (p.trigger) return String(p.trigger);
-    return p.status === "doing" ? tx("notes.planDoing", "推进中") : p.status === "done" ? tx("notes.planDone", "已完成") : p.state === "ready" ? tx("notes.planReady", "条件已就绪") : p.state === "confirm" ? tx("notes.planConfirm", "待确认") : "";
+    return p.status === "doing" ? tx("notes.planDoing") : p.status === "done" ? tx("notes.planDone") : p.state === "ready" ? tx("notes.planReady") : p.state === "confirm" ? tx("notes.planConfirm") : "";
   }
   function setThreadsExpanded(next) { setNotesExpanded(next); }
   function renderNotebook(opts = {}) {
@@ -625,14 +613,19 @@
     const data = notebookData || { date: "", tasks: [], plans: [], okr: null, artifacts: [], timers: [] };
     const lang = curLang();
     const loadTag = coldLoading ? "L" : "R";
+    const topicCtx = activeNotebookTopicMatchContext();
+    const filesTopicSig = topicCtx.curRoot ? `${topicCtx.curRoot}|${topicCtx.curTopicKey}` : "";
+    const timersTopicSig = topicCtx.curRoot
+      ? `${topicCtx.curRoot}|${topicCtx.curTopicKey}|${topicCtx.waitingNextMs}|${topicCtx.curWorkers ? [...topicCtx.curWorkers].sort().join(",") : ""}`
+      : "";
     const dateSig = `${lang}|${loadTag}|${data.date || ""}`;
     const tasksSig = `${loadTag}|${notebookTasksFingerprint(data)}`;
     const plansSig = `${lang}|${loadTag}|${notebookPlansFingerprint(data)}`;
-    const filesSig = `${lang}|${loadTag}|${notebookArtifactsFingerprint(data)}`;
-    const timersSig = `${lang}|${loadTag}|${notebookTimersFingerprint(data)}`;
+    const filesSig = `${lang}|${loadTag}|${filesTopicSig}|${notebookArtifactsFingerprint(data)}`;
+    const timersSig = `${lang}|${loadTag}|${timersTopicSig}|${notebookTimersFingerprint(data)}`;
     const renderKey = `${dateSig}\x1f${tasksSig}\x1f${plansSig}\x1f${filesSig}\x1f${timersSig}`;
     const forceAll = !_lastNotebookRenderKey;
-    const tasksChanged = forceAll || tasksSig !== _lastNbTasksKey || !!opts.forceTasksRender;
+    const tasksChanged = !opts.skipTasks && (forceAll || tasksSig !== _lastNbTasksKey || !!opts.forceTasksRender);
     if (!forceAll && renderKey === _lastNotebookRenderKey && !opts.forceTasksRender) {
       notesPane.classList.toggle("is-np-loading", coldLoading);
       if (npRefEl) npRefEl.setAttribute("aria-busy", coldLoading ? "true" : "false");
@@ -720,7 +713,7 @@
             const aria = [planTitle, cue].filter(Boolean).join(" · "), tip = [planObj, planTitle, p.trigger_detail || p.detail || cue].filter(Boolean).join(" · ");
             return `<li><button type="button" class="np-plan-row${rowCls}" data-np-plan="${esc(p.id || "")}" data-np-file-path="${esc(fp)}" data-np-anchor-kind="item" data-np-anchor-title="${esc(p.title || "")}" data-np-anchor-obj="${esc(p.objective || "")}" data-np-anchor-line="${esc(lineNum)}" aria-label="${esc(aria)}" title="${esc(tip)}"><div class="np-plan-main">${planRingSVG(p)}<span class="np-plan-title">${esc(planTitle)}</span>${cue ? `<span class="np-plan-cue">${esc(cue)}</span>` : "<span></span>"}</div></button></li>`;
           };
-          if (npPlansListEl) npPlansListEl.innerHTML = topPlans.length ? topPlans.map(planRowHTML).join("") : `<li class="np-empty">${esc(tx("notes.emptyPlans", "暂无目标"))}</li>`;
+          if (npPlansListEl) npPlansListEl.innerHTML = topPlans.length ? topPlans.map(planRowHTML).join("") : `<li class="np-empty">${esc(tx("notes.emptyPlans"))}</li>`;
           if (npPlansGroupsEl) {
             npPlansGroupsEl.innerHTML = planGroups.map((g) => {
               const objLine = Number(g.line) > 0 ? String(Number(g.line)) : "", objFp = okrFilePath || g.items?.[0]?.file_path || "";
@@ -736,86 +729,74 @@
           }
           if (npPlansFootEl) {
             if (okr?.exists && okrFilePath) {
-              const parts = [`<button type="button" class="np-plan-src-link" data-np-okr-open data-np-file-path="${esc(okrFilePath)}" title="${esc(okrFilePath)}">${esc(tx("notes.plansFile", "okr.md"))}</button>`];
-              if (okr.done_exists && okrDoneFilePath) parts.push(`<span class="np-plan-foot-sep" aria-hidden="true">·</span><button type="button" class="np-plan-src-link" data-np-okr-open data-np-file-path="${esc(okrDoneFilePath)}" title="${esc(okrDoneFilePath)}">${esc(tx("notes.plansArchive", "已归档"))} okr-done.md</button>`);
+              const parts = [`<button type="button" class="np-plan-src-link" data-np-okr-open data-np-file-path="${esc(okrFilePath)}" title="${esc(okrFilePath)}">${esc(tx("notes.plansFile"))}</button>`];
+              if (okr.done_exists && okrDoneFilePath) parts.push(`<span class="np-plan-foot-sep" aria-hidden="true">·</span><button type="button" class="np-plan-src-link" data-np-okr-open data-np-file-path="${esc(okrDoneFilePath)}" title="${esc(okrDoneFilePath)}">${esc(tx("notes.plansArchive"))} okr-done.md</button>`);
               npPlansFootEl.innerHTML = parts.join(""); npPlansFootEl.hidden = false;
             } else { npPlansFootEl.innerHTML = ""; npPlansFootEl.hidden = true; }
           }
           if (wantColdReveal && hasGoals && npSecPlansEl && !notesFolded.has("plans")) {
-            if (wasPlansHidden) changedEls.push(npSecPlansEl);
-            else {
-              const showTree = isNotebookExpanded() || notesRefExpanded.has("plans");
-              changedEls.push(showTree ? npPlansGroupsEl : npPlansListEl);
-            }
+            changedEls.push(wasPlansHidden ? npSecPlansEl : ((isNotebookExpanded() || notesRefExpanded.has("plans")) ? npPlansGroupsEl : npPlansListEl));
           }
         }
       }
 
+      const renderRefList = (listEl, rows, limit, rowFn, emptyKey) => {
+        if (!listEl) return;
+        const extra = rows.slice(limit);
+        listEl.innerHTML = rows.length
+          ? rows.slice(0, limit).map(rowFn).join("") + (extra.length ? `<li class="np-fold np-fold-more" style="--stagger: 45ms"><div class="np-fold-inner"><ul class="np-list">${extra.map(rowFn).join("")}</ul></div></li>` : "")
+          : `<li class="np-empty">${esc(tx(emptyKey))}</li>`;
+      };
+      const curTag = `<span class="np-cur-tag">${esc(tx("notes.thisTopicTag"))}</span>`;
+
       if (filesChanged) {
-        const filesCntEl = $("#np-files-count");
-        const filesListEl = $("#np-files-list");
+        const filesCntEl = $("#np-files-count"), filesListEl = $("#np-files-list");
         if (coldLoading) {
           _npRefExtras.files = 0;
           if (filesCntEl) filesCntEl.textContent = "";
           if (filesListEl) filesListEl.innerHTML = skelRowHTML(66);
         } else {
-          const extraFiles = allFiles.slice(NOTES_COMPACT_FILES);
-          _npRefExtras.files = extraFiles.length;
-          if (filesCntEl) filesCntEl.textContent = allFiles.length > 0 ? String(allFiles.length) : "";
-          const { curRoot, curTopicKey } = activeNotebookTopicMatchContext();
-          const formatArtifactTime = (rawAt) => {
-            const ts = toValidTs(rawAt);
-            if (!ts) return "";
-            const dayLbl = formatSubtleDayLabel(ts, { hideToday: true });
-            return dayLbl ? `${dayLbl} ${hhmm(ts)}` : hhmm(ts);
-          };
+          const orderedFiles = topicCtx.curRoot ? prioritizeNotebookTopicItems(allFiles, (f) => isNotebookArtifactInTopic(f, topicCtx)) : allFiles;
+          _npRefExtras.files = Math.max(0, orderedFiles.length - NOTES_COMPACT_FILES);
+          if (filesCntEl) filesCntEl.textContent = orderedFiles.length ? String(orderedFiles.length) : "";
           const fileRowHTML = (f) => {
             const isLink = f.kind === "link" && /^https?:\/\//i.test(String(f.url || ""));
-            const ext = String(f.ext || (isLink ? "link" : "")).toLowerCase();
-            const timeTxt = formatArtifactTime(f.at);
-            const topicLbl = cleanNotebookTitle(f.topic || "");
-            const sub = [topicLbl || f.name, timeTxt].filter(Boolean).join(" · ");
+            const ext = String(f.ext || (isLink ? "link" : "")).toLowerCase(), ts = toValidTs(f.at);
+            const dayLbl = ts ? formatSubtleDayLabel(ts, { hideToday: true }) : "", timeTxt = ts ? (dayLbl ? `${dayLbl} ${hhmm(ts)}` : hhmm(ts)) : "";
+            const topicLbl = cleanNotebookTitle(f.topic || ""), sub = [topicLbl || f.name, timeTxt].filter(Boolean).join(" · ");
             const subHtml = sub ? `<div class="np-fold" style="--stagger: 25ms"><div class="np-fold-inner"><div class="np-file-sub">${esc(sub)}</div></div></div>` : "";
-            const isCur = !!curRoot && ((f.root_id && f.root_id === curRoot) || (!f.root_id && topicLbl && curTopicKey && normalizeTopicKey(topicLbl) === curTopicKey));
-            const curCls = isCur ? " is-cur" : "";
+            const isCur = isNotebookArtifactInTopic(f, topicCtx), curCls = isCur ? " is-cur" : "";
             const metaAttrs = `${f.root_id ? ` data-np-root="${esc(f.root_id)}"` : ""}${topicLbl ? ` data-np-topic="${esc(topicLbl)}"` : ""}`;
-            if (isLink) {
-              const tip = [f.title || f.name, f.name, timeTxt].filter(Boolean).join(" · ");
-              const badge = `${(ext || "link").toUpperCase()} ↗`;
-              return `<li><a class="np-file is-link${curCls}" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" data-np-link="${esc(f.url)}"${metaAttrs} title="${esc(tip)}"><div class="np-file-main"><svg class="np-file-ico is-link" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg><span class="np-file-title">${esc(f.title || f.name)}</span><span class="np-file-ext is-link">${esc(badge)}</span></div>${subHtml}</a></li>`;
-            }
-            return `<li><button type="button" class="np-file${curCls}" data-np-file="${esc(f.path)}"${metaAttrs} title="${esc(f.path)}"><div class="np-file-main"><svg class="np-file-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="np-file-title">${esc(f.title || f.name)}</span><span class="np-file-ext${ext === "html" || ext === "htm" ? " is-html" : ""}">${esc(ext.toUpperCase())}</span></div>${subHtml}</button></li>`;
+            const ico = isLink ? '<svg class="np-file-ico is-link" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>' : '<svg class="np-file-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+            const extCls = isLink ? " is-link" : (ext === "html" || ext === "htm" ? " is-html" : "");
+            const badge = isLink ? `${(ext || "link").toUpperCase()} ↗` : ext.toUpperCase();
+            const inner = `<div class="np-file-main">${ico}<span class="np-file-title">${esc(f.title || f.name)}</span><span class="np-file-tail">${isCur ? curTag : ""}<span class="np-file-ext${extCls}">${esc(badge)}</span></span></div>${subHtml}`;
+            return isLink
+              ? `<li><a class="np-file is-link${curCls}" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" data-np-link="${esc(f.url)}"${metaAttrs} title="${esc([f.title || f.name, f.name, timeTxt].filter(Boolean).join(" · "))}">${inner}</a></li>`
+              : `<li><button type="button" class="np-file${curCls}" data-np-file="${esc(f.path)}"${metaAttrs} title="${esc(f.path)}">${inner}</button></li>`;
           };
-          if (filesListEl) {
-            filesListEl.innerHTML = allFiles.length
-              ? allFiles.slice(0, NOTES_COMPACT_FILES).map(fileRowHTML).join("") + (extraFiles.length ? `<li class="np-fold np-fold-more" style="--stagger: 45ms"><div class="np-fold-inner"><ul class="np-list">${extraFiles.map(fileRowHTML).join("")}</ul></div></li>` : "")
-              : `<li class="np-empty">${esc(tx("notes.emptyFiles", "暂无近期产物"))}</li>`;
-          }
+          renderRefList(filesListEl, orderedFiles, NOTES_COMPACT_FILES, fileRowHTML, "notes.emptyFiles");
           if (wantColdReveal && filesListEl && !notesFolded.has("files")) changedEls.push(filesListEl);
         }
       }
 
       if (timersChanged) {
-        const timersCntEl = $("#np-timers-count");
-        const timersListEl = $("#np-timers-list");
+        const timersCntEl = $("#np-timers-count"), timersListEl = $("#np-timers-list");
         if (coldLoading) {
           _npRefExtras.timers = 0;
           if (timersCntEl) timersCntEl.textContent = "";
           if (timersListEl) timersListEl.innerHTML = skelRowHTML(54);
         } else {
-          const extraTimers = allTimers.slice(NOTES_COMPACT_TIMERS);
-          _npRefExtras.timers = extraTimers.length;
-          if (timersCntEl) timersCntEl.textContent = allTimers.length > 0 ? String(allTimers.length) : "";
+          const orderedTimers = topicCtx.curRoot ? prioritizeNotebookTopicItems(allTimers, (tm) => isNotebookTimerInTopic(tm, topicCtx)) : allTimers;
+          _npRefExtras.timers = Math.max(0, orderedTimers.length - NOTES_COMPACT_TIMERS);
+          if (timersCntEl) timersCntEl.textContent = orderedTimers.length ? String(orderedTimers.length) : "";
           const timerRowHTML = (tm) => {
-            const clk = formatNotebookTimerClock(tm.next_run), freq = formatNotebookTimerFreq(tm.spec);
-            const tip = tx("notes.timerOpenTitle", "查看定时详情：{text}", { text: tm.text || "" });
-            return `<li><button type="button" class="np-timer np-timer-btn" data-np-timer="${esc(tm.id || "")}" data-np-timer-spec="${esc(tm.spec || "")}" data-np-timer-text="${esc(tm.text || "")}" data-np-timer-next="${esc(tm.next_run || "")}" title="${esc(tip)}"><span class="np-timer-at">${esc(clk)}</span><span class="np-timer-txt">${esc(tm.text)}</span>${freq ? `<span class="np-timer-freq">${esc(freq)}</span>` : "<span></span>"}</button></li>`;
+            const clk = formatNotebookTimerClock(tm.next_run), freq = formatNotebookTimerFreq(tm.spec), isCur = isNotebookTimerInTopic(tm, topicCtx);
+            const tip = tx("notes.timerOpenTitle", "", { text: tm.text || "" }), tpAttr = tm.topic ? ` data-np-timer-topic="${esc(cleanNotebookTitle(tm.topic))}"` : "";
+            const tail = isCur ? `<span class="np-timer-tail">${curTag}${freq ? `<span class="np-timer-freq">${esc(freq)}</span>` : ""}</span>` : (freq ? `<span class="np-timer-freq">${esc(freq)}</span>` : "<span></span>");
+            return `<li><button type="button" class="np-timer np-timer-btn${isCur ? " is-cur" : ""}" data-np-timer="${esc(tm.id || "")}" data-np-timer-spec="${esc(tm.spec || "")}" data-np-timer-text="${esc(tm.text || "")}" data-np-timer-next="${esc(tm.next_run || "")}"${tpAttr} title="${esc(tip)}"><span class="np-timer-at">${esc(clk)}</span><span class="np-timer-txt">${esc(tm.text)}</span>${tail}</button></li>`;
           };
-          if (timersListEl) {
-            timersListEl.innerHTML = allTimers.length
-              ? allTimers.slice(0, NOTES_COMPACT_TIMERS).map(timerRowHTML).join("") + (extraTimers.length ? `<li class="np-fold np-fold-more" style="--stagger: 45ms"><div class="np-fold-inner"><ul class="np-list">${extraTimers.map(timerRowHTML).join("")}</ul></div></li>` : "")
-              : `<li class="np-empty">${esc(tx("notes.emptyTimers", "暂无待跑定时"))}</li>`;
-          }
+          renderRefList(timersListEl, orderedTimers, NOTES_COMPACT_TIMERS, timerRowHTML, "notes.emptyTimers");
           if (wantColdReveal && timersListEl && !notesFolded.has("timers")) changedEls.push(timersListEl);
         }
       }
@@ -919,21 +900,8 @@
       notesPane.removeEventListener?.("transitioncancel", _notesCloseOnEnd);
       _notesCloseOnEnd = null;
     }
-    if (col?.classList?.contains?.("is-notes-closing")) {
-      col.classList.remove("is-notes-closing");
-    }
-    if (notesPane) {
-      if (notesPane.classList?.contains?.("is-drag-dismissing")) {
-        notesPane.classList.remove("is-drag-dismissing");
-      }
-      clearSheetDismissMotion(notesPane);
-    }
-    if (notesScrim) {
-      if (notesScrim.classList?.contains?.("is-drag-dismissing")) {
-        notesScrim.classList.remove("is-drag-dismissing");
-      }
-      clearSheetDismissMotion(notesScrim);
-    }
+    col?.classList?.remove?.("is-notes-closing");
+    for (const el of [notesPane, notesScrim]) { if (el) { el.classList?.remove?.("is-drag-dismissing"); clearSheetDismissMotion(el); } }
   }
   function syncNotebookVisibility(opts = {}) {
     const col = $("#v-collie");
@@ -1107,7 +1075,7 @@
       }
     }
     notesPane.setAttribute("data-side-mode", mode);
-    notesPane.setAttribute("aria-label", mode === "pins" ? tx("notes.titlePins", "小本本 · 书签") : tx("notes.titleThreads", "小本本 · 话题"));
+    notesPane.setAttribute("aria-label", tx(mode === "pins" ? "notes.titlePins" : "notes.titleThreads"));
     if (!wantOpen) {
       const ae = document.activeElement;
       if (ae && notesPane.contains?.(ae) && typeof ae.blur === "function") ae.blur();
@@ -1259,34 +1227,26 @@
               renderNotebook({ smooth: true, forceTasksRender: pinsChanged });
             }
           };
-          if (notesOpen) {
-            const remain = notesPane?._slideSettleAt ? (notesPane._slideSettleAt - performance.now()) : 0;
-            if (remain > 16) {
+          const deferAfterSlide = (fn) => {
+            const rem = notesPane?._slideSettleAt ? (notesPane._slideSettleAt - performance.now()) : 0;
+            if (rem > 16) {
               clearTimeout(_notesDeferredRenderTimer);
-              _notesDeferredRenderTimer = setTimeout(() => { _notesDeferredRenderTimer = 0; if (notesOpen) applyLoaded(); }, Math.min(420, Math.ceil(remain)));
-            } else applyLoaded();
-          } else if (typeof isLayoutGliding === "function" && isLayoutGliding()) {
+              _notesDeferredRenderTimer = setTimeout(() => { _notesDeferredRenderTimer = 0; fn(); }, Math.min(420, Math.ceil(rem)));
+            } else fn();
+          };
+          const syncPinsOffscreen = () => {
+            if (hasExplicitPinnedTopics(r) && _topicPinSeq === pinSeqBefore && !pinnedTopicsLocal.size && !_pinnedTopicsMigrating) reconcileNotebookPinnedTopics(r.pinned_topics);
+            scheduleNotesIdlePreRender();
+          };
+          if (notesOpen) deferAfterSlide(() => { if (notesOpen) applyLoaded(); });
+          else if (typeof isLayoutGliding === "function" && isLayoutGliding()) {
             clearTimeout(_notesDeferredRenderTimer);
             _notesDeferredRenderTimer = setTimeout(() => {
               _notesDeferredRenderTimer = 0;
-              if (notesOpen) {
-                const rem = notesPane?._slideSettleAt ? (notesPane._slideSettleAt - performance.now()) : 0;
-                if (rem > 16) {
-                  _notesDeferredRenderTimer = setTimeout(() => { _notesDeferredRenderTimer = 0; if (notesOpen) applyLoaded(); }, Math.min(420, Math.ceil(rem)));
-                } else applyLoaded();
-              } else {
-                if (hasExplicitPinnedTopics(r) && _topicPinSeq === pinSeqBefore && !pinnedTopicsLocal.size && !_pinnedTopicsMigrating) {
-                  reconcileNotebookPinnedTopics(r.pinned_topics);
-                }
-                scheduleNotesIdlePreRender();
-              }
+              if (notesOpen) deferAfterSlide(() => { if (notesOpen) applyLoaded(); });
+              else syncPinsOffscreen();
             }, 340);
-          } else {
-            if (hasExplicitPinnedTopics(r) && _topicPinSeq === pinSeqBefore && !pinnedTopicsLocal.size && !_pinnedTopicsMigrating) {
-              reconcileNotebookPinnedTopics(r.pinned_topics);
-            }
-            scheduleNotesIdlePreRender();
-          }
+          } else syncPinsOffscreen();
         }
       } catch {
         if (mySeq === _nbFetchSeq) {
@@ -1294,10 +1254,10 @@
           notebookFetching = false;
           _nbInitialLoadArmed = false;
           if (!notebookData && notesOpen && _lastNbColdLoading) {
-            const remain = notesPane?._slideSettleAt ? (notesPane._slideSettleAt - performance.now()) : 0;
-            if (remain > 16) {
+            const rem = notesPane?._slideSettleAt ? (notesPane._slideSettleAt - performance.now()) : 0;
+            if (rem > 16) {
               clearTimeout(_notesDeferredRenderTimer);
-              _notesDeferredRenderTimer = setTimeout(() => { _notesDeferredRenderTimer = 0; if (notesOpen && !notebookData) renderNotebook({ smooth: true }); }, Math.min(420, Math.ceil(remain)));
+              _notesDeferredRenderTimer = setTimeout(() => { _notesDeferredRenderTimer = 0; if (notesOpen && !notebookData) renderNotebook({ smooth: true }); }, Math.min(420, Math.ceil(rem)));
             } else renderNotebook({ smooth: true });
           }
         }
@@ -1417,7 +1377,7 @@
   });
   notesPane?.addEventListener("keydown", (ev) => {
     if ((ev.key !== "ArrowDown" && ev.key !== "ArrowUp") || ev.target?.matches?.("[role=tab], input, textarea")) return;
-    const rowSel = ".th-pop-item, .np-pin-row, .np-plan-row, .np-file, .np-timer-btn";
+    const rowSel = ".th-pop-item, .th-wk-sub, .th-wk-toggle, .np-pin-row, .np-plan-row, .np-file, .np-timer-btn";
     const rows = [...(notesPane.querySelectorAll?.(rowSel) || [])].filter((el) => el.offsetParent !== null);
     if (!rows.length) return;
     const i = rows.indexOf(ev.target?.closest?.(rowSel));
@@ -1428,7 +1388,7 @@
     if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, [data-unpin], [data-goto-pin]")) return;
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
-    if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
+    if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
     const foldBtn = ev.target.closest("[data-np-fold]");
     if (foldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookRefFold(foldBtn.dataset.npFold); return; }
     const refMoreBtn = ev.target.closest("[data-np-ref-more]");

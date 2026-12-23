@@ -74,10 +74,16 @@
 /* Collapsed card polish: keep 12px task rings visible and flush-right single status cues */
 .notepane:not(.is-expanded) .th-pop-cue.is-stat,
 .notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-pop-cue.is-stat { display: inline; }
 .notepane:not(.is-expanded) .th-tail:not(:has(> .th-pop-cue:not(.is-stat), > .th-pop-date)) { display: none; }
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-tail { display: inline-flex; }
 .notepane:not(.is-expanded) .th-pop-main.has-cue:not(:has(.th-pop-cue:not(.is-stat), .th-pop-date)) {
   grid-template-columns: 10px minmax(0, 1fr);
   gap: 7px;
+}
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-pop-main.has-cue {
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 6px;
 }
 .np-body {
   flex: 1; min-height: 0;
@@ -335,10 +341,10 @@ html.is-idle .np-skel-bar { animation: none; }
   transition: background .12s; cursor: pointer;
 }
 .np-item:hover, .np-file:hover { background: var(--bg-2); }
-.np-file.is-cur { background: var(--bg-2); }
-.np-file.is-cur::before {
+.np-file.is-cur, .np-timer-btn.is-cur { background: var(--bg-2); }
+.np-file.is-cur::before, .np-timer-btn.is-cur::before {
   content: ""; position: absolute; left: 0; top: 5px; bottom: 5px;
-  width: 2px; border-radius: 2px; background: var(--fg);
+  width: 2px; border-radius: 2px; background: var(--fg); opacity: .42;
 }
 .np-item:focus-visible, .np-file:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; }
 .np-item-main {
@@ -608,6 +614,12 @@ html.is-idle .np-skel-bar { animation: none; }
 }
 .np-file.is-cur .np-file-title { color: var(--fg); }
 .np-file-ext { font: 500 9.5px/1.3 var(--sans); letter-spacing: .03em; color: var(--fg-3); text-transform: uppercase; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.np-file-tail,
+.np-timer-tail { display: inline-flex; align-items: center; gap: 5px; flex: none; justify-self: end; white-space: nowrap; }
+.np-cur-tag {
+  font-size: 9.5px; font-weight: 500; line-height: 1.2; letter-spacing: .01em;
+  color: var(--fg-2); opacity: .78; white-space: nowrap; pointer-events: none;
+}
 .np-file-ext.is-html { color: var(--fg-3); }
 .np-file-ext.is-link { color: var(--fg-3); }
 .th-pop-preview.is-progress {
@@ -629,12 +641,14 @@ html.is-idle .np-skel-bar { animation: none; }
   gap: 0 7px; align-items: baseline; padding: 3px 0; min-width: 0;
 }
 .np-timer-btn {
+  position: relative;
   width: calc(100% + 12px); max-width: calc(100% + 12px); margin: 0 -6px; padding: 3.5px 6px;
   border: 0; border-radius: 7px; background: transparent; text-align: left;
   font-family: inherit; cursor: pointer;
   transition: background-color .12s ease;
 }
 .np-timer-btn:hover { background: var(--bg-2); }
+.np-timer-btn.is-cur .np-timer-txt { color: var(--fg); }
 .np-timer-btn:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; }
 @keyframes np-timer-focus-fade {
   0% { background-color: color-mix(in oklab, var(--fg) 8%, transparent); }
@@ -992,7 +1006,11 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .notepane .th-inline-form { top: 6px; left: 25px; right: 8px; }
   .notepane .th-inline-form .th-inline-input { font-size: 13px; line-height: 1.45; }
+  .notepane .th-wk-list::before { left: 6.5px; }
   .notepane .th-wk-sub { padding-left: 25px; font-size: 12px; }
+  .notepane .th-wk-sub.is-exp { padding: 5px 8px 5px 25px; font-size: 12.5px; min-block-size: 30px; }
+  .notepane .th-wk-hint { font-size: 10.5px; }
+  .notepane .th-wk-toggle { padding: 5px 8px 5px 25px; font-size: 12px; min-block-size: 30px; }
   .notepane .th-wk-sub-more { font-size: 10.5px; }
   .notepane .np-th-calm-sep { margin: 8px 4px; }
   .notepane .th-pop-main { align-items: start; }
@@ -1197,7 +1215,9 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; margin: -2px 0 0 0; position: relative; }
   .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -4px; }
   .notepane .np-plan-src-link,
-  .notepane .np-adhoc-link { min-block-size: 32px; }
+  .notepane .np-adhoc-link,
+  .notepane .th-wk-sub.is-exp,
+  .notepane .th-wk-toggle { min-block-size: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
@@ -1207,7 +1227,7 @@ html.is-idle .np-skel-bar { animation: none; }
   .np-adhoc-body > .np-adhoc-body-inner, .np-adhoc-link, .np-adhoc-toggle,
   .np-more-pill, .np-sec-chev, .notes-scrim, .notes-scrim.is-drag-dismissing,
   .np-plan-row, .np-okr-obj-btn, .np-plan-src-link, .np-pin-row, .np-pin-time, .np-pin-unpin,
-  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico {
+  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico, .th-wk-dot, .th-wk-toggle {
     transition: none !important;
     animation: none !important;
   }

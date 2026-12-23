@@ -18,8 +18,8 @@
     const body = $("#devices-body");
     if (!body) return;
     body.innerHTML = devPanelsLoadErr
-      ? `<div class="card set-sec"><p class="panel-intro">${esc(devPanelsLoadErr)}</p><button type="button" class="btn small" data-act="retry-devices-panels">${esc(tx("common.retry", "重试"))}</button></div>`
-      : `<p class="panel-intro">${esc(tx("common.loading", "读取中…"))}</p>`;
+      ? `<div class="card set-sec"><p class="panel-intro">${esc(devPanelsLoadErr)}</p><button type="button" class="btn small" data-act="retry-devices-panels">${esc(tx("common.retry"))}</button></div>`
+      : `<p class="panel-intro">${esc(tx("common.loading"))}</p>`;
   }
   const devBodyRetryEl = $("#devices-body");
   if (devBodyRetryEl) {
@@ -44,7 +44,7 @@
       loaded?.openDevices?.(restore);
     }).catch((err) => {
       if (seq !== devOpenSeq || view !== "devices") return;
-      const msg = err?.message || tx("common.panelLoadFailed", "面板组件加载失败，请重试");
+      const msg = err?.message || tx("common.panelLoadFailed");
       devPanelsLoadErr = msg;
       toast(msg, "attn");
       renderDevicesLoadingStub();
@@ -77,11 +77,11 @@
   const getUpdateReqOpts = () => ({
     body: {},
     timeout: UPDATE_REQUEST_TIMEOUT_MS,
-    timeoutMessage: tx("upd.timeout", "更新请求超时（可能下载较慢或网络卡顿），请检查网络后重试或刷新查看版本"),
-    networkMessage: tx("upd.network", "连接中断，请检查网络或稍候刷新查看是否已更新"),
+    timeoutMessage: tx("upd.timeout"),
+    networkMessage: tx("upd.network"),
   });
   const UPDATE_REQ_OPTS = new Proxy({}, { get(_t, p) { return getUpdateReqOpts()[p]; } });
-  const cleanUpdateError = (err) => String(err?.message || tx("upd.failed", "更新失败")).replace(/^(?:更新失败[：:]|Update failed:)\s*/i, "").trim() || tx("upd.failed", "更新失败");
+  const cleanUpdateError = (err) => String(err?.message || tx("upd.failed")).replace(/^(?:更新失败[：:]|Update failed:)\s*/i, "").trim() || tx("upd.failed");
   let versionInfo = { version: "", latest: "", outdated: [], machines: [], pending_update: null, update_error: null, auto_update: true };
   let devAutoUpdate = true;
   let versionRetryT = null, versionRetries = 0;
@@ -117,7 +117,7 @@
     }, 2500);
   }
   function updateQueuedLabel() {
-    return tx("upd.background", "后台更新");
+    return tx("upd.background");
   }
   function canApplyQueuedAutoUpdate() {
     const pu = updateFlow.pending;
@@ -127,17 +127,17 @@
       !sup.router?.handover && sup.router?.status !== "dreaming";
   }
   function updateQueuedSubLabel(pu) {
-    if (pu?.download_state === "ready") return tx("upd.queuedSubReady", "已就绪");
-    if (pu?.download_state === "downloading") return tx("upd.queuedSubDownloading", "下载中");
+    if (pu?.download_state === "ready") return tx("upd.queuedSubReady");
+    if (pu?.download_state === "downloading") return tx("upd.queuedSubDownloading");
     return "";
   }
   function updateQueuedNoteText(pu, fallbackVer) {
-    const ver = pu?.version || fallbackVer || versionInfo.latest || tx("upd.newVersion", "新版本");
+    const ver = pu?.version || fallbackVer || versionInfo.latest || tx("upd.newVersion");
     const preparation = pu?.download_state === "ready"
-      ? tx("upd.backgroundReady", "{ver} 已就绪。", { ver })
-      : tx("upd.backgroundDownload", "正在后台准备 {ver}。", { ver });
-    if (pu?.reason === "dream") return preparation + tx("upd.afterDream", "记忆整理完成后自动更新。");
-    if (pu?.reason === "handover") return preparation + tx("upd.afterHandover", "会话交接完成后自动更新。");
+      ? tx("upd.backgroundReady", "", { ver })
+      : tx("upd.backgroundDownload", "", { ver });
+    if (pu?.reason === "dream") return preparation + tx("upd.afterDream");
+    if (pu?.reason === "handover") return preparation + tx("upd.afterHandover");
     return preparation;
   }
   function resetUpdateFlow(keepErrors = false) {
@@ -228,7 +228,7 @@
         const errAt = String(errObj.at || errObj.error);
         if (errAt !== lastNotifiedUpdateErrAt) {
           lastNotifiedUpdateErrAt = errAt;
-          toast(tx("upd.machineFailed", "更新 {name} 失败：{msg}", { name: "hub", msg }), "attn");
+          toast(tx("upd.machineFailed", "", { name: "hub", msg }), "attn");
         }
       } else {
         resetUpdateFlow(true);
@@ -247,13 +247,13 @@
       await api("/api/update/cancel", { method: "POST", body: {} });
       resetUpdateFlow(true);
       versionInfo.pending_update = null;
-      toast(tx("upd.canceledToast", "已取消更新"));
+      toast(tx("upd.canceledToast"));
       renderUpdateEntry();
       if (view === "devices") await loadDevices();
     } catch (err) {
       updateFlow.canceling = false;
       const msg = cleanUpdateError(err);
-      toast(tx("upd.cancelFailed", "取消更新失败：{err}", { err: msg }), "attn");
+      toast(tx("upd.cancelFailed", "", { err: msg }), "attn");
       renderUpdateEntry();
       checkUpdates();
     }
@@ -320,37 +320,37 @@
     let html = "", tip = "", aria = "", cls = "";
     const busy = updateFlow.busy;
     if (updateFlow.phase === "queued") {
-      const qLabel = canApplyQueuedAutoUpdate() ? tx("upd.applyNow", "立即更新") : updateQueuedLabel();
+      const qLabel = canApplyQueuedAutoUpdate() ? tx("upd.applyNow") : updateQueuedLabel();
       html = `<span>${esc(qLabel)}</span>`;
       tip = updateQueuedNoteText(updateFlow.pending, latest);
       aria = qLabel;
     } else if (updateFlow.phase === "updating") {
       const step = updateFlow.total > 1 ? ` ${updateFlow.index}/${updateFlow.total}` : "";
-      const label = tx("upd.updatingStep", "更新中{step}…", { step });
+      const label = tx("upd.updatingStep", "", { step });
       html = `<span class="up-spin" aria-hidden="true"></span><span>${esc(label)}</span>`;
-      tip = tx("upd.updatingTip", "正在更新 {name}{step}…", { name: updateFlow.currentName, step: step ? ` (${updateFlow.index}/${updateFlow.total})` : "" });
-      aria = tx("upd.updatingAria", "{label}，正在更新 {name}", { label, name: updateFlow.currentName });
+      tip = tx("upd.updatingTip", "", { name: updateFlow.currentName, step: step ? ` (${updateFlow.index}/${updateFlow.total})` : "" });
+      aria = tx("upd.updatingAria", "", { label, name: updateFlow.currentName });
       cls = "busy";
     } else if (updateFlow.phase === "restarting") {
-      html = `<span class="up-spin" aria-hidden="true"></span><span>${esc(tx("upd.restarting", "重启中…"))}</span>`;
-      tip = tx("upd.restartingTip", "正在切换 {name} 的版本", { name: updateFlow.currentName || "hub" });
-      aria = tx("upd.restartingAria", "正在切换版本");
+      html = `<span class="up-spin" aria-hidden="true"></span><span>${esc(tx("upd.restarting"))}</span>`;
+      tip = tx("upd.restartingTip", "", { name: updateFlow.currentName || "hub" });
+      aria = tx("upd.restartingAria");
       cls = "busy";
     } else if (updateFlow.phase === "reconnecting") {
-      html = `<span class="up-spin" aria-hidden="true"></span><span>${esc(tx("upd.reconnecting", "重连中…"))}</span>`;
-      tip = tx("upd.reconnectingTip", "节点已更新，正在等待重连…");
-      aria = tx("upd.reconnectingAria", "重连中…，等待节点上线");
+      html = `<span class="up-spin" aria-hidden="true"></span><span>${esc(tx("upd.reconnecting"))}</span>`;
+      tip = tx("upd.reconnectingTip");
+      aria = tx("upd.reconnectingAria");
       cls = "busy";
     } else if (updateFlow.phase === "failed") {
       html = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>${esc(tx("upd.retry", "重试更新"))}</span>`;
-      tip = tx("upd.failedTip", "更新 {name} 失败：{err}（点此重试）", { name: updateFlow.failedMachine || tx("common.device", "设备"), err: updateFlow.error });
-      aria = tx("upd.failedAria", "重试更新（{name} 失败：{err}）", { name: updateFlow.failedMachine || tx("common.device", "设备"), err: updateFlow.error });
+      tip = tx("upd.failedTip", "", { name: updateFlow.failedMachine || tx("common.device"), err: updateFlow.error });
+      aria = tx("upd.failedAria", "", { name: updateFlow.failedMachine || tx("common.device"), err: updateFlow.error });
       cls = "failed";
     } else {
       const names = list.map((m) => m.name).join(curLang() === "en" ? ", " : "、");
       const arrow = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>`;
       html = `${arrow}<span>${esc(tx("upd.toVer", "更新到 {ver}", { ver: latest }))}</span>`;
-      tip = tx("upd.allTip", "一键更新到 {ver}（待更新：{names}）", { ver: latest, names });
+      tip = tx("upd.allTip", "", { ver: latest, names });
       aria = tip;
     }
     for (const b of btns) {
@@ -445,9 +445,9 @@
       updateFlow.phase = "failed";
       updateFlow.failedId = "";
       updateFlow.failedMachine = updateFlow.currentName || "hub";
-      updateFlow.error = tx("upd.waitRestartTimeout", "等待重启恢复超时，请刷新页面或重试");
+      updateFlow.error = tx("upd.waitRestartTimeout");
       updateFlow.errors.set("", updateFlow.error);
-      toast(tx("upd.waitRestartToast", "等待 hub 重启恢复超时，请手动刷新页面"), "attn");
+      toast(tx("upd.waitRestartToast"), "attn");
       renderUpdateEntry();
       return false;
     } finally {
@@ -486,14 +486,14 @@
         resetUpdateFlow();
         renderUpdateEntry();
         if (view === "devices") loadDevices();
-        toast(tx("upd.allDoneToast", "已全部更新到 {ver}", { ver: targetVersion }));
+        toast(tx("upd.allDoneToast", "", { ver: targetVersion }));
         return;
       }
     }
     resetUpdateFlow();
     renderUpdateEntry();
     if (view === "devices") loadDevices();
-    toast(tx("upd.triggeredToast", "已触发更新，等待节点重连"));
+    toast(tx("upd.triggeredToast"));
   }
   async function runUpdateAll() {
     const applyAuto = canApplyQueuedAutoUpdate();
@@ -547,7 +547,7 @@
         updateFlow.failedMachine = machineDisplay(m);
         updateFlow.error = msg;
         updateFlow.errors.set(m.id, msg);
-        toast(tx("upd.machineFailed", "更新 {name} 失败：{msg}", { name: machineDisplay(m), msg }), "attn");
+        toast(tx("upd.machineFailed", "", { name: machineDisplay(m), msg }), "attn");
         renderUpdateEntry();
         checkUpdates();
         return;
@@ -559,7 +559,7 @@
       resetUpdateFlow();
       await checkUpdates();
       if (view === "devices") loadDevices();
-      toast(tx("upd.alreadyLatest", "全端已是最新版本"));
+      toast(tx("upd.alreadyLatest"));
     }
   }
   for (const b of updatePillButtons()) b.addEventListener("click", runUpdateAll);
@@ -605,5 +605,5 @@
 
   // Clipboard API needs a secure context; plain-http LAN addresses fall back.
   async function copy(text) {
-    if (!await copyText(text)) throw new Error(tx("common.copyFailed", "复制失败"));
+    if (!await copyText(text)) throw new Error(tx("common.copyFailed"));
   }
