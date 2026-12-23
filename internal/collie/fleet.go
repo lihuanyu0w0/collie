@@ -135,7 +135,7 @@ func newHerdrWithOptions(socket, hostname, home string, opts herdrOptions) *Herd
 		Tracker:    tracker,
 	}
 	return &Herdr{
-		local:        &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialerWithConfig(dialCfg)}},
+		local:        &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: newUnixHerdrConn(dialCfg)},
 		remote:       map[string]*Machine{},
 		names:        map[string]string{},
 		named:        map[string]string{},
@@ -456,11 +456,28 @@ func (h *Herdr) idleButAsking(ctx context.Context, pane string) bool {
 	return h.probeScreenStatus(ctx, pane).asks
 }
 
-// fixStatus rewrites agent_status "idle", "unknown", or "starting" to "blocked"
-// where the screen asks (so startup polling exits early on dialogs), and keeps
-// Claude panes in "working" while a background shell is still running in the
-// bottom footer so they are neither mislabeled "done" nor GC'd. An active
-// Codex run with only a queued question is also still working.
+func (h *Herdr) localReconnectEpoch() uint64 {
+	if h == nil || h.local == nil || h.local.conn == nil {
+		return 0
+	}
+	return h.local.conn.reconnectEpoch.Load()
+}
+
+func (h *Herdr) invalidateScreenProbe(pane string) {
+	if h == nil || pane == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.asks, pane)
+	h.mu.Unlock()
+}
+
+// fixStatus rewrites agent_status "idle", "done", "unknown", or "starting" to
+// "blocked" where the screen asks (so startup polling and dispatch never miss
+// dialogs that herdr classifies as idle/done), and keeps Claude panes in
+// "working" while a background shell is still running in the bottom footer so
+// they are neither mislabeled "done" nor GC'd. An active Codex run with only a
+// queued question is also still working.
 func (h *Herdr) fixStatus(ctx context.Context, item map[string]any) bool {
 	pane, _ := item["pane_id"].(string)
 	st, _ := item["agent_status"].(string)
@@ -482,7 +499,7 @@ func (h *Herdr) cachedScreenStatus(pane, st, kind string) string {
 }
 
 func (h *Herdr) resolveScreenStatus(ctx context.Context, pane, st, kind string, allowProbe bool) string {
-	checkAsks := st == "idle" || st == "unknown" || st == "starting"
+	checkAsks := st == "idle" || st == "done" || st == "unknown" || st == "starting"
 	checkBg := isClaudeAgentKind(kind) && (st == "idle" || st == "done")
 	checkQueued := st == "blocked" && canonicalSessionKind(kind) == "codex"
 	if h == nil || pane == "" || kind == "" || (!checkAsks && !checkBg && !checkQueued) {

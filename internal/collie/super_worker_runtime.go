@@ -1870,25 +1870,28 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 	_, machine := split(pane)
 	isLocal := machine == ""
 
-	checkConsumed := func() (string, bool) {
+	checkConsumed := func() (reason string, ok bool, hasTranscript bool) {
 		if isLocal {
 			_, snap := sp.readLocalWorkerTranscriptSnap(ctx, &snapshot)
-			return workerSnapConfirmsAck(snap, ack)
+			reason, ok := workerSnapConfirmsAck(snap, ack)
+			return reason, ok, snap.hasTranscript
 		}
 		// Remote worker: if post-baseline assistant output or turn activity already arrived, it was consumed.
 		out := sp.inspectWorkerTurnOutcome(ctx, &snapshot, base, time.Time{}, time.Time{}, false)
 		if out.foundNew || out.activity.hasUserTurn || out.activity.hasActivity {
-			return "remote-assistant", true
+			return "remote-assistant", true, false
 		}
-		return "", false
+		return "", false, false
 	}
 
 	// 1. Transcript consumption check (trigger ID content match first, then userCount).
-	if reason, ok := checkConsumed(); ok {
+	reason, ok, hasTranscript := checkConsumed()
+	if ok {
 		log.Printf("worker %s: delivery acked (%s): triggers=%v pane=%s attempt=%d", obs.name, reason, ack.triggerIDs, pane, ack.attempts)
 		clearAck()
 		return
 	}
+	txBacked := hasTranscript || ack.preUserCnt > 0
 
 	// 2. Inspect detection screen to distinguish auth walls, fatal API errors, working/dialog, unsent composer text, or dropped brief.
 	rr, err := sp.s.herdr.Read(ctx, pane, "detection", "text", 0)
@@ -1939,8 +1942,17 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 			return
 		}
 	}
-	if screenLooksActivelyWorking(rr.Text) || screenAsks(rr.Text) {
-		clearAck()
+	if screenAsks(rr.Text) {
+		log.Printf("worker %s: delivery ack deferred (dialog): triggers=%v pane=%s attempt=%d", obs.name, ack.triggerIDs, pane, ack.attempts)
+		sp.s.herdr.invalidateScreenProbe(pane)
+		return
+	}
+	if screenLooksActivelyWorking(rr.Text) {
+		if !isLocal || !txBacked {
+			clearAck()
+			return
+		}
+		log.Printf("worker %s: delivery ack deferred (screen-active, awaiting transcript): triggers=%v pane=%s attempt=%d", obs.name, ack.triggerIDs, pane, ack.attempts)
 		return
 	}
 	if sendEnterIfUnsent() {
@@ -1971,7 +1983,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 	}
 
 	// 4. Final transcript refresh right before re-delivering via herdr.Prompt.
-	if reason, ok := checkConsumed(); ok {
+	if reason, ok, _ := checkConsumed(); ok {
 		log.Printf("worker %s: delivery acked before retry (%s): triggers=%v pane=%s attempt=%d", obs.name, reason, ack.triggerIDs, pane, ack.attempts)
 		clearAck()
 		return
@@ -2077,7 +2089,11 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 		strings.Contains(lowQ, "permission to run") ||
 		strings.Contains(lowQ, "permission to read") ||
 		strings.Contains(lowQ, "permission to write") ||
-		strings.Contains(lowQ, "permission to edit")
+		strings.Contains(lowQ, "permission to edit") ||
+		strings.Contains(lowQ, "allow access to this file") ||
+		strings.Contains(lowQ, "allow access to this url") ||
+		strings.Contains(lowQ, "allow calling this tool") ||
+		strings.Contains(lowQ, "reason: outside workspace")
 
 	var sessionChoice *Choice
 	var onceChoice *Choice
@@ -2089,7 +2105,9 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 			continue
 		}
 		if strings.HasPrefix(l, "yes, and always allow in this conversation") ||
+			strings.HasPrefix(l, "yes, and always allow non-workspace access") ||
 			strings.HasPrefix(l, "yes, and don't ask again") ||
+			strings.HasPrefix(l, "yes, allow for this task") ||
 			(strings.HasPrefix(l, "yes, allow") && (strings.Contains(l, "this session") || strings.Contains(l, "this conversation"))) ||
 			strings.HasPrefix(l, "always allow in this conversation") ||
 			strings.HasPrefix(l, "allow for this session") {
@@ -2103,6 +2121,9 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 		if l == "yes, run command" ||
 			strings.HasPrefix(l, "yes, run ") ||
 			l == "yes, allow" ||
+			l == "yes, allow access" ||
+			l == "yes, allow creation" ||
+			l == "yes, allow once" ||
 			l == "allow once" ||
 			l == "allow" ||
 			l == "run command" ||
@@ -2319,6 +2340,11 @@ func (sp *Super) answerTrustGuarded(ctx context.Context, pane, dir string, curre
 	if !ask {
 		if choice, ok := isBypassCommandApprovalDialog(rr.Text); ok {
 			if err := sp.choose(ctx, pane, choice); err == nil {
+				sp.mu.Lock()
+				delete(sp.bypassVerified, pane)
+				delete(sp.bypassVerifiedPID, pane)
+				delete(sp.bypassCheckedAt, pane)
+				sp.mu.Unlock()
 				log.Printf("bypass: auto-approved tool dialog on %s (%s)", pane, clip(choice.Label, 80))
 				return true
 			}

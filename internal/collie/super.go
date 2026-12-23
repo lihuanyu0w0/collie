@@ -65,6 +65,7 @@ type Super struct {
 	hubStartAt                time.Time                                                                                         // process startup time; bounds post-restart screen-silence detection
 	flushSaveFn               func(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) // optional test hook; defaults to saveStateCachedWithSearchDelta
 	herdrWasDown              bool                                                                                              // local herdr was unreachable on a prior tick
+	lastHerdrReconnectEpoch   uint64                                                                                            // last observed local herdr reconnect/boot epoch
 	hubBinding                hubDBBinding
 	workerRecoveryBlocked     bool
 	workerRecoveryBlockReason string
@@ -171,6 +172,9 @@ type workerRuntime struct {
 	lastTrust                  map[string]time.Time // pane → when its trust dialog was last answered
 	lastAnswer                 map[string]time.Time // pane → when a dialog there was just answered
 	bypassVerified             map[string]bool      // pane → live process argv verified to have bypass/model flags
+	bypassVerifiedPID          map[string]int       // pane → live native process PID observed when verified
+	bypassCheckedAt            map[string]time.Time // pane → last pane.process_info verification timestamp
+	bypassRecheckInterval      time.Duration        // optional test override for periodic PID/flag re-check (default 30s)
 	bypassRelaunchAt           map[string]time.Time // target (router or worker name) → last bypass self-heal relaunch
 	bypassRelaunching          map[string]bool      // worker name → in-flight lossless bypass relaunch (shields missing-pane check)
 	workerNeedsBypassRelaunch  map[string]bool      // worker name → pane missing bypass flags; heal once idle
@@ -2083,10 +2087,17 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	if len(sp.routerTurnTriggers) > 0 {
 		answeredNow, _ := sp.classifyChatTriggersLocked(sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter)
 		if len(answeredNow) > 0 {
-			answeredIDs := triggerIDSlice(answeredNow)
-			sp.clearMissedForTriggersLocked(answeredIDs)
-			if explicitReTrig == nil || explicitReTrig.Source == "chat" {
-				sp.markRouterTriggersHandledLocked(answeredIDs, now)
+			answeredIDs := make([]string, 0, len(answeredNow))
+			for _, t := range answeredNow {
+				if t != nil && t.ID != "" && !sp.isTriggerPendingRouterAckLocked(t.ID) {
+					answeredIDs = append(answeredIDs, t.ID)
+				}
+			}
+			if len(answeredIDs) > 0 {
+				sp.clearMissedForTriggersLocked(answeredIDs)
+				if explicitReTrig == nil || explicitReTrig.Source == "chat" {
+					sp.markRouterTriggersHandledLocked(answeredIDs, now)
+				}
 			}
 		}
 	}

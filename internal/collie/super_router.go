@@ -152,6 +152,11 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 					sp.bypassVerified = map[string]bool{}
 				}
 				sp.bypassVerified[paneID] = true
+				delete(sp.bypassVerifiedPID, paneID)
+				if sp.bypassCheckedAt == nil {
+					sp.bypassCheckedAt = map[string]time.Time{}
+				}
+				sp.bypassCheckedAt[paneID] = now
 			}
 		}
 		if !silent {
@@ -531,8 +536,10 @@ func (sp *Super) clearRouterBypassState(paneID string) {
 	}
 	paneID = strings.TrimSpace(paneID)
 	sp.mu.Lock()
-	if paneID != "" && sp.bypassVerified != nil {
+	if paneID != "" {
 		delete(sp.bypassVerified, paneID)
+		delete(sp.bypassVerifiedPID, paneID)
+		delete(sp.bypassCheckedAt, paneID)
 	}
 	if paneID == "" || sp.routerBypassPane == "" || sp.routerBypassPane == paneID {
 		sp.routerNeedsBypassRelaunch = false
@@ -2118,9 +2125,16 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 		sp.bypassVerified = map[string]bool{}
 	}
 	delete(sp.bypassVerified, oldPane)
+	delete(sp.bypassVerifiedPID, oldPane)
+	delete(sp.bypassCheckedAt, oldPane)
 	if paneID != "" {
 		sp.bypassVerified[paneID] = true
+		delete(sp.bypassVerifiedPID, paneID)
 		nowLaunch := sp.now()
+		if sp.bypassCheckedAt == nil {
+			sp.bypassCheckedAt = map[string]time.Time{}
+		}
+		sp.bypassCheckedAt[paneID] = nowLaunch
 		sp.recordCanonicalRouterLaunchWithWindowLocked(paneID, rkind, sessionID, launchWin, nowLaunch)
 		if launchWinFromProc && launchWin.effectiveWindow() > 0 {
 			sp.routerWindowProbe = &routerWindowProbeCache{
@@ -2670,13 +2684,15 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 
 	var due *pendingRouterDelivery
 	sp.mu.Lock()
+	askPermissions := sp.st.Settings.AskPermissions
 	confirmedBySeq := map[uint64]string{}
 	for i, ack := range pending {
 		reason := confirmed[i]
+		txBacked := snap.hasTranscript || ack.PreUserCnt > 0
 		if reason == "" {
-			if (!ack.WasMidTurn || !snap.hasTranscript) && sp.routerHasCollieReplySinceLocked(ack.DeliveredAt) {
+			if !txBacked && sp.routerHasCollieReplySinceLocked(ack.DeliveredAt) {
 				reason = "collie-reply"
-			} else if !snap.hasTranscript && routerWorking && (!ack.WasMidTurn || ack.MidTurnSettled) {
+			} else if !txBacked && routerWorking && (!ack.WasMidTurn || ack.MidTurnSettled) {
 				reason = "working"
 			}
 		}
@@ -2753,13 +2769,28 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.mu.Unlock()
 		return true
 	}
-	if screenLooksActivelyWorking(rr.Text) || screenAsks(rr.Text) {
-		log.Printf("router delivery acked (screen-active): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+	if screenAsks(rr.Text) {
+		log.Printf("router delivery ack deferred (dialog): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
 			due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
-		sp.mu.Lock()
-		sp.removeRouterPendingAckLocked(due.Seq)
-		sp.mu.Unlock()
-		return false
+		sp.s.herdr.invalidateScreenProbe(checkPane)
+		if !askPermissions {
+			sp.trustOwnDir(ctx, checkPane)
+		}
+		return true
+	}
+	if screenLooksActivelyWorking(rr.Text) {
+		dueTxBacked := snap.hasTranscript || due.PreUserCnt > 0
+		if !dueTxBacked {
+			log.Printf("router delivery acked (screen-active): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+				due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
+			sp.mu.Lock()
+			sp.removeRouterPendingAckLocked(due.Seq)
+			sp.mu.Unlock()
+			return false
+		}
+		log.Printf("router delivery ack deferred (screen-active, awaiting transcript): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+			due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
+		return true
 	}
 	if screenHasUnsentPrompt(rr.Text, due.Prompt) && !due.EnterSent {
 		if e := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": checkPane, "keys": []string{"enter"}}, nil); e == nil {
@@ -2885,6 +2916,21 @@ func (sp *Super) findRouterPendingAckLocked(seq uint64) int {
 		}
 	}
 	return -1
+}
+
+func (sp *Super) isTriggerPendingRouterAckLocked(tid string) bool {
+	tid = strings.TrimPrefix(strings.TrimSpace(tid), "#")
+	if sp == nil || tid == "" {
+		return false
+	}
+	for _, ack := range sp.routerPendingAck {
+		for _, id := range ack.TriggerIDs {
+			if strings.TrimPrefix(strings.TrimSpace(id), "#") == tid {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (sp *Super) removeRouterPendingAckLocked(seq uint64) bool {

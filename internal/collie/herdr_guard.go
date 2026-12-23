@@ -61,11 +61,12 @@ type herdrStartRequest struct {
 }
 
 type herdrDialConfig struct {
-	Socket     string
-	CollieHome string
-	UserHome   string
-	Isolated   bool
-	Tracker    *herdrGuardTracker
+	Socket         string
+	CollieHome     string
+	UserHome       string
+	Isolated       bool
+	Tracker        *herdrGuardTracker
+	ReconnectEpoch *atomic.Uint64
 }
 
 type herdrOptions struct {

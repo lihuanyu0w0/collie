@@ -1362,8 +1362,15 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		sp.bypassVerified = map[string]bool{}
 	}
 	delete(sp.bypassVerified, oldPane)
+	delete(sp.bypassVerifiedPID, oldPane)
+	delete(sp.bypassCheckedAt, oldPane)
 	if newPane != "" {
 		sp.bypassVerified[newPane] = true
+		delete(sp.bypassVerifiedPID, newPane)
+		if sp.bypassCheckedAt == nil {
+			sp.bypassCheckedAt = map[string]time.Time{}
+		}
+		sp.bypassCheckedAt[newPane] = sp.now()
 	}
 	hasDB := sp.db != nil
 	sp.mu.Unlock()

@@ -845,7 +845,18 @@ func (sp *Super) tickRouter(parent context.Context) bool {
 		sp.herdrWasDown = false
 		sp.routerLaunchAt = time.Time{}
 		sp.bypassVerified = nil
+		sp.bypassVerifiedPID = nil
+		sp.bypassCheckedAt = nil
 		log.Printf("super: local herdr reconnected")
+	}
+	if sp.s != nil && sp.s.herdr != nil {
+		if epoch := sp.s.herdr.localReconnectEpoch(); epoch != sp.lastHerdrReconnectEpoch {
+			sp.lastHerdrReconnectEpoch = epoch
+			sp.bypassVerified = nil
+			sp.bypassVerifiedPID = nil
+			sp.bypassCheckedAt = nil
+			log.Printf("super: local herdr reconnect epoch advanced (%d); re-verifying bypass flags", epoch)
+		}
 	}
 	dueChecks := sp.fireDueTimersLocked(now)
 	sp.routeQueuedTriggersLocked(&plan)
@@ -1930,6 +1941,26 @@ func (sp *Super) reconcileLiveBypassFlags(ctx context.Context, live map[string]l
 	return sp.reconcileBypassFlags(ctx, ctx, live, localOK, now)
 }
 
+const defaultBypassRecheckInterval = 30 * time.Second
+
+func (sp *Super) bypassRecheckEvery() time.Duration {
+	if sp != nil && sp.bypassRecheckInterval > 0 {
+		return sp.bypassRecheckInterval
+	}
+	return defaultBypassRecheckInterval
+}
+
+func (sp *Super) bypassNeedsCheckLocked(pane string, now time.Time) bool {
+	if !sp.bypassVerified[pane] {
+		return true
+	}
+	lastCheck := sp.bypassCheckedAt[pane]
+	if sp.bypassVerifiedPID[pane] == 0 {
+		return !lastCheck.IsZero() && !now.IsZero() && now.Sub(lastCheck) >= sp.bypassRecheckEvery()
+	}
+	return lastCheck.IsZero() || (!now.IsZero() && now.Sub(lastCheck) >= sp.bypassRecheckEvery())
+}
+
 func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[string]liveAgent, localOK bool, now time.Time) bool {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil {
 		return false
@@ -1943,6 +1974,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 		status      string
 		session     string
 		wantModel   string
+		prevPID     int
 		needsHeal   bool
 		canRelaunch bool
 	}
@@ -1968,7 +2000,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 		needsHeal := sp.routerNeedsBypassRelaunch && (sp.routerBypassPane == "" || sp.routerBypassPane == ra.Pane)
 		if isStandaloneCustomKind(eff.RouterKind) {
 			// Standalone plugin router is managed by its plugin manifest rather than native CLI relaunch.
-		} else if isNativeBypassCheckedKind(rk) && (needsHeal || !sp.bypassVerified[ra.Pane]) {
+		} else if isNativeBypassCheckedKind(rk) && (needsHeal || sp.bypassNeedsCheckLocked(ra.Pane, now)) {
 			idle := (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && !sp.routerRetrying && sp.routerNudgeInFlight == nil
 			sess := strings.TrimSpace(ra.Session)
 			if sess == "" && needsHeal && sp.routerBypassSession != "" {
@@ -1982,6 +2014,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 				status:      ra.Status,
 				session:     sess,
 				wantModel:   strings.TrimSpace(eff.RouterModel),
+				prevPID:     sp.bypassVerifiedPID[ra.Pane],
 				needsHeal:   needsHeal,
 				canRelaunch: idle,
 			})
@@ -2006,7 +2039,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			continue
 		}
 		needs := sp.workerNeedsBypassRelaunch[w.Name]
-		if !needs && sp.bypassVerified[a.Pane] {
+		if !needs && !sp.bypassNeedsCheckLocked(a.Pane, now) {
 			continue
 		}
 		sess := strings.TrimSpace(a.Session)
@@ -2021,6 +2054,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			kind:        wk,
 			status:      a.Status,
 			session:     sess,
+			prevPID:     sp.bypassVerifiedPID[a.Pane],
 			needsHeal:   needs,
 			canRelaunch: idle,
 		})
@@ -2047,6 +2081,15 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			if matched == nil {
 				continue
 			}
+			if c.prevPID > 0 && matched.PID > 0 && matched.PID != c.prevPID {
+				sp.mu.Lock()
+				delete(sp.bypassVerified, c.pane)
+				delete(sp.bypassVerifiedPID, c.pane)
+				delete(sp.bypassCheckedAt, c.pane)
+				sp.mu.Unlock()
+				log.Printf("bypass self-heal: native process PID changed on %s (%s, pane=%s, pid=%d->%d); re-verifying launch flags",
+					c.name, c.kind, c.pane, c.prevPID, matched.PID)
+			}
 			argv := processArgv(*matched)
 			if len(argv) == 0 {
 				continue
@@ -2065,6 +2108,18 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 						sp.bypassVerified = map[string]bool{}
 					}
 					sp.bypassVerified[c.pane] = true
+					if matched.PID > 0 {
+						if sp.bypassVerifiedPID == nil {
+							sp.bypassVerifiedPID = map[string]int{}
+						}
+						sp.bypassVerifiedPID[c.pane] = matched.PID
+					}
+					if !now.IsZero() {
+						if sp.bypassCheckedAt == nil {
+							sp.bypassCheckedAt = map[string]time.Time{}
+						}
+						sp.bypassCheckedAt[c.pane] = now
+					}
 				}
 				sp.mu.Unlock()
 				continue

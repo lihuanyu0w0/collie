@@ -109,6 +109,26 @@ func (sp *Super) agentReadyForAckLocked(target string, a liveAgent) bool {
 	return false
 }
 
+// nativePaneShowingDialog performs an uncached live detection-screen check so
+// neither the 3s status-probe cache nor a mid-turn dialog allows prompt text +
+// Enter to be pasted into an interactive confirmation prompt.
+func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || strings.TrimSpace(pane) == "" {
+		return false
+	}
+	rctx, rcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	rr, err := sp.s.herdr.Read(rctx, pane, "detection", "text", 0)
+	rcancel()
+	if err != nil || strings.TrimSpace(rr.Text) == "" {
+		return false
+	}
+	if screenAsks(rr.Text) {
+		sp.s.herdr.invalidateScreenProbe(pane)
+		return true
+	}
+	return false
+}
+
 // agentReadyForDelivery reports whether a live agent pane can safely receive a
 // queued prompt on this tick. For custom Codex TUI plugins / overrides launched
 // via shell input (HERDR_AGENT=codex), Herdr reports launch_pending=false and
@@ -120,12 +140,18 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		return false
 	}
 	if a.Ready {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+			return false
+		}
 		return true
 	}
 	if a.Status == "unknown" || a.Status == "starting" || a.Status == "" {
 		return false
 	}
 	if a.Kind != "codex" {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+			return false
+		}
 		return true
 	}
 	isCustom := sp.isCustomCodexTarget(target, a)
@@ -137,7 +163,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	if target != routerName && a.Status == "working" {
 		if _, stale := sp.workerStalePane(target); stale {
-			return true
+			return !sp.nativePaneShowingDialog(ctx, a.Pane)
 		}
 	}
 	if !routerAtIdleBoundary(a.Status, stale) {
@@ -158,6 +184,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	if hasScreen {
 		if screenAsks(screen) {
+			sp.s.herdr.invalidateScreenProbe(a.Pane)
 			return false
 		}
 		var authOpts cliAuthDetectOptions
@@ -1483,7 +1510,25 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 		promptTarget = firstNonEmpty(ref.paneID, promptTarget)
 	}
-	err := sp.s.herdr.Prompt(pctx, promptTarget, prompt)
+	dialogPane := routerPane
+	dialogKind := routerKind
+	if target != routerName {
+		dialogPane = ref.paneID
+		if dialogPane == "" && live != nil {
+			dialogPane = live.Pane
+		}
+		if live != nil && live.Kind != "" {
+			dialogKind = live.Kind
+		} else if targetWorker != nil {
+			dialogKind = targetWorker.Kind
+		}
+	}
+	var err error
+	if isNativeBypassCheckedKind(dialogKind) && dialogPane != "" && sp.nativePaneShowingDialog(pctx, dialogPane) {
+		err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+	} else {
+		err = sp.s.herdr.Prompt(pctx, promptTarget, prompt)
+	}
 	var he *HerdrError
 	directRouterPrompt := false
 	if err != nil && target == routerName && errors.As(err, &he) && isAgentBlockedWorkingErr(he) {
