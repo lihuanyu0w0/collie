@@ -826,20 +826,25 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   }
 }
 .wd-more-pop[popover]::backdrop { display: none; }
-.wd-topic-pop[popover]::backdrop { display: none; }
+.wd-topic-pop[popover]::backdrop,
+.tsb-more-pop[popover]::backdrop { display: none; }
 .wd-more-pop[popover]:is(:popover-open, .\:popover-open),
 .wd-more-pop.is-open,
 .wd-topic-pop[popover]:is(:popover-open, .\:popover-open),
-.wd-topic-pop.is-open { display: block; }
+.wd-topic-pop.is-open,
+.tsb-more-pop[popover]:is(:popover-open, .\:popover-open),
+.tsb-more-pop.is-open { display: block; }
 @media (prefers-reduced-motion: no-preference) {
   .wd-more-pop[popover],
-  .wd-topic-pop[popover] {
+  .wd-topic-pop[popover],
+  .tsb-more-pop[popover] {
     opacity: 0;
     transition: opacity .12s ease, display .12s, overlay .12s;
     transition-behavior: allow-discrete;
   }
   .wd-more-pop[popover]:is(:popover-open, .\:popover-open),
-  .wd-topic-pop[popover]:is(:popover-open, .\:popover-open) {
+  .wd-topic-pop[popover]:is(:popover-open, .\:popover-open),
+  .tsb-more-pop[popover]:is(:popover-open, .\:popover-open) {
     opacity: 1; transition-duration: .10s;
     will-change: opacity;
     @starting-style { opacity: 0; }
@@ -852,17 +857,20 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   .workerpane.is-sheet-closing .wd-topic-btn { anchor-name: none; }
   /* Keep anchor geometry active for the whole exit fade so the popover stays pinned. */
   .wd-more-pop[popover],
-  .wd-topic-pop[popover] {
+  .wd-topic-pop[popover],
+  .tsb-more-pop[popover] {
     inset: auto; margin: 6px 0 0;
     position-area: block-end span-inline-start;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
   .wd-more-pop[popover] { position-anchor: --wd-more-anchor; }
   .wd-topic-pop[popover] { position-anchor: --wd-topic-anchor; }
+  .tsb-more-pop[popover] { position-anchor: --tsb-more-anchor; }
 }
 @supports not (position-area: block-end) {
   .wd-more-pop[popover],
-  .wd-topic-pop[popover] {
+  .wd-topic-pop[popover],
+  .tsb-more-pop[popover] {
     position: fixed; inset: auto; margin: 0; z-index: var(--z-header-pop);
   }
 }

@@ -72,6 +72,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			".topic-stage-bar",
 			".composer-topic-anchor",
 			"tsb-exit-kbd",
+			"tc-slash",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must not retain retired token %q", label, forbidden)
@@ -110,9 +111,9 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
 			".topic-crumb {",
-			".tc-slash {",
-			"@container collie-top (inline-size < 560px)",
-			"@container collie-top (inline-size < 440px)",
+			"--tc-x",
+			"--tc-s",
+			".app #v-collie.has-notes.notes-left .topic-crumb",
 			"#super-thread.is-tf-enter",
 			"#super-thread.is-tf-exit",
 			"#super-thread.is-tf-swap",
@@ -125,20 +126,22 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"@media (prefers-reduced-motion: reduce)",
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing Plan A topic-crumb/motion rule %q", label, want)
+				t.Fatalf("%s missing Option 1 centered topic-crumb/motion rule %q", label, want)
 			}
 		}
 		for _, forbidden := range []string{
 			"#v-collie.is-topic-filtered > .collie-top::after",
 			"#v-collie.is-topic-filtered #super-thread { padding-top:",
+			"#v-collie.is-topic-filtered #collie-head-human { display: none; }",
+			"#v-collie.is-topic-filtered #collie-head-btn .chp-sub { display: none; }",
 		} {
 			if strings.Contains(src, forbidden) {
-				t.Fatalf("%s must not alter header fade or thread padding-top on topic filter (%q)", label, forbidden)
+				t.Fatalf("%s must not alter header fade, thread padding-top, or left Collie title on topic filter (%q)", label, forbidden)
 			}
 		}
 	}
 
-	// 3. Plan A Header Breadcrumb lives inside #v-collie's single <header class="d-head"> with zero duplicate worker status.
+	// 3. Option 1 centered topic title lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">.
 	collieTopIdx := strings.Index(htmlSrc, `<div class="collie-top">`)
 	if collieTopIdx < 0 {
 		t.Fatalf("web/index.html missing .collie-top")
@@ -152,8 +155,12 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	if crumbStart < 0 {
 		t.Fatalf("web/index.html must embed #topic-crumb inside #v-collie .d-head")
 	}
+	chpLegacyIdx := strings.Index(dHeadMarkup, `class="d-meta chp-legacy"`)
+	if chpLegacyIdx < 0 || crumbStart < chpLegacyIdx {
+		t.Fatalf("#topic-crumb must live outside .chp-title as a direct sibling in #v-collie .d-head")
+	}
 	crumbMarkup := dHeadMarkup[crumbStart:]
-	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip", "tsb-exit-kbd", `data-i18n="common.back"`} {
+	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip", "tsb-exit-kbd", `data-i18n="common.back"`, "tc-slash"} {
 		if strings.Contains(crumbMarkup, banned) {
 			t.Fatalf("#topic-crumb must not contain banned/modal token %q", banned)
 		}
@@ -161,7 +168,6 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 
 	// 4. Low-frequency topic actions live inside #tsb-more-menu popover; borderless x & mobile back live in #topic-crumb.
 	for _, required := range []string{
-		`class="tc-slash"`,
 		`id="tsb-mob-back"`,
 		`id="tsb-title"`,
 		`id="tsb-more-btn"`,

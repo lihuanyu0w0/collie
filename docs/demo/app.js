@@ -55985,7 +55985,6 @@
     }
     if (!active) {
       clearStageTransient();
-      tsbEl?.classList?.remove?.("is-renaming");
       setItem(tsbEl, true);
       return;
     }
@@ -55994,7 +55993,6 @@
     const editing = !!tsbRenameState, canRename = canRenameThreadObj(meta.th);
     if (tsbEl) {
       tsbEl.hidden = false; tsbEl.dataset.topicRoot = activeThreadRoot;
-      tsbEl.classList?.toggle?.("is-renaming", editing);
       tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`);
     }
     if (tsbTitleBtn) {
