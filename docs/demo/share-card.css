@@ -1027,18 +1027,27 @@ dialog.sc-sheet[data-closing]::backdrop {
   outline-offset: 2px;
 }
 
-/* Redact Status Chip */
+/* Redact Status Hint */
 .sc-redact-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-2);
-  border: 1px dashed var(--line-2);
-  font-size: 11.5px;
+  padding: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+.sc-redact-bar .sc-link-btn {
   color: var(--fg-2);
+  font-size: 11px;
+  font-weight: 400;
+  padding: 0;
+  text-decoration: none;
+}
+.sc-redact-bar .sc-link-btn:hover:not(:disabled) {
+  color: var(--fg);
+  text-decoration: underline;
 }
 .sc-link-btn {
   border: 0;

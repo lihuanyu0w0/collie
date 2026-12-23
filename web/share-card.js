@@ -1563,6 +1563,38 @@
     return /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$/.test(line);
   }
 
+  const SC_NUMERIC_CELL_RE = /^(?:[+-−~≈<>≤≥]?\s*\d[\d,._]*(?:\s*[-–~\/]\s*\d[\d,._]*)?\s*(?:%|‰|[KMGTP]i?B|B|[mun]?s(?:\/op)?|min|h|d|px|fps|qps|rps|tok\/s|[KMG]|x|×|\+)?(?:\s*[（(]\s*[+-−]?\d[\d,._]*%?\s*[）)])?|[-–—]|n\/a)$/i;
+  const SC_CJK_TEXT_RE = /[\u3400-\u9fff]/;
+
+  function stripTableCellMarkdown(raw) {
+    return String(raw || "")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\*\*|__|~~|\*/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function normalizeTableAligns(aligns, rows) {
+    if (!Array.isArray(aligns)) return [];
+    const safeRows = Array.isArray(rows) ? rows : [];
+    return aligns.map((align, ci) => {
+      if (align !== "right") return align === "center" ? "center" : "left";
+      let nonEmpty = 0;
+      let numeric = 0;
+      let prose = 0;
+      for (const row of safeRows) {
+        const cell = row && Array.isArray(row.cells) ? String(row.cells[ci] || "").trim() : "";
+        if (!cell) continue;
+        nonEmpty++;
+        const plain = stripTableCellMarkdown(cell);
+        if (SC_NUMERIC_CELL_RE.test(plain)) numeric++;
+        else if (SC_CJK_TEXT_RE.test(plain) || /\s/.test(plain)) prose++;
+      }
+      if (nonEmpty > 0 && prose > 0 && numeric / nonEmpty < 0.75) return "left";
+      return "right";
+    });
+  }
+
   function parseTableAligns(line, colCount) {
     const raw = parseTableRowCells(line);
     const out = [];
@@ -2464,7 +2496,7 @@
           rows.push({ rid: `${rid}-tr${ri++}`, cells: parseTableRowCells(lines[i]) });
           i++;
         }
-        blocks.push({ type: "table", rid, headers, aligns, rows });
+        blocks.push({ type: "table", rid, headers, aligns: normalizeTableAligns(aligns, rows), rows });
         continue;
       }
 
@@ -6180,7 +6212,7 @@
         </label>
         <div class="sc-redact-bar">
           <span id="sc-redact-counter" data-i18n="share.redactIdle">点击卡片任意段落可局部打码</span>
-          <button type="button" class="sc-link-btn" id="sc-redact-reset" disabled data-i18n="share.redactReset">重置</button>
+          <button type="button" class="sc-link-btn" id="sc-redact-reset" hidden disabled data-i18n="share.redactReset">重置</button>
         </div>
       </div>
       <div class="sc-group">
@@ -6366,7 +6398,10 @@
           : tr("share.redactIdle", "点击卡片任意段落可局部打码"));
     }
     const resetBtn = $("#sc-redact-reset", modal);
-    if (resetBtn) resetBtn.disabled = n === 0;
+    if (resetBtn) {
+      resetBtn.disabled = n === 0;
+      resetBtn.hidden = n === 0;
+    }
 
     syncCopyBtnLabel(modal);
 

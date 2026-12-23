@@ -1205,11 +1205,13 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     env.modal.dispatchEvent({ type: "click", target: fakeBlock });
     assert.equal(env.api._test.state.redactedIds.has("mm2-b0"), true, "clicking [data-rid] adds block to redactedIds");
     assert.equal(env.byId.get("sc-redact-reset").disabled, false, "reset button enables after redaction");
+    assert.equal(env.byId.get("sc-redact-reset").hidden, false, "reset button becomes visible after redaction");
     assert.equal(env.byId.get("sc-live-card").innerHTML.includes("is-redacted"), true, "live card updates with is-redacted class");
 
     env.byId.get("sc-redact-reset").click();
     assert.equal(env.api._test.state.redactedIds.size, 0, "reset button clears all manual redactions");
     assert.equal(env.byId.get("sc-redact-reset").disabled, true, "reset button disables again when empty");
+    assert.equal(env.byId.get("sc-redact-reset").hidden, true, "reset button hides again when empty");
 
     // Return to real 2x PNG <img> preview
     env.byId.get("sc-preview-toggle").click();
@@ -2725,6 +2727,34 @@ assert.equal(drawLogs[drawLogs.length - 1].rectCalls[0].w, 920, "canvas widens t
 // Close resets temporary override cleanly
 SC.close();
 assert.equal(T.state.themeOverride, "", "closing modal clears temporary theme override");
+
+// 6) Table column alignment polish: text phrase columns stay left-aligned even with ---:, numeric columns keep right-align, unspecified stay left
+const polishTblMd = [
+  "| 优化项 | 改动前 | 改动后 | 收益 | 未标对齐数值 |",
+  "| :--- | ---: | ---: | ---: | --- |",
+  "| 弹窗与导出组件 | 首屏同步加载 | 点击触发懒加载 | -34.2% | 248 KiB |",
+  "| 历史消息列表 | 一次性全量挂载 | 视口分片 + 增量补帧 | -185 ms | 620 |",
+  "| 静态图标资源 | 多份内联副本 | 统一单色 SVG 符号 | 98.4% | 0 |",
+].join("\n");
+const ptEntry = { id: "pt1", role: "collie", at: "2026-12-23T02:06:00Z", text: polishTblMd };
+const ptBlocks = T.parseMessageBlocks(ptEntry, "pt");
+const ptTbl = ptBlocks.find((b) => b.type === "table");
+assert.equal(JSON.stringify(ptTbl.aligns), JSON.stringify(["left", "left", "left", "right", "left"]), "text columns normalize to left, explicit ---: numeric stays right, plain --- stays left");
+const ptModel = T.buildRenderModel(T.resolveContextBundle({ target: ptEntry, entries: [ptEntry] }), {
+  contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
+});
+const ptDom = T.buildDomCardHtml(ptModel, T.resolvePalette("border-collie", "light"));
+assert.equal(ptDom.includes("<th>改动前</th>") && ptDom.includes("<th>改动后</th>"), true, "DOM Chinese comparison columns render left-aligned without inline right style");
+assert.equal(ptDom.includes('text-align:right">收益</th>'), true, "DOM numeric column preserves right alignment");
+
+// 7) Redact hint bar stays borderless/background-less and reset button starts hidden when 0 redacted
+const rbStart = shareCss.indexOf(".sc-redact-bar {");
+const rbBlock = shareCss.slice(rbStart, shareCss.indexOf("}", rbStart) + 1);
+assert.equal(!rbBlock.includes("border:") && !rbBlock.includes("background:"), true, ".sc-redact-bar has no border or box background");
+assert.equal(SC.open("a1"), true, "reopens modal with 0 redactions");
+assert.equal(byId.get("sc-redact-reset").hidden, true, "reset button hidden when redactedIds is empty");
+assert.equal(byId.get("sc-redact-reset").disabled, true, "reset button disabled when redactedIds is empty");
+SC.close();
 `
 
 	if out, err := runNodeScript(t, "", script); err != nil {
