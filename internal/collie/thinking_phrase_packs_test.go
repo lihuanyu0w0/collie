@@ -587,10 +587,11 @@ function runRuntimeSuite(label, src, panels) {
   ctx.CollieI18n.setLang("en");
   P.renderSuper({ immediate: true });
   assert.ok(PACK_PHRASES.en.minimal.has(wkEl.textContent), label + ": EN switch serves minimal EN phrase: " + wkEl.textContent);
-  // Retrying still overrides pack copy
+  // Retrying still overrides pack copy and keeps is-health-slow
   P.setSup({ router: { status: "working", alive: true, turn_kind: "chat", activity: "retrying" }, entries: [], workers: [], pending: [], pinned: [] });
   P.renderSuper({ immediate: true });
-  assert.equal(wkEl.textContent, "Collie is retrying…", label + ": retrying overrides pack copy");
+  assert.equal(wkEl.querySelector(".wk-t").textContent, "Collie is retrying…", label + ": retrying overrides pack copy");
+  assert.equal(wkEl.classList.contains("is-health-slow"), true, label + ": retrying keeps is-health-slow");
 
   // 2f) Switch back to zh + prefs -> Custom mode: empty fallback, live input, XSS safety, fill examples, single-line pause hide
   ctx.CollieI18n.setLang("zh");

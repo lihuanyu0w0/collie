@@ -1681,8 +1681,7 @@ func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDel
 		sp.routerTurnPane = delivery.PaneID
 		sp.routerTurnSession = delivery.Session
 		sp.routerTurnPreUserCnt = delivery.PreUserCnt
-		delete(sp.lastScreen, routerName)
-		sp.routerScreenSamples = 0
+		sp.resetRouterWatchdogLocked()
 	} else {
 		sp.routerAskedChat = sp.routerAskedChat || hasChat
 		sp.routerTurnPane = firstNonEmpty(delivery.PaneID, sp.routerTurnPane)

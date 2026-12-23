@@ -821,14 +821,22 @@ func (sp *Super) hasQueuedHumanTriggerLocked() bool {
 }
 
 // atHardAutoCompactRedLine reports whether context usage has reached or crossed
-// the safe handover ceiling below a declared AutoCompactWindow. Above this hard
-// red line, automatic handover preempts even queued human messages so vendor
-// in-turn auto-compaction cannot silently drop conversation memory.
+// the safe handover ceiling below AutoCompactWindow (falling back to Window
+// when the engine does not report an explicit AutoCompactWindow, e.g. agy).
+// Above this hard red line, automatic handover preempts even queued human
+// messages so vendor in-turn auto-compaction cannot silently drop memory.
 func atHardAutoCompactRedLine(u ctxUsage) bool {
-	if u.Used <= 0 || u.AutoCompactWindow <= 0 {
+	if u.Used <= 0 {
 		return false
 	}
-	safe := safeAutoCompactTokens(u.AutoCompactWindow)
+	bound := u.AutoCompactWindow
+	if bound <= 0 {
+		bound = u.Window
+	}
+	if bound <= 0 {
+		return false
+	}
+	safe := safeAutoCompactTokens(bound)
 	return safe > 0 && u.Used >= safe
 }
 

@@ -21606,6 +21606,11 @@
     return true;
   }
   function parseSuperNode(html) {
+    if (!_superPatchTpl && typeof document?.createElement === "function") {
+      const tpl = document.createElement("template");
+      if (tpl && tpl.content) _superPatchTpl = tpl;
+    }
+    if (!_superPatchTpl) return null;
     _superPatchTpl.innerHTML = html;
     return _superPatchTpl.content.firstElementChild;
   }
@@ -24048,9 +24053,9 @@
     const silentMs = lastProgMs > 0 ? Math.max(0, now - lastProgMs) : 0;
     const isRetrying = !!(r && r.activity === "retrying") || !!opts?.retrying;
     const rawHealth = String(r?.health || "").trim().toLowerCase();
-    const health = (rawHealth === "stuck" || rawHealth === "slow" || rawHealth === "active")
-      ? rawHealth
-      : (isRetrying ? "slow" : "active");
+    const health = rawHealth === "stuck"
+      ? "stuck"
+      : ((rawHealth === "slow" || isRetrying) ? "slow" : "active");
     return {
       health,
       startedMs,
@@ -24237,7 +24242,7 @@
       const alreadyWorkingPhase = superBusyShown?.phase === "working";
       const offline = isHubDisconnected();
       const hInfo = resolveRouterHealthInfo(r, { retrying });
-      const nonNormalHealth = offline || hInfo.health === "stuck" || (hInfo.health === "slow" && !retrying);
+      const nonNormalHealth = offline || hInfo.health === "stuck" || hInfo.health === "slow";
       if (opts.immediate || opts.busyTimer || alreadyWorkingPhase || retrying || nonNormalHealth) {
         if (superBusyShowTimer) { clearTimeout(superBusyShowTimer); superBusyShowTimer = 0; }
         const name = identityDisplayName();
@@ -24263,10 +24268,12 @@
             health: "stuck",
             healthInfo: hInfo,
           };
-        } else if (hInfo.health === "slow" && !retrying) {
+        } else if (hInfo.health === "slow") {
           superWorkingTurnActive = false;
           stopSuperWorkingRotate();
-          const text = tx("collie.typing.slowSilent", "{name} 处理较久 · 暂无新输出", { name });
+          const text = retrying
+            ? resolveSuperWorkingText(r)
+            : tx("collie.typing.slowSilent", "{name} 处理较久 · 暂无新输出", { name });
           superBusyShown = {
             text,
             cls: "working-row say is-health-slow",
@@ -24276,13 +24283,11 @@
             healthInfo: hInfo,
           };
         } else {
-          const rotating = !retrying;
-          if (rotating && !superWorkingTurnActive) {
+          if (!superWorkingTurnActive) {
             superWorkingQuipIdx = pickNextSuperWorkingIdx(superWorkingQuipIdx);
           }
-          superWorkingTurnActive = rotating;
-          const text = resolveSuperWorkingText(r);
-          superBusyShown = { text, cls: "working-row say working", rotating, phase: "working", health: "active" };
+          superWorkingTurnActive = true;
+          superBusyShown = { text: resolveCurrentThinkingPhrase(), cls: "working-row say working", rotating: true, phase: "working", health: "active" };
         }
       } else if (!superBusyShowTimer) {
         superBusyShowTimer = setTimeout(() => {
@@ -26006,6 +26011,7 @@
         } else {
           const meta = formatSlowTypingMeta(hi);
           if (meta) extraHtml = `<span class="wk-health-meta is-slow">${esc(meta)}</span>`;
+          if (hi.isRetrying || hi.silentMs >= 120000) extraHtml += renderRouterStuckActionsHTML(hi.paneId || "");
         }
       }
       const curExtra = wrapEl.querySelector?.(":scope > .wk-health-extra") || wrapEl.querySelector?.(".wk-health-extra");

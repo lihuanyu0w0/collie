@@ -141,20 +141,24 @@ type routerRuntime struct {
 	routerCanonical           *routerCanonicalState
 	routerCanonicalLoaded     bool
 	routerWindowProbe         *routerWindowProbeCache
-	routerWorkingSince        time.Time            // when router was first seen continuously "working"
-	routerWorkingPane         string               // pane id tied to routerWorkingSince
-	routerIdleScreen          screenMark           // static idle-looking screen observed while router reports "working"
-	routerIdleCheckedAt       time.Time            // throttle pane.read checks during stale-working detection
-	routerStaleWorking        bool                 // router is verified idle despite herdr reporting "working"
-	routerScreenSamples       int                  // watchRouter progressHash samples collected in the current working turn
-	routerIdleSince           time.Time            // when alive router entered continuous idle/done state (long-absence idle rotation)
-	routerBaselineTokens      int                  // first non-zero context usage observed in a freshly started router session (0 when adopted/unsampled)
-	routerBaselineKey         string               // session or pane identity bound to routerBaselineTokens
-	routerBaselineArmed       bool                 // true after Hub launches/rotates a fresh router session until its first non-zero usage is sampled
-	routerPrevUnflushed       *routerUnflushedPrev // one-shot pointer to the session rotated lightly without a memory flush
-	routerNeedsBypassRelaunch bool                 // router pane missing bypass/model flags; heal once idle
-	routerBypassPane          string               // pane ID tied to routerNeedsBypassRelaunch
-	routerBypassSession       string               // session ID tied to routerNeedsBypassRelaunch
+	routerWorkingSince        time.Time             // when router was first seen continuously "working"
+	routerWorkingPane         string                // pane id tied to routerWorkingSince
+	routerIdleScreen          screenMark            // static idle-looking screen observed while router reports "working"
+	routerIdleCheckedAt       time.Time             // throttle pane.read checks during stale-working detection
+	routerStaleWorking        bool                  // router is verified idle despite herdr reporting "working"
+	routerScreenSamples       int                   // watchRouter progress samples collected in the current working turn
+	routerTxStamp             routerTranscriptStamp // last observed bound transcript/.db stamp during current working turn
+	routerTxBound             bool                  // true while watchRouter tracks a bound transcript source
+	routerLocalWork           bool                  // cached paneHasLocalWork result from lazy >=2m probe
+	routerLocalWorkAt         time.Time             // when routerLocalWork was last probed for the current silent period
+	routerIdleSince           time.Time             // when alive router entered continuous idle/done state (long-absence idle rotation)
+	routerBaselineTokens      int                   // first non-zero context usage observed in a freshly started router session (0 when adopted/unsampled)
+	routerBaselineKey         string                // session or pane identity bound to routerBaselineTokens
+	routerBaselineArmed       bool                  // true after Hub launches/rotates a fresh router session until its first non-zero usage is sampled
+	routerPrevUnflushed       *routerUnflushedPrev  // one-shot pointer to the session rotated lightly without a memory flush
+	routerNeedsBypassRelaunch bool                  // router pane missing bypass/model flags; heal once idle
+	routerBypassPane          string                // pane ID tied to routerNeedsBypassRelaunch
+	routerBypassSession       string                // session ID tied to routerNeedsBypassRelaunch
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
