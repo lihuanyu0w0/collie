@@ -2888,7 +2888,7 @@ window.__collieRegisterWorker = function(__H) {
     if (__S.collieMenuOpen) closeCollieMenus();
     if (__S.pendingOpen) { __S.pendingOpen = false; renderPendingBar(); }
     if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
-    if (appEl.classList.contains("has-file")) closeFilePane({ immediate: true, switching: true });
+    if (appEl.classList.contains("has-file") || ($("#file-view") && !$("#file-view").hidden)) closeFilePane({ immediate: true, switching: true });
     if (!desktopMode) {
       const ae = document.activeElement;
       if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && __S.wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {

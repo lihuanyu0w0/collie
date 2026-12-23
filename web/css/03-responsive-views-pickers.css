@@ -1011,8 +1011,12 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
     --thread-gap: 22px;
   }
   .msg { font-size: var(--msg-fs-m, 15.5px); }
-  .filepane .fv-body:not(.is-code):not(.is-html):not(.is-csv) {
+  .filepane .fv-body:not(.is-code):not(.is-html):not(.is-csv):not(.is-video):not(.is-audio) {
     padding: 12px max(16px, env(safe-area-inset-right, 0px)) max(28px, calc(16px + env(safe-area-inset-bottom))) max(16px, env(safe-area-inset-left, 0px));
+    overflow-x: hidden;
+  }
+  .filepane .fv-body:is(.is-video, .is-audio) {
+    padding: 14px max(14px, env(safe-area-inset-right, 0px)) max(28px, calc(16px + env(safe-area-inset-bottom))) max(14px, env(safe-area-inset-left, 0px));
     overflow-x: hidden;
   }
   .filepane .fv-md { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }

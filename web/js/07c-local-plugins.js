@@ -1,5 +1,4 @@
   // ───────────────────────────── local plugins: cards, sidebar pages & modals
-  function pluginKindLabel(k) { return tx("plg.kind." + (k === "provider" || k === "bridge" ? k : "service")); }
   function pluginStateLabel(p) {
     const k = p?.kind === "provider" || p?.kind === "bridge" ? p.kind : "service", st = p?.state || "unconfigured";
     return st === "connected" ? tx(`plg.st.${k}.ok`) : (st === "connecting" || st === "error" || st === "unconfigured" ? tx("plg.st." + st) : tx(`plg.st.${k}.stop`));
@@ -33,7 +32,6 @@
     if (!p || !pluginOpenWebHref(p)) return false;
     return pluginIsEnabledForPage(p);
   }
-  function pluginSourceTypeLabel(t) { return tx("plg.srcType." + (t === "git_https" || t === "git_ssh" ? t : "local")); }
   function parseSafePluginProxyUrl(rawUrl) {
     const raw = String(rawUrl || "").trim();
     if (!/^\/plugins\/[a-z0-9][a-z0-9_-]{0,31}\/$/.test(raw)) return "";

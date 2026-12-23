@@ -350,23 +350,6 @@
     loadPeerAvatarMap({ force: true }).catch(() => {});
     return v;
   }
-  function identityErrorText(err) {
-    const code = err?.identityKey || err?.message || "";
-    if (code === "assistant_name_invalid" || code === "identity.errNameInvalid") {
-      return tx("identity.errNameInvalid", "昵称包含不允许的字符");
-    }
-    if (code === "assistant_avatar_invalid" || code === "identity.errBadImage") {
-      return tx("identity.errBadImage", "仅支持 PNG / JPEG / WebP 图片，且文件内容必须与格式一致");
-    }
-    if (code === "identity.errImageTooBig") {
-      return tx("identity.errImageTooBig", "裁剪压缩后仍超过 48KB，请换一张画面更简单的图片");
-    }
-    if (code === "identity.errProcess") return tx("identity.errProcess", "图片处理失败，请换一张试试");
-    if (code === "identity.errNameTooLong") {
-      return tx("identity.errNameTooLong", "昵称最多 {max} 个字符", { max: identityProfile.max_name_runes });
-    }
-    return tx("identity.saveFailed", "保存失败，请稍后重试");
-  }
   // Crop -> 128x128 -> WebP/JPEG <= 48 KiB; throws identityKey errors.
   async function processAvatarFile(file) {
     const fail = (key) => { const e = new Error(key); e.identityKey = key; return e; };
@@ -10489,8 +10472,8 @@
     if (prevView && performance.now() >= programmaticScrollUntil) {
       captureViewScroll(prevView, prevId, prevIdx);
     }
-    if (prevView === "file" && next !== "file" && typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
-    if ($("#app").classList.contains("has-file") && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
+    if (prevView === "file" && next !== "file") closeWideFileView();
+    if (($("#app").classList.contains("has-file") || ($("#file-view") && !$("#file-view").hidden)) && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
     else if ((next === "file" || !isDesktopDrawerViewport()) && typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
     if ((next !== prevView || id !== prevId) && !(next === "collie" && pendingOpenWorker)) {
       if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
@@ -12814,14 +12797,6 @@
   let peerEventBodySeq = 0;
   let peerEventBodyRev = 0;
   const ICON_PEER_EV_SEARCH = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.25" cy="7.25" r="4.5"/><path d="M10.7 10.7L13.75 13.75"/></svg>`;
-  function peerEventKindBadge(kind) {
-    const k = String(kind || "").toLowerCase();
-    if (k === "fyi") return tx("peer.kindFyi", "知会");
-    if (k === "assist" || k === "handoff") return tx("peer.kindAssist", "协助");
-    if (k === "reply") return tx("peer.kindReply", "回信");
-    if (k === "ack") return tx("peer.kindAck", "回执");
-    return tx("peer.kindAsk", "协查");
-  }
   function shouldShowPeerSubject(rawTitle, rawBody) {
     const title = String(rawTitle || "").trim();
     const body = String(rawBody || "").trim();
@@ -32850,9 +32825,6 @@
     if (v2Frag) return PEER_INVITE_V2_PREFIX + v2Frag[1];
     return s;
   }
-  function prefersPeerReducedMotion() {
-    try { return !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return false; }
-  }
   const ENGINE_OVERRIDE_ROWS = [
     ["claude", "Claude Code", "claude"],
     ["codex", "Codex", "codex"],
@@ -33392,9 +33364,6 @@
     if (autoTab === "integrations") autoTimer = setInterval(() => { if (!document.hidden && !$("#int-modal")?.open && !isLoginVisible()) loadAuto(); }, 25000);
   }
 
-  function inboxTextId(id) {
-    return "inbox-text-" + String(id ?? "").replace(/[^A-Za-z0-9_-]/g, "_");
-  }
   function filteredInboxTriggers(ts) {
     const list = Array.isArray(ts) ? ts : [];
     return inboxThread ? list.filter((t) => t.thread === inboxThread) : list;
@@ -33817,7 +33786,6 @@
     }
   }
   // ───────────────────────────── local plugins: cards, sidebar pages & modals
-  function pluginKindLabel(k) { return tx("plg.kind." + (k === "provider" || k === "bridge" ? k : "service")); }
   function pluginStateLabel(p) {
     const k = p?.kind === "provider" || p?.kind === "bridge" ? p.kind : "service", st = p?.state || "unconfigured";
     return st === "connected" ? tx(`plg.st.${k}.ok`) : (st === "connecting" || st === "error" || st === "unconfigured" ? tx("plg.st." + st) : tx(`plg.st.${k}.stop`));
@@ -33851,7 +33819,6 @@
     if (!p || !pluginOpenWebHref(p)) return false;
     return pluginIsEnabledForPage(p);
   }
-  function pluginSourceTypeLabel(t) { return tx("plg.srcType." + (t === "git_https" || t === "git_ssh" ? t : "local")); }
   function parseSafePluginProxyUrl(rawUrl) {
     const raw = String(rawUrl || "").trim();
     if (!/^\/plugins\/[a-z0-9][a-z0-9_-]{0,31}\/$/.test(raw)) return "";
@@ -46550,22 +46517,10 @@
   const DOC_EXT = /\.(pdf|docx?|pptx?|rtf|txt|md|markdown|mdx|epub)$/i;
   const MD_EXT = /\.(md|markdown|mdx)$/i;
   const HTML_EXT = /\.html?$/i;
-  const CSV_EXT = /\.(csv|tsv)$/i;
-  const TSV_EXT = /\.tsv$/i;
   const HTML_SANDBOX_ATTR = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
   const CSV_MAX_PARSE_ROWS = 5000;
   const CSV_PAGE_SIZE = 100;
-  const CSV_NUM_RE = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/;
   const FILE_DL_MAX = 100 * (1 << 20), FILE_COPY_MAX = 20 * (1 << 20);
-  function fileRelContextFromOpts(opts = {}) {
-    const cwd = String(opts.cwd || "").trim();
-    const rel = String(opts.rawRelPath || "").trim();
-    return cwd && rel ? { cwd, rel } : null;
-  }
-  function fileRelQuerySuffix(relCtx) {
-    if (!relCtx || !relCtx.cwd || !relCtx.rel) return "";
-    return "&cwd=" + encodeURIComponent(relCtx.cwd) + "&rel=" + encodeURIComponent(relCtx.rel);
-  }
   function ambiguousSubdirError(body) {
     const candidates = body && Array.isArray(body.candidates)
       ? body.candidates.map((c) => String(c == null ? "" : c)).filter(Boolean)
@@ -46590,25 +46545,20 @@
     }
     return `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}&as=html${relQS}`;
   };
+  const fileReqInit = (r, extra) => ({ headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin", ...extra });
   const videoFileURL = (path, machine = "", relQS = "") => `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}&as=video${relQS}`;
   async function probeVideoFile(path, tries = fileTries(null, path), relQS = "") {
     for (const m of tries) {
       const q = videoFileURL(path, m, relQS);
       const r = routeReq(q);
-      const res = await authFetch(r.url, {
-        method: "HEAD",
-        headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {},
-        credentials: r.hub ? "omit" : "same-origin",
-      }, !!r.hub);
+      const res = await authFetch(r.url, fileReqInit(r, { method: "HEAD" }), !!r.hub);
       if (res.status === 401 && !r.hub) { showLogin(); throw new Error("unauthorized"); }
       if (res.status === 404) continue;
       const tooBig = res.status === 413;
       if (!res.ok && !tooBig) { let e = {}; try { e = await res.json(); } catch {} throw new Error(e.error || tx("file.cantOpen")); }
       const size = +res.headers.get("X-File-Size") || (tooBig ? 0 : +res.headers.get("Content-Length")) || 0;
       return {
-        kind: "video",
-        tooBig,
-        size,
+        kind: "video", tooBig, size,
         downloadable: !(r.hub || window.__collieDemo) || (!tooBig && size <= FILE_DL_MAX),
         path: filePathHeader(res, "X-File-Path") || path,
         resolvedPath: filePathHeader(res),
@@ -46617,8 +46567,33 @@
     }
     return null;
   }
+  function stopPreviewMedia(container, clearBody = false) {
+    if (!container) return 0;
+    const list = container.matches?.("video, audio") ? [container] : [...(container.querySelectorAll?.("video, audio") || [])];
+    for (const el of list) {
+      el._mediaStopped = true;
+      if (el._mediaAbort) { try { el._mediaAbort.abort(); } catch {} el._mediaAbort = null; }
+      try {
+        el.pause?.();
+        el.muted = true;
+        const u = el.dataset?.previewBlobUrl;
+        if (u) { delete el.dataset.previewBlobUrl; URL.revokeObjectURL(u); }
+        for (const s of el.querySelectorAll?.("source") || []) { s.removeAttribute?.("src"); s.remove?.(); }
+        const had = !!(el.getAttribute?.("src") || el.src);
+        el.removeAttribute?.("src");
+        if ("srcObject" in el) el.srcObject = null;
+        if (el.src && !el.hasAttribute?.("src")) el.src = "";
+        if (had) el.load?.();
+      } catch {}
+    }
+    if (clearBody && (container.classList?.contains("is-video") || container.classList?.contains("is-audio"))) {
+      container.classList.remove("is-video", "is-audio");
+      container.innerHTML = "";
+    }
+    return list.length;
+  }
   async function bindVideoSource(video, path, machine = "", onFail = null) {
-    if (!video || !path) return;
+    if (!video || !path || video._mediaStopped) return;
     const q = videoFileURL(path, machine);
     const r = routeReq(q);
     if (!window.__collieDemo && !r.hub) {
@@ -46628,30 +46603,26 @@
     }
     const cached = videoBlobs.get(path);
     if (cached) {
-      video.src = cached + "#t=0.001";
+      if (!video._mediaStopped && video.isConnected !== false) video.src = cached + "#t=0.001";
       return;
     }
     try {
-      const res = await authFetch(r.url, {
-        headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {},
-        credentials: r.hub ? "omit" : "same-origin",
-      }, !!r.hub);
+      const sig = video._mediaAbort?.signal;
+      const res = await authFetch(r.url, fileReqInit(r, sig ? { signal: sig } : null), !!r.hub);
+      if (video._mediaStopped || video.isConnected === false) return;
       if (res.status === 401 && !r.hub) { showLogin(); return; }
       if (!res.ok) throw new Error("video-fetch-failed");
       const blob = await res.blob();
+      if (video._mediaStopped || video.isConnected === false) return;
       const u = URL.createObjectURL(blob);
       if (videoBlobs.size >= 12) {
-        const oldestKey = videoBlobs.keys().next().value;
-        if (oldestKey !== undefined) {
-          const oldUrl = videoBlobs.get(oldestKey);
-          videoBlobs.delete(oldestKey);
-          try { URL.revokeObjectURL(oldUrl); } catch {}
-        }
+        const k = videoBlobs.keys().next().value;
+        if (k !== undefined) { const old = videoBlobs.get(k); videoBlobs.delete(k); try { URL.revokeObjectURL(old); } catch {} }
       }
       videoBlobs.set(path, u);
       video.src = u + "#t=0.001";
-    } catch {
-      onFail?.();
+    } catch (err) {
+      if (!video._mediaStopped && err?.name !== "AbortError") onFail?.();
     }
   }
   const fileLinkAttrs = (rawPath, escapedPath, titleText, extraCls = "") => {
@@ -46787,7 +46758,7 @@
     for (const m of tries) {
       const q = `/api/file?path=${encodeURIComponent(path)}${m ? "&machine=" + encodeURIComponent(m) : ""}&as=html${relQS}`;
       const r = routeReq(q);
-      const res = await authFetch(r.url, { headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin" }, !!r.hub);
+      const res = await authFetch(r.url, fileReqInit(r), !!r.hub);
       if (res.status === 401 && !r.hub) { showLogin(); throw new Error("unauthorized"); }
       if (res.status === 404) {
         let body = null;
@@ -47101,33 +47072,6 @@
     for (const m of tries) { const f = await fetchFile(path, m, relQS, opts); if (f) return f; }
     return null;
   }
-  async function findFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
-    for (const m of tries) {
-      for (const p of candidates) {
-        const f = await fetchFile(p, m, relQS);
-        if (f) return { file: f, reqPath: p };
-      }
-    }
-    return null;
-  }
-  async function fetchHtmlFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
-    for (const m of tries) {
-      for (const p of candidates) {
-        const hf = await fetchHtmlFile(p, [m], relQS);
-        if (hf) return { file: hf, reqPath: p };
-      }
-    }
-    return null;
-  }
-  async function probeVideoFileCandidates(candidates, tries = fileTries(null, candidates?.[0] || ""), relQS = "") {
-    for (const m of tries) {
-      for (const p of candidates) {
-        const vf = await probeVideoFile(p, [m], relQS);
-        if (vf) return { file: vf, reqPath: p };
-      }
-    }
-    return null;
-  }
   let fileUrl = "", wideFileUrl = "", fileSeq = 0, wideSeq = 0;
   let fvCur = null, rvCur = null;
   let fileNavStack = [], fvLastReqPath = "", fvLastMachine = "";
@@ -47168,6 +47112,13 @@
       try { win.close(); } catch {}
       return false;
     }
+  }
+  function closeWideFileView() {
+    cancelPendingLazyFileOpen?.();
+    wideSeq++;
+    rvCur = null;
+    stopPreviewMedia($("#rv-body"), true);
+    if (wideFileUrl) { try { URL.revokeObjectURL(wideFileUrl); } catch {} wideFileUrl = ""; }
   }
   function openFile(path, opts = {}) {
     if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();
@@ -48957,7 +48908,7 @@
   document.addEventListener("loadedmetadata", (e) => {
     const vid = e.target;
     if (vid?.tagName !== "VIDEO" || !vid.classList?.contains("att-video-el")) return;
-    const p = vid.dataset?.videoPath || "";
+    const p = vid.dataset?.videoPath || vid.dataset?.previewVideoPath || "";
     const vw = vid.videoWidth || 0;
     const vh = vid.videoHeight || 0;
     if (vw > 0 && vh > 0 && p) {
@@ -48971,8 +48922,10 @@
       if (vw > 0 && vh > 0) {
         vid.width = vw;
         vid.height = vh;
+        vid.style?.setProperty?.("--vid-ar", (vw / vh).toFixed(6));
+        vid.style?.setProperty?.("--vid-ar-ratio", `${vw} / ${vh}`);
       }
-      vid.closest?.(".att-video-card")?.classList?.add("is-ready");
+      vid.closest?.(".att-video-card, .fv-video, .rv-video")?.classList?.add("is-ready");
     });
   }, true);
   document.addEventListener("error", (e) => {
@@ -49806,37 +49759,21 @@
   function resolveClickedFileTarget(el, rawPath, rawRelAttr = "") {
     const inFv = !!el?.closest?.("#file-view");
     const inRv = view === "file" && !!el?.closest?.("#v-file");
-    const basePath = inFv
-      ? (fvCur?.path || fvCur?.reqPath || fvLastReqPath || "")
-      : (inRv ? (rvCur?.path || rvCur?.reqPath || "") : "");
-    const baseMachine = inFv
-      ? (fvCur?.machine ?? fvLastMachine ?? "")
-      : (inRv ? (rvCur?.machine || "") : undefined);
-    const cwd = fileContextCwd(el);
-    const raw = String(rawPath || "").trim();
-    const rawRel = String(rawRelAttr || "").trim();
+    const basePath = inFv ? (fvCur?.path || fvCur?.reqPath || fvLastReqPath || "") : (inRv ? (rvCur?.path || rvCur?.reqPath || "") : "");
+    const baseMachine = inFv ? (fvCur?.machine ?? fvLastMachine ?? "") : (inRv ? (rvCur?.machine || "") : undefined);
+    const cwd = fileContextCwd(el), raw = String(rawPath || "").trim(), rawRel = String(rawRelAttr || "").trim();
+    const out = (path, invalid = false, rel = rawRel) => ({ path, rawRelPath: rel, basePath, cwd, machine: baseMachine, inFv, inRv, invalid });
     const parsed = parseLocalLinkTarget(raw, { allowRelative: true, allowSpaces: true });
-    if (!parsed) {
-      return { path: raw, rawRelPath: rawRel, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: true };
-    }
+    if (!parsed) return out(raw, true);
     if (parsed.isAbs) {
       const norm = normalizeLocalPath(parsed.path, "");
-      if (!norm) {
-        return { path: raw, rawRelPath: rawRel, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: true };
-      }
-      return { path: norm, rawRelPath: rawRel, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: false };
+      return norm ? out(norm) : out(raw, true);
     }
     const norm = basePath
       ? normalizeLocalPath(parsed.path, basePath)
       : (cwd && (cwd.startsWith("/") || cwd.startsWith("~/")) ? normalizeLocalPath(parsed.path, cwd + "/_") : null);
-    if (!norm) {
-      const hasParentEscape = parsed.path.split("/").includes("..");
-      if (basePath || hasParentEscape) {
-        return { path: parsed.path, rawRelPath: rawRel || parsed.path, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: true };
-      }
-      return { path: parsed.path, rawRelPath: rawRel || parsed.path, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: false };
-    }
-    return { path: norm, rawRelPath: rawRel || parsed.path, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: false };
+    if (!norm) return out(parsed.path, !!(basePath || parsed.path.split("/").includes("..")), rawRel || parsed.path);
+    return out(norm, false, rawRel || parsed.path);
   }
   function buildFileOpenOrigin(el, resolved) {
     const extra = {};
@@ -49879,19 +49816,19 @@
   }, true);
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.(".thumb[data-img], .md-img-btn[data-img-url]")) return;
+    const openResolvedFile = (el, resolved) => {
+      if (view === "file") {
+        if (resolved.invalid) toast(tx("file.invalidPath", "无效或越界的文件路径，无法打开。"), "attn");
+        else location.hash = wideFileHash(resolved.path, rvCur?.machine || "");
+      } else {
+        openFile(resolved.path, buildFileOpenOrigin(el, resolved));
+      }
+    };
     const openBtn = !e.defaultPrevented ? e.target.closest("[data-open-file]") : null;
     if (openBtn) {
       e.preventDefault();
       const fp = openBtn.dataset.openFile || "";
-      if (fp) {
-        const resolved = resolveClickedFileTarget(openBtn, fp, openBtn.dataset.rawPath || "");
-        if (view === "file") {
-          if (resolved.invalid) { toast(tx("file.invalidPath"), "attn"); return; }
-          location.hash = wideFileHash(resolved.path, rvCur?.machine || "");
-          return;
-        }
-        openFile(resolved.path, buildFileOpenOrigin(openBtn, resolved));
-      }
+      if (fp) openResolvedFile(openBtn, resolveClickedFileTarget(openBtn, fp, openBtn.dataset.rawPath || ""));
       return;
     }
     const a = e.target.closest("a.fpath");
@@ -49916,11 +49853,7 @@
           return;
         }
         e.preventDefault();
-        if (view === "file") {
-          location.hash = wideFileHash(path, rvCur?.machine || "");
-          return;
-        }
-        openFile(path, buildFileOpenOrigin(a, resolved));
+        openResolvedFile(a, resolved);
         return;
       }
       e.preventDefault();
@@ -49930,16 +49863,10 @@
       }
       if (!resolved.invalid && modClick) {
         const ctxMachine = (view === "file" ? rvCur?.machine : (resolved.machine ?? fileContextMachine())) || "";
-        const href = wideFileHash(path, ctxMachine);
-        const win = window.open(href, "_blank");
+        const win = window.open(wideFileHash(path, ctxMachine), "_blank");
         if (win) { try { win.opener = null; } catch {} return; }
       }
-      if (view === "file") {
-        if (resolved.invalid) { toast(tx("file.invalidPath"), "attn"); return; }
-        location.hash = wideFileHash(path, rvCur?.machine || "");
-        return;
-      }
-      openFile(path, buildFileOpenOrigin(a, resolved));
+      openResolvedFile(a, resolved);
       return;
     }
     const wideImg = e.target.closest(".rv-img img[data-wide-img]");
@@ -52265,6 +52192,7 @@
   }
   function closeFilePane(opts = {}) {
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
+    stopPreviewMedia(pane);
     const appEl = $("#app");
     const hadFile = !!appEl?.classList?.contains("has-file");
     const wasOpen = hadFile || (!!pane && !pane.hidden);
@@ -52358,6 +52286,8 @@
       if (appEl?.classList?.contains("has-file")) return;
       resetDrawerMotion(pane);
       if (pane) {
+        stopPreviewMedia(pane);
+        stopPreviewMedia($("#fv-body"), true);
         pane.hidden = true;
         if ("inert" in pane) pane.inert = true;
         if (pane.style) pane.style.width = "";
@@ -53917,7 +53847,7 @@
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
-      if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
+      if (appEl?.classList?.contains("has-file") || (pane && !pane.hidden)) closeFilePane({ immediate: true, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {
@@ -66591,8 +66521,8 @@
         filteredInboxTriggers, flashCopyButtonOk, flushPhraseCustomHubSync, FONTS, friendlyCatalogModelName,
         friendlyModelDisplay, fullTime, getAgentByName, gmIn, gmKeyed, gmLive, gmSw, grow,
         guardPopoverClosePin, handleHubSwitchClick, hasDistinctThinkingPhrases, hhmm, hubSwitchExtSVG,
-        hydrateRichContent, identityDisplayName, identityErrorText, identityPreviewImgHTML, identityProfile,
-        INBOX_PAGE_SIZE, inboxExpanded, inboxTextId, inspectCustomThinkingPhrases, INT_ICONS, intModal, isCanonicalPeerInvite,
+        hydrateRichContent, identityDisplayName, identityPreviewImgHTML, identityProfile,
+        INBOX_PAGE_SIZE, inboxExpanded, inspectCustomThinkingPhrases, INT_ICONS, intModal, isCanonicalPeerInvite,
         isIMEComposing, isLoginVisible, isOld, isPeerThreadId, isPopoverOpen, isPostCompositionSafariEnter,
         isWorkerAborted, jumpToEntry, kb, KIND_LABEL, loadAgentPlugins, loadAuto, loadExternal, loadHistory,
         loadHubs, loadLarkStatus, loadNotebook, loadRecommendedRoutines, loadUIPrefs, localDayKey, locInt,
@@ -66603,9 +66533,9 @@
         openWorkerFromAnywhere, openWorkerFromLink, pad2, pairing, paneOf, parkOffscreenSuperRows,
         parsePeerThreadId, parseSafeHubUrl, parseSafePluginProxyUrl, patchHubSettings, patchPeerCardAvatar,
         patchSettingsPluginsInPlace, PEER_INVITE_V1_PREFIX, PEER_INVITE_V2_PREFIX, peerAvatarImgHTML,
-        peerEventKindBadge, PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
-        pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG, pluginKindLabel,
-        pluginLabelOf, pluginOpenWebHref, pluginSourceTypeLabel, pluginStateLabel, prefersPeerReducedMotion,
+        PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
+        pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG,
+        pluginLabelOf, pluginOpenWebHref, pluginStateLabel,
         prefersReducedMotion, prefs, processAvatarFile, RECOMMENDED_ROUTINE_DEFAULTS, RECOMMENDED_ROUTINE_TOTAL,
         recommendedBaseSnapshot, recommendedRoutinesFrom, releasePopoverClosePin, remote,
         renderCollieHead, renderRouterPendingBars, renderSide, renderSidePluginPages, renderSuper, renderTarget,
@@ -66912,20 +66842,20 @@
   function buildAppViewerHost() {
     return {
       fn: {
-        $, CSV_EXT, CSV_MAX_PARSE_ROWS, CSV_NUM_RE, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES,
-        HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, IMG_TYPE, MD_EXT, TSV_EXT, VIDEO_EXT, applyThumbSrc,
+        $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES,
+        HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, MD_EXT, VIDEO_EXT, applyThumbSrc,
         authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates,
         buildSandboxedCardSrcdoc, cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry,
         closeFilePane, collectNotebookImageGallery, currentDrawerHistoryDepth, currentVisualTheme,
-        detectCodeLang, esc, evictThumbsLRU, fetchHtmlFileCandidates, fileContextMachine,
-        fileRelContextFromOpts, fileRelQuerySuffix, fileTries, findFile, findFileCandidates,
+        detectCodeLang, esc, evictThumbsLRU, fetchHtmlFile, fileContextMachine,
+        fileTries, findFile,
         fmtSize, goBack, highlightCode, htmlFileURL, hubOf, hydrateRichContent, imgMime,
         isDrawerHistorySyncEnabled, isStandaloneMode, lbTabProtected, lightbox, machineName,
         markProgrammaticScroll, md, narrow, openSandboxedHtmlWindow, parseDelimitedTable,
-        probeVideoFileCandidates, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq, scroller,
-        seen, serializeSvgForExport, showFilePane, showLogin, supportsTopLayerExit,
+        probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq, scroller,
+        seen, serializeSvgForExport, showFilePane, showLogin, stopPreviewMedia, supportsTopLayerExit,
         syncActiveFileMarks, syncElVH, thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth,
-        triggerBlobDownload, tx, viewScroller, wideFileHash,
+        triggerBlobDownload, tx, videoDims, viewScroller, wideFileHash,
       },
       s: {
         get drawerHistoryGen() { return drawerHistoryGen; }, set drawerHistoryGen(v) { drawerHistoryGen = v; },

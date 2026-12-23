@@ -1,4 +1,12 @@
   // ───────────────────────────── Peer Hub controlled inbox modal (permanent QR card, /join/# & approval flow)
+  function peerEventKindBadge(kind) {
+    const k = String(kind || "").toLowerCase();
+    if (k === "fyi") return tx("peer.kindFyi", "知会");
+    if (k === "assist" || k === "handoff") return tx("peer.kindAssist", "协助");
+    if (k === "reply") return tx("peer.kindReply", "回信");
+    if (k === "ack") return tx("peer.kindAck", "回执");
+    return tx("peer.kindAsk", "协查");
+  }
 
   function peerInviteJoinURL(inv) {
     if (!inv) return "";
