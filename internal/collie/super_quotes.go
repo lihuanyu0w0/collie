@@ -44,6 +44,11 @@ func isVisibleTimelineEvent(e *Entry) bool {
 	if e.Ref != "" && e.Ref != routerName && e.Tone == "error" && workerErrorChatterRe.MatchString(e.Text) {
 		return false
 	}
+	if e.Ref != "" && e.Ref != routerName && !isPeerEventRef(e.Ref) &&
+		e.Tone != "spawn" && e.Tone != "error" && e.Tone != "blocked" &&
+		searchWorkerReportRe.MatchString(e.Text) {
+		return false
+	}
 	return true
 }
 
@@ -77,7 +82,10 @@ func (sp *Super) workerTriggerEntryLocked(t *Trigger, name string) (string, *Ent
 
 	if len(t.Meta) == 0 {
 		kind, _ := legacyWorkerTriggerDetails(t, name)
-		if kind == workerTriggerReport || kind == workerTriggerStartFailure {
+		if kind == workerTriggerReport {
+			return "", linked
+		}
+		if kind == workerTriggerStartFailure {
 			if e := sp.legacyWorkerTimelineEntryLocked(t, name, kind); e != nil {
 				return e.ID, e
 			}
@@ -432,7 +440,7 @@ func workerTriggerSemanticallyHidden(t *Trigger, name string) bool {
 		kind, _ = legacyWorkerTriggerDetails(t, name)
 	}
 	switch kind {
-	case workerTriggerTurn, workerTriggerBlocked, workerTriggerError, workerTriggerExited, workerTriggerRestored, workerTriggerHibernated:
+	case workerTriggerReport, workerTriggerTurn, workerTriggerBlocked, workerTriggerError, workerTriggerExited, workerTriggerRestored, workerTriggerHibernated:
 		return true
 	}
 	return false
@@ -711,16 +719,44 @@ func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	}
 	var workerID string
 	var w *Worker
+	var isReport bool
 	if e := sp.findEntryLocked(id); e != nil {
 		workerID = e.WorkerID
 		w = sp.workerForIdentityLocked(name, workerID, e.At)
+		isReport = e.Role == "event" && e.Tone != "spawn" && e.Tone != "error" && e.Tone != "blocked" && searchWorkerReportRe.MatchString(e.Text)
 	} else if t := sp.findTriggerLocked(id); t != nil {
 		workerID = t.Meta[triggerMetaWorkerID]
 		w = sp.workerForTriggerLocked(t)
+		kind := t.Meta[triggerMetaKind]
+		if len(t.Meta) == 0 {
+			kind, _ = legacyWorkerTriggerDetails(t, name)
+		}
+		isReport = kind == workerTriggerReport
 	}
 	hq, matched := sp.humanOriginQuoteForWorkerLocked(w)
 	if hq != nil {
+		if hq.Worker == "" && w != nil {
+			hq.Worker = w.Name
+		}
+		if hq.WorkerID == "" {
+			if w != nil && w.ID != "" {
+				hq.WorkerID = w.ID
+			} else if workerID != "" {
+				hq.WorkerID = workerID
+			}
+		}
 		return hq, ""
+	}
+	if matched && isReport && w != nil {
+		// Same-generation worker report with no human origin (e.g. timer/routine/manual):
+		// preserve worker provenance without anchoring Entry to a hidden report row.
+		who := w.Name
+		text := ""
+		if q != nil {
+			who = orStr(strings.TrimSpace(q.Who), w.Name)
+			text = q.Text
+		}
+		return &Quote{Worker: w.Name, WorkerID: orStr(w.ID, workerID), Who: who, Text: text}, ""
 	}
 	if !matched && q != nil && strings.TrimSpace(q.Text) != "" {
 		return &Quote{WorkerID: workerID, Who: orStr(strings.TrimSpace(q.Who), name), Text: q.Text}, ""

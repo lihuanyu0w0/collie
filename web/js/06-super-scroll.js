@@ -512,7 +512,7 @@
       captureViewScroll("collie", null, navCur);
       syncCollieResizeBaseline();
       const afterId = latestPersistedEntryId();
-      if (afterId) commitChatRead(afterId, { immediate: true });
+      if (afterId) commitChatRead(afterId, { immediate: true, timelineOnly: true });
     };
     $("#super-jump")?.addEventListener("mousedown", (ev) => {
       if (isMainInlineFocused()) ev.preventDefault();

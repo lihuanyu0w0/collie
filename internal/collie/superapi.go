@@ -264,8 +264,12 @@ type superView struct {
 	// MsgStates maps entry_id -> live lifecycle state (queued | processing | missed)
 	// for unclosed active human chat:main messages. Replied messages are omitted.
 	MsgStates map[string]MsgStateView `json:"msg_states,omitempty"`
-	// LastReadEntryID: persisted main-chat read watermark shared across devices.
-	LastReadEntryID       string `json:"last_read_entry_id,omitempty"`
+	// LastReadEntryID: persisted main-chat timeline divider watermark shared across devices.
+	LastReadEntryID string `json:"last_read_entry_id,omitempty"`
+	// TopicReadFloor: baseline watermark below which topics without an explicit cursor are read.
+	TopicReadFloor string `json:"topic_read_floor,omitempty"`
+	// TopicReadCursors: per-topic read cursors (topicKey | rootID -> last_read_entry_id).
+	TopicReadCursors map[string]string `json:"topic_read_cursors,omitempty"`
 	EndedWorkersTotal     int    `json:"ended_workers_total,omitempty"`
 	EndedWorkersOmitted   int    `json:"ended_workers_omitted,omitempty"`
 	EndedWorkersTruncated bool   `json:"ended_workers_truncated,omitempty"`
@@ -604,6 +608,10 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	routerHealth := sp.routerHealthLocked(v.Router.Alive, effectiveRouterStatus, retrying, now)
 	v.PinnedTopics = sp.pinnedTopicsLocked()
 	v.LastReadEntryID = sp.st.LastReadEntryID
+	v.TopicReadFloor = sp.st.TopicReadFloor
+	if len(sp.st.TopicReadCursors) > 0 {
+		v.TopicReadCursors = cloneStringMap(sp.st.TopicReadCursors)
+	}
 	v.ChatRevision = sp.st.ChatRevision
 	if now.Before(sp.lastChatDeleteUntil) {
 		v.DeletedEntries = slices.Clone(sp.lastChatDelete)
@@ -853,6 +861,8 @@ type superStateRev struct {
 	pinnedLen            int
 	pinnedTopicsLen      int
 	closedTopicsLen      int
+	topicReadFloor       string
+	topicReadSig         string
 	dismissedLen         int
 	pendingIDsLen        int
 	paused               bool
@@ -1004,6 +1014,8 @@ func (s *Server) computeSuperStateRevLocked(ext superExternalSummaries, allWorke
 		rev.pinnedLen = len(sp.st.Pinned)
 		rev.pinnedTopicsLen = len(sp.st.PinnedTopics)
 		rev.closedTopicsLen = len(sp.st.ClosedTopics)
+		rev.topicReadFloor = sp.st.TopicReadFloor
+		rev.topicReadSig = topicClosedSignature(sp.st.TopicReadCursors)
 		rev.dismissedLen = len(sp.st.Dismissed)
 		rev.pendingIDsLen = len(sp.st.PendingIDs)
 		rev.paused = sp.st.Settings.Paused

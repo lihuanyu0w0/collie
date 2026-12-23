@@ -1322,6 +1322,13 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			st.LastReadEntryID = v
 		}
 	}
+	_, hasTopicReadFloor := kv["topic_read_floor"]
+	if v, ok := kv["topic_read_floor"]; ok {
+		v = strings.TrimSpace(v)
+		if isValidEntryID(v) {
+			st.TopicReadFloor = v
+		}
+	}
 
 	var trig []*Trigger
 	err = loadRows(db, `SELECT data FROM (SELECT data, n FROM triggers ORDER BY n DESC LIMIT 600) ORDER BY n`, func(t *Trigger) { trig = append(trig, t) })
@@ -1451,6 +1458,29 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			}
 		}
 	}
+	trv, hasTopicReadCursors := kv["topic_read_cursors"]
+	if hasTopicReadCursors {
+		var cursors map[string]string
+		if json.Unmarshal([]byte(trv), &cursors) == nil {
+			var minRecentN int64
+			cutoff7d := time.Now().Add(-topicReadCursorMaxAge).Unix()
+			_ = db.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff7d).Scan(&minRecentN)
+			cleaned := pruneTopicReadCursorsMap(cursors, st.ClosedTopics, st.TopicReadFloor, minRecentN)
+			st.TopicReadCursors = cleaned
+			if !maps.Equal(cursors, cleaned) {
+				if b, err := json.Marshal(cleaned); err == nil {
+					_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES('topic_read_cursors',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+				}
+			}
+		}
+	}
+	if st.TopicReadFloor == "" && len(st.TopicReadCursors) == 0 && st.LastReadEntryID != "" {
+		// One-time upgrade baseline: treat topics at or before the pre-upgrade
+		// global watermark as already read without letting future global
+		// timeline advances swallow newly arriving topics.
+		st.TopicReadFloor = st.LastReadEntryID
+	}
+	_ = hasTopicReadFloor
 
 	healDismissedEntryPicks(db, st)
 
@@ -1954,6 +1984,9 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 	}
 	putKV("pending_ids", js(pendingIDs))
 	putKV("last_read_entry_id", st.LastReadEntryID)
+	putKV("topic_read_floor", st.TopicReadFloor)
+	topicReadCursors := pruneTopicReadCursorsMap(st.TopicReadCursors, closedTopics, st.TopicReadFloor, 0)
+	putKV("topic_read_cursors", js(topicReadCursors))
 
 	// Aggregate entry/worker topic titles into topic docs before the per-row
 	// loops so scope=topic spans the full historical topic vocabulary.

@@ -1639,7 +1639,7 @@
     else hostEl.appendChild(nextEl);
     return { layoutChanged: true };
   }
-  const CROSS_FLOOR_REPLY_GAP = 3;
+  const CROSS_FLOOR_REPLY_GAP = 2;
   const ICON_REPLY_JUMP_DOWN = `<svg class="mrj-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.25v9.5M4.5 9.25 8 12.75l3.5-3.5"/></svg>`;
   function computeCrossFloorReplyMap(entries, knownEntries = null) {
     const out = new Map();
@@ -1655,12 +1655,14 @@
           if (e.id) seenU.set(e.id, idx);
         } else if (e.id && (!renderedIds || !renderedIds.has(e.id))) {
           const tid = e.re?.entry || "";
-          if (!tid || out.has(tid) || (renderedU ? !renderedU.has(tid) : !seenU.has(tid))) continue;
+          if (!tid || (renderedU ? !renderedU.has(tid) : !seenU.has(tid))) continue;
           const uIdx = seenU.get(tid);
           const ok = renderedU
             ? (uIdx === undefined || idx > uIdx)
             : (idx > uIdx && (idx - uIdx - 1) >= CROSS_FLOOR_REPLY_GAP);
-          out.set(tid, ok ? { replyId: e.id, snippet: plainLine(e.text || "").slice(0, 64) } : null);
+          if (ok) {
+            out.set(tid, { replyId: e.id, snippet: plainLine(e.text || "").slice(0, 64) });
+          }
         }
       }
       return seenU;
@@ -1671,19 +1673,19 @@
       for (const e of list) if (e?.id) renderedIds.add(e.id);
       scan(knownEntries, renderedU, renderedIds);
     }
-    for (const [k, v] of [...out.entries()]) if (!v) out.delete(k);
     return out;
   }
   function replyJumpSig(replyJump) {
     if (!replyJump || !replyJump.replyId) return "";
-    return `${curLang()}:${replyJump.replyId}:${replyJump.snippet || ""}`;
+    return `${curLang()}:${replyJump.replyId}:${replyJump.unread ? 1 : 0}:${replyJump.snippet || ""}`;
   }
   function renderUserReplyJumpHtml(replyJump) {
     if (!replyJump || !replyJump.replyId) return "";
     const lbl = tx("collie.jumpToReply", "查看回复");
     const snip = (replyJump.snippet || "").trim();
     const tip = snip ? tx("collie.jumpToReplyTitle", "查看回复：{snip}", { snip }) : lbl;
-    return `<a class="mine-reply-jump" href="#" data-goto="${esc(replyJump.replyId)}" data-jump-reply="${esc(replyJump.replyId)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="mrj-lbl">${esc(lbl)}</span>${ICON_REPLY_JUMP_DOWN}</a>`;
+    const dotHtml = replyJump.unread ? `<span class="mrj-dot" aria-hidden="true"></span>` : "";
+    return `<a class="mine-reply-jump${replyJump.unread ? " is-unread" : ""}" href="#" data-goto="${esc(replyJump.replyId)}" data-jump-reply="${esc(replyJump.replyId)}" title="${esc(tip)}" aria-label="${esc(tip)}">${dotHtml}<span class="mrj-lbl">${esc(lbl)}</span>${ICON_REPLY_JUMP_DOWN}</a>`;
   }
   function patchUserReplyJumpInPlace(hostEl, curJump, replyJump, insertBeforeEl = null) {
     if (!hostEl) return { layoutChanged: false };
@@ -1700,13 +1702,19 @@
       const lbl = tx("collie.jumpToReply", "查看回复");
       const snip = (replyJump.snippet || "").trim();
       const tip = snip ? tx("collie.jumpToReplyTitle", "查看回复：{snip}", { snip }) : lbl;
+      const unread = !!replyJump.unread;
       if (curJump.dataset) {
         curJump.dataset.goto = replyJump.replyId;
         curJump.dataset.jumpReply = replyJump.replyId;
       }
       if (curJump.title !== tip) curJump.title = tip;
       if (curJump.getAttribute?.("aria-label") !== tip) curJump.setAttribute?.("aria-label", tip);
-      const lblEl = curJump.querySelector?.(".mrj-lbl");
+      curJump.classList?.toggle?.("is-unread", unread);
+      const curDot = curJump.querySelector?.(".mrj-dot"), lblEl = curJump.querySelector?.(".mrj-lbl");
+      if (unread && !curDot) {
+        const d = parseSuperNode(`<span class="mrj-dot" aria-hidden="true"></span>`);
+        if (d) curJump.insertBefore(d, lblEl?.parentNode === curJump ? lblEl : curJump.firstChild);
+      } else if (!unread && curDot?.parentNode === curJump) curJump.removeChild(curDot);
       if (lblEl && lblEl.textContent !== lbl) lblEl.textContent = lbl;
       curJump._rjSig = nextSig;
       return { layoutChanged: false };

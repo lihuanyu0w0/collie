@@ -493,6 +493,16 @@
         : { enabled: rawSup.delegate_decision.enabled !== false };
     }
     if (rawSup.last_read_entry_id) compactSup.last_read_entry_id = String(rawSup.last_read_entry_id);
+    if (rawSup.topic_read_floor) compactSup.topic_read_floor = String(rawSup.topic_read_floor);
+    if (rawSup.topic_read_cursors && typeof rawSup.topic_read_cursors === "object" && !Array.isArray(rawSup.topic_read_cursors)) {
+      const trc = {};
+      let n = 0;
+      for (const [k, v] of Object.entries(rawSup.topic_read_cursors)) {
+        if (n >= 200) break;
+        if (k && typeof v === "string" && v) { trc[k] = v; n++; }
+      }
+      if (n > 0) compactSup.topic_read_cursors = trc;
+    }
     const keptEntryIDs = new Set(entries.map((e) => e.id));
     const compactTopic = (t) => {
       const item = { root_id: String(t.root_id), latest_id: String(t.latest_id || t.root_id), total_count: Number(t.total_count) || 1 };

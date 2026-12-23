@@ -4880,31 +4880,18 @@
     const topicsUnchanged = !Array.isArray(rawSup?.topics) && !!rawSup?.topics_unchanged && !Array.isArray(rawSup?.topics_patch) && Array.isArray(sup?.topics);
     const threadsUnchanged = !Array.isArray(rawSup?.threads) && !!rawSup?.threads_unchanged && Array.isArray(sup?.threads);
     const endedIdxUnchanged = !Array.isArray(rawSup?.ended_worker_index) && !!rawSup?.ended_worker_index_unchanged && Array.isArray(sup?.ended_worker_index);
-    const prevSideMeta = hadSyncedBefore ? [
-      sup.router?.status || "",
-      sup.router?.turn_kind || "",
-      sup.queued || 0,
-      sup.timers_count ?? "",
-      sup.follow?.next || "",
-      sup.last_read_entry_id || "",
-      (sup.pending || []).length,
-      sup.pending?.[0]?.id || "",
-      sup.pending?.[sup.pending.length - 1]?.id || "",
-      sup.integrations_summary?.error || 0,
-      sup.plugins_summary?.error || 0,
-      sup.peers_summary?.pending_incoming || 0,
-      sup.peers_summary?.active || 0,
-    ].join("|") : "";
-    const prevPendBarMeta = hadSyncedBefore ? [
-      sup.paused ? 1 : 0,
-      sup.router?.alive ? 1 : 0,
-      sup.router?.status || "",
-      sup.router?.fallback_active ? 1 : 0,
-      sup.router?.pending_switch?.kind || "",
-      sup.router?.pending_switch?.model || "",
-      sup.router?.error?.code || "",
-      sup.peers_summary?.pending_incoming || 0,
-    ].join("|") : "";
+    const sideMetaSnap = () => [
+      sup.router?.status || "", sup.router?.turn_kind || "", sup.queued || 0, sup.timers_count ?? "", sup.follow?.next || "",
+      sup.last_read_entry_id || "", topicReadSig(sup.topic_read_cursors, sup.topic_read_floor),
+      (sup.pending || []).length, sup.pending?.[0]?.id || "", sup.pending?.[sup.pending.length - 1]?.id || "",
+      sup.integrations_summary?.error || 0, sup.plugins_summary?.error || 0, sup.peers_summary?.pending_incoming || 0, sup.peers_summary?.active || 0,
+    ].join("|");
+    const pendBarMetaSnap = () => [
+      sup.paused ? 1 : 0, sup.router?.alive ? 1 : 0, sup.router?.status || "", sup.router?.fallback_active ? 1 : 0,
+      sup.router?.pending_switch?.kind || "", sup.router?.pending_switch?.model || "", sup.router?.error?.code || "", sup.peers_summary?.pending_incoming || 0,
+    ].join("|");
+    const prevSideMeta = hadSyncedBefore ? sideMetaSnap() : "";
+    const prevPendBarMeta = hadSyncedBefore ? pendBarMetaSnap() : "";
     const rawEntries = Array.isArray(rawSup?.entries) ? rawSup.entries : (entriesUnchanged ? sup.entries : []);
     if (!entriesUnchanged) ingestEntryFileMeta(rawEntries);
     const firstPrevId = sup.entries?.[0]?.id || "";
@@ -5062,31 +5049,8 @@
         scheduleLiveUpdates(LIVE_SIDE | LIVE_PENDING_BARS | LIVE_SUPER | (appliedLiveState ? LIVE_UPDATE_ENTRY : 0));
       }
     } else {
-      const nextSideMeta = hadSyncedBefore ? [
-        sup.router?.status || "",
-        sup.router?.turn_kind || "",
-        sup.queued || 0,
-        sup.timers_count ?? "",
-        sup.follow?.next || "",
-        sup.last_read_entry_id || "",
-        (sup.pending || []).length,
-        sup.pending?.[0]?.id || "",
-        sup.pending?.[sup.pending.length - 1]?.id || "",
-        sup.integrations_summary?.error || 0,
-        sup.plugins_summary?.error || 0,
-        sup.peers_summary?.pending_incoming || 0,
-        sup.peers_summary?.active || 0,
-      ].join("|") : "";
-      const nextPendBarMeta = hadSyncedBefore ? [
-        sup.paused ? 1 : 0,
-        sup.router?.alive ? 1 : 0,
-        sup.router?.status || "",
-        sup.router?.fallback_active ? 1 : 0,
-        sup.router?.pending_switch?.kind || "",
-        sup.router?.pending_switch?.model || "",
-        sup.router?.error?.code || "",
-        sup.peers_summary?.pending_incoming || 0,
-      ].join("|") : "";
+      const nextSideMeta = hadSyncedBefore ? sideMetaSnap() : "";
+      const nextPendBarMeta = hadSyncedBefore ? pendBarMetaSnap() : "";
       const sideUnchanged = hadSyncedBefore && !appliedLiveState && workersUnchanged && endedIdxUnchanged
         && topicsUnchanged && threadsUnchanged && entriesUnchanged && nextSideMeta === prevSideMeta;
       const pendBarUnchanged = hadSyncedBefore && !appliedLiveState && nextPendBarMeta === prevPendBarMeta;
@@ -6896,6 +6860,7 @@
   let pendingReadSyncId = "";
   let pendingReadDeferCursor = false;
   let pendingReadAllowVisibleTail = false;
+  let pendingReadTL = false;
   let scrollReadTimer = 0;
   let lastUserActiveAt = 0;
   function isWindowUnfocused() {
@@ -6987,72 +6952,62 @@
     }
     return bestId;
   };
-  function syncReadCursorFromServer(rawId, entries = sup.entries) {
-    const srvId = typeof rawId === "string" ? rawId.trim() : "";
-    const srvN = entryIdNum(srvId);
-    const maxN = latestEntryNum(entries);
-    if (srvN > entryIdNum(serverReadCursorId)) {
-      serverReadCursorId = srvId;
-    }
-    let locId = store.get(CHAT_READ_KEY, "");
-    let locN = entryIdNum(locId);
-    if (locN > 0 && maxN > 0 && locN > maxN) {
-      locId = "";
-      locN = 0;
-      store.set(CHAT_READ_KEY, "");
-    }
+  function syncReadCursorFromServer(rawId, entries = sup.entries, rawCur, rawFl) {
+    const srvId = typeof rawId === "string" ? rawId.trim() : "", srvN = entryIdNum(srvId), maxN = latestEntryNum(entries);
+    if (srvN > entryIdNum(serverReadCursorId)) serverReadCursorId = srvId;
+    let locId = store.get(CHAT_READ_KEY, ""), locN = entryIdNum(locId);
+    if (locN > 0 && maxN > 0 && locN > maxN) { locId = ""; locN = 0; store.set(CHAT_READ_KEY, ""); }
     const prevReadN = entryIdNum(readCursorId);
-    const curN = prevReadN;
-    if (curN > 0 && maxN > 0 && curN > maxN && srvN < curN) {
-      readCursorId = "";
-    }
+    if (prevReadN > 0 && maxN > 0 && prevReadN > maxN && srvN < prevReadN) readCursorId = "";
     const bestN = Math.max(entryIdNum(readCursorId), entryIdNum(serverReadCursorId), locN);
     if (bestN > 0) {
-      const bestId = bestN === entryIdNum(serverReadCursorId) ? serverReadCursorId
-        : bestN === entryIdNum(readCursorId) ? readCursorId
-        : locId;
+      const bestId = bestN === entryIdNum(serverReadCursorId) ? serverReadCursorId : bestN === entryIdNum(readCursorId) ? readCursorId : locId;
       if (bestId !== readCursorId) readCursorId = bestId;
       if (entryIdNum(bestId) > locN) store.set(CHAT_READ_KEY, bestId);
     }
-    const keepPreservedMarker = !!preservedUpdateUnreadMarkerId
-      && sessionUnreadMarkerId === preservedUpdateUnreadMarkerId
+    const keepPreservedMarker = !!preservedUpdateUnreadMarkerId && sessionUnreadMarkerId === preservedUpdateUnreadMarkerId
       && (updateReloadPassiveReadPaused || prevReadN === 0 || !liveSuperSynced);
-    if (srvN > prevReadN && sessionUnreadMarkerId && !keepPreservedMarker && entryIdNum(sessionUnreadMarkerId) <= entryIdNum(readCursorId) && computeUnreadInfo(entries, readCursorId).count === 0) {
-      clearUnreadMarker();
-    } else if (srvN > prevReadN && skippedUnreadReturn && computeUnreadInfo(entries, readCursorId).count === 0) {
-      skippedUnreadReturn = null;
+    if (srvN > prevReadN && computeUnreadInfo(entries, readCursorId).count === 0) {
+      if (sessionUnreadMarkerId && !keepPreservedMarker && entryIdNum(sessionUnreadMarkerId) <= entryIdNum(readCursorId)) clearUnreadMarker();
+      else if (skippedUnreadReturn) skippedUnreadReturn = null;
     }
-    pruneSessionReadEntryIds(effectiveReadCursorNum(), maxN);
+    if (rawCur !== undefined || rawFl !== undefined) syncTopicReadFromServer(rawCur, rawFl, entries);
   }
-  function sendChatReadNow(entryId, keepalive = false) {
-    const id = String(entryId || "").trim();
-    if (!id || entryIdNum(id) <= entryIdNum(serverReadCursorId)) return;
+  function sendChatReadNow(entryId, keepalive = false, opts = {}) {
+    const id = String(entryId || "").trim(), n = entryIdNum(id);
+    if (n <= 0) return;
+    const ks = Array.isArray(opts.topicKeys) ? opts.topicKeys.filter(Boolean) : [], tl = !!opts.timelineOnly, ag = !!opts.advanceGlobal;
+    const needG = (!ks.length || ag || tl) && n > entryIdNum(serverReadCursorId);
+    if (!needG && !ks.some((k) => n > entryIdNum(trSrv[k])) && !(!ks.length && !tl && n > entryIdNum(trSrvFl))) return;
+    const body = { entry_id: id, ...(ks.length ? { topic_keys: ks } : {}), ...(tl ? { timeline_only: true } : {}), ...(ag ? { advance_global: true } : {}) };
     if (keepalive && typeof fetch === "function") {
-      try {
-        fetch("/api/chat/read", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ entry_id: id }),
-          keepalive: true,
-        }).catch(() => {});
-      } catch {}
+      try { fetch("/api/chat/read", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body), keepalive: true }).catch(() => {}); } catch {}
       return;
     }
-    api("/api/chat/read", { body: { entry_id: id } })
-      .then((r) => {
-        const ack = r?.last_read_entry_id || id;
-        if (entryIdNum(ack) > entryIdNum(serverReadCursorId)) serverReadCursorId = ack;
-      })
-      .catch(() => {});
+    api("/api/chat/read", { body }).then((r) => {
+      const ack = r?.last_read_entry_id || (needG ? id : "");
+      if (entryIdNum(ack) > entryIdNum(serverReadCursorId)) serverReadCursorId = ack;
+      if (r?.topic_read_floor || r?.topic_read_cursors) syncTopicReadFromServer(r.topic_read_cursors || trSrv, r.topic_read_floor || trSrvFl, sup.entries);
+      else if (ks.length) { for (const k of ks) if (n > entryIdNum(trSrv[k])) trSrv[k] = id; }
+      else if (!tl && n > entryIdNum(trSrvFl)) trSrvFl = id;
+    }).catch(() => {});
   }
-  function applyPendingReadCursor(entryId, skipThreadsRender = false) {
-    const id = String(entryId || "").trim();
-    const n = entryIdNum(id);
-    if (n > entryIdNum(readCursorId)) {
-      readCursorId = id;
-      store.set(CHAT_READ_KEY, id);
-      pruneSessionReadEntryIds(n);
+  function applyPendingReadCursor(entryId, skipThreadsRender = false, tl = false) {
+    const id = String(entryId || "").trim(), n = entryIdNum(id);
+    let changed = false;
+    if (tl) {
+      if (!trFl && !trSrvFl) {
+        const b = entryIdNum(serverReadCursorId) >= entryIdNum(readCursorId) ? serverReadCursorId : readCursorId;
+        if (entryIdNum(b) > 0) trFl = b;
+      }
+    } else if (n > entryIdNum(trFl)) {
+      trFl = id;
+      pruneTopicRead(n);
+      _topicReadGen++;
+      changed = true;
+    }
+    if (n > entryIdNum(readCursorId)) { readCursorId = id; store.set(CHAT_READ_KEY, id); changed = true; }
+    if (changed) {
       if (typeof syncUnreadSepReadState === "function") syncUnreadSepReadState();
       if (!skipThreadsRender && thPopList) renderCollieThreadsMenu();
     }
@@ -7060,76 +7015,52 @@
   function cancelPendingChatRead() {
     if (readSyncTimer) { clearTimeout(readSyncTimer); readSyncTimer = 0; }
     pendingReadSyncId = "";
-    pendingReadDeferCursor = false;
-    pendingReadAllowVisibleTail = false;
+    pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTL = false;
   }
   function clearScrollReadTimer() {
     if (scrollReadTimer) { clearTimeout(scrollReadTimer); scrollReadTimer = 0; }
   }
   function flushPendingChatRead(keepalive = false) {
     if (!pendingReadSyncId) return;
-    clearTimeout(readSyncTimer);
-    readSyncTimer = 0;
-    const sendId = pendingReadSyncId;
-    const deferCursor = pendingReadDeferCursor;
-    pendingReadSyncId = "";
-    pendingReadDeferCursor = false;
-    pendingReadAllowVisibleTail = false;
-    if (deferCursor) applyPendingReadCursor(sendId);
-    sendChatReadNow(sendId, keepalive);
+    clearTimeout(readSyncTimer); readSyncTimer = 0;
+    const id = pendingReadSyncId, def = pendingReadDeferCursor, tl = pendingReadTL;
+    pendingReadSyncId = ""; pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTL = false;
+    if (def) applyPendingReadCursor(id, false, tl);
+    sendChatReadNow(id, keepalive, { timelineOnly: tl });
   }
   function commitChatRead(entryId, opts = {}) {
     if (hydratedFromCache && !liveSuperSynced) return;
-    const id = String(entryId || "").trim();
-    const n = entryIdNum(id);
+    const id = String(entryId || "").trim(), n = entryIdNum(id);
     if (n <= 0) return;
-    const deferCursor = !!opts.deferCursor && !opts.immediate;
-    const allowVisibleTail = !!opts.allowVisibleTail;
-    if (!deferCursor) applyPendingReadCursor(id, !!opts.skipThreadsRender);
-    const targetId = deferCursor
-      ? (n > entryIdNum(readCursorId) ? id : readCursorId)
-      : readCursorId;
-    if (!targetId) return;
-    if (!deferCursor && entryIdNum(targetId) <= entryIdNum(serverReadCursorId)) return;
-    if (deferCursor && entryIdNum(targetId) <= entryIdNum(readCursorId) && entryIdNum(targetId) <= entryIdNum(serverReadCursorId)) return;
-    if (entryIdNum(targetId) > entryIdNum(pendingReadSyncId)) {
-      pendingReadSyncId = targetId;
-      pendingReadDeferCursor = deferCursor;
-      pendingReadAllowVisibleTail = deferCursor && allowVisibleTail;
-    } else if (!deferCursor) {
-      pendingReadDeferCursor = false;
-      pendingReadAllowVisibleTail = false;
-    } else if (allowVisibleTail) {
-      pendingReadAllowVisibleTail = true;
+    const def = !!opts.deferCursor && !opts.immediate, tail = !!opts.allowVisibleTail, tl = !!opts.timelineOnly;
+    if (!def) applyPendingReadCursor(id, !!opts.skipThreadsRender, tl);
+    const tid = def ? (n > entryIdNum(readCursorId) ? id : readCursorId) : readCursorId;
+    if (!tid) return;
+    const tn = entryIdNum(tid), need = tn > entryIdNum(serverReadCursorId) || (!tl && tn > entryIdNum(trSrvFl));
+    if ((!def && !need) || (def && tn <= entryIdNum(readCursorId) && !need)) return;
+    if (tn > entryIdNum(pendingReadSyncId)) {
+      pendingReadSyncId = tid; pendingReadDeferCursor = def; pendingReadAllowVisibleTail = def && tail; pendingReadTL = tl;
+    } else {
+      if (!def) pendingReadDeferCursor = pendingReadAllowVisibleTail = false;
+      else if (tail) pendingReadAllowVisibleTail = true;
+      if (!tl) pendingReadTL = false;
     }
-    if (opts.immediate) {
-      flushPendingChatRead(!!opts.keepalive);
-      return;
-    }
+    if (opts.immediate) { flushPendingChatRead(!!opts.keepalive); return; }
     clearTimeout(readSyncTimer);
     readSyncTimer = setTimeout(() => {
       readSyncTimer = 0;
-      const sendId = pendingReadSyncId;
-      const shouldApply = pendingReadDeferCursor;
-      const allowTail = pendingReadAllowVisibleTail;
-      pendingReadSyncId = "";
-      pendingReadDeferCursor = false;
-      pendingReadAllowVisibleTail = false;
-      if (!sendId) return;
-      if (shouldApply) {
+      const sid = pendingReadSyncId, ap = pendingReadDeferCursor, at = pendingReadAllowVisibleTail, stl = pendingReadTL;
+      pendingReadSyncId = ""; pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTL = false;
+      if (!sid) return;
+      if (ap) {
         const sc = $("#super-thread")?.parentElement;
-        const inReadZone = !sc || sc.clientHeight <= 0
-          || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX
-          || (allowTail && isCollieInVisibleTailReadZone(sc));
-        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !inReadZone) {
-          return;
-        }
-        applyPendingReadCursor(sendId, true);
-        updateSuperJump();
-        renderSide();
+        const ok = !sc || sc.clientHeight <= 0 || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX || (at && isCollieInVisibleTailReadZone(sc));
+        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !ok) return;
+        applyPendingReadCursor(sid, true, stl);
+        updateSuperJump(); renderSide();
         if (thPopList) renderCollieThreadsMenu();
       }
-      sendChatReadNow(sendId, false);
+      sendChatReadNow(sid, false, { timelineOnly: stl });
     }, opts.delay ?? CHAT_READ_DEBOUNCE_MS);
   }
 
@@ -7145,251 +7076,150 @@
       return null;
     }
     const latest = th?.latest;
-    if (latest && latest.role === "collie" && latest.id && !isHiddenSuperEntry(latest)) return latest;
-    return null;
+    return (latest && latest.role === "collie" && latest.id && !isHiddenSuperEntry(latest)) ? latest : null;
   }
-  const TOPIC_READ_STORE_KEY = "topicRead";
-  const TOPIC_READ_MAX_KEYS = 200;
   const TOPIC_READ_DWELL_MS = 1400;
-  // Tracks out-of-order topic reads ahead of the monotonic server watermark
-  // so clicking or scrolling past Topic B never skips unread Topic A, and
-  // survives page refreshes until the server watermark catches up.
-  const _sessionReadEntryIds = new Set();
-  let _sessionReadLoaded = false;
-  let _sessionReadPersisted = false;
-  let _sessionReadGen = 0;
-  let _hasAnyTopicUnread = false;
-  let _lastTopicScanKey = "";
-  const _topicDwellTimers = new Map(); // entryId -> timerId
+  let trCur = Object.create(null), trSrv = Object.create(null), trFl = "", trSrvFl = "", _topicReadGen = 0, _hasAnyTopicUnread = false, _lastTopicScanKey = "";
+  const _topicDwellTimers = new Map();
 
-  function loadSessionReadEntryIds() {
-    if (_sessionReadLoaded) return;
-    _sessionReadLoaded = true;
-    const raw = store.get(TOPIC_READ_STORE_KEY, null);
-    if (!raw || typeof raw !== "object" || raw.v !== 2 || !Array.isArray(raw.ids)) return;
-    for (const rawId of raw.ids) {
-      const id = typeof rawId === "string" ? rawId.trim() : "";
-      if (id && entryIdNum(id) > 0) _sessionReadEntryIds.add(id);
-    }
-    if (_sessionReadEntryIds.size > 0) _sessionReadPersisted = true;
+  const cleanTopicReadKey = (raw) => normalizeTopicKey(stripPinnedTopicDisplayString(String(raw || "")));
+  const topicReadKeysFor = (th, topic = null) => {
+    const out = [], a = cleanTopicReadKey(topic?.topic || th?.topic), b = cleanTopicReadKey(topic?.root_id || th?.rootId);
+    if (a) out.push(a);
+    if (b && b !== a) out.push(b);
+    return out;
+  };
+  const topicReadSig = (m = trCur, fl = trFl) => {
+    const ks = m && typeof m === "object" ? Object.keys(m).sort() : [];
+    return (!fl && !ks.length) ? "" : `${fl || ""}|${ks.map((k) => `${k}=${m[k]}`).join("|")}`;
+  };
+  const topicFlNum = () => Math.max(entryIdNum(trFl), entryIdNum(trSrvFl));
+  function pruneTopicRead(fl = topicFlNum()) {
+    if (fl <= 0) return false;
+    for (const id of [..._topicDwellTimers.keys()]) if (entryIdNum(id) <= fl) clearTopicDwellTimer(id);
+    let ch = false;
+    for (const k of Object.keys(trCur)) if (entryIdNum(trCur[k]) <= fl) { delete trCur[k]; ch = true; }
+    return ch;
   }
-  function persistSessionReadEntryIds() {
-    if (!_sessionReadEntryIds.size) {
-      if (_sessionReadPersisted) {
-        store.del(TOPIC_READ_STORE_KEY);
-        _sessionReadPersisted = false;
+  function syncTopicReadFromServer(rawCur, rawFl, entries = sup.entries) {
+    const maxN = latestEntryNum(entries), sf = typeof rawFl === "string" ? rawFl.trim() : "", sfN = entryIdNum(sf);
+    let ch = false;
+    if (sfN > entryIdNum(trSrvFl)) trSrvFl = sf;
+    if (entryIdNum(trFl) > 0 && maxN > 0 && entryIdNum(trFl) > maxN && sfN < entryIdNum(trFl)) { trFl = sf; ch = true; }
+    if (entryIdNum(trSrvFl) > entryIdNum(trFl)) { trFl = trSrvFl; ch = true; }
+    const ns = Object.create(null);
+    if (rawCur && typeof rawCur === "object" && !Array.isArray(rawCur)) {
+      for (const [rk, rv] of Object.entries(rawCur)) {
+        const k = cleanTopicReadKey(rk), v = typeof rv === "string" ? rv.trim() : "";
+        if (k && entryIdNum(v) > entryIdNum(ns[k])) ns[k] = v;
       }
-      return;
     }
-    let ids = [..._sessionReadEntryIds];
-    if (ids.length > TOPIC_READ_MAX_KEYS) {
-      ids.sort((a, b) => entryIdNum(a) - entryIdNum(b));
-      ids = ids.slice(ids.length - TOPIC_READ_MAX_KEYS);
-      _sessionReadEntryIds.clear();
-      for (const id of ids) _sessionReadEntryIds.add(id);
+    trSrv = ns;
+    if (maxN > 0 && Object.keys(trCur).some((k) => String(trCur[k]).startsWith("e") && entryIdNum(trCur[k]) > maxN && entryIdNum(ns[k]) < entryIdNum(trCur[k]))) {
+      trCur = Object.create(null); ch = true;
     }
-    store.set(TOPIC_READ_STORE_KEY, { v: 2, ids });
-    _sessionReadPersisted = true;
+    const fl = topicFlNum();
+    for (const [k, v] of Object.entries(ns)) if (entryIdNum(v) > entryIdNum(trCur[k]) && (fl <= 0 || entryIdNum(v) > fl)) { trCur[k] = v; ch = true; }
+    if (pruneTopicRead(fl)) ch = true;
+    if (ch) _topicReadGen++;
   }
-  function clearTopicDwellTimer(entryId) {
-    if (!entryId) return;
-    const tid = _topicDwellTimers.get(entryId);
-    if (tid) {
-      clearTimeout(tid);
-      _topicDwellTimers.delete(entryId);
-    }
+  function clearTopicDwellTimer(id) {
+    const t = id && _topicDwellTimers.get(id);
+    if (t) { clearTimeout(t); _topicDwellTimers.delete(id); }
   }
   function clearAllTopicDwellTimers() {
+    _lastTopicViewportKey = "";
     if (!_topicDwellTimers.size) return false;
-    for (const tid of _topicDwellTimers.values()) clearTimeout(tid);
+    for (const t of _topicDwellTimers.values()) clearTimeout(t);
     _topicDwellTimers.clear();
     return true;
   }
-  function pruneSessionReadEntryIds(cursorN = effectiveReadCursorNum(), maxKnownN = 0) {
-    loadSessionReadEntryIds();
-    if (cursorN > 0 && _topicDwellTimers.size) {
-      for (const id of [..._topicDwellTimers.keys()]) {
-        if (entryIdNum(id) <= cursorN) clearTopicDwellTimer(id);
-      }
-    }
-    if (!_sessionReadEntryIds.size) return;
-    let changed = false;
-    if (maxKnownN > 0) {
-      for (const id of _sessionReadEntryIds) {
-        if (String(id).startsWith("e") && entryIdNum(id) > maxKnownN) {
-          _sessionReadEntryIds.clear();
-          changed = true;
-          break;
-        }
-      }
-    }
-    if (cursorN > 0 && _sessionReadEntryIds.size) {
-      for (const id of [..._sessionReadEntryIds]) {
-        if (entryIdNum(id) <= cursorN) {
-          _sessionReadEntryIds.delete(id);
-          changed = true;
-        }
-      }
-    }
-    if (changed) {
-      _sessionReadGen++;
-      persistSessionReadEntryIds();
-    }
-  }
-  function effectiveReadCursorNum() {
-    return Math.max(entryIdNum(readCursorId), entryIdNum(serverReadCursorId));
-  }
+  const effectiveReadCursorNum = () => Math.max(entryIdNum(readCursorId), entryIdNum(serverReadCursorId));
+  const topicCurNum = (th, topic = null) => topicReadKeysFor(th, topic).reduce((b, k) => Math.max(b, entryIdNum(trCur[k])), 0);
   function isTopicUnread(th, topic = null) {
-    loadSessionReadEntryIds();
-    const cand = topicLatestUnreadCandidate(th);
-    if (!cand?.id) return false;
-    if (_sessionReadEntryIds.has(cand.id)) return false;
-    const readN = effectiveReadCursorNum();
-    const candN = entryIdNum(cand.id);
-    if (topic) {
-      if (!topic.unread) return false;
-      if (readN > 0 && candN > 0 && candN <= readN) return false;
-      return true;
-    }
-    return readN > 0 && candN > 0 && candN > readN;
+    const cand = topicLatestUnreadCandidate(th), cn = entryIdNum(cand?.id);
+    if (cn <= 0) return false;
+    const lc = topicCurNum(th, topic), fl = topicFlNum();
+    if ((lc > 0 && cn <= lc) || (fl > 0 && cn <= fl)) return false;
+    if (topic) return !!topic.unread;
+    const hm = Object.keys(trCur).length > 0 || Object.keys(trSrv).length > 0;
+    const ef = fl > 0 ? fl : (hm ? 0 : effectiveReadCursorNum());
+    return (ef > 0 || effectiveReadCursorNum() > 0) && cn > Math.max(lc, ef);
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    if (activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
-    return true;
+    return !(activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
   }
   function markTopicRead(th, entry = null, opts = {}) {
     if (!th) return false;
-    loadSessionReadEntryIds();
-    let targetId = entry?.id || "";
-    let targetN = entryIdNum(targetId);
+    let tid = entry?.id || "", tn = entryIdNum(tid);
     const list = Array.isArray(th.list) ? th.list : [];
-    if (targetN <= 0) {
-      for (let i = list.length - 1; i >= 0; i--) {
-        const id = list[i]?.id || "";
-        const n = entryIdNum(id);
-        if (n > targetN) { targetN = n; targetId = id; }
-      }
-      if (targetN <= 0 && th.latest?.id) {
-        targetId = th.latest.id;
-        targetN = entryIdNum(targetId);
-      }
+    if (tn <= 0) {
+      for (let i = list.length - 1; i >= 0; i--) { const n = entryIdNum(list[i]?.id); if (n > tn) { tn = n; tid = list[i].id; } }
+      if (tn <= 0 && th.latest?.id) { tid = th.latest.id; tn = entryIdNum(tid); }
     }
-    const prevN = effectiveReadCursorNum();
-    if (targetN <= 0 || targetN <= prevN) return false;
-    const prevHad = _sessionReadEntryIds.has(targetId);
+    const ks = topicReadKeysFor(th, opts.topic || null);
+    if (!ks.length && tid) { const fk = cleanTopicReadKey(tid); if (fk) ks.push(fk); }
+    if (tn <= 0 || !ks.length) return false;
+    if (!trFl && !trSrvFl) {
+      const b = entryIdNum(serverReadCursorId) >= entryIdNum(readCursorId) ? serverReadCursorId : readCursorId;
+      if (entryIdNum(b) > 0) trFl = b;
+    }
+    const fl = topicFlNum();
     let added = false;
-    for (let i = 0; i < list.length; i++) {
-      const id = list[i]?.id || "";
-      const n = entryIdNum(id);
-      if (id) clearTopicDwellTimer(id);
-      if (id && n > prevN && n <= targetN && !_sessionReadEntryIds.has(id)) {
-        _sessionReadEntryIds.add(id);
-        added = true;
-      }
-    }
-    clearTopicDwellTimer(targetId);
-    if (!_sessionReadEntryIds.has(targetId)) {
-      _sessionReadEntryIds.add(targetId);
-      added = true;
-    }
-    // Advance the authoritative server watermark only across a contiguous read
-    // prefix for real topics (multi-message or named) so reading a newer topic
-    // out-of-order never swallows an earlier unread topic and opening a lone
-    // ungrouped message clears its Notebook dot without advancing main cursor.
-    const isRealTopic = (th.totalCount || 0) >= 2 || !!th.topic;
-    const allEntries = opts.entries || allKnownEntries();
+    for (let i = 0; i < list.length; i++) clearTopicDwellTimer(list[i]?.id);
+    clearTopicDwellTimer(tid);
+    if (tn > fl) for (const k of ks) if (tn > entryIdNum(trCur[k])) { trCur[k] = tid; added = true; }
+    const allEntries = opts.entries || allKnownEntries(), info = opts.threadInfo || computeReplyThreads(allEntries), prevN = effectiveReadCursorNum();
     let advId = "";
-    if (!opts.skipWatermarkAdvance && isRealTopic) {
+    if (!opts.skipWatermarkAdvance && ((th.totalCount || 0) >= 2 || !!th.topic)) {
       if (prevN > 0 && allEntries.length) {
         let blocked = false;
         for (let i = 0; i < allEntries.length; i++) {
-          const e = allEntries[i];
-          const en = entryIdNum(e?.id);
+          const e = allEntries[i], en = entryIdNum(e?.id);
           if (en <= prevN || !isSubstantiveUnread(e)) continue;
-          if (!_sessionReadEntryIds.has(e.id)) {
-            blocked = true;
-            break;
-          }
+          const rId = info?.allMsgToRoot?.get(e.id) || "", eTh = rId ? info.allThreads?.get(rId) : null;
+          if (Math.max(eTh ? topicCurNum(eTh) : entryIdNum(trCur[cleanTopicReadKey(e.id)]), fl) < en) { blocked = true; break; }
           advId = e.id;
         }
-        if (!blocked && !advId && entryIdNum(allEntries[0]?.id) > targetN) {
-          advId = targetId;
-        }
-      } else if (prevN === 0) {
-        advId = targetId;
-      }
+        if (!blocked && !advId && entryIdNum(allEntries[0]?.id) > tn) advId = tid;
+      } else if (prevN === 0) advId = tid;
+    }
+    if (added) {
+      _topicReadGen++;
+      if (opts.skipNetwork) { for (const k of ks) if (tn > entryIdNum(trSrv[k])) trSrv[k] = tid; }
+      else sendChatReadNow(tid, false, { topicKeys: ks, advanceGlobal: advId === tid });
     }
     if (advId) {
-      commitChatRead(advId, { immediate: true, skipThreadsRender: true });
-      pruneSessionReadEntryIds(entryIdNum(advId));
-      if (computeUnreadInfo(allEntries, readCursorId).count === 0 && sessionUnreadMarkerId && entryIdNum(readCursorId) >= entryIdNum(sessionUnreadMarkerId)) {
-        clearUnreadMarker();
-      }
-      updateSuperJump();
-      renderSide();
-    } else if (prevHad && !added) {
-      return false;
-    } else {
-      _sessionReadGen++;
-      persistSessionReadEntryIds();
-    }
-    if (!opts.skipRender && thPopList) {
-      renderCollieThreadsMenu(opts.threadInfo || null, allEntries);
+      if (advId === tid && added) applyPendingReadCursor(advId, true, true);
+      else commitChatRead(advId, { immediate: true, timelineOnly: true, skipThreadsRender: true });
+      if (computeUnreadInfo(allEntries, readCursorId).count === 0 && sessionUnreadMarkerId && entryIdNum(readCursorId) >= entryIdNum(sessionUnreadMarkerId)) clearUnreadMarker();
+      updateSuperJump(); renderSide();
+    } else if (!added) return false;
+    if (!opts.skipRender) {
+      if (thPopList) renderCollieThreadsMenu(info, allEntries);
+      if (view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
     }
     return true;
   }
   function markTopicReadByEntryId(entryId, allEntries = allKnownEntries(), opts = {}) {
     if (!entryId) return false;
-    loadSessionReadEntryIds();
     clearTopicDwellTimer(entryId);
-    const info = opts.threadInfo || computeReplyThreads(allEntries);
-    const rootId = info?.allMsgToRoot?.get(entryId) || "";
-    const th = rootId ? info.allThreads?.get(rootId) : null;
-    if (!th) {
-      const targetN = entryIdNum(entryId);
-      if (targetN <= 0 || targetN <= effectiveReadCursorNum()) return false;
-      const prevHad = _sessionReadEntryIds.has(entryId);
-      _sessionReadEntryIds.add(entryId);
-      if (!opts.skipWatermarkAdvance) {
-        commitChatRead(entryId, { immediate: true, skipThreadsRender: true });
-        pruneSessionReadEntryIds(targetN);
-        if (computeUnreadInfo(allEntries, readCursorId).count === 0 && sessionUnreadMarkerId && entryIdNum(readCursorId) >= entryIdNum(sessionUnreadMarkerId)) {
-          clearUnreadMarker();
-        }
-        updateSuperJump();
-        renderSide();
-      } else if (prevHad) {
-        return false;
-      } else {
-        _sessionReadGen++;
-        persistSessionReadEntryIds();
-      }
-      if (!opts.skipRender && thPopList) renderCollieThreadsMenu(info, allEntries);
-      return true;
-    }
-    const ent = opts.wholeTopic ? null : (info.byId?.get(entryId) || { id: entryId });
-    return markTopicRead(th, ent, { ...opts, entries: allEntries, threadInfo: info });
+    const info = opts.threadInfo || computeReplyThreads(allEntries), rId = info?.allMsgToRoot?.get(entryId) || "";
+    const th = (rId && info.allThreads?.get(rId)) || { rootId: entryId, topic: opts.topic || "", totalCount: opts.topic ? 2 : 1, latest: { id: opts.readEntryId || entryId } };
+    return markTopicRead(th, opts.readEntryId ? { id: opts.readEntryId } : (opts.wholeTopic ? null : (info.byId?.get(entryId) || { id: entryId })), { ...opts, entries: allEntries, threadInfo: info });
   }
   function markAllTopicsRead(allEntries = allKnownEntries(), opts = {}) {
-    const entries = Array.isArray(allEntries) ? allEntries : [];
-    const latestId = latestPersistedEntryId(entries);
-    if (!latestId || entryIdNum(latestId) <= effectiveReadCursorNum()) return false;
+    const entries = Array.isArray(allEntries) ? allEntries : [], latestId = latestPersistedEntryId(entries), ln = entryIdNum(latestId);
+    if (ln <= 0 || (ln <= effectiveReadCursorNum() && ln <= topicFlNum() && !Object.keys(trCur).length)) return false;
     clearAllTopicDwellTimers();
-    if (_sessionReadEntryIds.size) {
-      _sessionReadEntryIds.clear();
-      _sessionReadGen++;
-      persistSessionReadEntryIds();
-    }
     _hasAnyTopicUnread = false;
     commitChatRead(latestId, { immediate: true, skipThreadsRender: true });
-    if (computeUnreadInfo(entries, readCursorId).count === 0 && sessionUnreadMarkerId && entryIdNum(readCursorId) >= entryIdNum(sessionUnreadMarkerId)) {
-      clearUnreadMarker();
-    }
-    updateSuperJump();
-    renderSide();
-    if (!opts.skipRender && thPopList) {
-      renderCollieThreadsMenu(opts.threadInfo || null, entries);
+    if (computeUnreadInfo(entries, readCursorId).count === 0 && sessionUnreadMarkerId && entryIdNum(readCursorId) >= entryIdNum(sessionUnreadMarkerId)) clearUnreadMarker();
+    updateSuperJump(); renderSide();
+    if (!opts.skipRender) {
+      if (thPopList) renderCollieThreadsMenu(opts.threadInfo || null, entries);
+      if (view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
     }
     return true;
   }
@@ -7484,44 +7314,26 @@
       if (_topicReadSyncTimer) { clearTimeout(_topicReadSyncTimer); _topicReadSyncTimer = 0; }
       return false;
     }
-    const now = performance.now();
-    const waitMs = opts.settle ? 0 : Math.max(0, TOPIC_READ_SYNC_THROTTLE_MS - (now - _topicReadSyncLastAt));
+    const queueRAF = () => {
+      if (typeof requestAnimationFrame !== "function") { runPendingTopicReadSync(); return true; }
+      if (_topicReadSyncRAF) return false;
+      let ranSync = false;
+      const id = requestAnimationFrame(() => { ranSync = true; _topicReadSyncRAF = 0; runPendingTopicReadSync(); });
+      if (!ranSync) _topicReadSyncRAF = id;
+      return false;
+    };
+    const waitMs = opts.settle ? 0 : Math.max(0, TOPIC_READ_SYNC_THROTTLE_MS - (performance.now() - _topicReadSyncLastAt));
     if (waitMs > 0) {
       if (!_topicReadSyncTimer) {
         _topicReadSyncTimer = setTimeout(() => {
           _topicReadSyncTimer = 0;
-          if (!_topicReadSyncPending) return;
-          if (!_topicReadSyncPending.settle && isCollieScrollBusyForTopicRead()) return;
-          if (typeof requestAnimationFrame === "function") {
-            if (_topicReadSyncRAF) return;
-            let ranSync = false;
-            const id = requestAnimationFrame(() => {
-              ranSync = true;
-              _topicReadSyncRAF = 0;
-              runPendingTopicReadSync();
-            });
-            if (!ranSync) _topicReadSyncRAF = id;
-          } else {
-            runPendingTopicReadSync();
-          }
+          if (_topicReadSyncPending && (_topicReadSyncPending.settle || !isCollieScrollBusyForTopicRead())) queueRAF();
         }, waitMs);
       }
       return false;
     }
     if (_topicReadSyncTimer) { clearTimeout(_topicReadSyncTimer); _topicReadSyncTimer = 0; }
-    if (typeof requestAnimationFrame === "function") {
-      if (_topicReadSyncRAF) return false;
-      let ranSync = false;
-      const id = requestAnimationFrame(() => {
-        ranSync = true;
-        _topicReadSyncRAF = 0;
-        runPendingTopicReadSync();
-      });
-      if (!ranSync) _topicReadSyncRAF = id;
-      return false;
-    }
-    runPendingTopicReadSync();
-    return true;
+    return queueRAF();
   }
   function flushDeferredTopicReadSync() {
     if (!_topicReadSyncPending) return false;
@@ -7531,14 +7343,13 @@
   }
   function syncTopicReadFromMainViewport(opts = {}) {
     _topicReadSyncLastAt = performance.now();
-    loadSessionReadEntryIds();
     const entries = opts.entries || allKnownEntries();
-    const scanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
+    const scanKey = `${entriesFingerprint(entries)}|${_topicReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}|tf:${trFl || ""}`;
     if (!_hasAnyTopicUnread && !_topicDwellTimers.size && scanKey === _lastTopicScanKey) {
       return false;
     }
     const fromUserScroll = !!opts.fromUserScroll;
-    const allowPassiveArm = !!opts.allowDwellArm && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
+    const allowPassiveArm = (!!opts.allowDwellArm || fromUserScroll) && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
     const boxPre = $("#super-thread");
     const scPre = boxPre?.parentElement;
     const vpKey = `${scanKey}|st:${Math.round(scPre?.scrollTop || 0)}|ch:${scPre?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`;
@@ -7638,13 +7449,9 @@
     }
     let remainingUnread = 0;
     for (let i = 0; i < checkItems.length; i++) {
-      const { th, cand } = checkItems[i];
+      const { cand } = checkItems[i];
       const vis = visibleIds.has(cand.id);
       if (vis) {
-        if (fromUserScroll) {
-          if (markTopicRead(th, cand, { entries, threadInfo: info, skipRender: true, skipWatermarkAdvance: true })) changed = true;
-          continue;
-        }
         remainingUnread++;
         if (allowPassiveArm && !_topicDwellTimers.has(cand.id)) {
           const targetId = cand.id;
@@ -7673,7 +7480,7 @@
     if (changed && !opts.skipRender && thPopList) {
       renderCollieThreadsMenu(info, entries);
     }
-    _lastTopicScanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
+    _lastTopicScanKey = `${entriesFingerprint(entries)}|${_topicReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}|tf:${trFl || ""}`;
     _lastTopicViewportKey = (!changed && _hasAnyTopicUnread)
       ? `${_lastTopicScanKey}|st:${Math.round(sc?.scrollTop || 0)}|ch:${sc?.clientHeight || 0}|pa:${allowPassiveArm ? 1 : 0}|ar:${activeThreadRoot || ""}|v:${view === "collie" ? 1 : 0}`
       : "";
@@ -7819,7 +7626,7 @@
       }
       s.pending = cleanPending;
     }
-    syncReadCursorFromServer(s.last_read_entry_id, s.entries);
+    syncReadCursorFromServer(s.last_read_entry_id, s.entries, s.topic_read_cursors, s.topic_read_floor);
     if (!anchorWin && !opts?.skipSpill && sup.entries?.length && s.entries.length) {
       const firstPrevId = sup.entries[0]?.id || "";
       const maybeSpilled = !firstPrevId || s.entries[0]?.id !== firstPrevId;
@@ -15988,7 +15795,7 @@
     else hostEl.appendChild(nextEl);
     return { layoutChanged: true };
   }
-  const CROSS_FLOOR_REPLY_GAP = 3;
+  const CROSS_FLOOR_REPLY_GAP = 2;
   const ICON_REPLY_JUMP_DOWN = `<svg class="mrj-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.25v9.5M4.5 9.25 8 12.75l3.5-3.5"/></svg>`;
   function computeCrossFloorReplyMap(entries, knownEntries = null) {
     const out = new Map();
@@ -16004,12 +15811,14 @@
           if (e.id) seenU.set(e.id, idx);
         } else if (e.id && (!renderedIds || !renderedIds.has(e.id))) {
           const tid = e.re?.entry || "";
-          if (!tid || out.has(tid) || (renderedU ? !renderedU.has(tid) : !seenU.has(tid))) continue;
+          if (!tid || (renderedU ? !renderedU.has(tid) : !seenU.has(tid))) continue;
           const uIdx = seenU.get(tid);
           const ok = renderedU
             ? (uIdx === undefined || idx > uIdx)
             : (idx > uIdx && (idx - uIdx - 1) >= CROSS_FLOOR_REPLY_GAP);
-          out.set(tid, ok ? { replyId: e.id, snippet: plainLine(e.text || "").slice(0, 64) } : null);
+          if (ok) {
+            out.set(tid, { replyId: e.id, snippet: plainLine(e.text || "").slice(0, 64) });
+          }
         }
       }
       return seenU;
@@ -16020,19 +15829,19 @@
       for (const e of list) if (e?.id) renderedIds.add(e.id);
       scan(knownEntries, renderedU, renderedIds);
     }
-    for (const [k, v] of [...out.entries()]) if (!v) out.delete(k);
     return out;
   }
   function replyJumpSig(replyJump) {
     if (!replyJump || !replyJump.replyId) return "";
-    return `${curLang()}:${replyJump.replyId}:${replyJump.snippet || ""}`;
+    return `${curLang()}:${replyJump.replyId}:${replyJump.unread ? 1 : 0}:${replyJump.snippet || ""}`;
   }
   function renderUserReplyJumpHtml(replyJump) {
     if (!replyJump || !replyJump.replyId) return "";
     const lbl = tx("collie.jumpToReply", "查看回复");
     const snip = (replyJump.snippet || "").trim();
     const tip = snip ? tx("collie.jumpToReplyTitle", "查看回复：{snip}", { snip }) : lbl;
-    return `<a class="mine-reply-jump" href="#" data-goto="${esc(replyJump.replyId)}" data-jump-reply="${esc(replyJump.replyId)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="mrj-lbl">${esc(lbl)}</span>${ICON_REPLY_JUMP_DOWN}</a>`;
+    const dotHtml = replyJump.unread ? `<span class="mrj-dot" aria-hidden="true"></span>` : "";
+    return `<a class="mine-reply-jump${replyJump.unread ? " is-unread" : ""}" href="#" data-goto="${esc(replyJump.replyId)}" data-jump-reply="${esc(replyJump.replyId)}" title="${esc(tip)}" aria-label="${esc(tip)}">${dotHtml}<span class="mrj-lbl">${esc(lbl)}</span>${ICON_REPLY_JUMP_DOWN}</a>`;
   }
   function patchUserReplyJumpInPlace(hostEl, curJump, replyJump, insertBeforeEl = null) {
     if (!hostEl) return { layoutChanged: false };
@@ -16049,13 +15858,19 @@
       const lbl = tx("collie.jumpToReply", "查看回复");
       const snip = (replyJump.snippet || "").trim();
       const tip = snip ? tx("collie.jumpToReplyTitle", "查看回复：{snip}", { snip }) : lbl;
+      const unread = !!replyJump.unread;
       if (curJump.dataset) {
         curJump.dataset.goto = replyJump.replyId;
         curJump.dataset.jumpReply = replyJump.replyId;
       }
       if (curJump.title !== tip) curJump.title = tip;
       if (curJump.getAttribute?.("aria-label") !== tip) curJump.setAttribute?.("aria-label", tip);
-      const lblEl = curJump.querySelector?.(".mrj-lbl");
+      curJump.classList?.toggle?.("is-unread", unread);
+      const curDot = curJump.querySelector?.(".mrj-dot"), lblEl = curJump.querySelector?.(".mrj-lbl");
+      if (unread && !curDot) {
+        const d = parseSuperNode(`<span class="mrj-dot" aria-hidden="true"></span>`);
+        if (d) curJump.insertBefore(d, lblEl?.parentNode === curJump ? lblEl : curJump.firstChild);
+      } else if (!unread && curDot?.parentNode === curJump) curJump.removeChild(curDot);
       if (lblEl && lblEl.textContent !== lbl) lblEl.textContent = lbl;
       curJump._rjSig = nextSig;
       return { layoutChanged: false };
@@ -18162,7 +17977,7 @@
     if (!hasPreDist && (!sc || sc.clientHeight <= 0)) return;
     const dist = hasPreDist ? opts.dist : (sc.scrollHeight - sc.scrollTop - sc.clientHeight);
     if (dist > AT_BOTTOM_PX && (!opts?.allowVisibleTail || !isCollieInVisibleTailReadZone(sc))) return;
-    commitChatRead(latestId, opts);
+    commitChatRead(latestId, { timelineOnly: true, ...opts });
     if (!opts?.skipJump) updateSuperJump(hasPreDist ? { dist } : undefined);
   }
   let olderGuardUntil = 0, collieScrollDir = 0;
@@ -18231,7 +18046,7 @@
       }
     }
     if (!advanceId) return;
-    commitChatRead(advanceId);
+    commitChatRead(advanceId, { timelineOnly: true });
     updateSuperJump();
     renderSide();
   }
@@ -26380,7 +26195,7 @@
         && prevMarkerStale && (!hydratedFromCache || liveSuperSynced)) {
         const latestLiveId = latestPersistedEntryId(liveEntries);
         if (latestLiveId && entryIdNum(latestLiveId) > prevCurN) {
-          commitChatRead(latestLiveId, { immediate: false, skipThreadsRender: true });
+          commitChatRead(latestLiveId, { immediate: false, timelineOnly: true, skipThreadsRender: true });
         }
       }
       const unreadNow = computeUnreadInfo(liveEntries, readCursorId);
@@ -26467,6 +26282,8 @@
       superThreadWorkerFingerprint(),
       spawnAttributionFingerprint(allEntries),
       superAsksGen,
+      _topicReadGen,
+      trFl || "",
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
       routerRegionErr ? `${routerRegionErr.code}:${routerRegionErr.kind || ""}:${routerRegionErr.at || ""}` : "",
@@ -26575,9 +26392,8 @@
         if (!c || c.role !== "collie" || !c.id || isHiddenSuperEntry(c)) continue;
         if (c.tone === "quota-switch" || c.tone === "peer-note") continue;
         if (Array.isArray(c.switch_options) && c.switch_options.length > 0) continue;
-        if (typeof c.re?.worker === "string" && c.re.worker.trim()) continue;
         const targetId = typeof c.re?.entry === "string" ? c.re.entry.trim() : "";
-        if (!targetId || targetId === c.id) continue;
+        if (!targetId || targetId === c.id || (c.re?.worker && String(c.re.who || "").trim() === String(c.re.worker).trim())) continue;
         if (seen.has(c.id)) continue;
         seen.add(c.id);
         const summary = inPlaceReplySummaryText(c);
@@ -26767,8 +26583,9 @@
       };
     }
     const targetId = q.entry || (q.worker ? findWorkerEventBeforeEntry(allEntries, q.worker, idx) : "");
-    const isWorkerQuote = !synthesizedTopic && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k)
-      || (targetId && (threadInfo.byId.get(targetId)?.role === "event" || knownThreadInfo.byId.get(targetId)?.role === "event")));
+    const tEnt = targetId ? (threadInfo.byId.get(targetId) || knownThreadInfo.byId.get(targetId)) : null;
+    const isHumanTarget = !!(targetId && (tEnt?.role === "user" || (tEnt?.role === "collie" && tEnt.pick) || /^(?:你|你选择了|You|You picked)$/.test(String(q.who || "").trim())));
+    const isWorkerQuote = !synthesizedTopic && !isHumanTarget && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k) || tEnt?.role === "event");
     const hasNamedTopic = !!(trTh && trTh.topic);
     const openRoot = trTh && (
       (trTh.totalCount >= 2 && (!isWorkerQuote || hasNamedTopic))
@@ -27147,7 +26964,13 @@
     const isSilentAck = ms?.kind === "silent_ack";
     const hasReaction = !!(ms && (ms.kind === "reaction" || (ms.kind === "silent_ack" && Array.isArray(ms.reactions) && ms.reactions.some((r) => !r.implicitSilentAck))));
     const isMsgState = !!ms && ms.kind !== "silent_ack" && ms.kind !== "reaction";
-    const replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    let replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    if (replyJump?.replyId) {
+      const jr = st.knownThreadInfo?.allMsgToRoot?.get(replyJump.replyId) || st.threadInfo?.allMsgToRoot?.get(replyJump.replyId) || eRoot || "";
+      const jTh = jr && (st.knownThreadInfo?.allThreads?.get(jr) || st.threadInfo?.allThreads?.get(jr));
+      const jTp = jr && st.topicByRoot?.get(jr);
+      if (jTh && !jTp?.closed && isTopicVisuallyUnread(jTh, jTp)) replyJump = { ...replyJump, unread: true };
+    }
     const rjSig = replyJumpSig(replyJump);
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtHasBody = !!(e.id && (getInlineDraft(e.id).trim() || getInlineFiles(e.id).length));
@@ -27920,11 +27743,16 @@
         if (allEntries[i]?.id) entryById.set(allEntries[i].id, allEntries[i]);
       }
       const adjacentInPlaceKeys = computeAdjacentInPlaceKeys(allEntries, [knownEntries, anchorWin?.inPlaceEntries]);
+      const topicByRoot = new Map();
+      for (const t of sup.topics || []) {
+        if (t?.root_id) topicByRoot.set(t.root_id, t);
+      }
       const st = {
         allEntries,
         adjacentInPlaceKeys,
         threadInfo: curThreadInfo,
         knownThreadInfo,
+        topicByRoot,
         entryById,
         inPlaceByTarget: indexSuperInPlaceReceipts(allEntries, [knownEntries, anchorWin?.inPlaceEntries], adjacentInPlaceKeys),
         inPlaceCollieReplies: indexInPlaceCollieReplies(allEntries, knownEntries),
@@ -29295,7 +29123,7 @@
       captureViewScroll("collie", null, navCur);
       syncCollieResizeBaseline();
       const afterId = latestPersistedEntryId();
-      if (afterId) commitChatRead(afterId, { immediate: true });
+      if (afterId) commitChatRead(afterId, { immediate: true, timelineOnly: true });
     };
     $("#super-jump")?.addEventListener("mousedown", (ev) => {
       if (isMainInlineFocused()) ev.preventDefault();
@@ -30887,8 +30715,20 @@
     }
     if (shouldCommitRead) {
       const latestBeforeSend = latestPersistedEntryId();
-      if (latestBeforeSend) commitChatRead(latestBeforeSend, { immediate: false });
+      if (latestBeforeSend) commitChatRead(latestBeforeSend, { immediate: false, timelineOnly: true });
     }
+    const advanceSentTopicRead = (sentId) => {
+      const rid = String(sentId || "").trim() || latestPersistedEntryId();
+      if (!rid) return;
+      const es = allKnownEntries(), info = computeReplyThreads(es), opts = { skipRender: true, skipWatermarkAdvance: true, skipNetwork: true, readEntryId: rid, topic: effTopic, entries: es, threadInfo: info };
+      if (normRe?.entry) markTopicReadByEntryId(normRe.entry, es, opts);
+      else if (activeThreadRoot && info.allThreads?.has(activeThreadRoot)) markTopicRead(info.allThreads.get(activeThreadRoot), { id: rid }, opts);
+      else if (effTopic) {
+        const tk = cleanTopicReadKey(effTopic), hit = tk && [...(info.allThreads?.values() || [])].find((th) => cleanTopicReadKey(th.topic) === tk);
+        if (hit) markTopicRead(hit, { id: rid }, opts);
+        else if (tk) markTopicReadByEntryId(rid, es, opts);
+      }
+    };
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
@@ -30964,12 +30804,18 @@
     if (mine) {
       mine.id = r?.entry || mine.id || "";
       if (mine.id) rememberPromotedPending(mine.id, mine._localId);
+    }
+    const sentId = mine?.id || r?.entry || "";
+    if (sentId) {
+      advanceSentTopicRead(sentId);
+      if (shouldCommitRead) commitChatRead(sentId, { immediate: true, timelineOnly: true });
+    }
+    if (mine) {
       const idx = pendingSays.indexOf(mine);
       const inSup = !mine.id || sup.entries.some((e) => e.id === mine.id);
       if (idx >= 0 && inSup) {
         mine.pending = false;
         clearPendingSayTimer(mine._localId);
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
         pendingSays.splice(idx, 1);
         renderSuper();
         if (narrow() && view === "collie" && !!document.body?.classList?.contains("show-main")) {
@@ -30981,7 +30827,6 @@
         // Keep mine.pending active across the brief HTTP->SSE handoff so the
         // breathing green paw transitions seamlessly into is-processing / is-queued
         // without an intermediate blink; clear automatically if SSE lags.
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
         clearPendingSayTimer(mine._localId);
         const lk = mine._localId;
         if (lk) {
@@ -30996,10 +30841,7 @@
         renderSuper();
       } else {
         mine.pending = false;
-        if (mine.id && shouldCommitRead) commitChatRead(mine.id, { immediate: true });
       }
-    } else if (r?.entry && shouldCommitRead) {
-      commitChatRead(r.entry, { immediate: true });
     }
     if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
@@ -31333,7 +31175,7 @@
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
       markDecisionJustSettled(id);
     }
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead, skipNetwork: true });
     const reWho = e?.role === "user" ? tx("common.you", "你") : identityDisplayName();
     const reObj = prevQuote
       ? { entry: e ? e.id : id, who: reWho, text: prevQuote, excerpt: true }
@@ -31565,8 +31407,8 @@
     const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead });
     const switchIdxRaw = b.dataset.switchOptIdx;
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !shouldCommitRead, skipNetwork: switchIdxRaw === undefined || switchIdxRaw === "" });
     if (switchIdxRaw !== undefined && switchIdxRaw !== "") {
       const switchIdx = Number(switchIdxRaw);
       renderSuper({ force: true });
@@ -55936,9 +55778,12 @@
       if (isStub && !unread && !th.topic && !isPinned) continue;
       const latestAt = toValidTs(th.latest?.at), recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
       if (recent) nextExpireAt = Math.min(nextExpireAt || (latestAt + recentMs), latestAt + recentMs);
-      const tier = hasBlockedWorker ? 0 : pending ? 1 : hasActiveWorker || hasCollieBusy ? 2
-        : unread && !isStub ? 3 : unread ? 3.5 : hasWaitingTimer ? 4
-          : progress && progress.done < progress.total ? 5 : recent ? 5.5 : progress ? 6 : isStub ? 8 : 7;
+      const unreadReady = unread && !hasActiveWorker && !hasCollieBusy;
+      const tier = hasBlockedWorker ? 0 : pending ? 1
+        : unreadReady && !isStub ? 2 : unreadReady ? 2.5
+          : hasActiveWorker || hasCollieBusy ? 3
+            : hasWaitingTimer ? 4
+              : progress && progress.done < progress.total ? 5 : recent ? 5.5 : progress ? 6 : isStub ? 8 : 7;
       allRows.push({ th, tier, isClosed, isPinned, isStub, pending, pendingKind, unread, hasCollieBusy,
         hasBlockedWorker, hasActiveWorker, activeWorkers, hasWaitingTimer, waitingTimerNextRun, latestAt,
         isRecentlyActive: recent, inProgress, progress,
@@ -55986,7 +55831,7 @@
       topicRenderKey(),
       [...pendingById].map(([id, k]) => id + ":" + k).join(",") + "|" + [[...dismissedLocal].join(","), [...pickedReplyOpts.keys()].join(","), pendingSays.length ? String(pendingSays.at(-1)?._localId || pendingSays.length) : ""].join(";"),
       topics.map((t) => (t?.active_workers || []).map((n) => { const w = workerByName.get(n), a = agentByName.get(n); return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}`; }).join(",")).join(";"),
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, _sessionReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;

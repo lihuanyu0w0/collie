@@ -1012,10 +1012,12 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		ChatRevision:    st.ChatRevision,
 		Pinned:          slices.Clone(st.Pinned),
 		PinnedTopics:    slices.Clone(st.PinnedTopics),
-		ClosedTopics:    cloneStringMap(st.ClosedTopics),
-		PendingIDs:      slices.Clone(st.PendingIDs),
-		LastReadEntryID: st.LastReadEntryID,
-		Settings:        cloneSettingsForFlush(st.Settings),
+		ClosedTopics:     cloneStringMap(st.ClosedTopics),
+		PendingIDs:       slices.Clone(st.PendingIDs),
+		LastReadEntryID:  st.LastReadEntryID,
+		TopicReadFloor:   st.TopicReadFloor,
+		TopicReadCursors: cloneStringMap(st.TopicReadCursors),
+		Settings:         cloneSettingsForFlush(st.Settings),
 	}
 	var h flushSigHasher
 	if st.Triggers != nil {
@@ -1137,10 +1139,12 @@ func cloneStateForFlush(st *State) *State {
 		ChatRevision:    st.ChatRevision,
 		Pinned:          slices.Clone(st.Pinned),
 		PinnedTopics:    slices.Clone(st.PinnedTopics),
-		ClosedTopics:    cloneStringMap(st.ClosedTopics),
-		PendingIDs:      slices.Clone(st.PendingIDs),
-		LastReadEntryID: st.LastReadEntryID,
-		Settings:        cloneSettingsForFlush(st.Settings),
+		ClosedTopics:     cloneStringMap(st.ClosedTopics),
+		PendingIDs:       slices.Clone(st.PendingIDs),
+		LastReadEntryID:  st.LastReadEntryID,
+		TopicReadFloor:   st.TopicReadFloor,
+		TopicReadCursors: cloneStringMap(st.TopicReadCursors),
+		Settings:         cloneSettingsForFlush(st.Settings),
 	}
 	if st.Triggers != nil {
 		cp.Triggers = make([]*Trigger, 0, len(st.Triggers))
@@ -1256,6 +1260,8 @@ func stateSilentlyChangedSinceSnapshot(snap, cur *State, saved *flushCache) bool
 	}
 	if cur.Seq != snap.Seq ||
 		cur.LastReadEntryID != snap.LastReadEntryID ||
+		cur.TopicReadFloor != snap.TopicReadFloor ||
+		!maps.Equal(cur.TopicReadCursors, snap.TopicReadCursors) ||
 		len(cur.Triggers) != expectedTriggers ||
 		len(cur.Threads) != len(snap.Threads) ||
 		len(cur.Workers) != expectedWorkers ||

@@ -50,6 +50,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Threads:  maps.Clone(sp.st.Threads), Workers: sp.st.Workers,
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
 		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID,
+		TopicReadFloor: sp.st.TopicReadFloor, TopicReadCursors: maps.Clone(sp.st.TopicReadCursors),
 		offWindowAcks: maps.Clone(sp.st.offWindowAcks), routerKV: maps.Clone(sp.st.routerKV),
 	}
 	for i, e := range sp.st.Entries {
@@ -244,6 +245,20 @@ func (sp *Super) writeHumanReceipt(tx sqlExecer, next *Super, key humanKey) (boo
 				return false, err
 			}
 		}
+		if next.st.TopicReadFloor != sp.st.TopicReadFloor {
+			if err := execOneChangedRow(tx, upsertKVSQL, "topic_read_floor", next.st.TopicReadFloor); err != nil {
+				return false, err
+			}
+		}
+		if !maps.Equal(next.st.TopicReadCursors, sp.st.TopicReadCursors) {
+			raw, err := json.Marshal(pruneTopicReadCursorsMap(next.st.TopicReadCursors, next.st.ClosedTopics, next.st.TopicReadFloor, 0))
+			if err != nil {
+				return false, err
+			}
+			if err := execOneChangedRow(tx, upsertKVSQL, "topic_read_cursors", string(raw)); err != nil {
+				return false, err
+			}
+		}
 	}
 	if !maps.Equal(next.st.ClosedTopics, sp.st.ClosedTopics) {
 		raw, err := json.Marshal(normalizeClosedTopics(next.st.ClosedTopics))
@@ -304,6 +319,7 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 	sp.st.PendingIDs, sp.st.Dismissed = next.st.PendingIDs, next.st.Dismissed
 	sp.st.ClosedTopics = next.st.ClosedTopics
 	sp.st.Seq, sp.st.LastReadEntryID = next.st.Seq, next.st.LastReadEntryID
+	sp.st.TopicReadFloor, sp.st.TopicReadCursors = next.st.TopicReadFloor, next.st.TopicReadCursors
 	sp.st.routerKV, sp.st.offWindowAcks = next.st.routerKV, next.st.offWindowAcks
 	sp.dreamSkills, sp.dreamSkillsLoaded = next.dreamSkills, next.dreamSkillsLoaded
 	sp.routerMissed, sp.routerMissedLoaded = next.routerMissed, next.routerMissedLoaded
@@ -320,7 +336,7 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 			delete(sp.saved.threads, id)
 			delete(sp.saved.search, "thread:"+id)
 		}
-		for _, key := range []string{"seq", "pending_ids", "dismissed", "closed_topics", "last_read_entry_id", kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, dreamSkillSuggestionsKVKey} {
+		for _, key := range []string{"seq", "pending_ids", "dismissed", "closed_topics", "last_read_entry_id", "topic_read_floor", "topic_read_cursors", kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, dreamSkillSuggestionsKVKey} {
 			delete(sp.saved.kv, key)
 		}
 	}

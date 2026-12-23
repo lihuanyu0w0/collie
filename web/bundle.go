@@ -268,6 +268,15 @@ func stripJSCommentLines(src []byte) []byte {
 	// and `{` after `)` is recognized as a control-flow block (kind 1 or 2).
 	var parenStack []byte
 	var braceStack []bool
+	type declFrame struct {
+		kind         byte // 1 = const, 2 = let
+		braceDepth   int
+		parenDepth   int
+		bracketDepth int
+	}
+	var activeDecls []declFrame
+	var justClosedDecl byte
+	bracketDepth := 0
 	inBlock := false
 	blockHasNewline := false
 	var inStr byte // '\'' or '"' for strings (including backslash-continued lines)
@@ -275,11 +284,13 @@ func stripJSCommentLines(src []byte) []byte {
 	afterDot := false
 	var lastKwParen byte
 	afterCtrlBlockHead := false
+	afterFuncExprHead := false
 	justClosedCtrlBlock := false
 	lastSemiSafeDrop := false
 	canStartSemiDrop := false
 	stmtStart := true
 	inFuncDecl := false
+	inFuncExpr := false
 	afterNewKw := false
 	lineStart := true
 	var identBuf [16]byte
@@ -292,6 +303,33 @@ func stripJSCommentLines(src []byte) []byte {
 	}
 	isIdentPart := func(c byte) bool {
 		return isIdentStart(c) || (c >= '0' && c <= '9')
+	}
+	declLookaheadOK := func(kind byte, pos int) (int, bool) {
+		p := pos
+		for p < n && (src[p] == ' ' || src[p] == '\t') {
+			p++
+		}
+		if p >= n {
+			return pos, false
+		}
+		nxt := src[p]
+		if nxt == '{' || (kind == 1 && nxt == '[') {
+			return p, true
+		}
+		if isIdentStart(nxt) {
+			if kind == 2 {
+				q := p
+				for q < n && isIdentPart(src[q]) {
+					q++
+				}
+				w := string(src[p:q])
+				if w == "in" || w == "instanceof" {
+					return pos, false
+				}
+			}
+			return p, true
+		}
+		return pos, false
 	}
 	isRegexKeyword := func(word []byte) bool {
 		switch string(word) {
@@ -326,7 +364,7 @@ func stripJSCommentLines(src []byte) []byte {
 		return false
 	}
 	canDropJSSpace := func(prev, next byte) bool {
-		if (prev == '"' || prev == '\'') && isIdentStart(next) {
+		if (prev == '"' || prev == '\'' || prev == '`') && isIdentStart(next) {
 			return true
 		}
 		if isIdentPart(prev) && (next == '"' || next == '\'') {
@@ -414,7 +452,7 @@ func stripJSCommentLines(src []byte) []byte {
 			if len(out) >= 2 {
 				prev2 = out[len(out)-2]
 			}
-			canElide := justClosedCtrlBlock || last == '\n' || last == ';' || last == '{' || last == ',' || last == '(' || last == '[' || last == ':' || last == '=' || last == '?' ||
+			canElide := justClosedCtrlBlock || (afterCtrlBlockHead && last == ')') || last == '\n' || last == ';' || last == '{' || last == ',' || last == '(' || last == '[' || last == ':' || last == '=' || last == '?' ||
 				(last == '&' && prev2 == '&') || (last == '|' && prev2 == '|') || (last == '>' && prev2 == '=')
 			if !canElide {
 				out = append(out, '\n')
@@ -614,11 +652,14 @@ func stripJSCommentLines(src []byte) []byte {
 				afterDot = false
 				lastKwParen = 0
 				afterCtrlBlockHead = false
+				afterFuncExprHead = false
 				justClosedCtrlBlock = false
+				justClosedDecl = 0
 				canStartSemiDrop = true
 				lastSemiSafeDrop = false
 				stmtStart = false
 				inFuncDecl = false
+				inFuncExpr = false
 				continue
 			}
 		}
@@ -634,10 +675,24 @@ func stripJSCommentLines(src []byte) []byte {
 				(c == '?' && i+1 < n && (src[i+1] == ' ' || src[i+1] == '\t' || src[i+1] == '.' || (src[i+1] == '?' && (i+2 >= n || src[i+2] != '='))) && prev != '?') ||
 				(c == '&' && i+1 < n && src[i+1] == '&' && (i+2 >= n || src[i+2] != '=') && prev != '&') ||
 				(c == '|' && prev != '|' && (i+1 >= n || (src[i+1] != '=' && !(src[i+1] == '|' && i+2 < n && src[i+2] == '=')))) ||
+				(c == '=' && i+1 < n && src[i+1] == '=' && prev != '=' && prev != '!' && prev != '<' && prev != '>') ||
+				(c == '!' && i+1 < n && src[i+1] == '=' && prev != '!') ||
 				(prev == '+' && prev2 != '+' && c != '+' && c != '=') ||
 				(prev == '-' && prev2 != '-' && c != '-' && c != '=') ||
+				(prev == '>' && c != '>' && c != '=') ||
 				prev == '*' || prev == '%' || prev == '^' || prev == '<' {
 				out = out[:len(out)-1]
+			}
+		}
+		if len(out) > 0 && out[len(out)-1] == '\n' {
+			justClosedDecl = 0
+			for len(activeDecls) > 0 {
+				top := activeDecls[len(activeDecls)-1]
+				if top.braceDepth == len(braceStack) && top.parenDepth == len(parenStack) && top.bracketDepth == bracketDepth {
+					activeDecls = activeDecls[:len(activeDecls)-1]
+				} else {
+					break
+				}
 			}
 		}
 		lineStart = false
@@ -648,10 +703,13 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
+			justClosedDecl = 0
 			canStartSemiDrop = false
 			lastSemiSafeDrop = false
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			i++
 			continue
 		}
@@ -666,10 +724,13 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
+			justClosedDecl = 0
 			canStartSemiDrop = false
 			lastSemiSafeDrop = false
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			afterNewKw = false
 			i++
 			continue
@@ -679,16 +740,20 @@ func stripJSCommentLines(src []byte) []byte {
 			if len(tmplStack) > 0 && tmplStack[len(tmplStack)-1] > 0 {
 				tmplStack[len(tmplStack)-1]++
 			}
+			isArrowBody := len(out) >= 2 && out[len(out)-2] == '=' && out[len(out)-1] == '>'
 			isBlock := afterCtrlBlockHead
 			braceStack = append(braceStack, isBlock)
 			afterCtrlBlockHead = false
+			stmtStart = isBlock || isArrowBody || afterFuncExprHead
+			afterFuncExprHead = false
+			justClosedDecl = 0
 			exprAllowed = true
 			afterDot = false
 			lastKwParen = 0
 			canStartSemiDrop = false
 			lastSemiSafeDrop = false
-			stmtStart = isBlock
 			inFuncDecl = false
+			inFuncExpr = false
 			out = append(out, c)
 			i++
 			continue
@@ -704,9 +769,12 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
+			justClosedDecl = 0
 			canStartSemiDrop = true
 			lastSemiSafeDrop = false
 			inFuncDecl = false
+			inFuncExpr = false
 			afterNewKw = false
 			if len(tmplStack) > 0 && tmplStack[len(tmplStack)-1] > 0 {
 				tmplStack[len(tmplStack)-1]--
@@ -718,6 +786,9 @@ func stripJSCommentLines(src []byte) []byte {
 				justClosedCtrlBlock = braceStack[len(braceStack)-1]
 				braceStack = braceStack[:len(braceStack)-1]
 			}
+			for len(activeDecls) > 0 && activeDecls[len(activeDecls)-1].braceDepth > len(braceStack) {
+				activeDecls = activeDecls[:len(activeDecls)-1]
+			}
 			stmtStart = justClosedCtrlBlock
 			i++
 			continue
@@ -728,11 +799,16 @@ func stripJSCommentLines(src []byte) []byte {
 			if inFuncDecl {
 				parenStack = append(parenStack, 2)
 				inFuncDecl = false
+			} else if inFuncExpr {
+				parenStack = append(parenStack, 3)
+				inFuncExpr = false
 			} else {
 				parenStack = append(parenStack, lastKwParen)
 			}
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
+			justClosedDecl = 0
 			canStartSemiDrop = false
 			stmtStart = false
 			exprAllowed = true
@@ -750,11 +826,17 @@ func stripJSCommentLines(src []byte) []byte {
 				pKind = parenStack[len(parenStack)-1]
 				parenStack = parenStack[:len(parenStack)-1]
 			}
+			for len(activeDecls) > 0 && activeDecls[len(activeDecls)-1].parenDepth > len(parenStack) {
+				activeDecls = activeDecls[:len(activeDecls)-1]
+			}
 			exprAllowed = pKind == 1
-			afterCtrlBlockHead = pKind != 0
+			afterCtrlBlockHead = pKind == 1 || pKind == 2
+			afterFuncExprHead = pKind == 3
+			justClosedDecl = 0
 			canStartSemiDrop = pKind == 0
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			afterDot = false
 			lastKwParen = 0
 			afterNewKw = false
@@ -768,6 +850,33 @@ func stripJSCommentLines(src []byte) []byte {
 				i++
 			}
 			word := src[start:i]
+			prevClosedDecl := justClosedDecl
+			justClosedDecl = 0
+			if stmtStart && !afterDot && !inFuncDecl && !inFuncExpr && (len(word) == 5 && string(word) == "const" || len(word) == 3 && string(word) == "let") {
+				dk := byte(1)
+				if len(word) == 3 {
+					dk = 2
+				}
+				if nextPos, ok := declLookaheadOK(dk, i); ok {
+					if prevClosedDecl == dk && len(out) > 0 && out[len(out)-1] == ';' {
+						out[len(out)-1] = ','
+						i = nextPos
+						activeDecls = append(activeDecls, declFrame{kind: dk, braceDepth: len(braceStack), parenDepth: len(parenStack), bracketDepth: bracketDepth})
+						exprAllowed = false
+						afterDot = false
+						lastKwParen = 0
+						afterCtrlBlockHead = false
+						afterFuncExprHead = false
+						canStartSemiDrop = false
+						stmtStart = false
+						inFuncDecl = false
+						inFuncExpr = false
+						afterNewKw = false
+						continue
+					}
+					activeDecls = append(activeDecls, declFrame{kind: dk, braceDepth: len(braceStack), parenDepth: len(parenStack), bracketDepth: bracketDepth})
+				}
+			}
 			foldedLit := false
 			isTrue := len(word) == 4 && string(word) == "true"
 			isFalse := len(word) == 5 && string(word) == "false"
@@ -820,9 +929,11 @@ func stripJSCommentLines(src []byte) []byte {
 				exprAllowed = false
 				lastKwParen = 0
 				afterCtrlBlockHead = false
+				afterFuncExprHead = false
 				canStartSemiDrop = true
 				stmtStart = false
 				inFuncDecl = false
+				inFuncExpr = false
 				afterNewKw = false
 				afterDot = false
 			} else {
@@ -837,12 +948,17 @@ func stripJSCommentLines(src []byte) []byte {
 						lastKwParen = condParenKind(identBuf[:wlen])
 					}
 					afterCtrlBlockHead = isDirectCtrlBlockKw(identBuf[:wlen])
+					afterFuncExprHead = false
 					canStartSemiDrop = !afterCtrlBlockHead
-					if inFuncDecl {
-						// Function name identifier; keep inFuncDecl until `(`.
+					if inFuncDecl || inFuncExpr {
+						// Function name identifier; keep inFuncDecl/inFuncExpr until `(`.
 						stmtStart = false
-					} else if stmtStart && wstr == "function" {
-						inFuncDecl = true
+					} else if wstr == "function" {
+						if stmtStart {
+							inFuncDecl = true
+						} else {
+							inFuncExpr = true
+						}
 						stmtStart = false
 					} else if stmtStart && wstr == "async" {
 						// Keep stmtStart across `async function ...`.
@@ -853,26 +969,36 @@ func stripJSCommentLines(src []byte) []byte {
 					exprAllowed = false
 					lastKwParen = 0
 					afterCtrlBlockHead = false
+					afterFuncExprHead = false
 					canStartSemiDrop = true
 					stmtStart = false
 					afterNewKw = false
-					// Keep inFuncDecl if it's a long function name (>16 chars).
+					// Keep inFuncDecl/inFuncExpr if it's a long function name (>16 chars).
 				}
 			}
 			continue
 		}
+		justClosedDecl = 0
 		if c == ']' {
 			if len(out) >= 2 && out[len(out)-1] == ',' && out[len(out)-2] != '[' && out[len(out)-2] != ',' {
 				out = out[:len(out)-1]
+			}
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+			for len(activeDecls) > 0 && activeDecls[len(activeDecls)-1].bracketDepth > bracketDepth {
+				activeDecls = activeDecls[:len(activeDecls)-1]
 			}
 			out = append(out, c)
 			exprAllowed = false
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = true
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			afterNewKw = false
 			i++
 			continue
@@ -889,9 +1015,11 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = true
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			afterNewKw = false
 			i++
 			continue
@@ -903,9 +1031,11 @@ func stripJSCommentLines(src []byte) []byte {
 				afterDot = false
 				lastKwParen = 0
 				afterCtrlBlockHead = false
+				afterFuncExprHead = false
 				canStartSemiDrop = false
 				stmtStart = false
 				inFuncDecl = false
+				inFuncExpr = false
 				i += 3
 				continue
 			}
@@ -914,9 +1044,11 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = true
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = false
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			i++
 			continue
 		}
@@ -926,9 +1058,11 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = true
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = false
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			i += 2
 			continue
 		}
@@ -938,9 +1072,11 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = true
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = false
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			i++
 			continue
 		}
@@ -950,27 +1086,42 @@ func stripJSCommentLines(src []byte) []byte {
 			afterDot = false
 			lastKwParen = 0
 			afterCtrlBlockHead = false
+			afterFuncExprHead = false
 			canStartSemiDrop = true
 			stmtStart = false
 			inFuncDecl = false
+			inFuncExpr = false
 			i += 2
 			continue
 		}
 		out = append(out, c)
+		if c == '[' {
+			bracketDepth++
+		}
 		afterDot = false
 		lastKwParen = 0
 		afterNewKw = false
 		afterCtrlBlockHead = false
+		afterFuncExprHead = false
 		if c == ';' {
 			lastSemiSafeDrop = canStartSemiDrop
 			canStartSemiDrop = false
 			stmtStart = true
 			inFuncDecl = false
+			inFuncExpr = false
+			if len(activeDecls) > 0 {
+				top := activeDecls[len(activeDecls)-1]
+				if top.braceDepth == len(braceStack) && top.parenDepth == len(parenStack) && top.bracketDepth == bracketDepth {
+					activeDecls = activeDecls[:len(activeDecls)-1]
+					justClosedDecl = top.kind
+				}
+			}
 		} else {
 			canStartSemiDrop = false
 			stmtStart = false
-			if !(inFuncDecl && c == '*') {
+			if !((inFuncDecl || inFuncExpr) && c == '*') {
 				inFuncDecl = false
+				inFuncExpr = false
 			}
 		}
 		// Punctuators/operators after which a regex literal can start.

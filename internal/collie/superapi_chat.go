@@ -399,6 +399,19 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		origin.EntryID = entryID
 		next.humanWrite.origin = origin
 	}
+	if entryID != "" {
+		readEnt := next.findEntryLocked(entryID)
+		if readEnt == nil {
+			readEnt = pickTarget
+		}
+		if readEnt == nil {
+			readEnt = reTarget
+		}
+		next.advanceTopicReadForEntryLocked(readEnt, entryID, false)
+		if reTarget != nil && reTarget != readEnt {
+			next.advanceTopicReadForEntryLocked(reTarget, entryID, false)
+		}
+	}
 	afterPending := next.pendingLocked(now)
 	_, err := sp.commitHumanWriteLocked(writeCtx, next, humanKey{})
 	if err != nil {

@@ -391,6 +391,24 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 			ph.Write([]byte{0})
 		}
 	}
+	if sp.st.TopicReadFloor != "" || len(sp.st.TopicReadCursors) > 0 {
+		ph.Write([]byte{3})
+		ph.Write([]byte(sp.st.TopicReadFloor))
+		ph.Write([]byte{0})
+		if len(sp.st.TopicReadCursors) > 0 {
+			tkeys := make([]string, 0, len(sp.st.TopicReadCursors))
+			for k := range sp.st.TopicReadCursors {
+				tkeys = append(tkeys, k)
+			}
+			sort.Strings(tkeys)
+			for _, k := range tkeys {
+				ph.Write([]byte(k))
+				ph.Write([]byte{0})
+				ph.Write([]byte(sp.st.TopicReadCursors[k]))
+				ph.Write([]byte{0})
+			}
+		}
+	}
 	copy(d.pinsHash[:], ph.Sum(nil)[:16])
 
 	sh := sha256.New()

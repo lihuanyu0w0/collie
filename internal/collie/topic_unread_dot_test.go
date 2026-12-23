@@ -540,13 +540,13 @@ async function runSuite(label, appSrc) {
     label + ": collapsed button aria-label preserves visible name + unread cue"
   );
 
-  // ── 4) 4-tier sort: Tier 0 pending > Tier 1 running worker > Tier 2 unread > Tier 3 history ──
+  // ── 4) 4-tier sort: Tier 0/1 stuck/pending > Tier 2 unread > Tier 3 running worker > Tier 4 history ──
   const tierEntries = [
     ...burstEntries,
-    // Older Tier 0 pending (--opt)
+    // Older Tier 1 pending (--opt)
     { id: "e10", role: "user", text: "准备灰度", at: atSec(70), topic: "灰度拍板" },
     { id: "e11", role: "collie", text: "选方案 1 还是方案 2？", at: atSec(75), re: { entry: "e10" }, topic: "灰度拍板", options: ["方案 1", "方案 2"] },
-    // Running worker topic (user spoke last -> read, Tier 1 above unread)
+    // Running worker topic (user spoke last -> read, Tier 3 below unread conclusions)
     { id: "e12", role: "user", text: "跑压测回归", at: atSec(140), topic: "在跑压测" },
   ];
   const tierWorkers = [
@@ -563,8 +563,8 @@ async function runSuite(label, appSrc) {
   T.renderSuper({ force: true });
   assert.deepEqual(
     rowOrder(),
-    ["e10", "e12", "e5", "e3", "e1"],
-    label + ": 4-tier sort must place pending (e10) > running (e12) > unread (e5, e3, e1); got " + JSON.stringify(rowOrder())
+    ["e10", "e5", "e3", "e1", "e12"],
+    label + ": 4-tier sort must place pending (e10) > unread (e5, e3, e1) > running (e12); got " + JSON.stringify(rowOrder())
   );
   assert.ok(
     rowOf("e10").includes('class="th-pop-cue is-opt"') && !rowOf("e10").includes("th-pop-cue is-unread"),
@@ -850,9 +850,23 @@ async function runSuite(label, appSrc) {
   const unreadActivePart = unreadHistIdx > 0 ? unreadStubHtml.slice(0, unreadHistIdx) : unreadStubHtml;
   assert.ok(unreadActivePart.includes('data-th-pick="e12"') && H6.rowOf("e12").includes('data-th-unread="1"') && H6.rowOf("e12").includes("is-active"), label + ": unread 2-msg topic stays in active zone instead of hiding in history");
 
-  // ── 15) A6: Single ungrouped unread entry (totalCount===1, topic==="") clears immediately on open + out-of-order read persists across refresh + main-chat scroll-to-read clears visible unread topic ──
+  // ── 15) A6: Single ungrouped unread entry clears immediately on open + out-of-order read persists via server topic_read_cursors (zero localStorage patch) + main-chat viewport requires >=1.4s dwell (no 0ms fast-scroll swallow) ──
   const a6Storage = new Map();
+  const a6ServerCursors = Object.create(null);
+  let a6ServerFloor = "e2";
+  const a6Fetch = async (url, init = {}) => {
+    if (String(url).startsWith("/api/chat/read")) {
+      const b = init.body ? JSON.parse(init.body) : {};
+      if (b.entry_id && Array.isArray(b.topic_keys)) {
+        for (const k of b.topic_keys) a6ServerCursors[k] = b.entry_id;
+      }
+      const res = { ok: true, last_read_entry_id: "e2", topic_read_floor: a6ServerFloor, topic_read_cursors: { ...a6ServerCursors } };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => res, text: async () => JSON.stringify(res) };
+    }
+    return { ok: false, status: 401, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "{}" };
+  };
   const H7 = createHarness(label + " (a6-single-and-persist)", appSrc, a6Storage);
+  H7.ctx.fetch = a6Fetch;
   const a6Entries = [
     { id: "e1", role: "user", text: "旧消息", at: hAgo(2), topic: "旧话题" },
     { id: "e2", role: "collie", text: "旧结论", at: hAgo(1.9), re: { entry: "e1" }, topic: "旧话题" },
@@ -882,30 +896,41 @@ async function runSuite(label, appSrc) {
   assert.equal(H7.T.getReadCursorId(), "e2", label + " [A6]: opening lone ungrouped e5 does not prematurely skip unread Topic X");
   H7.T.closeThreadDrawer({ immediate: true });
 
-  // Out-of-order read of Topic Y (e7) + e5 persists across simulated page reload via collie.topicRead!
+  // Out-of-order read of Topic Y (e7) + e5 persists via server topic_read_cursors (NO single-device localStorage collie.topicRead)!
   H7.T.openThreadDrawer("e6", "e7", "e7", { immediate: true });
   assert.ok(!H7.rowOf("e6").includes('data-th-unread="1"'), label + " [A6]: opening Topic Y clears its unread dot");
-  assert.ok(a6Storage.has("collie.topicRead"), label + " [A6]: out-of-order topic reads persist to collie.topicRead");
+  assert.equal(a6Storage.has("collie.topicRead"), false, label + " [A6]: legacy localStorage collie.topicRead must never be written");
+  assert.equal(a6ServerCursors["e5"], "e5", label + " [A6]: server topic_read_cursors received scoped cursor for e5");
+  assert.equal(a6ServerCursors["e6"], "e7", label + " [A6]: server topic_read_cursors received scoped cursor for Topic Y");
   H7.T.closeThreadDrawer({ immediate: true });
 
-  const H7Reload = createHarness(label + " (a6-reloaded)", appSrc, a6Storage);
+  const H7Reload = createHarness(label + " (a6-reloaded)", appSrc, new Map());
+  H7Reload.ctx.fetch = a6Fetch;
   H7Reload.T.setView("collie");
   H7Reload.T.setState({ agents: [] });
-  H7Reload.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", entries: a6Entries, workers: [], pending: [] });
+  H7Reload.scroller.clientHeight = 160;
+  H7Reload.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", topic_read_floor: a6ServerFloor, topic_read_cursors: { ...a6ServerCursors }, entries: a6Entries, workers: [], pending: [] });
   H7Reload.ctx.window.CollieI18n.setLang("zh");
   H7Reload.scroller.scrollTop = 0;
   H7Reload.T.renderSuper({ force: true });
-  assert.ok(!H7Reload.rowOf("e5").includes('data-th-unread="1"'), label + " [A6-reload]: single ungrouped e5 stays read across reload");
-  assert.ok(!H7Reload.rowOf("e6").includes('data-th-unread="1"'), label + " [A6-reload]: Topic Y stays read across reload");
+  assert.ok(!H7Reload.rowOf("e5").includes('data-th-unread="1"'), label + " [A6-reload]: single ungrouped e5 stays read across reload via server topic_read_cursors");
+  assert.ok(!H7Reload.rowOf("e6").includes('data-th-unread="1"'), label + " [A6-reload]: Topic Y stays read across reload via server topic_read_cursors");
   assert.ok(H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-reload]: untouched Topic X remains unread across reload");
 
-  // Scrolling Topic X (e4) into main-chat viewport clears its unread dot immediately!
+  // Fast-scrolling Topic X (e4) from offscreen into viewport must NOT mark read at 0ms/500ms; dwelling >=1.4s clears its unread dot!
   const e4Node = H7Reload.nodeOf("e4");
   assert.ok(e4Node, label + " [A6-scroll]: layout node for e4 exists");
-  H7Reload.advanceTime(2500);
-  H7Reload.scroller.scrollTop = Math.max(0, e4Node.y - 40);
+  H7Reload.scroller.scrollTop = 0;
   H7Reload.scroller.dispatch("scroll");
-  assert.ok(!H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-scroll]: scrolling Topic X into viewport clears its unread dot immediately");
+  H7Reload.advanceTime(2500);
+  assert.ok(H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-scroll]: offscreen Topic X stays unread after 2.5s");
+  H7Reload.scroller.scrollTop = Math.max(0, e4Node.y - 20);
+  H7Reload.scroller.dispatch("scroll");
+  assert.ok(H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-scroll]: 0ms fast scroll must NOT immediately swallow Topic X unread");
+  H7Reload.advanceTime(500);
+  assert.ok(H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-scroll]: 500ms brief scroll-over must NOT swallow Topic X unread");
+  H7Reload.advanceTime(1250);
+  assert.ok(!H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-scroll]: dwelling >=1.4s on Topic X clears its unread dot");
 }
 
 (async () => {

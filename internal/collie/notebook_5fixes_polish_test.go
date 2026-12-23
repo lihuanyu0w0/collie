@@ -592,8 +592,8 @@ async function runSuite(label, src) {
   // Fix 5: Strict priority order + breathing divider strictly between dynamic/attention and quiet tracked rows
   assert.deepEqual(
     titles,
-    ["置顶主题", "主链路拍板", "纯在跑话题", "任务带在跑", "错挂目标话题B", "静态未完2/4", "静态已完成3/3"],
-    label + ": Fix 5 enforces pinned > pending > running workers > unread > quiet incomplete tasks > 100% done tasks; got " + JSON.stringify(titles),
+    ["置顶主题", "主链路拍板", "错挂目标话题B", "纯在跑话题", "任务带在跑", "静态未完2/4", "静态已完成3/3"],
+    label + ": Fix 5 enforces pinned > pending > unread > running workers > quiet incomplete tasks > 100% done tasks; got " + JSON.stringify(titles),
   );
   const sepIdx = html.indexOf('class="np-th-calm-sep"');
   const unreadIdx = html.indexOf(">错挂目标话题B<");

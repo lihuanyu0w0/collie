@@ -419,7 +419,7 @@ const ctx = {
     const body = init.body ? JSON.parse(init.body) : null;
     fetchCalls.push({ url: String(url), method: init.method || "GET", body });
     if (String(url).includes("/api/chat/read")) {
-      if (body?.entry_id) serverLastRead = body.entry_id;
+      if (body?.entry_id && (!body.topic_keys?.length || body.advance_global || body.timeline_only)) serverLastRead = body.entry_id;
       return { ok: true, status: 200, json: async () => ({ ok: true, last_read_entry_id: serverLastRead }) };
     }
     if (String(url).includes("/api/super/say")) {

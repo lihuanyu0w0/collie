@@ -246,6 +246,37 @@ func TestStripJSCommentLinesEdgeCases(t *testing.T) {
 		"    switch (b) { case true: sw = 1; break; case false: sw = 2; break; case undefined: sw = 3; break; }",
 		"    return { k1: obj.true, k2: obj?.false, k3: obj.undefined, ok: obj.ok, no: obj.no, un: obj.un === undefined, sparseLen: sparse.length, dense, ternary, ltBool, proto, pow, sw, m: new Priv().true(), arr: [true, false,], not: !true, eq: a === false, half: (0.25 + 0.5) };",
 		"  }",
+		"  function declMergeEdgeCases(arr, obj, flag) {",
+		"    const a = 1;",
+		"    // comment between consts",
+		"    const { x } = obj;",
+		"    const [first] = arr;",
+		"    const fn = () => {",
+		"      const inner1 = a + x;",
+		"      const inner2 = first * 2;",
+		"      return inner1 + inner2;",
+		"    };",
+		"    const fnExpr = function() {",
+		"      const e1 = 3;",
+		"      const e2 = 4;",
+		"      return e1 + e2;",
+		"    };",
+		"    const afterFn = fn() + fnExpr();",
+		"    let l1;",
+		"    let l2 = 5;",
+		"    let inObj = 6;",
+		"    let [la] = arr;",
+		"    let lb = la + l2 + inObj;",
+		"    const asiA = 10",
+		"    l1 = asiA + 1;",
+		"    const asiB = 20;",
+		"    let sumLoop = 0;",
+		"    for (let i = 0; i < arr.length; i++) { sumLoop += arr[i]; }",
+		"    for (const v of arr) { sumLoop += v; }",
+		"    if (flag) { const scoped = 1; sumLoop += scoped; }",
+		"    const tail = afterFn + lb + l1 + asiB + sumLoop;",
+		"    return tail;",
+		"  }",
 	}, "\n")
 
 	stripped := stripJSCommentLines([]byte(sample))
@@ -286,7 +317,11 @@ func TestStripJSCommentLinesEdgeCases(t *testing.T) {
 		`/[/'` + "\"`*]/g",
 		`/[\]/]+/g`,
 		"return 7",
-		"a+ +b;",
+		"a+ +b",
+		"const inner1=a+x,inner2=first*2;",
+		"let l1,l2=5,inObj=6;",
+		"let[la]=arr;",
+		"l1=asiA+1;const asiB=20;",
 		"{true:1,false:2,undefined:3,ok:!0,no:!1,un:void 0}",
 		"sparse=[1,,]",
 		"dense=[.5,10.5,void 0]",
@@ -326,7 +361,7 @@ func TestStripJSCommentLinesEdgeCases(t *testing.T) {
 const fs = require("fs");
 const vm = require("vm");
 function run(file) {
-  const code = fs.readFileSync(file, "utf8") + "\nJSON.stringify({ urls, tpl, lead: leadVal(3, 4), res: regexAndDiv('https://example.com/*foo*/', { return: 8, in: 6 }, 12, 4, 2), asi: asiMultilineBlock() === undefined, inline: inlineReturn(), priv: new Priv().half(), bools: boolFoldingEdgeCases(0, true) });";
+  const code = fs.readFileSync(file, "utf8") + "\nJSON.stringify({ urls, tpl, lead: leadVal(3, 4), res: regexAndDiv('https://example.com/*foo*/', { return: 8, in: 6 }, 12, 4, 2), asi: asiMultilineBlock() === undefined, inline: inlineReturn(), priv: new Priv().half(), bools: boolFoldingEdgeCases(0, true), decls: declMergeEdgeCases([7, 8], { x: 9 }, true) });";
   return vm.runInNewContext(code, {}, { filename: file });
 }
 const a = run(process.argv[1]);

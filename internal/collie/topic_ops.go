@@ -1694,8 +1694,10 @@ func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) 
 	next := maps.Clone(cur)
 	next[key] = latestID
 	next = normalizeClosedTopics(next)
+	nextReadCursors := pruneTopicReadCursorsMap(sp.st.TopicReadCursors, next, sp.st.TopicReadFloor, 0)
 	if sp.db == nil {
 		sp.st.ClosedTopics = next
+		sp.st.TopicReadCursors = nextReadCursors
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Changed: true}, nil
@@ -1704,8 +1706,10 @@ func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) 
 
 	err := sp.flushLocked(true, func(snap *State) {
 		snap.ClosedTopics = cloneStringMap(next)
+		snap.TopicReadCursors = cloneStringMap(nextReadCursors)
 	}, func() {
 		sp.st.ClosedTopics = cloneStringMap(next)
+		sp.st.TopicReadCursors = cloneStringMap(nextReadCursors)
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})
