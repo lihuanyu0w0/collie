@@ -2368,7 +2368,7 @@ dialog.int-sheet[data-modal-kind="peers"][data-peer-view="history"] .int-sheet-f
   max-height: 360px;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   user-select: text;
   -webkit-user-select: text;
 }

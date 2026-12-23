@@ -57,6 +57,16 @@ func TestPeerDetailSafeBasicMarkdownVM(t *testing.T) {
 				t.Fatalf("%s missing expected compact peer markdown CSS %q", pair.name, needle)
 			}
 		}
+		bodyRuleStart := strings.Index(pair.css, ".ev-peer-detail-body {")
+		if bodyRuleStart >= 0 {
+			bodyRuleEnd := strings.Index(pair.css[bodyRuleStart:], "}")
+			if bodyRuleEnd > 0 {
+				bodyRule := pair.css[bodyRuleStart : bodyRuleStart+bodyRuleEnd+1]
+				if strings.Contains(bodyRule, "overscroll-behavior: contain") {
+					t.Fatalf("%s .ev-peer-detail-body must not trap scroll chaining with overscroll-behavior: contain", pair.name)
+				}
+			}
+		}
 	}
 
 	tmpDir := t.TempDir()
