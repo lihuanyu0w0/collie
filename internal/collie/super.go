@@ -189,6 +189,7 @@ type workerRuntime struct {
 	workerMissed               map[string]int                    // worker → consecutive ticks absent from live snapshot
 	workerRetryWaits           []time.Duration                   // optional test override for worker API error retry backoff
 	workerRateLimitRetryWaits  []time.Duration                   // optional test override for worker 429/rate-limit retry backoff
+	workerJitterFloat64        func() float64                    // optional deterministic test hook returning [0,1] for 429 backoff jitter
 	workerFastSettleDelay      time.Duration                     // optional test override for fast-settle detection delay
 	workerBgRecheckInterval    time.Duration                     // optional test override for waiting-worker background recheck interval
 	workerAckDelay             time.Duration                     // optional test override for post-delivery consumption check delay
@@ -217,7 +218,11 @@ type workerRuntime struct {
 	workerBridgeStaleThreshold time.Duration                     // optional test override for bridge/ACP/Pi worker stale-working self-heal threshold
 	workerBridgeEscCooldown    time.Duration                     // optional test override for bridge/ACP/Pi worker Esc self-heal cooldown
 	workerSendResuming         map[string]bool                   // worker → in-flight superSend transparent auto-resume guard
+	workerInterruptPollBudget  time.Duration                     // optional test override for send --interrupt idle settle wait
 	workerSpawnCancels         map[string]workerSpawnHandle      // worker → in-flight SpawnWithTopic cancellation handle
+	engineSlotWaiters          map[string][]*engineSlotWaiter    // canonical engine kind → FIFO queue of spawns waiting for a slot
+	workerSlotWaiting          map[string]uint64                 // worker name → generation currently waiting for an engine slot
+	workerSlotAcquiredAt       map[string]time.Time              // worker name → when engine slot was acquired (startup timeout clock start)
 	workerStartupWarned        map[string]time.Time              // worker → when startup watchdog warning was emitted (dedup)
 	workerStartupSoftTimeout   time.Duration                     // optional test override for startup watchdog soft threshold
 	workerStartupHardTimeout   time.Duration                     // optional test override for startup watchdog hard threshold
@@ -332,6 +337,8 @@ type dreamHandover struct {
 // and browser presence. Guarded by Super.mu.
 type deliveryQueue struct {
 	queueTimedOut                map[queueTarget]bool    // overdue targets logged on the previous worker tick
+	queueStalledNotified         map[string]bool         // "<triggerID>\x00<target>" already emitted a one-time queue_stalled alert
+	queueStallThreshold          time.Duration           // optional test override for queue_stalled threshold (default 3m)
 	workerQueueDelivering        map[queueTarget]int     // prompt reservations per worker and trigger
 	routerInterruptedDelivery    *routerDeliveryAttempt  // durable attempt awaiting a prompt result or recovery
 	routerDelivering             map[string]bool         // trigger IDs currently mid-flight in deliverWithLive for router

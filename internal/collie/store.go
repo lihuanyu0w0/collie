@@ -936,7 +936,11 @@ type Settings struct {
 	// (e.g. "claude", "codex", "cursor", "doubao"). Empty/omitted defers
 	// to each engine's built-in default.
 	EngineDefaultEfforts map[string]string `json:"engine_default_efforts,omitempty"`
-	NotifyWebhook        string            `json:"notify_webhook,omitempty"`
+	// Optional per-engine maximum concurrent active workers keyed by canonical
+	// kind (e.g. "claude", "codex", "agy", or a plugin id). 0 or omitted means
+	// unlimited (default); excess spawns wait in FIFO order for a free slot.
+	EngineMaxConcurrent map[string]int `json:"engine_max_concurrent,omitempty"`
+	NotifyWebhook       string         `json:"notify_webhook,omitempty"`
 	// Send notifications via the hub's local lark-cli fallback (as bot, to
 	// whoever is logged in) when no Feishu bot WebSocket is connected.
 	NotifyLark bool `json:"notify_lark,omitempty"`

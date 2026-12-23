@@ -356,6 +356,107 @@ var (
 	trustTrailingBaseRe = regexp.MustCompile(`/([^/\n]+?)/?[ \t\f\r]*$`)
 )
 
+// isCollieReportHelpTail reports whether the argument tail immediately
+// following `collie ... report` is a help probe (`-h` or `--help`) before any
+// quoted/positional report body, heredoc, or shell operator.
+func isCollieReportHelpTail(tail string) bool {
+	if tail == "" {
+		return false
+	}
+	// Stop at the end of this simple command (newline, shell operators, heredoc).
+	end := len(tail)
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(tail); i++ {
+		c := tail[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '\\':
+			escaped = true
+		case '\n', ';', '|', '&':
+			end = i
+		case '<':
+			if i+1 < len(tail) && tail[i+1] == '<' {
+				end = i
+			}
+		}
+		if end != len(tail) {
+			break
+		}
+	}
+	seg := strings.TrimSpace(tail[:end])
+	if seg == "" {
+		return false
+	}
+	fields := strings.Fields(seg)
+	skipNext := false
+	for _, tok := range fields {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if tok == "--" {
+			return false
+		}
+		if strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, `"`) {
+			return false
+		}
+		// Strip trailing shell-wrapper quote or TUI header parenthesis
+		// (e.g. `bash -lc "collie report --help"` or `⏺ Bash(collie report --help)`).
+		cleanTok := strings.TrimRight(tok, `"'`)
+		cleanTok = strings.TrimRight(cleanTok, `)`)
+		cleanTok = strings.TrimRight(cleanTok, `"'`)
+		if cleanTok == "-h" || cleanTok == "--help" || cleanTok == "-help" {
+			return true
+		}
+		if cleanTok == "--worker" || cleanTok == "-worker" {
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(cleanTok, "-") && cleanTok != "-" {
+			continue
+		}
+		// First unquoted positional token (or "-" stdin marker) starts the report text.
+		return false
+	}
+	return false
+}
+
+// matchesCollieReportInvocation reports whether s contains at least one
+// non-help `collie ... report` command invocation.
+func matchesCollieReportInvocation(s string) bool {
+	if s == "" {
+		return false
+	}
+	locs := collieReportCmdRe.FindAllStringIndex(s, -1)
+	for _, loc := range locs {
+		if !isCollieReportHelpTail(s[loc[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCollieReportTool(m *Message) bool {
 	if m == nil || m.Kind != "tool" {
 		return false
@@ -368,7 +469,7 @@ func isCollieReportTool(m *Message) bool {
 		return false
 	}
 	for _, s := range []string{m.Detail, m.Input, m.Summary} {
-		if s != "" && collieReportCmdRe.MatchString(s) {
+		if matchesCollieReportInvocation(s) {
 			return true
 		}
 	}
@@ -462,7 +563,10 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 	}
 
 	// Fallback when `collie report` was invoked indirectly (e.g. wrapper script,
-	// curl, or scrolled past the tail window): inspect post-report timestamps.
+	// curl, long heredoc whose input was truncated before `collie report`, or
+	// scrolled past the tail window): only treat items strictly started after
+	// reportAt + skew as post-report work so the command surrounding reportAt
+	// itself never false-triggers duplicate turns or cancels oneshot hibernation.
 	for _, m := range turnMsgs {
 		if m == nil || m.StartedAt <= 0 {
 			continue
@@ -479,9 +583,6 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 			if m.StartedAt > reportMs+postReportToolSkewMs {
 				return true
 			}
-			if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
-				return true
-			}
 		}
 	}
 	return false
@@ -496,7 +597,7 @@ func screenLineIsCollieReport(line string) bool {
 	if t == "" {
 		return false
 	}
-	if collieReportCmdRe.MatchString(t) {
+	if matchesCollieReportInvocation(t) {
 		return true
 	}
 	if !isToolCallHeaderLine(t) {
@@ -515,7 +616,7 @@ func screenLineIsCollieReport(line string) bool {
 			body = strings.TrimSpace(rest[sp+1:])
 		}
 	}
-	return body != "" && collieReportCmdRe.MatchString(body)
+	return body != "" && matchesCollieReportInvocation(body)
 }
 
 func normalizeScreenToolHeader(line string) string {

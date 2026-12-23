@@ -565,6 +565,7 @@ func replace(list []string, from, to string) []string {
 
 const (
 	defaultDeliverSpillRunes      = 2000
+	timerDeliverSpillRunes        = 4000
 	routerInlineDeliverSpillRunes = 8000
 	workerBriefDeliverSpillRunes  = 12000
 	// workerBriefFooterHeading is the plain heading that starts the local
@@ -581,12 +582,15 @@ const (
 // behind `collie show <id>`:
 //   - Worker initial briefs: 12000 runes.
 //   - High-locality router events (human chat, substantive worker reports/turns,
-//     and worker BLOCKED dialogs — never candidate webhooks): 8000 runes so
-//     detailed requirements, plans, and worker summaries arrive inline in one
-//     shot without forcing an extra `collie show` round-trip.
+//     non-candidate peer:* messages, and worker BLOCKED dialogs — never
+//     candidate webhooks): 8000 runes so detailed requirements, plans, peer
+//     exchanges, and worker summaries arrive inline in one shot without forcing
+//     an extra `collie show` round-trip.
+//   - Scheduled timer events (non-candidate): 4000 runes so routine check
+//     digests arrive complete without premature truncation.
 //   - Low-locality / noisy events (candidate webhooks, external webhooks,
-//     timers, routine system pings, worker follow-ups): 2000 runes to keep
-//     router context compact while avoiding premature truncation of normal alerts.
+//     routine system pings, worker follow-ups): 2000 runes to keep router
+//     context compact while avoiding premature truncation of normal alerts.
 func deliverSpillLimit(target string, t *Trigger) int {
 	if t == nil {
 		return defaultDeliverSpillRunes
@@ -595,10 +599,12 @@ func deliverSpillLimit(target string, t *Trigger) int {
 		return workerBriefDeliverSpillRunes
 	}
 	if target == routerName && t.Action != "candidate" {
-		switch t.Source {
-		case "chat", "worker":
+		switch {
+		case t.Source == "chat", t.Source == "worker", strings.HasPrefix(t.Source, "peer:"):
 			return routerInlineDeliverSpillRunes
-		case "system":
+		case t.Source == "timer":
+			return timerDeliverSpillRunes
+		case t.Source == "system":
 			if t.Meta[triggerMetaKind] == workerTriggerBlocked || (len(t.Meta) == 0 && strings.Contains(t.Text, "is BLOCKED")) {
 				return routerInlineDeliverSpillRunes
 			}
@@ -684,6 +690,11 @@ type routerWorkerCounts struct {
 	Unknown int
 }
 
+type routerEngineWorkerCount struct {
+	Kind    string
+	Working int
+}
+
 type routerNodeMeter struct {
 	Label         string
 	EffectiveCPUs int
@@ -699,11 +710,12 @@ type routerNodeMeter struct {
 // prefix, so prompt caching stays intact). Missing or unsampled fields are
 // omitted rather than fabricated.
 type routerMeter struct {
-	Usage     ctxUsage
-	RotateCap int // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
-	Workers   routerWorkerCounts
-	Turn      int // 1-based turn in the current router session; 0 = unknown/omitted
-	Nodes     []routerNodeMeter
+	Usage         ctxUsage
+	RotateCap     int // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
+	Workers       routerWorkerCounts
+	WorkersByKind []routerEngineWorkerCount // sorted active-working counts per engine kind
+	Turn          int                       // 1-based turn in the current router session; 0 = unknown/omitted
+	Nodes         []routerNodeMeter
 }
 
 func isActiveWorkingWorker(w *Worker) bool {
@@ -820,6 +832,13 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 	}
 	if sp.st != nil {
 		m.Workers.Known = true
+		byKind := map[string]int{}
+		countWorking := func(w *Worker) {
+			m.Workers.Working++
+			if k := canonicalEngineKind(w.Kind); k != "" {
+				byKind[k]++
+			}
+		}
 		for _, w := range sp.st.Workers {
 			if w == nil || w.Name == routerName || w.Ended || w.Stopped || w.Hibernating || sp.isQuarantinedWorkerLocked(w) {
 				continue
@@ -828,7 +847,7 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 			case workerStatusGone, workerStatusFailed:
 				continue
 			case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
-				m.Workers.Working++
+				countWorking(w)
 			case workerStatusIdle, workerStatusDone:
 				m.Workers.Idle++
 			case workerStatusBlocked:
@@ -837,11 +856,23 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 				m.Workers.Errored++
 			default:
 				if (w.Status == "" || w.Status == "shell") && isWorkerAgentKind(w.Kind) {
-					m.Workers.Working++
+					countWorking(w)
 				} else {
 					m.Workers.Unknown++
 				}
 			}
+		}
+		if len(byKind) > 0 {
+			m.WorkersByKind = make([]routerEngineWorkerCount, 0, len(byKind))
+			for k, n := range byKind {
+				m.WorkersByKind = append(m.WorkersByKind, routerEngineWorkerCount{Kind: k, Working: n})
+			}
+			sort.Slice(m.WorkersByKind, func(i, j int) bool {
+				if m.WorkersByKind[i].Working != m.WorkersByKind[j].Working {
+					return m.WorkersByKind[i].Working > m.WorkersByKind[j].Working
+				}
+				return m.WorkersByKind[i].Kind < m.WorkersByKind[j].Kind
+			})
 		}
 	}
 	return m
@@ -871,7 +902,19 @@ func formatRouterMeter(m routerMeter) string {
 	if m.Workers.Known {
 		var ws []string
 		if m.Workers.Working > 0 {
-			ws = append(ws, fmt.Sprintf("%d working", m.Workers.Working))
+			workingStr := fmt.Sprintf("%d working", m.Workers.Working)
+			if len(m.WorkersByKind) > 0 {
+				var kindParts []string
+				for _, ek := range m.WorkersByKind {
+					if ek.Kind != "" && ek.Working > 0 {
+						kindParts = append(kindParts, fmt.Sprintf("%s:%d", ek.Kind, ek.Working))
+					}
+				}
+				if len(kindParts) > 0 {
+					workingStr += " (" + strings.Join(kindParts, " ") + ")"
+				}
+			}
+			ws = append(ws, workingStr)
 		}
 		if m.Workers.Idle > 0 {
 			ws = append(ws, fmt.Sprintf("%d idle", m.Workers.Idle))

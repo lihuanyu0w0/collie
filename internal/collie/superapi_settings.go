@@ -259,6 +259,14 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		patch.values.EngineDefaultEfforts = effs
 	}
+	if patch.fields["engine_max_concurrent"] {
+		caps, err := normalizeAndValidateEngineMaxConcurrent(patch.values.EngineMaxConcurrent)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "invalid_engine_max_concurrent"})
+			return
+		}
+		patch.values.EngineMaxConcurrent = caps
+	}
 	if patch.fields["default_web_plugin"] {
 		id := strings.ToLower(strings.TrimSpace(patch.values.DefaultWebPlugin))
 		patch.values.DefaultWebPlugin = id
@@ -321,6 +329,9 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		if prev.Paused && !ns.Paused {
 			wakeRouter = true
+		}
+		if patch.fields["engine_max_concurrent"] || (prev.Paused && !ns.Paused) {
+			sp.notifyEngineSlotLocked()
 		}
 		sp.changedLocked()
 	}
@@ -459,6 +470,11 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 	if len(ns.EngineDefaultEfforts) > 0 {
 		if norm, err := normalizeAndValidateEngineDefaultEfforts(ns.EngineDefaultEfforts); err == nil {
 			ns.EngineDefaultEfforts = norm
+		}
+	}
+	if len(ns.EngineMaxConcurrent) > 0 {
+		if norm, err := normalizeAndValidateEngineMaxConcurrent(ns.EngineMaxConcurrent); err == nil {
+			ns.EngineMaxConcurrent = norm
 		}
 	}
 	ns.migrateReply()

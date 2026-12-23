@@ -131,6 +131,33 @@ func normalizeAndValidateEngineDefaultEfforts(in map[string]string) (map[string]
 	return out, nil
 }
 
+// normalizeAndValidateEngineMaxConcurrent canonicalizes and validates optional
+// per-engine worker concurrency caps. Zero entries are omitted (unlimited);
+// negative entries are rejected.
+func normalizeAndValidateEngineMaxConcurrent(in map[string]int) (map[string]int, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]int, len(in))
+	for rawK, limit := range in {
+		canon := canonicalEngineKind(rawK)
+		if canon == "" || !modelNameRe.MatchString(canon) {
+			return nil, fmt.Errorf("invalid engine key %q in engine_max_concurrent", rawK)
+		}
+		if limit < 0 {
+			return nil, fmt.Errorf("invalid max concurrent %d for engine %q: must be >= 0", limit, canon)
+		}
+		if limit == 0 {
+			continue
+		}
+		out[canon] = limit
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 // defaultEngineEffort returns the configured or built-in default thinking
 // effort for kind/model when no explicit effort was chosen.
 func defaultEngineEffort(kind, model string, configured map[string]string) string {

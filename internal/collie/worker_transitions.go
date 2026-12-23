@@ -98,6 +98,12 @@ func (sp *Super) setWorkerIdleSinceLocked(w *Worker, at *time.Time) {
 	}
 }
 
+func (sp *Super) setWorkerNoteLocked(w *Worker, note string) {
+	if sp.ownsWorkerLocked(w) {
+		w.Note = note
+	}
+}
+
 func (w *Worker) markEnded(at time.Time) {
 	if !w.Ended || w.EndedAt.IsZero() {
 		w.EndedAt = at

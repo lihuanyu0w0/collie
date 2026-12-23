@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -168,6 +169,8 @@ func (sp *Super) settingsSnapshotLocked() Settings {
 	st := sp.st.Settings
 	st.RouterArgs = slices.Clone(st.RouterArgs)
 	st.EngineOverrides = cloneEngineOverrides(st.EngineOverrides)
+	st.EngineDefaultEfforts = maps.Clone(st.EngineDefaultEfforts)
+	st.EngineMaxConcurrent = maps.Clone(st.EngineMaxConcurrent)
 	st.MorningBrief, st.WeeklyReview, st.StaleFollow, st.ProactiveCheckin = st.effectiveRoutines()
 	st.AutoUpdate = newBool(st.autoUpdateEnabled())
 	st.PluginSafeAutoUpdate = newBool(st.pluginSafeAutoUpdateEnabled())

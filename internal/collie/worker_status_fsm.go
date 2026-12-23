@@ -288,6 +288,9 @@ func (sp *Super) clearWorkerEndedRuntimeLocked(name string) {
 	delete(sp.workerStaleWorking, name)
 	delete(sp.workerBridgeIdleProbe, name)
 	delete(sp.authWallPending, name)
+	delete(sp.workerSlotWaiting, name)
+	delete(sp.workerSlotAcquiredAt, name)
+	sp.notifyEngineSlotLocked()
 }
 
 // commitWorkerTransitionLocked validates the proposed lifecycle fields before
@@ -354,6 +357,9 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 	}
 	if next != workerStatusError && next != workerStatusRetrying {
 		delete(sp.workerStaleWorking, name)
+	}
+	if !isActiveWorkingWorker(w) {
+		sp.notifyEngineSlotLocked()
 	}
 	return true
 }

@@ -86,6 +86,7 @@ func (sp *Super) Run(ctx context.Context) {
 			}
 			sp.cancelPendingUpdate(false, false)
 			sp.stopRouterDebounceTimer()
+			sp.cancelAllWorkerSpawns()
 			sp.cancelAllWorkerRetries()
 			sp.cancelAllWorkerOneShotRetires()
 			sp.waitTimerChecks()
@@ -1034,8 +1035,14 @@ func (sp *Super) tickWorker(parent, ctx context.Context, name string, live, byPa
 	// Starting workers with a pane also need the startup watchdog if herdr
 	// still sees an empty shell or a CLI that has not become interactive.
 	ref = sp.workerRefLocked(w)
-	if !plan.paused && w != nil && w.Status == workerStatusStarting && len(plan.startingChecks) == 0 && !w.CreatedAt.IsZero() && now.Sub(w.CreatedAt) >= sp.startupSoftTimeout() {
-		plan.startingChecks = append(plan.startingChecks, ref)
+	if !plan.paused && w != nil && w.Status == workerStatusStarting && !sp.isWorkerSlotWaitingLocked(w) && len(plan.startingChecks) == 0 && !w.CreatedAt.IsZero() {
+		startAt := w.CreatedAt
+		if acq := sp.workerSlotAcquiredAt[w.Name]; !acq.IsZero() && acq.After(startAt) {
+			startAt = acq
+		}
+		if now.Sub(startAt) >= sp.startupSoftTimeout() {
+			plan.startingChecks = append(plan.startingChecks, ref)
+		}
 	}
 	sp.mu.Unlock()
 

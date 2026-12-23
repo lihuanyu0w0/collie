@@ -53,8 +53,218 @@ const (
 	workerTriggerRestored     = "restored"
 	workerTriggerHibernated   = "hibernated"
 	workerTriggerWatchdog     = "watchdog"
+	workerTriggerQueueStalled = "queue_stalled"
 	workerTriggerBrief        = "brief"
 )
+
+type engineSlotWaiter struct {
+	ref   workerRef
+	canon string
+	ch    chan struct{}
+}
+
+func (sp *Super) engineMaxConcurrentLocked(kind string) int {
+	if sp == nil || sp.st == nil || len(sp.st.Settings.EngineMaxConcurrent) == 0 {
+		return 0
+	}
+	canon := canonicalEngineKind(kind)
+	if canon == "" {
+		return 0
+	}
+	if n := sp.st.Settings.EngineMaxConcurrent[canon]; n > 0 {
+		return n
+	}
+	if raw := strings.ToLower(strings.TrimSpace(kind)); raw != "" && raw != canon {
+		if n := sp.st.Settings.EngineMaxConcurrent[raw]; n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+func (sp *Super) isWorkerSlotWaitingLocked(w *Worker) bool {
+	if sp == nil || w == nil || w.Name == "" {
+		return false
+	}
+	gen, ok := sp.workerSlotWaiting[w.Name]
+	return ok && gen == w.generation
+}
+
+func (sp *Super) isWorkerSlotWaiting(name string) bool {
+	if sp == nil || name == "" {
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.isWorkerSlotWaitingLocked(sp.st.Workers[name])
+}
+
+func (sp *Super) hasQueuedTriggerForWorkerLocked(name string) bool {
+	if sp == nil || sp.st == nil || name == "" {
+		return false
+	}
+	for _, t := range sp.st.Triggers {
+		if t != nil && t.Status == "queued" && !sp.isQuarantinedTriggerLocked(t) && contains(t.Targets, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) activeEngineWorkersLocked(canon, excludeName string) int {
+	if sp == nil || sp.st == nil || canon == "" {
+		return 0
+	}
+	n := 0
+	for _, w := range sp.st.Workers {
+		if w == nil || w.Name == routerName || w.Name == excludeName || w.Ended || w.Stopped || w.Hibernating || sp.isQuarantinedWorkerLocked(w) {
+			continue
+		}
+		if canonicalEngineKind(w.Kind) != canon {
+			continue
+		}
+		if sp.isWorkerSlotWaitingLocked(w) {
+			continue
+		}
+		if isActiveWorkingWorker(w) || ((w.Status == workerStatusIdle || w.Status == workerStatusDone) && sp.hasQueuedTriggerForWorkerLocked(w.Name)) {
+			n++
+		}
+	}
+	return n
+}
+
+func (sp *Super) enqueueEngineSlotWaiterLocked(w *Worker, ref workerRef, canon string, limit int) *engineSlotWaiter {
+	if sp.workerSlotWaiting == nil {
+		sp.workerSlotWaiting = map[string]uint64{}
+	}
+	if sp.engineSlotWaiters == nil {
+		sp.engineSlotWaiters = map[string][]*engineSlotWaiter{}
+	}
+	sp.workerSlotWaiting[ref.name] = ref.generation
+	if w != nil {
+		sp.setWorkerNoteLocked(w, fmt.Sprintf("waiting for %s slot (limit %d)", canon, limit))
+	}
+	waiter := &engineSlotWaiter{
+		ref:   ref,
+		canon: canon,
+		ch:    make(chan struct{}, 1),
+	}
+	sp.engineSlotWaiters[canon] = append(sp.engineSlotWaiters[canon], waiter)
+	return waiter
+}
+
+func (sp *Super) removeEngineSlotWaiterLocked(waiter *engineSlotWaiter) {
+	if sp == nil || waiter == nil {
+		return
+	}
+	if gen, ok := sp.workerSlotWaiting[waiter.ref.name]; ok && gen == waiter.ref.generation {
+		delete(sp.workerSlotWaiting, waiter.ref.name)
+	}
+	list := sp.engineSlotWaiters[waiter.canon]
+	if len(list) == 0 {
+		return
+	}
+	out := slices.DeleteFunc(list, func(x *engineSlotWaiter) bool { return x == waiter })
+	if len(out) == 0 {
+		delete(sp.engineSlotWaiters, waiter.canon)
+	} else {
+		sp.engineSlotWaiters[waiter.canon] = out
+	}
+}
+
+func (sp *Super) notifyEngineSlotLocked() {
+	if sp == nil || len(sp.engineSlotWaiters) == 0 {
+		return
+	}
+	for canon, list := range sp.engineSlotWaiters {
+		for len(list) > 0 && sp.spawningWorkerLocked(list[0].ref) == nil {
+			head := list[0]
+			if gen, ok := sp.workerSlotWaiting[head.ref.name]; ok && gen == head.ref.generation {
+				delete(sp.workerSlotWaiting, head.ref.name)
+			}
+			list = list[1:]
+		}
+		if len(list) == 0 {
+			delete(sp.engineSlotWaiters, canon)
+			continue
+		}
+		sp.engineSlotWaiters[canon] = list
+		select {
+		case list[0].ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (sp *Super) cancelAllWorkerSpawns() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	for name := range sp.workerSpawnCancels {
+		sp.cancelWorkerSpawnLocked(name)
+	}
+	sp.notifyEngineSlotLocked()
+	sp.mu.Unlock()
+}
+
+func (sp *Super) waitForEngineSlot(ctx context.Context, waiter *engineSlotWaiter) error {
+	if waiter == nil {
+		return nil
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		sp.mu.Lock()
+		w := sp.spawningWorkerLocked(waiter.ref)
+		if w == nil || ctx.Err() != nil {
+			sp.removeEngineSlotWaiterLocked(waiter)
+			sp.notifyEngineSlotLocked()
+			sp.mu.Unlock()
+			return errors.New("worker stopped")
+		}
+		if !sp.st.Settings.Paused {
+			// Prune cancelled/stale entries ahead of this waiter.
+			list := sp.engineSlotWaiters[waiter.canon]
+			for len(list) > 0 && list[0] != waiter && sp.spawningWorkerLocked(list[0].ref) == nil {
+				head := list[0]
+				if gen, ok := sp.workerSlotWaiting[head.ref.name]; ok && gen == head.ref.generation {
+					delete(sp.workerSlotWaiting, head.ref.name)
+				}
+				list = list[1:]
+			}
+			sp.engineSlotWaiters[waiter.canon] = list
+			isHead := len(list) > 0 && list[0] == waiter
+			limit := sp.engineMaxConcurrentLocked(waiter.canon)
+			if isHead && (limit <= 0 || sp.activeEngineWorkersLocked(waiter.canon, waiter.ref.name) < limit) {
+				sp.removeEngineSlotWaiterLocked(waiter)
+				if sp.workerSlotAcquiredAt == nil {
+					sp.workerSlotAcquiredAt = map[string]time.Time{}
+				}
+				sp.workerSlotAcquiredAt[w.Name] = sp.now()
+				if strings.HasPrefix(w.Note, "waiting for ") && strings.Contains(w.Note, " slot (limit ") {
+					sp.setWorkerNoteLocked(w, "")
+				}
+				sp.changedLocked()
+				sp.notifyEngineSlotLocked()
+				sp.mu.Unlock()
+				return nil
+			}
+		}
+		sp.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			sp.mu.Lock()
+			sp.removeEngineSlotWaiterLocked(waiter)
+			sp.notifyEngineSlotLocked()
+			sp.mu.Unlock()
+			return errors.New("worker stopped")
+		case <-waiter.ch:
+		case <-ticker.C:
+		}
+	}
+}
 
 func workerTriggerMeta(w *Worker, kind, summary string) map[string]string {
 	return map[string]string{
@@ -584,6 +794,13 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.reviveClosedTopicLocked(topic, originEntry, "", true)
 	}
 	spawnRef := sp.installWorkerGenerationLocked(w)
+	slotCanon := canonicalEngineKind(kind)
+	var slotWaiter *engineSlotWaiter
+	if slotLimit := sp.engineMaxConcurrentLocked(slotCanon); slotLimit > 0 {
+		if len(sp.engineSlotWaiters[slotCanon]) > 0 || sp.activeEngineWorkersLocked(slotCanon, name) >= slotLimit {
+			slotWaiter = sp.enqueueEngineSlotWaiterLocked(w, spawnRef, slotCanon, slotLimit)
+		}
+	}
 	if releaseAutoInFlight != nil {
 		sp.releaseAutoInFlightLocked(autoPickedMachine)
 		releaseAutoInFlight = nil
@@ -689,11 +906,14 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			return false
 		}
 	}
-	spawnCtx, spawnCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	spawnBaseCtx, spawnCancel := context.WithCancel(context.Background())
 	sp.mu.Lock()
 	if sp.spawningWorkerLocked(spawnRef) != nil {
 		sp.registerWorkerSpawnLocked(spawnRef, spawnCancel)
 	} else {
+		if slotWaiter != nil {
+			sp.removeEngineSlotWaiterLocked(slotWaiter)
+		}
 		spawnCancel()
 	}
 	sp.mu.Unlock()
@@ -701,9 +921,26 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		defer func() {
 			spawnCancel()
 			sp.mu.Lock()
+			if slotWaiter != nil {
+				sp.removeEngineSlotWaiterLocked(slotWaiter)
+			}
 			sp.clearWorkerSpawnLocked(name, spawnRef.generation)
+			sp.notifyEngineSlotLocked()
 			sp.mu.Unlock()
 		}()
+		if spawnBaseCtx.Err() != nil {
+			tell(errors.New("worker stopped"))
+			return
+		}
+		if slotWaiter != nil {
+			if err := sp.waitForEngineSlot(spawnBaseCtx, slotWaiter); err != nil {
+				tell(err)
+				return
+			}
+			slotWaiter = nil
+		}
+		spawnCtx, launchCancel := context.WithTimeout(spawnBaseCtx, 2*time.Minute)
+		defer launchCancel()
 		if spawnCtx.Err() != nil {
 			tell(errors.New("worker stopped"))
 			return
