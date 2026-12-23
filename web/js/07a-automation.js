@@ -115,9 +115,6 @@
     if (v2Frag) return PEER_INVITE_V2_PREFIX + v2Frag[1];
     return s;
   }
-  function prefersPeerReducedMotion() {
-    try { return !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return false; }
-  }
   const ENGINE_OVERRIDE_ROWS = [
     ["claude", "Claude Code", "claude"],
     ["codex", "Codex", "codex"],
@@ -657,9 +654,6 @@
     if (autoTab === "integrations") autoTimer = setInterval(() => { if (!document.hidden && !$("#int-modal")?.open && !isLoginVisible()) loadAuto(); }, 25000);
   }
 
-  function inboxTextId(id) {
-    return "inbox-text-" + String(id ?? "").replace(/[^A-Za-z0-9_-]/g, "_");
-  }
   function filteredInboxTriggers(ts) {
     const list = Array.isArray(ts) ? ts : [];
     return inboxThread ? list.filter((t) => t.thread === inboxThread) : list;

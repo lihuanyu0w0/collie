@@ -3,22 +3,38 @@ window.__collieRegisterViewer = function(__H) {
   "use strict";
   const __S = __H.s;
   const {
-    $, CSV_EXT, CSV_MAX_PARSE_ROWS, CSV_NUM_RE, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES, 
-    HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, IMG_TYPE, MD_EXT, TSV_EXT, VIDEO_EXT, applyThumbSrc, 
+    $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES, 
+    HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, MD_EXT, VIDEO_EXT, applyThumbSrc, 
     authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates, buildSandboxedCardSrcdoc, 
     cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry, closeFilePane, 
     collectNotebookImageGallery, currentDrawerHistoryDepth, currentVisualTheme, detectCodeLang, 
-    esc, evictThumbsLRU, fetchHtmlFileCandidates, fileContextMachine, fileRelContextFromOpts, 
-    fileRelQuerySuffix, fileTries, findFile, findFileCandidates, fmtSize, goBack, highlightCode, 
-    htmlFileURL, hubOf, hydrateRichContent, imgMime, isDrawerHistorySyncEnabled, isStandaloneMode, 
-    lightbox, lbTabProtected, machineName, markProgrammaticScroll, md, narrow, openSandboxedHtmlWindow, 
-    parseDelimitedTable, probeVideoFileCandidates, pushDrawerHistoryDepth, restoreSimpleScroll, 
-    routeReq, scroller, seen, serializeSvgForExport, showFilePane, showLogin, supportsTopLayerExit, 
+    esc, evictThumbsLRU, fetchHtmlFile, fileContextMachine, fileTries, findFile,
+    fmtSize, goBack, highlightCode, htmlFileURL, hubOf, hydrateRichContent, imgMime,
+    isDrawerHistorySyncEnabled, isStandaloneMode, lightbox, lbTabProtected, machineName,
+    markProgrammaticScroll, md, narrow, openSandboxedHtmlWindow, parseDelimitedTable,
+    probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll,
+    routeReq, scroller, seen, serializeSvgForExport, showFilePane, showLogin, stopPreviewMedia, supportsTopLayerExit, 
     syncActiveFileMarks, syncElVH, thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, 
-    triggerBlobDownload, tx, viewScroller, wideFileHash,
+    triggerBlobDownload, tx, videoDims, viewScroller, wideFileHash,
   } = __H.fn;
   // ───────────────────────────── lazy file viewer & fullscreen image lightbox (/app-viewer.js)
   const FILE_NAV_MAX = 30;
+  const CSV_EXT = /\.(csv|tsv)$/i, TSV_EXT = /\.tsv$/i;
+  const CSV_NUM_RE = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/;
+  function fileRelQuerySuffix(opts = {}) {
+    const cwd = String(opts.cwd || "").trim();
+    const rel = String(opts.rawRelPath || "").trim();
+    return cwd && rel ? "&cwd=" + encodeURIComponent(cwd) + "&rel=" + encodeURIComponent(rel) : "";
+  }
+  async function tryFileCandidates(fn, candidates, tries = fileTries(), relQS = "") {
+    for (const m of tries) {
+      for (const p of candidates) {
+        const f = await fn(p, [m], relQS);
+        if (f) return { file: f, reqPath: p };
+      }
+    }
+    return null;
+  }
   function captureFileNavEntry() {
     if (!__S.fvCur) return null;
     const p = __S.fvCur.path || __S.fvCur.reqPath || "";
@@ -404,7 +420,7 @@ window.__collieRegisterViewer = function(__H) {
   }
   function renderDelimitedStage(prefix, cur, body, cut) {
     const srcId = prefix + "-code-src";
-    body.classList.remove("is-code", "is-html", "is-csv");
+    body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
     if (cur.viewMode === "raw") {
       renderCodeBody(body, cur.reqPath, cur.rawText || "", cut, srcId, prefix === "rv");
       return;
@@ -474,7 +490,7 @@ window.__collieRegisterViewer = function(__H) {
     const primaryPath = candidates[0] || rawInput;
     // cwd/rel context for the backend one-level subdir fallback (Worker
     // drawer clicks under a multi-repo workspace root).
-    const relQS = fileRelQuerySuffix(fileRelContextFromOpts(opts));
+    const relQS = fileRelQuerySuffix(opts);
     if (!opts.invalid && IMG_EXT.test(primaryPath)) { openLightbox([{ path: primaryPath }], 0); return; }
     const body = $("#fv-body");
     if (!opts.invalid && __S.fvCur) {
@@ -513,7 +529,8 @@ window.__collieRegisterViewer = function(__H) {
     __S.fvCur = null;
     __S.fvLastReqPath = primaryPath;
     __S.fvLastMachine = opts.machine || "";
-    body.classList.remove("is-code", "is-html", "is-csv");
+    stopPreviewMedia(body);
+    body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
     const initMachine = opts.machine || fileContextMachine() || "";
     const isHtml = HTML_EXT.test(primaryPath);
     const isVideo = VIDEO_EXT.test(primaryPath);
@@ -534,7 +551,7 @@ window.__collieRegisterViewer = function(__H) {
     if (isVideo) {
       let hit = null;
       try {
-        hit = await probeVideoFileCandidates(candidates, tries, relQS);
+        hit = await tryFileCandidates(probeVideoFile, candidates, tries, relQS);
       } catch (e) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { allowNavBack: true }); return; }
       if (seq !== __S.fileSeq) return;
       if (!hit) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { allowNavBack: true }); return; }
@@ -551,15 +568,41 @@ window.__collieRegisterViewer = function(__H) {
         if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), vf.path || usedPath);
         return;
       }
-      body.innerHTML = `<div class="fv-video"><video class="att-video-el" controls playsinline webkit-playsinline preload="metadata" width="640" height="360" aria-label="${esc(tx("file.videoAria", "视频 {name}", { name: cleanAttachName(usedPath) }))}"></video></div>`;
+      const dim = videoDims?.get?.(usedPath) || videoDims?.get?.(vf.path);
+      const initW = dim?.w > 0 ? dim.w : 640;
+      const initH = dim?.h > 0 ? dim.h : 360;
+      body.classList.add("is-video");
+      body.innerHTML = `<div class="fv-video"><video class="att-video-el" controls playsinline webkit-playsinline preload="metadata" width="${initW}" height="${initH}" aria-label="${esc(tx("file.videoAria", "视频 {name}", { name: cleanAttachName(usedPath) }))}"></video></div>`;
       const vid = body.querySelector("video");
       if (vid) {
+        if (vid.dataset) vid.dataset.previewVideoPath = usedPath;
+        if (dim?.w > 0 && dim?.h > 0) {
+          vid.style?.setProperty?.("--vid-ar", (dim.w / dim.h).toFixed(6));
+          vid.style?.setProperty?.("--vid-ar-ratio", `${dim.w} / ${dim.h}`);
+          body.querySelector(".fv-video")?.classList?.add("is-ready");
+        }
         syncElVH(vid);
+        const isOpening = () => $("#app")?.classList?.contains("is-drawer-opening") || $("#file-view")?.classList?.contains("is-sheet-opening");
+        if (typeof requestAnimationFrame === "function" && isOpening()) {
+          let ticks = 0;
+          const syncControls = () => {
+            if (seq !== __S.fileSeq || vid._mediaStopped || vid.isConnected === false) return;
+            if (isOpening() && ++ticks < 36) { requestAnimationFrame(syncControls); return; }
+            vid.controls = false;
+            void vid.offsetWidth;
+            vid.controls = true;
+          };
+          requestAnimationFrame(syncControls);
+        }
+        const ac = typeof AbortController === "function" ? new AbortController() : null;
+        if (ac) vid._mediaAbort = ac;
         const showErr = () => {
-          if (seq !== __S.fileSeq) return;
+          if (seq !== __S.fileSeq || vid._mediaStopped) return;
+          stopPreviewMedia(body);
+          body.classList.remove("is-video", "is-audio");
           body.innerHTML = `<p class="fv-note">${esc(tx("file.videoCantPlay", "这段视频暂时无法在浏览器直接播放（可点右上角下载原件）。"))}</p>`;
         };
-        vid.addEventListener("error", showErr, { once: true });
+        vid.addEventListener("error", showErr, ac ? { once: true, signal: ac.signal } : { once: true });
         bindVideoSource(vid, usedPath, vf.machine || "", showErr);
       }
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), vf.path || usedPath);
@@ -568,7 +611,7 @@ window.__collieRegisterViewer = function(__H) {
     if (isHtml) {
       let hit = null;
       try {
-        hit = await fetchHtmlFileCandidates(candidates, tries, relQS);
+        hit = await tryFileCandidates(fetchHtmlFile, candidates, tries, relQS);
       } catch (e) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { allowNavBack: true }); return; }
       if (seq !== __S.fileSeq) return;
       if (!hit) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { allowNavBack: true }); return; }
@@ -595,7 +638,7 @@ window.__collieRegisterViewer = function(__H) {
     }
     let hit = null;
     try {
-      hit = await findFileCandidates(candidates, tries, relQS);
+      hit = await tryFileCandidates(findFile, candidates, tries, relQS);
     } catch (e) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { allowNavBack: true }); return; }
     if (seq !== __S.fileSeq) return;
     if (!hit) { syncFileBar("fv", {}); body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { allowNavBack: true }); return; }
@@ -611,8 +654,7 @@ window.__collieRegisterViewer = function(__H) {
     __S.fvLastMachine = f.machine || "";
     if (f.kind === "image") {
       syncFileBar("fv", { downloadable: canDl, wideHref: wHref });
-      const ext = usedPath.split(".").pop().toLowerCase();
-      __S.fileUrl = URL.createObjectURL(new Blob([f.blob], { type: IMG_TYPE[ext] || "image/" + ext }));
+      __S.fileUrl = URL.createObjectURL(new Blob([f.blob], { type: imgMime(usedPath) }));
       body.innerHTML = `<div class="fv-img"><img src="${__S.fileUrl}" alt=""></div>`;
       applyFileScroll(body, seq, opts);
       return;
@@ -667,7 +709,8 @@ window.__collieRegisterViewer = function(__H) {
     const machineHint = (q.get("machine") || "").trim();
     const body = $("#rv-body"), sc = $("#rv-scroller"), seq = ++__S.wideSeq;
     __S.rvCur = null;
-    body.classList.remove("is-code", "is-html", "is-csv");
+    stopPreviewMedia(body);
+    body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
     syncFileBar("rv", {});
     if (!path) {
       $("#rv-name").textContent = tx("file.readerTitle", "文件阅读");
@@ -691,7 +734,7 @@ window.__collieRegisterViewer = function(__H) {
     if (VIDEO_EXT.test(primaryPath)) {
       let hit = null;
       try {
-        hit = await probeVideoFileCandidates(candidates, tries);
+        hit = await tryFileCandidates(probeVideoFile, candidates, tries);
       } catch (e) { body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { isWide: true }); return; }
       if (seq !== __S.wideSeq || __S.view !== "file") return;
       if (!hit) { body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { isWide: true }); return; }
@@ -705,15 +748,29 @@ window.__collieRegisterViewer = function(__H) {
         body.innerHTML = `<p class="fv-note">${esc(videoLimitNote(vf.downloadable))}</p>`;
         return;
       }
-      body.innerHTML = `<div class="rv-video"><video class="att-video-el" controls playsinline webkit-playsinline preload="metadata" width="640" height="360" aria-label="${esc(tx("file.videoAria", "视频 {name}", { name: cleanAttachName(usedPath) }))}"></video></div>`;
+      const dim = videoDims?.get?.(usedPath) || videoDims?.get?.(vf.path);
+      const initW = dim?.w > 0 ? dim.w : 640;
+      const initH = dim?.h > 0 ? dim.h : 360;
+      body.classList.add("is-video");
+      body.innerHTML = `<div class="rv-video"><video class="att-video-el" controls playsinline webkit-playsinline preload="metadata" width="${initW}" height="${initH}" aria-label="${esc(tx("file.videoAria", "视频 {name}", { name: cleanAttachName(usedPath) }))}"></video></div>`;
       const vid = body.querySelector("video");
       if (vid) {
+        if (vid.dataset) vid.dataset.previewVideoPath = usedPath;
+        if (dim?.w > 0 && dim?.h > 0) {
+          vid.style?.setProperty?.("--vid-ar", (dim.w / dim.h).toFixed(6));
+          vid.style?.setProperty?.("--vid-ar-ratio", `${dim.w} / ${dim.h}`);
+          body.querySelector(".rv-video")?.classList?.add("is-ready");
+        }
         syncElVH(vid);
+        const ac = typeof AbortController === "function" ? new AbortController() : null;
+        if (ac) vid._mediaAbort = ac;
         const showErr = () => {
-          if (seq !== __S.wideSeq || __S.view !== "file") return;
+          if (seq !== __S.wideSeq || __S.view !== "file" || vid._mediaStopped) return;
+          stopPreviewMedia(body);
+          body.classList.remove("is-video", "is-audio");
           body.innerHTML = `<p class="fv-note">${esc(tx("file.videoCantPlay", "这段视频暂时无法在浏览器直接播放（可点右上角下载原件）。"))}</p>`;
         };
-        vid.addEventListener("error", showErr, { once: true });
+        vid.addEventListener("error", showErr, ac ? { once: true, signal: ac.signal } : { once: true });
         bindVideoSource(vid, usedPath, vf.machine || "", showErr);
       }
       if (restore) restoreSimpleScroll(sc, restore); else sc.scrollTop = 0;
@@ -722,7 +779,7 @@ window.__collieRegisterViewer = function(__H) {
     if (HTML_EXT.test(primaryPath)) {
       let hit = null;
       try {
-        hit = await fetchHtmlFileCandidates(candidates, tries);
+        hit = await tryFileCandidates(fetchHtmlFile, candidates, tries);
       } catch (e) { body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { isWide: true }); return; }
       if (seq !== __S.wideSeq || __S.view !== "file") return;
       if (!hit) { body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { isWide: true }); return; }
@@ -745,7 +802,7 @@ window.__collieRegisterViewer = function(__H) {
     }
     let hit = null;
     try {
-      hit = await findFileCandidates(candidates, tries);
+      hit = await tryFileCandidates(findFile, candidates, tries);
     } catch (e) { body.innerHTML = renderFileErrorHtml(e.message, primaryPath, { isWide: true }); return; }
     if (seq !== __S.wideSeq || __S.view !== "file") return;
     if (!hit) { body.innerHTML = renderFileErrorHtml(tries.length > 1 ? tx("file.notFoundMany", "在各台电脑上都没找到这个文件。") : tx("file.notFoundOne", "在这台电脑上都没找到这个文件。"), primaryPath, { isWide: true }); return; }
@@ -757,8 +814,7 @@ window.__collieRegisterViewer = function(__H) {
     __S.rvCur = { reqPath: usedPath, path: f.path, machine: f.machine || "", kind: f.kind, size: f.size, blob: f.blob, rawText: "", truncated: false };
     if (f.kind === "image") {
       syncFileBar("rv", { downloadable: canDl });
-      const ext = usedPath.split(".").pop().toLowerCase();
-      __S.wideFileUrl = URL.createObjectURL(new Blob([f.blob], { type: IMG_TYPE[ext] || "image/" + ext }));
+      __S.wideFileUrl = URL.createObjectURL(new Blob([f.blob], { type: imgMime(usedPath) }));
       body.innerHTML = `<div class="rv-img"><img src="${__S.wideFileUrl}" alt="${esc(name)}" data-wide-img="${esc(usedPath)}"></div>`;
       if (restore) restoreSimpleScroll(sc, restore); else sc.scrollTop = 0;
       return;
@@ -866,6 +922,9 @@ window.__collieRegisterViewer = function(__H) {
     }
     const win = window.open(href, "_blank");
     if (win) {
+      for (const m of $("#fv-body")?.querySelectorAll?.("video, audio") || []) {
+        try { if (typeof m.pause === "function") m.pause(); } catch {}
+      }
       try { win.opener = null; } catch {}
       return;
     }
@@ -1662,7 +1721,9 @@ window.__collieRegisterViewer = function(__H) {
       $("#fv-path").textContent = path;
       $("#fv-path").title = path;
       const body = $("#fv-body");
-      body.classList.remove("is-code");
+      stopPreviewMedia(body);
+      body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
+      body.classList.add("is-html");
       body.innerHTML = `<iframe class="fv-html-sandbox" sandbox="${sb}"></iframe>`;
       const fvFrame = body.querySelector("iframe");
       if (fvFrame) {

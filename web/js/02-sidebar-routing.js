@@ -2275,8 +2275,8 @@
     if (prevView && performance.now() >= programmaticScrollUntil) {
       captureViewScroll(prevView, prevId, prevIdx);
     }
-    if (prevView === "file" && next !== "file" && typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
-    if ($("#app").classList.contains("has-file") && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
+    if (prevView === "file" && next !== "file") closeWideFileView();
+    if (($("#app").classList.contains("has-file") || ($("#file-view") && !$("#file-view").hidden)) && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
     else if ((next === "file" || !isDesktopDrawerViewport()) && typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
     if ((next !== prevView || id !== prevId) && !(next === "collie" && pendingOpenWorker)) {
       if (typeof cancelPendingLazyWorkerOpen === "function") cancelPendingLazyWorkerOpen();

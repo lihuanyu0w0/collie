@@ -2095,6 +2095,7 @@
   }
   function closeFilePane(opts = {}) {
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
+    stopPreviewMedia(pane);
     const appEl = $("#app");
     const hadFile = !!appEl?.classList?.contains("has-file");
     const wasOpen = hadFile || (!!pane && !pane.hidden);
@@ -2188,6 +2189,8 @@
       if (appEl?.classList?.contains("has-file")) return;
       resetDrawerMotion(pane);
       if (pane) {
+        stopPreviewMedia(pane);
+        stopPreviewMedia($("#fv-body"), true);
         pane.hidden = true;
         if ("inert" in pane) pane.inert = true;
         if (pane.style) pane.style.width = "";
@@ -3747,7 +3750,7 @@
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
-      if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
+      if (appEl?.classList?.contains("has-file") || (pane && !pane.hidden)) closeFilePane({ immediate: true, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {

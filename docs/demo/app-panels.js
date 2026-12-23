@@ -18,8 +18,8 @@ window.__collieRegisterPanels = function(__H) {
     filteredInboxTriggers, flashCopyButtonOk, flushPhraseCustomHubSync, FONTS, friendlyCatalogModelName,
     friendlyModelDisplay, fullTime, getAgentByName, gmIn, gmKeyed, gmLive, gmSw, grow,
     guardPopoverClosePin, handleHubSwitchClick, hasDistinctThinkingPhrases, hhmm, hubSwitchExtSVG,
-    hydrateRichContent, identityDisplayName, identityErrorText, identityPreviewImgHTML, identityProfile,
-    INBOX_PAGE_SIZE, inboxExpanded, inboxTextId, inspectCustomThinkingPhrases, INT_ICONS, intModal, isCanonicalPeerInvite,
+    hydrateRichContent, identityDisplayName, identityPreviewImgHTML, identityProfile,
+    INBOX_PAGE_SIZE, inboxExpanded, inspectCustomThinkingPhrases, INT_ICONS, intModal, isCanonicalPeerInvite,
     isIMEComposing, isLoginVisible, isOld, isPeerThreadId, isPopoverOpen, isPostCompositionSafariEnter,
     isWorkerAborted, jumpToEntry, kb, KIND_LABEL, loadAgentPlugins, loadAuto, loadExternal, loadHistory,
     loadHubs, loadLarkStatus, loadNotebook, loadRecommendedRoutines, loadUIPrefs, localDayKey, locInt,
@@ -30,9 +30,9 @@ window.__collieRegisterPanels = function(__H) {
     openWorkerFromAnywhere, openWorkerFromLink, pad2, pairing, paneOf, parkOffscreenSuperRows,
     parsePeerThreadId, parseSafeHubUrl, parseSafePluginProxyUrl, patchHubSettings, patchPeerCardAvatar,
     patchSettingsPluginsInPlace, PEER_INVITE_V1_PREFIX, PEER_INVITE_V2_PREFIX, peerAvatarImgHTML,
-    peerEventKindBadge, PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
-    pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG, pluginKindLabel,
-    pluginLabelOf, pluginOpenWebHref, pluginSourceTypeLabel, pluginStateLabel, prefersPeerReducedMotion,
+    PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
+    pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG,
+    pluginLabelOf, pluginOpenWebHref, pluginStateLabel,
     prefersReducedMotion, prefs, processAvatarFile, RECOMMENDED_ROUTINE_DEFAULTS, RECOMMENDED_ROUTINE_TOTAL,
     recommendedBaseSnapshot, recommendedRoutinesFrom, releasePopoverClosePin, remote,
     renderCollieHead, renderRouterPendingBars, renderSide, renderSidePluginPages, renderSuper, renderTarget,
@@ -2176,6 +2176,11 @@ window.__collieRegisterPanels = function(__H) {
     });
   }
   // ───────────────────────────── local plugins panel & modals (lazy app-panels.js)
+  function pluginKindLabel(k) { return tx("plg.kind." + (k === "provider" || k === "bridge" ? k : "service")); }
+  function pluginSourceTypeLabel(t) { return tx("plg.srcType." + (t === "git_https" || t === "git_ssh" ? t : "local")); }
+  function prefersPeerReducedMotion() {
+    try { return !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return false; }
+  }
   let plgBatchChecking = false;
   let plgAutoUpdateSaving = false;
   let plgBatchPreviewCache = null; // { resp, at }
@@ -3259,6 +3264,14 @@ window.__collieRegisterPanels = function(__H) {
     if (focusHeading) { try { $("#int-modal-title")?.focus?.({ preventScroll: true }); } catch {} }
   }
   // ───────────────────────────── Peer Hub controlled inbox modal (permanent QR card, /join/# & approval flow)
+  function peerEventKindBadge(kind) {
+    const k = String(kind || "").toLowerCase();
+    if (k === "fyi") return tx("peer.kindFyi", "知会");
+    if (k === "assist" || k === "handoff") return tx("peer.kindAssist", "协助");
+    if (k === "reply") return tx("peer.kindReply", "回信");
+    if (k === "ack") return tx("peer.kindAck", "回执");
+    return tx("peer.kindAsk", "协查");
+  }
 
   function peerInviteJoinURL(inv) {
     if (!inv) return "";
@@ -8465,6 +8478,9 @@ window.__collieRegisterPanels = function(__H) {
     return false;
   }
 
+  function inboxTextId(id) {
+    return "inbox-text-" + String(id ?? "").replace(/[^A-Za-z0-9_-]/g, "_");
+  }
   const PROVIDER_DISPLAY_NAMES = {
     github: "GitHub",
     gitlab: "GitLab",
@@ -11660,6 +11676,23 @@ window.__collieRegisterPanels = function(__H) {
   }
 
   // ───────────────────────────── settings & appearance __S.view panel (lazy app-panels.js)
+  function identityErrorText(err) {
+    const code = err?.identityKey || err?.message || "";
+    if (code === "assistant_name_invalid" || code === "identity.errNameInvalid") {
+      return tx("identity.errNameInvalid", "昵称包含不允许的字符");
+    }
+    if (code === "assistant_avatar_invalid" || code === "identity.errBadImage") {
+      return tx("identity.errBadImage", "仅支持 PNG / JPEG / WebP 图片，且文件内容必须与格式一致");
+    }
+    if (code === "identity.errImageTooBig") {
+      return tx("identity.errImageTooBig", "裁剪压缩后仍超过 48KB，请换一张画面更简单的图片");
+    }
+    if (code === "identity.errProcess") return tx("identity.errProcess", "图片处理失败，请换一张试试");
+    if (code === "identity.errNameTooLong") {
+      return tx("identity.errNameTooLong", "昵称最多 {max} 个字符", { max: identityProfile.max_name_runes });
+    }
+    return tx("identity.saveFailed", "保存失败，请稍后重试");
+  }
   let prefsSettingsSeq = 0;
   const PHRASE_PREVIEW_ROTATE_MS = 2500;
   const PHRASE_PREVIEW_FADE_MS = 160;

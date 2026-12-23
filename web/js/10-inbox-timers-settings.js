@@ -1,3 +1,6 @@
+  function inboxTextId(id) {
+    return "inbox-text-" + String(id ?? "").replace(/[^A-Za-z0-9_-]/g, "_");
+  }
   const PROVIDER_DISPLAY_NAMES = {
     github: "GitHub",
     gitlab: "GitLab",

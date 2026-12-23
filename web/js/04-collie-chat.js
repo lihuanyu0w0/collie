@@ -14,14 +14,6 @@
   let peerEventBodySeq = 0;
   let peerEventBodyRev = 0;
   const ICON_PEER_EV_SEARCH = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.25" cy="7.25" r="4.5"/><path d="M10.7 10.7L13.75 13.75"/></svg>`;
-  function peerEventKindBadge(kind) {
-    const k = String(kind || "").toLowerCase();
-    if (k === "fyi") return tx("peer.kindFyi", "知会");
-    if (k === "assist" || k === "handoff") return tx("peer.kindAssist", "协助");
-    if (k === "reply") return tx("peer.kindReply", "回信");
-    if (k === "ack") return tx("peer.kindAck", "回执");
-    return tx("peer.kindAsk", "协查");
-  }
   function shouldShowPeerSubject(rawTitle, rawBody) {
     const title = String(rawTitle || "").trim();
     const body = String(rawBody || "").trim();

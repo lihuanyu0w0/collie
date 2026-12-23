@@ -1,4 +1,21 @@
   // ───────────────────────────── settings & appearance __S.view panel (lazy app-panels.js)
+  function identityErrorText(err) {
+    const code = err?.identityKey || err?.message || "";
+    if (code === "assistant_name_invalid" || code === "identity.errNameInvalid") {
+      return tx("identity.errNameInvalid", "昵称包含不允许的字符");
+    }
+    if (code === "assistant_avatar_invalid" || code === "identity.errBadImage") {
+      return tx("identity.errBadImage", "仅支持 PNG / JPEG / WebP 图片，且文件内容必须与格式一致");
+    }
+    if (code === "identity.errImageTooBig") {
+      return tx("identity.errImageTooBig", "裁剪压缩后仍超过 48KB，请换一张画面更简单的图片");
+    }
+    if (code === "identity.errProcess") return tx("identity.errProcess", "图片处理失败，请换一张试试");
+    if (code === "identity.errNameTooLong") {
+      return tx("identity.errNameTooLong", "昵称最多 {max} 个字符", { max: identityProfile.max_name_runes });
+    }
+    return tx("identity.saveFailed", "保存失败，请稍后重试");
+  }
   let prefsSettingsSeq = 0;
   const PHRASE_PREVIEW_ROTATE_MS = 2500;
   const PHRASE_PREVIEW_FADE_MS = 160;

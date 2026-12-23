@@ -1,4 +1,9 @@
   // ───────────────────────────── local plugins panel & modals (lazy app-panels.js)
+  function pluginKindLabel(k) { return tx("plg.kind." + (k === "provider" || k === "bridge" ? k : "service")); }
+  function pluginSourceTypeLabel(t) { return tx("plg.srcType." + (t === "git_https" || t === "git_ssh" ? t : "local")); }
+  function prefersPeerReducedMotion() {
+    try { return !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return false; }
+  }
   let plgBatchChecking = false;
   let plgAutoUpdateSaving = false;
   let plgBatchPreviewCache = null; // { resp, at }
