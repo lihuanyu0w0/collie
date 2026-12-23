@@ -176,15 +176,19 @@
     _parkedSuperScroller = null;
     _parkedSuperOnScroll = null;
   }
-  function unparkSuperRowBatch(sc, rows) {
+  let _inUnparkSuperRows = false;
+  function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
+    const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie";
+    _inUnparkSuperRows = true;
+    try {
     let shBefore = 0;
     let stBefore = 0;
     let anchorEl = null;
     let anchorTopBefore = 0;
-    if (sc && sc.clientHeight > 0 && view === "collie") {
+    if (adjustScroll) {
       shBefore = sc.scrollHeight;
       stBefore = sc.scrollTop;
       const superThread = $("#super-thread");
@@ -226,8 +230,8 @@
         }
       }
     }
-    if (sc && sc.clientHeight > 0 && view === "collie") markProgrammaticScroll(120);
-    const settleTheme = _parkedThemeDirty;
+    if (adjustScroll) markProgrammaticScroll(120);
+    const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
     for (let i = 0; i < valid.length; i++) {
       const el = valid[i];
       if (settleTheme) el.classList.add("is-theme-settle");
@@ -242,7 +246,7 @@
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
       else clearSettle();
     }
-    if (sc && sc.clientHeight > 0 && view === "collie") {
+    if (adjustScroll) {
       if (anchorEl && anchorEl.isConnected !== false) {
         const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
         if (Math.abs(delta) > 0.5) {
@@ -263,11 +267,14 @@
         ScrollController.readingPosition.scrollTop = sc.scrollTop;
       }
     }
+    } finally {
+      _inUnparkSuperRows = false;
+    }
   }
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
   function unparkNearViewportRows(sc) {
-    if (!_parkedSuperRows.length || !sc?.getBoundingClientRect) return;
+    if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
     if (!sr || sr.height <= 0) return;
     const buf = Math.max(600, Math.round(sr.height * 1.35));
@@ -282,27 +289,34 @@
     }
     _parkedSuperRows = rest;
     if (near.length) unparkSuperRowBatch(sc, near);
-    if (!_parkedSuperRows.length) { _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll(); }
+    if (!_parkedSuperRows.length) {
+      _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll();
+    } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
+      scheduleUnparkSuperRows(sc);
+    }
   }
   function scheduleScrollParkedUnpark(sc) {
     if (_parkedScrollKeep && _parkedSuperRows.length) {
       scheduleUnparkSuperRows(sc || _parkedSuperScroller || viewScroller("collie"));
     }
   }
-  function flushParkedSuperRows() {
+  function flushParkedSuperRows(skipScrollAdjust) {
     _parkedSuperGen++;
     _parkedScrollKeep = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "collie" ? viewScroller("collie") : null);
     unbindParkedSuperScroll();
-    if (!_parkedSuperRows.length) return;
     const rows = _parkedSuperRows;
     _parkedSuperRows = [];
-    unparkSuperRowBatch(sc, rows);
+    for (const ch of $("#super-thread")?.children || []) {
+      if (ch?.classList?.contains?.("is-layout-parked") && !rows.includes(ch)) rows.push(ch);
+    }
+    if (rows.length) unparkSuperRowBatch(sc, rows, !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust));
     _parkedThemeDirty = false;
   }
   function parkOffscreenSuperRows(sc, opts = null) {
-    if (!sc || view !== "collie" || superSearchOpen || !supportsCvHiddenParking()) return false;
+    const colEl = $("#v-collie");
+    if (!sc || view !== "collie" || superSearchOpen || colEl?.hidden || colEl?.classList?.contains?.("is-parked") || !supportsCvHiddenParking()) return false;
     const superThread = $("#super-thread");
     const kids = superThread?.children;
     const minRows = Math.max(4, Number(opts?.minRows) || 24);
@@ -389,11 +403,9 @@
         _parkedSuperScroller = sc;
         _parkedSuperOnScroll = (ev) => {
           if (ev?.type !== "wheel" && (isLayoutGliding() || performance.now() < programmaticScrollUntil)) return;
-          if (!_parkedSuperRows.length) return;
+          if (!_parkedSuperRows.length || _inUnparkSuperRows) return;
           if (_parkedScrollKeep) {
-            if (ev?.type === "wheel" ? (ev.deltaY > 0) : (collieScrollDir >= 0)) {
-              unparkNearViewportRows(sc);
-            }
+            unparkNearViewportRows(sc);
             return;
           }
           flushParkedSuperRows();
@@ -417,7 +429,11 @@
         if (!_parkedSuperRows.length) unbindParkedSuperScroll();
         return;
       }
-      if (isLayoutGliding() || intModal?.open) return;
+      if (isLayoutGliding()) {
+        _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
+        return;
+      }
+      if (intModal?.open) return;
       if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 8) {
         queueNext();
         return;
@@ -1340,7 +1356,7 @@
       if (kind === "file" && activeKind === "file" && fileNavStack.length > 0) {
         const prev = fileNavStack[fileNavStack.length - 1];
         const prevName = prev?.name || cleanAttachName(prev?.path || prev?.reqPath || "");
-        const aria = prevName ? tx("file.navBackTo", "返回 {name}", { name: prevName }) : tx("file.navBack", "返回上一个文件");
+        const aria = prevName ? tx("file.navBackTo", "返回 {name}", { name: prevName }) : tx("file.navBack");
         if (btn.hidden) btn.hidden = false;
         btn.classList?.add("is-file-nav");
         btn.parentElement?.classList?.add("has-back");
@@ -1992,7 +2008,7 @@
     if (!fvWidenBtn) return;
     const on = !!(drawerWide && isDesktopDrawerViewport() && !pane?.hidden);
     fvWidenBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    const lbl = on ? tx("drawer.restoreWidth", "还原宽度") : tx("drawer.widen", "拓宽抽屉");
+    const lbl = on ? tx("drawer.restoreWidth") : tx("drawer.widen");
     fvWidenBtn.title = lbl;
     fvWidenBtn.setAttribute("aria-label", lbl);
     syncAppDrawerClasses();

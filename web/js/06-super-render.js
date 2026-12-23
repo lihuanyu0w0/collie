@@ -1934,7 +1934,7 @@
           const uRead = computeUnreadInfo(liveChatEntries(), readCursorId).count === 0;
           const uLbl = uCnt > 0
             ? tx("collie.unreadSepCount", "以下 {n} 条新动态", { n: uCnt })
-            : tx("collie.unreadSep", "以下为未读消息");
+            : tx("collie.unreadSep");
           items.push({
             key: "__unread__",
             sig: `unread:${curLang()}:${uId}:${uCnt}:${uRead ? 1 : 0}`,
@@ -2719,7 +2719,10 @@
         playWorkingExitFlip(box, scroller, wkExitSnap, { added: patchAddedCount });
       }
       _inRenderSuper = prevInRenderSuper;
-      if (!prevInRenderSuper) syncCollieInlineFocus();
+      if (!prevInRenderSuper) {
+        unparkNearViewportRows(scroller);
+        syncCollieInlineFocus();
+      }
       renderCollieThreadsMenu(knownThreadInfo, knownEntries);
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });

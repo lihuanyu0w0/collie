@@ -8439,7 +8439,7 @@
       : { html: "", text: "", tip: "", engineName: "" };
     const locTail = `${where}${base(tilde(v.cwd))}`;
     const subParts = [engBadge.text, locTail].filter(Boolean);
-    const sub = v.name === ROUTER ? tx("side.routerBlockedSub", "Collie 停在一个对话框上")
+    const sub = v.name === ROUTER ? tx("side.routerBlockedSub")
       : v.is_agent ? `${named}${subParts.join(" · ") || engBadge.engineName || ""}` : where + tilde(v.cwd);
     const label = v.is_agent ? title(v) : v.workspace_label || base(tilde(v.cwd));
     const workerLbl = isRealAgent ? agentLabelOf(v) : "";
@@ -9255,6 +9255,7 @@
       top: typeof knownTop === "number" ? knownTop : (typeof sc.scrollTop === "number" ? sc.scrollTop : 0),
       atBottom: !!atBottom,
     };
+    unparkNearViewportRows(sc);
   };
   const isMatchingCollieProgScroll = (sc) => {
     if (!sc || !collieProgScrollExpect) return false;
@@ -9505,6 +9506,7 @@
         const onScroll = () => {
           if (isCanceled()) { done(); return; }
           if (keepProgrammatic) markProgrammaticScroll(180);
+          unparkNearViewportRows(sc);
           if (!res?.then) {
             clearTimeout(tid);
             tid = setTimeout(done, 110);
@@ -9556,6 +9558,7 @@
         const top = Math.max(0, sh - ch);
         if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch);
         if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: preRead ? top : sc.scrollTop };
+        unparkNearViewportRows(sc);
       } else {
         const placed = applyCollieAnchor(sc, snap);
         this.rememberReadingPosition(sc, placed ? snap : null);
@@ -10423,33 +10426,33 @@
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
-        if (!col.hidden && col.classList.contains("is-parked")) return;
-        col.hidden = false;
-        col.classList.add("is-parked");
-        col.setAttribute("aria-hidden", "true");
-      } else {
-        if (col.hidden && !col.classList.contains("is-parked")) return;
+        if (col.hidden || !col.classList.contains("is-parked")) {
+          col.hidden = false;
+          col.classList.add("is-parked");
+          col.setAttribute("aria-hidden", "true");
+        }
+      } else if (!col.hidden || col.classList.contains("is-parked")) {
         col.hidden = true;
         col.classList.remove("is-parked");
         col.removeAttribute("aria-hidden");
       }
+      flushParkedSuperRows(true);
     } else {
       const wasParked = col.classList.contains("is-parked");
       collieMounted = true;
       if ("inert" in col && col.inert) col.inert = false;
-      if (!col.hidden && !wasParked) {
-        if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(document.activeElement === $("#super-input"));
-        return;
+      if (col.hidden || wasParked) {
+        col.hidden = false;
+        col.classList.remove("is-parked");
+        col.removeAttribute("aria-hidden");
+        if (wasParked) syncHtmlCardsOnShow(col);
+        if (wasParked && typeof isIOSWebKit === "function" && isIOSWebKit()) {
+          // Force WebKit to refresh hit-test & compositor layer geometry when returning to #/collie.
+          void col.offsetHeight;
+          reconcileMobileViewportAfterReturn();
+        }
       }
-      col.hidden = false;
-      col.classList.remove("is-parked");
-      col.removeAttribute("aria-hidden");
-      if (wasParked) syncHtmlCardsOnShow(col);
-      if (wasParked && typeof isIOSWebKit === "function" && isIOSWebKit()) {
-        // Force WebKit to refresh hit-test & compositor layer geometry when returning to #/collie.
-        void col.offsetHeight;
-        reconcileMobileViewportAfterReturn();
-      }
+      unparkNearViewportRows(viewScroller("collie"));
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(document.activeElement === $("#super-input"));
     }
   }
@@ -18020,7 +18023,7 @@
             : isDeferredPill
               ? tx("collie.jumpNewActivity", "跳到最新，有 {n} 条新动态", { n: deferredCount })
               : tx("collie.jumpLatest", "跳到最新");
-    const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip", "回到跳走前的位置") : ariaText;
+    const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip") : ariaText;
     const badgeEl = $("#super-jump-badge", btn);
     if (badgeEl) {
       if (badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {
@@ -18743,6 +18746,7 @@
       // messages just above the viewport from opacity: 0.
       const earlierPrepend = added && !bgFetch && !!hadRow;
       renderSuper(finalSnap ? { restore: finalSnap, once: true, earlierPrepend } : { noEnterAnim: true, earlierPrepend });
+      if (added && scroller && !collieScrolling && !collieTouchActive) scheduleScrollParkedUnpark(scroller);
     }
     if (scroller) {
       collieLastST = scroller.scrollTop;
@@ -19612,7 +19616,7 @@
         openWorkerDrawer({ worker: rawEnt.ref });
         return;
       }
-      toast(tx("collie.msgTooOld", "找不到这条消息，可能已被删除"));
+      toast(tx("collie.msgTooOld"));
       return;
     }
     ScrollController.releaseBottomStick({ cancelRAF: true });
@@ -19707,7 +19711,7 @@
         openWorkerDrawer({ worker });
         return;
       }
-      toast(tx("collie.recTooOld", "这条记录太早了，已经不在这里"));
+      toast(tx("collie.recTooOld"));
       return;
     }
     await jumpToEntry(id, opts);
@@ -19931,14 +19935,14 @@
     if (!expandable) {
       return `<div class="re is-ext-quote">${mainHtml}</div>`;
     }
-    const tip = expanded ? tx("quote.collapse", "收起引文") : tx("quote.expand", "展开完整引文");
+    const tip = expanded ? tx("quote.collapse") : tx("quote.expand");
     return `<button type="button" class="re is-ext-quote is-expandable${expanded ? " is-expanded" : ""}" data-ext-quote-toggle="${esc(tk)}" aria-expanded="${expanded ? "true" : "false"}" title="${esc(tip)}">${mainHtml}<span class="re-ext-chev" aria-hidden="true">${ICON_EXT_QUOTE_CHEV}</span></button>`;
   }
   function setExternalQuoteExpanded(btn, expanded, opts = {}) {
     if (!btn || !btn.classList?.contains("is-expandable")) return false;
     const want = !!expanded;
     const was = btn.classList.contains("is-expanded");
-    const tip = want ? tx("quote.collapse", "收起引文") : tx("quote.expand", "展开完整引文");
+    const tip = want ? tx("quote.collapse") : tx("quote.expand");
     if (want === was) {
       btn.setAttribute?.("aria-expanded", want ? "true" : "false");
       btn.setAttribute?.("title", tip);
@@ -27971,7 +27975,7 @@
           const uRead = computeUnreadInfo(liveChatEntries(), readCursorId).count === 0;
           const uLbl = uCnt > 0
             ? tx("collie.unreadSepCount", "以下 {n} 条新动态", { n: uCnt })
-            : tx("collie.unreadSep", "以下为未读消息");
+            : tx("collie.unreadSep");
           items.push({
             key: "__unread__",
             sig: `unread:${curLang()}:${uId}:${uCnt}:${uRead ? 1 : 0}`,
@@ -28756,7 +28760,10 @@
         playWorkingExitFlip(box, scroller, wkExitSnap, { added: patchAddedCount });
       }
       _inRenderSuper = prevInRenderSuper;
-      if (!prevInRenderSuper) syncCollieInlineFocus();
+      if (!prevInRenderSuper) {
+        unparkNearViewportRows(scroller);
+        syncCollieInlineFocus();
+      }
       renderCollieThreadsMenu(knownThreadInfo, knownEntries);
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
@@ -50311,15 +50318,19 @@
     _parkedSuperScroller = null;
     _parkedSuperOnScroll = null;
   }
-  function unparkSuperRowBatch(sc, rows) {
+  let _inUnparkSuperRows = false;
+  function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
+    const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie";
+    _inUnparkSuperRows = true;
+    try {
     let shBefore = 0;
     let stBefore = 0;
     let anchorEl = null;
     let anchorTopBefore = 0;
-    if (sc && sc.clientHeight > 0 && view === "collie") {
+    if (adjustScroll) {
       shBefore = sc.scrollHeight;
       stBefore = sc.scrollTop;
       const superThread = $("#super-thread");
@@ -50361,8 +50372,8 @@
         }
       }
     }
-    if (sc && sc.clientHeight > 0 && view === "collie") markProgrammaticScroll(120);
-    const settleTheme = _parkedThemeDirty;
+    if (adjustScroll) markProgrammaticScroll(120);
+    const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
     for (let i = 0; i < valid.length; i++) {
       const el = valid[i];
       if (settleTheme) el.classList.add("is-theme-settle");
@@ -50377,7 +50388,7 @@
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
       else clearSettle();
     }
-    if (sc && sc.clientHeight > 0 && view === "collie") {
+    if (adjustScroll) {
       if (anchorEl && anchorEl.isConnected !== false) {
         const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
         if (Math.abs(delta) > 0.5) {
@@ -50398,11 +50409,14 @@
         ScrollController.readingPosition.scrollTop = sc.scrollTop;
       }
     }
+    } finally {
+      _inUnparkSuperRows = false;
+    }
   }
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
   function unparkNearViewportRows(sc) {
-    if (!_parkedSuperRows.length || !sc?.getBoundingClientRect) return;
+    if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
     if (!sr || sr.height <= 0) return;
     const buf = Math.max(600, Math.round(sr.height * 1.35));
@@ -50417,27 +50431,34 @@
     }
     _parkedSuperRows = rest;
     if (near.length) unparkSuperRowBatch(sc, near);
-    if (!_parkedSuperRows.length) { _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll(); }
+    if (!_parkedSuperRows.length) {
+      _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll();
+    } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
+      scheduleUnparkSuperRows(sc);
+    }
   }
   function scheduleScrollParkedUnpark(sc) {
     if (_parkedScrollKeep && _parkedSuperRows.length) {
       scheduleUnparkSuperRows(sc || _parkedSuperScroller || viewScroller("collie"));
     }
   }
-  function flushParkedSuperRows() {
+  function flushParkedSuperRows(skipScrollAdjust) {
     _parkedSuperGen++;
     _parkedScrollKeep = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "collie" ? viewScroller("collie") : null);
     unbindParkedSuperScroll();
-    if (!_parkedSuperRows.length) return;
     const rows = _parkedSuperRows;
     _parkedSuperRows = [];
-    unparkSuperRowBatch(sc, rows);
+    for (const ch of $("#super-thread")?.children || []) {
+      if (ch?.classList?.contains?.("is-layout-parked") && !rows.includes(ch)) rows.push(ch);
+    }
+    if (rows.length) unparkSuperRowBatch(sc, rows, !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust));
     _parkedThemeDirty = false;
   }
   function parkOffscreenSuperRows(sc, opts = null) {
-    if (!sc || view !== "collie" || superSearchOpen || !supportsCvHiddenParking()) return false;
+    const colEl = $("#v-collie");
+    if (!sc || view !== "collie" || superSearchOpen || colEl?.hidden || colEl?.classList?.contains?.("is-parked") || !supportsCvHiddenParking()) return false;
     const superThread = $("#super-thread");
     const kids = superThread?.children;
     const minRows = Math.max(4, Number(opts?.minRows) || 24);
@@ -50524,11 +50545,9 @@
         _parkedSuperScroller = sc;
         _parkedSuperOnScroll = (ev) => {
           if (ev?.type !== "wheel" && (isLayoutGliding() || performance.now() < programmaticScrollUntil)) return;
-          if (!_parkedSuperRows.length) return;
+          if (!_parkedSuperRows.length || _inUnparkSuperRows) return;
           if (_parkedScrollKeep) {
-            if (ev?.type === "wheel" ? (ev.deltaY > 0) : (collieScrollDir >= 0)) {
-              unparkNearViewportRows(sc);
-            }
+            unparkNearViewportRows(sc);
             return;
           }
           flushParkedSuperRows();
@@ -50552,7 +50571,11 @@
         if (!_parkedSuperRows.length) unbindParkedSuperScroll();
         return;
       }
-      if (isLayoutGliding() || intModal?.open) return;
+      if (isLayoutGliding()) {
+        _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
+        return;
+      }
+      if (intModal?.open) return;
       if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 8) {
         queueNext();
         return;
@@ -51475,7 +51498,7 @@
       if (kind === "file" && activeKind === "file" && fileNavStack.length > 0) {
         const prev = fileNavStack[fileNavStack.length - 1];
         const prevName = prev?.name || cleanAttachName(prev?.path || prev?.reqPath || "");
-        const aria = prevName ? tx("file.navBackTo", "返回 {name}", { name: prevName }) : tx("file.navBack", "返回上一个文件");
+        const aria = prevName ? tx("file.navBackTo", "返回 {name}", { name: prevName }) : tx("file.navBack");
         if (btn.hidden) btn.hidden = false;
         btn.classList?.add("is-file-nav");
         btn.parentElement?.classList?.add("has-back");
@@ -52127,7 +52150,7 @@
     if (!fvWidenBtn) return;
     const on = !!(drawerWide && isDesktopDrawerViewport() && !pane?.hidden);
     fvWidenBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    const lbl = on ? tx("drawer.restoreWidth", "还原宽度") : tx("drawer.widen", "拓宽抽屉");
+    const lbl = on ? tx("drawer.restoreWidth") : tx("drawer.widen");
     fvWidenBtn.title = lbl;
     fvWidenBtn.setAttribute("aria-label", lbl);
     syncAppDrawerClasses();
@@ -56262,7 +56285,7 @@
     if (!opts.forceFetch && tdRootFetchTried.has(triedKey)) return false;
     tdRootFetchTried.add(triedKey);
     const cur = () => seq === tdOpenSeq && activeThreadRoot === rootId, cold = !!opts._cold;
-    const draw = (extra, anim) => { if (view === "collie") { renderSuper({ force: true, noEnterAnim: true, ...extra }); if (anim && opts._cls) gmIn($("#super-thread"), opts._cls, 1, opts._dur); } };
+    const draw = (extra, anim) => { if (view === "collie") { flushParkedSuperRows(true); renderSuper({ force: true, noEnterAnim: true, ...extra }); if (anim && opts._cls) gmIn($("#super-thread"), opts._cls, 1, opts._dur); } };
     if (cold) {
       if (tdColdTimer > 0) clearTimeout(tdColdTimer);
       tdColdTimer = setTimeout(() => { tdColdTimer = -1; if (cur()) { tdLoadingRoot = true; draw({ scrollBottom: opts.defaultBottom !== false && !focusMsgId }, true); } }, 80);
@@ -56324,6 +56347,7 @@
     const cold = view === "collie" && !opts.immediate;
     if (!(cold && ensureTopicSliceLoaded(canonRoot, focusMsgId, activeThreadAnchor, seq, { ...opts, _cold: true, _cls: cls, _dur: dur }, info))) {
       if (view === "collie") {
+        flushParkedSuperRows(true);
         if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
         else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, scrollBottom: true }); }
         else renderSuper({ force: true, noEnterAnim: true, scrollBottom: true });
@@ -56346,6 +56370,7 @@
     const savedMain = _topicFilterSavedMainPos; _topicFilterSavedMainPos = null;
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()));
     if (opts.rerender !== false && view === "collie") {
+      flushParkedSuperRows(true);
       renderSuper({ force: true, noEnterAnim: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
       if (!opts.immediate) gmIn($("#super-thread"), "is-tf-exit", 1, 190);
     }

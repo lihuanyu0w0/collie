@@ -241,7 +241,7 @@
             : isDeferredPill
               ? tx("collie.jumpNewActivity", "跳到最新，有 {n} 条新动态", { n: deferredCount })
               : tx("collie.jumpLatest", "跳到最新");
-    const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip", "回到跳走前的位置") : ariaText;
+    const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip") : ariaText;
     const badgeEl = $("#super-jump-badge", btn);
     if (badgeEl) {
       if (badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {
@@ -964,6 +964,7 @@
       // messages just above the viewport from opacity: 0.
       const earlierPrepend = added && !bgFetch && !!hadRow;
       renderSuper(finalSnap ? { restore: finalSnap, once: true, earlierPrepend } : { noEnterAnim: true, earlierPrepend });
+      if (added && scroller && !collieScrolling && !collieTouchActive) scheduleScrollParkedUnpark(scroller);
     }
     if (scroller) {
       collieLastST = scroller.scrollTop;
@@ -1833,7 +1834,7 @@
         openWorkerDrawer({ worker: rawEnt.ref });
         return;
       }
-      toast(tx("collie.msgTooOld", "找不到这条消息，可能已被删除"));
+      toast(tx("collie.msgTooOld"));
       return;
     }
     ScrollController.releaseBottomStick({ cancelRAF: true });
@@ -1928,7 +1929,7 @@
         openWorkerDrawer({ worker });
         return;
       }
-      toast(tx("collie.recTooOld", "这条记录太早了，已经不在这里"));
+      toast(tx("collie.recTooOld"));
       return;
     }
     await jumpToEntry(id, opts);
@@ -2152,14 +2153,14 @@
     if (!expandable) {
       return `<div class="re is-ext-quote">${mainHtml}</div>`;
     }
-    const tip = expanded ? tx("quote.collapse", "收起引文") : tx("quote.expand", "展开完整引文");
+    const tip = expanded ? tx("quote.collapse") : tx("quote.expand");
     return `<button type="button" class="re is-ext-quote is-expandable${expanded ? " is-expanded" : ""}" data-ext-quote-toggle="${esc(tk)}" aria-expanded="${expanded ? "true" : "false"}" title="${esc(tip)}">${mainHtml}<span class="re-ext-chev" aria-hidden="true">${ICON_EXT_QUOTE_CHEV}</span></button>`;
   }
   function setExternalQuoteExpanded(btn, expanded, opts = {}) {
     if (!btn || !btn.classList?.contains("is-expandable")) return false;
     const want = !!expanded;
     const was = btn.classList.contains("is-expanded");
-    const tip = want ? tx("quote.collapse", "收起引文") : tx("quote.expand", "展开完整引文");
+    const tip = want ? tx("quote.collapse") : tx("quote.expand");
     if (want === was) {
       btn.setAttribute?.("aria-expanded", want ? "true" : "false");
       btn.setAttribute?.("title", tip);

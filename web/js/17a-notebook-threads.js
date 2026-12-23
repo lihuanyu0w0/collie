@@ -640,7 +640,7 @@
     if (!opts.forceFetch && tdRootFetchTried.has(triedKey)) return false;
     tdRootFetchTried.add(triedKey);
     const cur = () => seq === tdOpenSeq && activeThreadRoot === rootId, cold = !!opts._cold;
-    const draw = (extra, anim) => { if (view === "collie") { renderSuper({ force: true, noEnterAnim: true, ...extra }); if (anim && opts._cls) gmIn($("#super-thread"), opts._cls, 1, opts._dur); } };
+    const draw = (extra, anim) => { if (view === "collie") { flushParkedSuperRows(true); renderSuper({ force: true, noEnterAnim: true, ...extra }); if (anim && opts._cls) gmIn($("#super-thread"), opts._cls, 1, opts._dur); } };
     if (cold) {
       if (tdColdTimer > 0) clearTimeout(tdColdTimer);
       tdColdTimer = setTimeout(() => { tdColdTimer = -1; if (cur()) { tdLoadingRoot = true; draw({ scrollBottom: opts.defaultBottom !== false && !focusMsgId }, true); } }, 80);
@@ -702,6 +702,7 @@
     const cold = view === "collie" && !opts.immediate;
     if (!(cold && ensureTopicSliceLoaded(canonRoot, focusMsgId, activeThreadAnchor, seq, { ...opts, _cold: true, _cls: cls, _dur: dur }, info))) {
       if (view === "collie") {
+        flushParkedSuperRows(true);
         if (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0) renderSuper({ force: true, noEnterAnim: true, restore: { atBottom: false, scrollTop: opts.restoreScrollTop }, once: true });
         else if (focusMsgId && !opts.defaultBottom) { renderSuper({ force: true, noEnterAnim: true }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, scrollBottom: true }); }
         else renderSuper({ force: true, noEnterAnim: true, scrollBottom: true });
@@ -724,6 +725,7 @@
     const savedMain = _topicFilterSavedMainPos; _topicFilterSavedMainPos = null;
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()));
     if (opts.rerender !== false && view === "collie") {
+      flushParkedSuperRows(true);
       renderSuper({ force: true, noEnterAnim: true, ...(savedMain && !savedMain.atBottom ? { restore: savedMain, once: true } : { scrollBottom: true }) });
       if (!opts.immediate) gmIn($("#super-thread"), "is-tf-exit", 1, 190);
     }

@@ -33,7 +33,7 @@
       : { html: "", text: "", tip: "", engineName: "" };
     const locTail = `${where}${base(tilde(v.cwd))}`;
     const subParts = [engBadge.text, locTail].filter(Boolean);
-    const sub = v.name === ROUTER ? tx("side.routerBlockedSub", "Collie 停在一个对话框上")
+    const sub = v.name === ROUTER ? tx("side.routerBlockedSub")
       : v.is_agent ? `${named}${subParts.join(" · ") || engBadge.engineName || ""}` : where + tilde(v.cwd);
     const label = v.is_agent ? title(v) : v.workspace_label || base(tilde(v.cwd));
     const workerLbl = isRealAgent ? agentLabelOf(v) : "";
@@ -849,6 +849,7 @@
       top: typeof knownTop === "number" ? knownTop : (typeof sc.scrollTop === "number" ? sc.scrollTop : 0),
       atBottom: !!atBottom,
     };
+    unparkNearViewportRows(sc);
   };
   const isMatchingCollieProgScroll = (sc) => {
     if (!sc || !collieProgScrollExpect) return false;
@@ -1099,6 +1100,7 @@
         const onScroll = () => {
           if (isCanceled()) { done(); return; }
           if (keepProgrammatic) markProgrammaticScroll(180);
+          unparkNearViewportRows(sc);
           if (!res?.then) {
             clearTimeout(tid);
             tid = setTimeout(done, 110);
@@ -1150,6 +1152,7 @@
         const top = Math.max(0, sh - ch);
         if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch);
         if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: preRead ? top : sc.scrollTop };
+        unparkNearViewportRows(sc);
       } else {
         const placed = applyCollieAnchor(sc, snap);
         this.rememberReadingPosition(sc, placed ? snap : null);
@@ -2017,33 +2020,33 @@
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
-        if (!col.hidden && col.classList.contains("is-parked")) return;
-        col.hidden = false;
-        col.classList.add("is-parked");
-        col.setAttribute("aria-hidden", "true");
-      } else {
-        if (col.hidden && !col.classList.contains("is-parked")) return;
+        if (col.hidden || !col.classList.contains("is-parked")) {
+          col.hidden = false;
+          col.classList.add("is-parked");
+          col.setAttribute("aria-hidden", "true");
+        }
+      } else if (!col.hidden || col.classList.contains("is-parked")) {
         col.hidden = true;
         col.classList.remove("is-parked");
         col.removeAttribute("aria-hidden");
       }
+      flushParkedSuperRows(true);
     } else {
       const wasParked = col.classList.contains("is-parked");
       collieMounted = true;
       if ("inert" in col && col.inert) col.inert = false;
-      if (!col.hidden && !wasParked) {
-        if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(document.activeElement === $("#super-input"));
-        return;
+      if (col.hidden || wasParked) {
+        col.hidden = false;
+        col.classList.remove("is-parked");
+        col.removeAttribute("aria-hidden");
+        if (wasParked) syncHtmlCardsOnShow(col);
+        if (wasParked && typeof isIOSWebKit === "function" && isIOSWebKit()) {
+          // Force WebKit to refresh hit-test & compositor layer geometry when returning to #/collie.
+          void col.offsetHeight;
+          reconcileMobileViewportAfterReturn();
+        }
       }
-      col.hidden = false;
-      col.classList.remove("is-parked");
-      col.removeAttribute("aria-hidden");
-      if (wasParked) syncHtmlCardsOnShow(col);
-      if (wasParked && typeof isIOSWebKit === "function" && isIOSWebKit()) {
-        // Force WebKit to refresh hit-test & compositor layer geometry when returning to #/collie.
-        void col.offsetHeight;
-        reconcileMobileViewportAfterReturn();
-      }
+      unparkNearViewportRows(viewScroller("collie"));
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(document.activeElement === $("#super-input"));
     }
   }
