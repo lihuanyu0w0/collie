@@ -445,7 +445,7 @@ assert.equal(doneRow.includes("item-age"), false, "unread-done worker does not s
 
 // Verify patchSidebarItemInPlace patches .item-age in place when minute ticks, and rejects on working->done transition
 const li = makeEl("", "LI");
-const aEl = makeEl("", "A"); aEl.className = "item has-age is-running";
+const aEl = makeEl("", "A"); aEl.className = "item is-slim has-age is-running";
 const nmEl = makeEl("", "SPAN");
 const ageEl = makeEl("", "SPAN"); ageEl.textContent = "12m";
 const nameEl = makeEl("", "DIV");
@@ -454,7 +454,7 @@ nameEl._qs[".item-st-badge"] = null;
 nameEl._qs[".item-age"] = ageEl;
 aEl._qs[".glyph"] = makeEl("", "SPAN");
 aEl._qs[".name"] = nameEl;
-aEl._qs[".sub"] = makeEl("", "DIV");
+aEl._qs[".sub"] = null;
 aEl._qs[".dot"] = makeEl("", "SPAN");
 li._qs["a.item"] = aEl;
 li._qs[".item-th-btn"] = null;

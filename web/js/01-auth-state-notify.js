@@ -4275,22 +4275,14 @@
   function patchSidebarItemInPlace(li, item) {
     if (!item?.patch || !li || typeof li.querySelector !== "function") return false;
     const p = item.patch;
-    const hasTh = !!p.linked;
-    const hasClose = !!p.canClose;
-    const hasWrap = hasTh || hasClose;
-    if (li.classList.contains("item-wrap") !== hasWrap) return false;
-    const thBtn = li.querySelector(".item-th-btn");
-    if (!!thBtn !== hasTh) return false;
-    const closeBtn = li.querySelector(".item-close-btn");
-    if (!!closeBtn !== hasClose) return false;
+    if (li.classList.contains("item-wrap")) return false;
     const a = li.querySelector("a.item");
     if (!a) return false;
-    const hadAge = a.classList.contains("has-age");
-    const wantAge = !!p.ageText;
-    if (hadAge !== wantAge) return false;
-    const hadTime = a.classList.contains("has-time");
-    const wantTime = !!p.timeText;
-    if (hadTime !== wantTime) return false;
+    if (a.classList.contains("has-age") !== !!p.ageText) return false;
+    if (a.classList.contains("has-time") !== !!p.timeText) return false;
+    const subEl = a.querySelector(".sub");
+    const wantSub = p.hasSub !== false;
+    if (!!subEl !== wantSub) return false;
     const keepActive = a.classList.contains("active");
     const nextCls = p.itemCls + (keepActive ? " active" : "");
     if (a.className !== nextCls) a.className = nextCls;
@@ -4324,13 +4316,13 @@
         if (stBadge.className !== wantBadgeCls) stBadge.className = wantBadgeCls;
         if (stBadge.textContent !== p.stBadgeText) stBadge.textContent = p.stBadgeText;
       }
-      if (wantAge) {
+      if (p.ageText) {
         const ageEl = nameEl.querySelector(".item-age");
         if (!ageEl) return false;
         if (ageEl.textContent !== p.ageText) ageEl.textContent = p.ageText;
         if (ageEl.title !== p.ageTip) ageEl.title = p.ageTip;
       }
-      if (wantTime) {
+      if (p.timeText) {
         const timeEl = nameEl.querySelector(".item-time");
         if (!timeEl) return false;
         if (timeEl.textContent !== p.timeText) timeEl.textContent = p.timeText;
@@ -4338,8 +4330,7 @@
         if (p.timeIso && timeEl.getAttribute?.("datetime") !== p.timeIso) timeEl.setAttribute?.("datetime", p.timeIso);
       }
     }
-    const subEl = a.querySelector(".sub");
-    if (subEl) {
+    if (wantSub && subEl) {
       const prevSub = gmLive() ? subEl.className + subEl.innerHTML : "";
       const wantSubCls = p.subCls || (p.subHtml != null || p.sumText ? "sub item-sum" : "sub");
       if (subEl.className !== wantSubCls) subEl.className = wantSubCls;
@@ -4364,27 +4355,6 @@
       const wantDotCls = p.dotCls || ("dot " + p.status);
       if (dotEl.className !== wantDotCls) dotEl.className = wantDotCls;
       if (dotEl.title !== p.statusTitle) dotEl.title = p.statusTitle;
-    }
-    if (hasTh) {
-      if (thBtn.dataset.agentThread !== p.linked.rootId) thBtn.dataset.agentThread = p.linked.rootId;
-      if (thBtn.dataset.agentFocus !== p.linked.focusId) thBtn.dataset.agentFocus = p.linked.focusId;
-      if (thBtn.title !== p.thTip) thBtn.title = p.thTip;
-      if (thBtn.getAttribute("aria-label") !== p.thAria) thBtn.setAttribute("aria-label", p.thAria);
-    }
-    if (hasClose) {
-      if (closeBtn.dataset.sideClosePane !== p.paneId) closeBtn.dataset.sideClosePane = p.paneId;
-      if (p.closeWorkerName) {
-        if (closeBtn.dataset.sideCloseWorker !== p.closeWorkerName) closeBtn.dataset.sideCloseWorker = p.closeWorkerName;
-      } else if (closeBtn.dataset.sideCloseWorker !== undefined) {
-        delete closeBtn.dataset.sideCloseWorker;
-      }
-      if (p.closeWsId) {
-        if (closeBtn.dataset.sideCloseWs !== p.closeWsId) closeBtn.dataset.sideCloseWs = p.closeWsId;
-      } else if (closeBtn.dataset.sideCloseWs !== undefined) {
-        delete closeBtn.dataset.sideCloseWs;
-      }
-      if (closeBtn.title !== p.closeTip) closeBtn.title = p.closeTip;
-      if (closeBtn.getAttribute("aria-label") !== p.closeAria) closeBtn.setAttribute("aria-label", p.closeAria);
     }
     return true;
   }

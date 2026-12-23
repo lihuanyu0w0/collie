@@ -1144,13 +1144,13 @@ for (const [idx, [label, engineKind, logPayload, wantCls, wantCopy]] of [
   const specZeroZh = T.itemSpec({ ...workingWithTodo, todo: { done: 0, total: 3, step: 0, current: "待开始" } }, new Map(), []);
   assert.ok(specZeroZh.html.includes('<span class="sub-todo-ratio">0/3 步</span> · 待开始'), "ZH zero-step falls back to 0/3 步");
 
-  // No todo -> keeps original task summary unchanged
+  // No todo -> compact single-line healthy row (task summary kept in hover title)
   const workingNoTodo = {
     pane_id: "w2:p2", name: "wk-plain", label: "无计划任务", kind: "codex", status: "working", is_agent: true, cwd: "/tmp/repo",
   };
   const specNoTodo = T.itemSpec(workingNoTodo, new Map(), []);
-  assert.ok(!specNoTodo.html.includes("sub-todo-ratio") && !specNoTodo.html.includes("is-todo"), "worker without todo keeps original display");
-  assert.ok(specNoTodo.html.includes("Inspect build script"), "worker without todo still displays task summary");
+  assert.ok(specNoTodo.html.includes("is-slim") && !specNoTodo.html.includes('class="sub') && !specNoTodo.html.includes("sub-todo-ratio") && !specNoTodo.html.includes("is-todo"), "worker without todo renders compact single-line row");
+  assert.ok(specNoTodo.patch.cardTitle.includes("Inspect build script"), "worker without todo preserves task summary in hover title");
 
   // Non-working statuses (idle / done / blocked / error) never show todo progress
   for (const st of ["idle", "done", "blocked", "error"]) {
@@ -1209,9 +1209,9 @@ for (const [idx, [label, engineKind, logPayload, wantCls, wantCopy]] of [
   assert.notEqual(glyphEl.innerHTML, prevGlyph, "in-place patch updates .glyph when worker engine kind changes");
 
   const specCleared = T.itemSpec({ ...workingWithTodo, todo: null }, new Map(), []);
-  assert.equal(T.patchSidebarItemInPlace(li, specCleared), true);
-  assert.equal(subEl.className, "sub item-sum");
-  assert.equal(subEl.textContent, "Fallback summary task");
+  assert.equal(specCleared.patch.hasSub, false, "clearing todo collapses healthy worker back to single-line slim row");
+  assert.equal(T.patchSidebarItemInPlace(li, specCleared), false, "2-line todo -> 1-line slim transition requests clean node swap");
+  assert.ok(!specCleared.html.includes('class="sub') && specCleared.patch.cardTitle.includes("Fallback summary task"), "cleared row omits .sub while preserving fallback summary in hover title");
 }
 
 // ─── Case E: Interrupted / replyless done turn folds interim notes into collapsed steps capsule (#t26887) ───
