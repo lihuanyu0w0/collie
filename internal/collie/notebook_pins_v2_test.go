@@ -56,7 +56,7 @@ for (const [label, html] of [["web/index.html", htmlSrc], ["docs/demo/index.html
     label + ": upper tabs consolidated to 2 tabs: 话题 / 书签",
   );
   const pinsTab = html.match(/<button[^>]*id="np-tab-pins"[\s\S]*?<\/button>/)?.[0] || "";
-  assert.ok(pinsTab.includes('id="np-pins-cnt"') && !pinsTab.includes("np-tab-dot") && pinsTab.includes("书签"), label + ": 书签 tab shows grey count only, never an attention dot");
+  assert.ok(pinsTab.includes('id="np-pins-cnt"') && !pinsTab.includes("np-tab-dot") && pinsTab.includes("收藏"), label + ": 收藏 tab shows grey count only, never an attention dot");
   assert.ok(html.includes('id="np-panel-pins"') && html.includes('id="np-pins-list"'), label + ": pins panel and list exist");
   assert.ok(!html.includes('id="np-pins-manage"') && !html.includes('id="np-pin-filter"') && !html.includes('id="np-pin-q"'), label + ": retired manage button and pin search box removed");
   assert.ok(html.includes('id="np-exp-btn"') && html.includes('id="np-ref"') && !html.includes('id="np-summary-strip"'), label + ": expand toggle & lower reference zone exist without bottom summary strip");

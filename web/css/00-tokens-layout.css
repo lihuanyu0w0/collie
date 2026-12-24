@@ -68,7 +68,7 @@
   --attn-solid: #9e4908;
   --on-attn: #ffffff;
   --on-attn-solid: #ffffff;
-  --pin: #1f1f1d;
+  --pin: #e5a00d;
   --pin-bar-bg: #f7f7f6;
   --pin-bar-bg-hover: #f1f1ef;
   --pin-bar-line: rgba(17, 17, 17, .07);
@@ -266,7 +266,7 @@
     --attn-solid: #9e4908;
     --on-attn: #111113;
     --on-attn-solid: #ffffff;
-    --pin: #e2e2df;
+    --pin: #f0b429;
     --pin-bar-bg: #18181c;
     --pin-bar-bg-hover: #1e1e23;
     --pin-bar-line: rgba(255, 255, 255, .075);
@@ -391,7 +391,7 @@
   --attn-solid: #9e4908;
   --on-attn: #111113;
   --on-attn-solid: #ffffff;
-  --pin: #e2e2df;
+  --pin: #f0b429;
   --pin-bar-bg: #18181c;
   --pin-bar-bg-hover: #1e1e23;
   --pin-bar-line: rgba(255, 255, 255, .075);
@@ -519,7 +519,6 @@
   --code-link-bg-active: rgba(40, 31, 23, .16);
   --code-link-cue: rgba(40, 31, 23, .52);
   --code-link-cue-hover: rgba(40, 31, 23, .88);
-  --pin: #9e441f;
   --pin-bar-bg: #f2e9d8;
   --pin-bar-bg-hover: #eadfcb;
   --pin-bar-line: rgba(40, 31, 23, .08);
@@ -573,7 +572,6 @@
   --code-link-bg-active: rgba(21, 30, 41, .15);
   --code-link-cue: rgba(21, 30, 41, .50);
   --code-link-cue-hover: rgba(21, 30, 41, .88);
-  --pin: #335982;
   --pin-bar-bg: #ebf0f6;
   --pin-bar-bg-hover: #e2e9f2;
   --pin-bar-line: rgba(21, 30, 41, .08);
@@ -627,7 +625,6 @@
   --code-link-bg-active: rgba(21, 32, 31, .15);
   --code-link-cue: rgba(21, 32, 31, .50);
   --code-link-cue-hover: rgba(21, 32, 31, .88);
-  --pin: #31615c;
   --pin-bar-bg: #e9efef;
   --pin-bar-bg-hover: #e0e8e8;
   --pin-bar-line: rgba(21, 32, 31, .08);
@@ -681,7 +678,6 @@
   --code-link-bg-active: rgba(28, 25, 38, .15);
   --code-link-cue: rgba(28, 25, 38, .50);
   --code-link-cue-hover: rgba(28, 25, 38, .88);
-  --pin: #58507d;
   --pin-bar-bg: #efedf5;
   --pin-bar-bg-hover: #e7e4f0;
   --pin-bar-line: rgba(28, 25, 38, .08);
@@ -735,7 +731,6 @@
   --code-link-bg-active: rgba(18, 18, 21, .15);
   --code-link-cue: rgba(18, 18, 21, .50);
   --code-link-cue-hover: rgba(18, 18, 21, .88);
-  --pin: #8f6008;
   --pin-bar-bg: #eeeef0;
   --pin-bar-bg-hover: #e5e5e8;
   --pin-bar-line: rgba(18, 18, 21, .08);
@@ -791,7 +786,6 @@
     --code-link-bg-active: rgba(241, 233, 220, .185);
     --code-link-cue: rgba(241, 233, 220, .52);
     --code-link-cue-hover: rgba(241, 233, 220, .92);
-    --pin: #d88354;
     --pin-bar-bg: #241e19;
     --pin-bar-bg-hover: #2c251f;
     --pin-bar-line: rgba(241, 233, 220, .08);
@@ -846,7 +840,6 @@
     --code-link-bg-active: rgba(234, 240, 247, .185);
     --code-link-cue: rgba(234, 240, 247, .52);
     --code-link-cue-hover: rgba(234, 240, 247, .92);
-    --pin: #7ba6d4;
     --pin-bar-bg: #171e28;
     --pin-bar-bg-hover: #1e2734;
     --pin-bar-line: rgba(234, 240, 247, .08);
@@ -901,7 +894,6 @@
     --code-link-bg-active: rgba(233, 241, 241, .185);
     --code-link-cue: rgba(233, 241, 241, .52);
     --code-link-cue-hover: rgba(233, 241, 241, .92);
-    --pin: #79b0a9;
     --pin-bar-bg: #181f1f;
     --pin-bar-bg-hover: #1f2828;
     --pin-bar-line: rgba(233, 241, 241, .08);
@@ -956,7 +948,6 @@
     --code-link-bg-active: rgba(239, 236, 246, .185);
     --code-link-cue: rgba(239, 236, 246, .52);
     --code-link-cue-hover: rgba(239, 236, 246, .92);
-    --pin: #a399ce;
     --pin-bar-bg: #1c1a25;
     --pin-bar-bg-hover: #242130;
     --pin-bar-line: rgba(239, 236, 246, .08);
@@ -1011,7 +1002,6 @@
     --code-link-bg-active: rgba(243, 243, 241, .185);
     --code-link-cue: rgba(243, 243, 241, .52);
     --code-link-cue-hover: rgba(243, 243, 241, .92);
-    --pin: #dda642;
     --pin-bar-bg: #151518;
     --pin-bar-bg-hover: #1c1c21;
     --pin-bar-line: rgba(243, 243, 241, .08);
@@ -1067,7 +1057,6 @@
   --code-link-bg-active: rgba(241, 233, 220, .185);
   --code-link-cue: rgba(241, 233, 220, .52);
   --code-link-cue-hover: rgba(241, 233, 220, .92);
-  --pin: #d88354;
   --pin-bar-bg: #241e19;
   --pin-bar-bg-hover: #2c251f;
   --pin-bar-line: rgba(241, 233, 220, .08);
@@ -1122,7 +1111,6 @@
   --code-link-bg-active: rgba(234, 240, 247, .185);
   --code-link-cue: rgba(234, 240, 247, .52);
   --code-link-cue-hover: rgba(234, 240, 247, .92);
-  --pin: #7ba6d4;
   --pin-bar-bg: #171e28;
   --pin-bar-bg-hover: #1e2734;
   --pin-bar-line: rgba(234, 240, 247, .08);
@@ -1177,7 +1165,6 @@
   --code-link-bg-active: rgba(233, 241, 241, .185);
   --code-link-cue: rgba(233, 241, 241, .52);
   --code-link-cue-hover: rgba(233, 241, 241, .92);
-  --pin: #79b0a9;
   --pin-bar-bg: #181f1f;
   --pin-bar-bg-hover: #1f2828;
   --pin-bar-line: rgba(233, 241, 241, .08);
@@ -1232,7 +1219,6 @@
   --code-link-bg-active: rgba(239, 236, 246, .185);
   --code-link-cue: rgba(239, 236, 246, .52);
   --code-link-cue-hover: rgba(239, 236, 246, .92);
-  --pin: #a399ce;
   --pin-bar-bg: #1c1a25;
   --pin-bar-bg-hover: #242130;
   --pin-bar-line: rgba(239, 236, 246, .08);
@@ -1287,7 +1273,6 @@
   --code-link-bg-active: rgba(243, 243, 241, .185);
   --code-link-cue: rgba(243, 243, 241, .52);
   --code-link-cue-hover: rgba(243, 243, 241, .92);
-  --pin: #dda642;
   --pin-bar-bg: #151518;
   --pin-bar-bg-hover: #1c1c21;
   --pin-bar-line: rgba(243, 243, 241, .08);

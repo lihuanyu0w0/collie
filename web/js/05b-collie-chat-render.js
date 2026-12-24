@@ -148,7 +148,7 @@
   }
   const PIN_EYEBROW_FALLBACK_MS = 260;
   function renderPinEyebrowHtml(open = true) {
-    const lbl = esc(tx("collie.pinned", "书签"));
+    const lbl = esc(tx("collie.pinned", "已收藏"));
     return `<div class="pin-eyebrow${open ? " is-open" : ""}"${open ? "" : ' aria-hidden="true"'}><div class="pin-eyebrow-inner"><div class="pin-ind">${ICON_PIN}<span>${lbl}</span></div></div></div>`;
   }
   function findDirectPinEyebrow(hostEl) {
@@ -177,7 +177,7 @@
   function syncPinEyebrowLabel(pinEl) {
     const span = pinEl?.querySelector?.(".pin-ind span");
     if (!span) return;
-    const want = tx("collie.pinned", "书签");
+    const want = tx("collie.pinned", "已收藏");
     if (span.textContent !== want) span.textContent = want;
   }
   function patchPinEyebrowInPlace(hostEl, wantPinned, opts = null) {
@@ -486,11 +486,10 @@
         const wantPin = !!item.pinned;
         pinBtn.classList?.toggle?.("on", wantPin);
         pinBtn.setAttribute?.("aria-pressed", String(wantPin));
-        const pinLbl = wantPin ? tx("collie.unpin", "取消书签") : tx("collie.pin", "加入书签");
-        if (pinBtn.getAttribute?.("title") !== pinLbl) {
-          pinBtn.setAttribute?.("title", pinLbl);
-          pinBtn.setAttribute?.("aria-label", pinLbl);
-        }
+        const pinTip = wantPin ? tx("collie.unpin", "取消收藏") : tx("collie.pin", "收藏");
+        const pinAria = tx("collie.pin", "收藏");
+        if (pinBtn.getAttribute?.("title") !== pinTip) pinBtn.setAttribute?.("title", pinTip);
+        if (pinBtn.getAttribute?.("aria-label") !== pinAria) pinBtn.setAttribute?.("aria-label", pinAria);
       }
     } else {
       const footHtml = item.renderFoot ? item.renderFoot() : "";
@@ -757,11 +756,10 @@
       oldPinBtn.classList?.toggle?.("on", wantPinned);
       const wantPressed = String(wantPinned);
       if (oldPinBtn.getAttribute?.("aria-pressed") !== wantPressed) oldPinBtn.setAttribute?.("aria-pressed", wantPressed);
-      const pinLbl = wantPinned ? tx("collie.unpin", "取消书签") : tx("collie.pin", "加入书签");
-      if (oldPinBtn.getAttribute?.("title") !== pinLbl) {
-        oldPinBtn.setAttribute?.("title", pinLbl);
-        oldPinBtn.setAttribute?.("aria-label", pinLbl);
-      }
+      const pinTip = wantPinned ? tx("collie.unpin", "取消收藏") : tx("collie.pin", "收藏");
+      const pinAria = tx("collie.pin", "收藏");
+      if (oldPinBtn.getAttribute?.("title") !== pinTip) oldPinBtn.setAttribute?.("title", pinTip);
+      if (oldPinBtn.getAttribute?.("aria-label") !== pinAria) oldPinBtn.setAttribute?.("aria-label", pinAria);
     } else {
       const nextPinBtn = parseSuperNode(pinActBtn(item.entryId, wantPinned));
       if (nextPinBtn) actsEl.insertBefore(nextPinBtn, oldTimeRef || null);

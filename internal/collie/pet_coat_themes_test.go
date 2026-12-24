@@ -130,11 +130,12 @@ for (const coat of NON_DEFAULT_COATS) {
 
   for (const [modeLabel, tok, blk] of [["light", l, lightBlk], ["dark", d, darkBlk]]) {
     const tag = coat.id + " " + modeLabel;
-    for (const k of ["bg", "bg-2", "bg-3", "composer-bg", "line", "line-2", "fg", "fg-2", "fg-3", "accent", "on-accent", "attn", "attn-solid", "on-attn", "on-attn-solid", "human-bg", "human-line", "pin", "ok", "rose", "code-bg", "code-fg", "term-bg", "term-fg"]) {
+    for (const k of ["bg", "bg-2", "bg-3", "composer-bg", "line", "line-2", "fg", "fg-2", "fg-3", "accent", "on-accent", "attn", "attn-solid", "on-attn", "on-attn-solid", "human-bg", "human-line", "ok", "rose", "code-bg", "code-fg", "term-bg", "term-fg"]) {
       assert.equal(Boolean(tok[k]), true, tag + " missing --" + k);
     }
-    // Coat themes must never clobber semantic danger or root color-mix --attn-soft/--attn-line formulas.
+    // Coat themes must never clobber semantic danger, warm-amber favorite --pin, or root color-mix --attn-soft/--attn-line formulas.
     assert.equal(blk.includes("--danger"), false, tag + " must not override --danger");
+    assert.equal(blk.includes("--pin:"), false, tag + " must inherit warm amber gold --pin from :root");
     assert.equal(blk.includes("--attn-soft"), false, tag + " must inherit dynamic --attn-soft from :root");
     assert.equal(blk.includes("--attn-line"), false, tag + " must inherit dynamic --attn-line from :root");
     assert.equal(blk.includes("--user-bubble-bg: var(--human-bg)"), true, tag + " must bind user bubble bg to --human-bg");
