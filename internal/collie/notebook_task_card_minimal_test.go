@@ -453,7 +453,7 @@ async function runSuite(label, src) {
   assert.ok(cardHtmlOf("tk-done").includes(">3/3<"), label + ": completed topic shows read-only progress");
   assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": fused topic never leaks phase checklist text inline");
   assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task topic with progress omits visual .th-pop-date to reclaim title width");
-  assert.ok(activeMainBtn.includes('<span class="th-pop-cue is-stat" aria-hidden="true">2/4</span>'), label + ": fused task topic renders pure read-only 2/4 progress badge without chevron");
+  assert.ok(activeCard.includes('<span class="th-pop-cue is-stat" aria-hidden="true">2/4</span>'), label + ": fused task topic renders pure read-only 2/4 progress badge without chevron");
 
   // B) Whole-row single click opens topic drawer directly (desktop & mobile)
   clickBtnFromCard("tk-active", /<button[^>]*class="th-pop-item[\s\S]*?<\/button>/, "[data-th-pick]");

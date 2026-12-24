@@ -682,6 +682,79 @@ func (sp *Super) PinTopic(topic string, pinned *bool) (bool, []string, error) {
 	return want, out, nil
 }
 
+// ReorderPinnedTopics updates the persisted display order of already-pinned
+// topics in kv['pinned_topics']. Unknown topics in order are ignored, and any
+// pinned topics omitted from order remain at the end in their previous order.
+func (sp *Super) ReorderPinnedTopics(order []string) ([]string, error) {
+	if sp == nil {
+		return nil, errors.New("super unavailable")
+	}
+
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+
+	sp.mu.Lock()
+	if sp.st == nil {
+		sp.mu.Unlock()
+		return nil, errors.New("state unavailable")
+	}
+	cur := normalizePinnedTopics(sp.st.PinnedTopics)
+	if len(cur) < 2 {
+		out := slices.Clone(cur)
+		if out == nil {
+			out = []string{}
+		}
+		sp.mu.Unlock()
+		return out, nil
+	}
+	next := make([]string, 0, len(cur))
+	used := make([]bool, len(cur))
+	for _, raw := range order {
+		cand := cleanPinnedTopicName(raw)
+		if cand == "" {
+			continue
+		}
+		for i, existing := range cur {
+			if !used[i] && pinnedTopicEqual(existing, cand) {
+				used[i] = true
+				next = append(next, existing)
+				break
+			}
+		}
+	}
+	for i, existing := range cur {
+		if !used[i] {
+			next = append(next, existing)
+		}
+	}
+	if slices.Equal(cur, next) {
+		out := slices.Clone(cur)
+		sp.mu.Unlock()
+		return out, nil
+	}
+	if sp.db == nil {
+		sp.st.PinnedTopics = next
+		out := sp.pinnedTopicsLocked()
+		sp.changedLocked()
+		sp.mu.Unlock()
+		return out, nil
+	}
+	sp.mu.Unlock()
+
+	var out []string
+	err := sp.flushLocked(true, func(snap *State) {
+		snap.PinnedTopics = slices.Clone(next)
+	}, func() {
+		sp.st.PinnedTopics = slices.Clone(next)
+		out = sp.pinnedTopicsLocked()
+		sp.broadcastSSELocked()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (sp *Super) pinnedTopicsLocked() []string {
 	if sp == nil || sp.st == nil || len(sp.st.PinnedTopics) == 0 {
 		return []string{}

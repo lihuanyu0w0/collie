@@ -26,11 +26,12 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 	// Static DOM, CSS, and i18n guards
 	for _, marker := range []string{
 		`id="topic-crumb"`,
+		`id="tsb-mob-back"`,
 		`id="tsb-title"`,
 		`id="tsb-rename-form"`,
 		`id="tsb-title-input"`,
+		`id="tsb-pin-btn"`,
 		`id="tsb-more-btn"`,
-		`id="tsb-exit-btn"`,
 	} {
 		if !strings.Contains(htmlSrc, marker) {
 			t.Fatalf("web/index.html missing expected marker %q", marker)
@@ -205,7 +206,10 @@ function makeEl(id = "", tag = "DIV") {
         if (sel && sel.split(",").some((part) => {
           const s = part.trim();
           if (s.startsWith("#")) return cur.id === s.slice(1);
-          if (s.startsWith(".")) return cur.classList?.contains?.(s.slice(1));
+          if (s.startsWith(".")) {
+            const cls = s.slice(1).split("[")[0];
+            return cur.classList?.contains?.(cls);
+          }
           return false;
         })) return cur;
         cur = cur.parentNode;
@@ -441,12 +445,18 @@ assert.ok(H, "test harness must attach");
   assert.equal(caseOnly.localConflict, "", "case-only rename of own topic must not report local collision");
   assert.equal(H.validate("release", "Old Topic").localConflict, "Release", "case-insensitive collision with another topic must be detected");
 
-  // 3) Topic stage bar inline rename: clicking #tsb-title enters inline rename mode, shows errors calmly in #tsb-rename-err, and Escape exits without leaving topic filter
+  // 3) Topic stage bar inline rename: clicking #tsb-act-rename enters inline rename mode, shows errors calmly in #tsb-rename-err, and Escape exits without leaving topic filter; clicking #tsb-title returns to main view
   H.openDrawer("e10");
   assert.equal(H.getActiveRoot(), "e10");
   assert.equal(tsbEl.hidden, false);
-  tsbTitleBtn.dispatchEvent({ type: "click" });
-  assert.equal(H.isEditing(), true, "clicking #tsb-title must enter inline rename mode");
+  const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
+  const tsbActRename = getEl("tsb-act-rename", "BUTTON");
+  tsbActRename.className = "tsb-more-item";
+  tsbActRename.dataset.tsbAct = "rename";
+  tsbMoreMenu.appendChild(tsbActRename);
+  const triggerStageRename = () => tsbMoreMenu.dispatchEvent({ type: "click", target: tsbActRename });
+  triggerStageRename();
+  assert.equal(H.isEditing(), true, "clicking #tsb-act-rename must enter inline rename mode");
   assert.equal(tsbTitleInput.value, "Old Topic");
   assert.equal(tsbRenameErr.hidden, true, "entering rename starts without error");
   // Typing a 15-char valid title stays calm (zero error)
@@ -469,8 +479,8 @@ assert.ok(H, "test harness must attach");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(H.isEditing(), false, "Escape must exit inline edit mode");
   assert.equal(H.getActiveRoot(), "e10", "Escape during inline edit must NOT exit topic filter");
-  tsbTitleBtn.dispatchEvent({ type: "click" });
-  assert.equal(H.isEditing(), true, "re-clicking #tsb-title re-enters inline rename mode");
+  triggerStageRename();
+  assert.equal(H.isEditing(), true, "re-triggering #tsb-act-rename re-enters inline rename mode");
 
   // 3b) Stage bar blur auto-save & silent exit (no deadlock!)
   const flushZeroTimers = async () => {
@@ -489,14 +499,14 @@ assert.ok(H, "test harness must attach");
   assert.equal(H.isEditing(), false, "blur with unchanged title must silently exit");
   assert.equal(organizeCalls().length, callsBeforeNoopBlur);
   // Blur with empty text -> silently exits without HTTP call
-  tsbTitleBtn.dispatchEvent({ type: "click" });
+  triggerStageRename();
   tsbTitleInput.value = "   ";
   tsbTitleInput.dispatchEvent({ type: "blur" });
   await flushZeroTimers();
   assert.equal(H.isEditing(), false, "blur with empty title must silently exit");
   assert.equal(organizeCalls().length, callsBeforeNoopBlur);
   // Blur with edited text -> auto-saves instead of getting stuck!
-  tsbTitleBtn.dispatchEvent({ type: "click" });
+  triggerStageRename();
   tsbTitleInput.value = "Renamed On Blur";
   nextOrganizeResp = { status: 200, body: { from: "Old Topic", to: "Renamed On Blur", entries: 2, root_id: "e10" } };
   tsbTitleInput.dispatchEvent({ type: "blur" });
@@ -663,7 +673,7 @@ assert.ok(H, "test harness must attach");
     threads: [],
   });
   H.openDrawer("e20");
-  tsbTitleBtn.dispatchEvent({ type: "click" });
+  triggerStageRename();
   assert.equal(tsbTitleInput.value, "", "unnamed thread rename input MUST start empty");
   const viewsBeforeUnnamed = viewCalls().length;
   nextOrganizeResp = { status: 200, body: { to: "构建排查", entries: 3, workers: 1, timers: 0, pinned: false, root_id: "e20" } };

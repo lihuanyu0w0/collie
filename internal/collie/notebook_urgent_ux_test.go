@@ -451,8 +451,8 @@ function createHarness(label, appSrc) {
     getTdNode: (id) => tdNodes.get(id) || null,
     getMsgNode: (id) => msgNodes.get(id) || null,
     clickThreadRow, clickTaskRow, clickTaskToggle, clickTaskContinue, clickTaskJump, clickTaskWorker,
-    threadRows: () => getEl("#collie-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [],
-    taskRows: () => (getEl("#collie-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []).filter((h) => h.includes('data-np-task="')),
+    threadRows: () => getEl("#collie-threads-list").innerHTML.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c),
+    taskRows: () => getEl("#collie-threads-list").innerHTML.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c).filter((h) => h.includes('data-np-task="')),
   };
 }
 

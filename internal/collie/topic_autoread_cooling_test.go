@@ -415,7 +415,7 @@ function createHarness(label, appSrc, opts = {}) {
     const parts = html.split("np-th-sec-inactive");
     return { activeHtml: parts[0] || "", historyHtml: parts[1] || "", fullHtml: html };
   };
-  const parseRows = (html = getEl("#collie-threads-list").innerHTML) => html.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const parseRows = (html = getEl("#collie-threads-list").innerHTML) => html.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
   const rowOf = (rootId) => parseRows().find((h) => h.includes('data-th-pick="' + rootId + '"')) || "";
   const rowOrder = () => parseRows().map((h) => (h.match(/data-th-pick="([^"]+)"/) || [])[1]);
 

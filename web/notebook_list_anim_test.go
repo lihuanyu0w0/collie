@@ -1059,19 +1059,21 @@ async function runSuite(label, appSrc) {
   assert.equal(animsBeforeHide.every((a) => a.cancelled), true, label + ": P0-1 hidden pane cancels prevAnims");
   T.setNotesOpen(true);
 
-  // ── 9. P2-3 rename/pin DOM order: adding rename button keeps .th-rename-btn BEFORE .th-pin-btn ──
+  // ── 9. P2-3 unified title-adjacent pin & trailing rename DOM order ──
   T.exitTopic();
   T.stopTrans();
   T.setDemo(true);
   T.invalidate();
   T.pushSup(mkSup([mkTopic("e1", "Rename Order Test", { unread: true, mins: 1 })]));
   const wrapBefore = dom.thPopList.querySelector(".th-row-wrap");
-  assert.ok(wrapBefore.querySelector(".th-pin-btn") && !wrapBefore.querySelector(".th-rename-btn"), label + ": demo mode renders pin without rename");
+  assert.ok(wrapBefore.querySelector(".th-title-box .th-pin-btn") && !wrapBefore.querySelector(".th-rename-btn"), label + ": demo mode renders single title-adjacent pin without rename");
+  assert.ok(!wrapBefore.querySelector(".th-pin-mark"), label + ": removes legacy static .th-pin-mark");
   T.setDemo(false);
   T.invalidate();
   T.pushSup(mkSup([mkTopic("e1", "Rename Order Test", { unread: true, mins: 1 })]));
-  const wrapKids = [...wrapBefore.children].map((c) => c.className.split(" ")[0]);
-  assert.deepEqual(wrapKids, ["th-pop-item", "th-rename-btn", "th-pin-btn"], label + ": P2-3 .th-rename-btn stays strictly before .th-pin-btn");
+  const titleKids = [...wrapBefore.querySelector(".th-title-box").children].map((c) => c.className.split(" ")[0]);
+  assert.deepEqual(titleKids, ["th-pop-item", "th-pin-btn"], label + ": .th-title-box keeps single interactive .th-pin-btn directly beside .th-pop-item");
+  assert.ok(wrapBefore.querySelector(".th-end .th-rename-btn"), label + ": .th-rename-btn lives cleanly inside trailing .th-end");
 
   assert.equal(innerHTMLSets, 0, label + ": entire suite completed with ZERO innerHTML fallbacks");
 }

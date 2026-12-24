@@ -177,21 +177,27 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		}
 	}
 
-	// 4. Low-frequency topic actions live inside #tsb-more-menu popover; borderless x & mobile back live outside .tsb-pill.
+	// 4. Unified far-left < back lives in .d-head; active capsule holds direct pin + slim 2-item #tsb-more-menu (no x button, no pin in menu).
+	if !strings.Contains(dHeadMarkup[:crumbStart], `id="tsb-mob-back"`) {
+		t.Fatalf("#v-collie .d-head must place unified #tsb-mob-back before #topic-crumb")
+	}
 	for _, required := range []string{
-		`id="tsb-mob-back"`,
 		`<span class="tsb-pill" id="tsb-pill">`,
 		`id="tsb-title"`,
+		`id="tsb-pin-btn"`,
 		`id="tsb-more-btn"`,
 		`id="tsb-more-menu"`,
 		`popover="auto"`,
-		`data-tsb-act="pin"`,
 		`data-tsb-act="rename"`,
 		`data-tsb-act="close"`,
-		`id="tsb-exit-btn"`,
 	} {
 		if !strings.Contains(crumbMarkup, required) {
 			t.Fatalf("#topic-crumb missing expected markup %q", required)
+		}
+	}
+	for _, removed := range []string{`id="tsb-exit-btn"`, `id="tsb-act-pin"`, `data-tsb-act="pin"`} {
+		if strings.Contains(crumbMarkup, removed) {
+			t.Fatalf("#topic-crumb must not retain removed %q", removed)
 		}
 	}
 	pillStart := strings.Index(crumbMarkup, `<span class="tsb-pill" id="tsb-pill">`)
@@ -210,7 +216,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	if !strings.Contains(pillInner, `class="tsb-dot"`) || !strings.Contains(pillInner, `id="tsb-title"`) {
 		t.Fatalf(".tsb-pill must wrap .tsb-dot and #tsb-title, got: %s", pillInner)
 	}
-	for _, mustStayOutside := range []string{`id="tsb-mob-back"`, `id="tsb-more-btn"`, `id="tsb-exit-btn"`, `class="tc-acts"`} {
+	for _, mustStayOutside := range []string{`id="tsb-mob-back"`, `id="tsb-pin-btn"`, `id="tsb-more-btn"`, `class="tc-acts"`} {
 		if strings.Contains(pillInner, mustStayOutside) {
 			t.Fatalf(".tsb-pill must NEVER wrap %q", mustStayOutside)
 		}
@@ -418,12 +424,10 @@ const tsbTitleInput = getEl("tsb-title-input", "INPUT");
 tsbRenameForm.appendChild(tsbTitleInput);
 const tsbRenameErr = getEl("tsb-rename-err", "DIV");
 tsbRenameErr.hidden = true;
+const tsbPinBtn = getEl("tsb-pin-btn", "BUTTON");
 const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
 const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
 const tsbMoreList = getEl("tsb-more-list", "DIV");
-const tsbActPin = getEl("tsb-act-pin", "BUTTON");
-tsbActPin.className = "tsb-more-item";
-tsbActPin.dataset.tsbAct = "pin";
 const tsbActRename = getEl("tsb-act-rename", "BUTTON");
 tsbActRename.className = "tsb-more-item";
 tsbActRename.dataset.tsbAct = "rename";
@@ -431,11 +435,10 @@ const tsbActSep = getEl("tsb-act-sep", "DIV");
 const tsbActClose = getEl("tsb-act-close", "BUTTON");
 tsbActClose.className = "tsb-more-item";
 tsbActClose.dataset.tsbAct = "close";
-tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
+tsbMoreList.append(tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
-const tsbExitBtn = getEl("tsb-exit-btn", "BUTTON");
-topicCrumb.append(tsbMobBack, tsbPill, tsbRenameForm, tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
-collieTop.append(topicCrumb, tsbRenameErr);
+topicCrumb.append(tsbPill, tsbRenameForm, tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
+collieTop.append(tsbMobBack, topicCrumb, tsbRenameErr);
 vCollie.appendChild(collieTop);
 
 const pendingWrap = getEl("pending-wrap", "DIV");
@@ -850,13 +853,15 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(brandEv.defaultPrevented, true, "Channel 2c: clicking .brand-name must preventDefault()");
   assert.equal(T.getState().activeThreadRoot, null, "Channel 2c: clicking .brand-name must exit topic filter");
 
-  // Channel 3: Header borderless x (#tsb-exit-btn) and Mobile back (#tsb-mob-back)
+  // Channel 3: Unified far-left < back (#tsb-mob-back) and clicking active title (#tsb-title)
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
-  tsbExitBtn.dispatchEvent({ type: "click" });
-  assert.equal(T.getState().activeThreadRoot, null, "Channel 3a: clicking #tsb-exit-btn must exit topic filter");
+  assert.equal(tsbMobBack.hidden, false, "Channel 3a: #tsb-mob-back must unhide when topic filter is active");
+  tsbTitle.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 3a: clicking active #tsb-title must exit topic filter");
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   tsbMobBack.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "Channel 3b: clicking #tsb-mob-back must exit topic filter");
+  assert.equal(tsbMobBack.hidden, true, "Channel 3b: #tsb-mob-back must hide cleanly in main view");
 
   // Re-enter e10 with scrollTop=420 for sections B, C, D
   superBody.scrollTop = 420;
@@ -878,12 +883,16 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(sayCall.body.reply_to, "e13", "message sent in topic filter must auto-attach reply_to of active topic");
   assert.equal(sayCall.body.topic, "发版规划", "message sent in topic filter must auto-attach active topic");
 
-  // ── C. Tightening 3: Pin, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
+  // ── C. Tightening 3: Direct capsule pin toggle, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
   apiCalls.length = 0;
-  await T.toggleTopicPin("发版规划", "e10", "发版规划", "发版规划");
+  tsbPinBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
   const pinCall = apiCalls.find((c) => c.url === "/api/super/topics/pin");
-  assert.ok(pinCall && pinCall.body.pinned === true, "pin must POST /api/super/topics/pin");
-  assert.equal(tsbActPin.textContent, "取消置顶话题", "menu label must flip to unpin after pinning");
+  assert.ok(pinCall && pinCall.body.pinned === true, "direct capsule pin must POST /api/super/topics/pin");
+  assert.equal(tsbPinBtn.classList.contains("is-pinned"), true, "direct capsule pin must flip to .is-pinned");
+  assert.equal(tsbPinBtn.getAttribute("aria-pressed"), "true", "direct capsule pin must set aria-pressed=true");
+  assert.equal(tsbPinBtn.getAttribute("aria-label"), "取消置顶话题", "direct capsule pin aria-label must flip to unpin");
 
   // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
   T.startStageTitleRename();

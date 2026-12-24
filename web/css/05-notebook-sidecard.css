@@ -81,6 +81,10 @@
   grid-template-columns: 10px minmax(0, 1fr);
   gap: 7px;
 }
+.notepane:not(.is-expanded) .th-row-wrap:not(:hover):not(:focus-within) .th-pop-main.has-cue:not(:has(.th-pop-cue:not(.is-stat), .th-pop-date)) > .th-end {
+  display: none;
+}
+.notepane:not(.is-expanded) .th-row-wrap:is(:hover, :focus-within) .th-pop-main.has-cue,
 .notepane:not(.is-expanded) .th-card.is-topic-focused .th-pop-main.has-cue {
   grid-template-columns: 10px minmax(0, 1fr) auto;
   gap: 6px;
@@ -982,27 +986,17 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-sec-chev { opacity: .68; }
   .notepane .np-list { gap: 2px; }
   .notepane .np-sec-head { gap: 8px; }
-  .notepane .th-row-wrap { align-items: flex-start; }
-  .notepane .th-pop-item { padding: 6px 8px; }
-  .notepane .th-row-wrap > .th-pop-item { padding: 6px 8px; }
-  .notepane .th-pin-btn {
-    top: 15px; right: 6px;
-    width: 24px; height: 24px; border-radius: 6px;
-  }
-  .notepane .th-rename-btn {
-    top: 15px; right: 30px;
-    width: 24px; height: 24px; border-radius: 6px;
-  }
-  .notepane .th-row-wrap.no-pin .th-rename-btn { right: 6px; }
+  .notepane .th-row-wrap { padding: 6px 8px; }
+  .notepane .th-pin-btn { height: 22px; border-radius: 6px; }
+  .notepane .th-pin-btn.is-pinned { width: 22px; }
+  .notepane .th-rename-btn { height: 22px; border-radius: 6px; }
   .notepane .th-pin-btn svg,
   .notepane .th-rename-btn svg { width: 12px; height: 12px; stroke-width: 1.75; }
   @media (hover: hover) and (pointer: fine) {
-    .notepane .th-row-wrap:not(.is-renaming).has-rename:not(.no-pin):hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming).has-rename:not(.no-pin):focus-within .th-pop-main { padding-right: 48px; }
-    .notepane .th-row-wrap:not(.is-renaming).has-rename.no-pin:hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming).has-rename.no-pin:focus-within .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming):not(.has-rename):not(.no-pin):hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming):not(.has-rename):not(.no-pin):focus-within .th-pop-main { padding-right: 24px; }
+    .notepane .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned),
+    .notepane .th-row-wrap:not(.no-pin):focus-within .th-pin-btn:not(.is-pinned),
+    .notepane .th-row-wrap.has-rename:hover .th-rename-btn,
+    .notepane .th-row-wrap.has-rename:focus-within .th-rename-btn { width: 22px; }
   }
   .notepane .th-inline-form { top: 6px; left: 25px; right: 8px; }
   .notepane .th-inline-form .th-inline-input { font-size: 13px; line-height: 1.45; }
@@ -1019,7 +1013,9 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-pop-main > .np-task-ring { margin-top: 3.5px; }
   .notepane .th-pop-cue { margin-top: 2px; font-size: 10.5px; }
   .notepane .th-pop-date { margin-top: 2px; font-size: 10.5px; }
-  .notepane .th-pop-main > .th-tail { margin-top: 2px; }
+  .notepane .th-pop-main > .th-end { margin-top: 2px; }
+  .notepane .th-end > .th-pop-cue,
+  .notepane .th-end > .th-pop-date,
   .notepane .th-tail > .th-pop-cue,
   .notepane .th-tail > .th-pop-date { margin-top: 0; }
   .notepane .th-pop-title {
@@ -1078,20 +1074,15 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
 }
 @media (hover: none), (pointer: coarse) {
-  /* Touch / non-hover devices: never line up hollow pin or rename icons on narrow rows;
-     keep only pinned rows' solid pin interactive at trailing right (rename lives in drawer header). */
-  .notepane .th-rename-btn { display: none; }
-  .notepane .th-row-wrap.is-pinned > .th-pop-item { padding: 6px 4px 6px 8px; }
+  /* Touch / non-hover devices: keep only pinned rows' solid pin interactive beside the title (unpinned rows stay clean; pin via active header capsule). */
+  .notepane .th-rename-btn,
+  .notepane .th-pin-btn:not(.is-pinned) { display: none; }
   .notepane .th-pin-btn.is-pinned {
-    position: static; top: auto; left: auto; right: auto; transform: none; flex: none;
-    align-self: flex-start;
-    min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;
-    margin: 0 2px 0 0; border-radius: 7px;
+    width: 24px; height: 24px; border-radius: 6px;
     background: transparent; color: var(--fg); opacity: 1; pointer-events: auto;
   }
-  .notepane .th-pin-btn.is-pinned svg { width: 13px; height: 13px; stroke-width: 1.75; }
+  .notepane .th-pin-btn.is-pinned svg { width: 12.5px; height: 12.5px; stroke-width: 1.75; }
   .notepane .th-pin-btn.is-pinned:active { background: var(--bg-3); }
-  .notepane .th-row-wrap.is-pinned .th-pin-mark { display: none; }
 }
 @media (max-width: 1279px) and (prefers-color-scheme: dark), (hover: none) and (prefers-color-scheme: dark), (pointer: coarse) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .notepane,
@@ -1212,8 +1203,8 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (pointer: coarse) {
   .notepane .np-act-btn { position: relative; min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; }
   .notepane .np-act-btn::after { content: ""; position: absolute; inset: -4px; }
-  .notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; margin: -2px 0 0 0; position: relative; }
-  .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -4px; }
+  .notepane .th-pin-btn.is-pinned { width: 24px; height: 24px; position: relative; }
+  .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -6px; }
   .notepane .np-plan-src-link,
   .notepane .np-adhoc-link,
   .notepane .th-wk-sub.is-exp,

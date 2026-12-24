@@ -5862,6 +5862,33 @@
     if (pinned && rec) next.unshift(rec);
     _pinnedTopicsCommittedFallback = dedupPinnedFallbackList(next).slice(0, 120);
   }
+  function applyPinnedTopicsOrderLocal(orderedTopics) {
+    const desired = Array.isArray(orderedTopics) ? orderedTopics.map((x) => cleanTopicText(x)).filter(Boolean) : [];
+    if (desired.length < 2) return null;
+    const reorderArr = (cur) => {
+      if (!Array.isArray(cur) || cur.length < 2) return Array.isArray(cur) ? cur.slice() : [];
+      const used = new Set(), next = [];
+      for (const topic of desired) {
+        const dk = normalizePinnedTopicKey(topic);
+        if (!dk) continue;
+        for (let i = 0; i < cur.length; i++) {
+          if (used.has(i)) continue;
+          if (extractPinnedTopicKeys(cur[i]).includes(dk)) { used.add(i); next.push(cur[i]); break; }
+        }
+      }
+      for (let i = 0; i < cur.length; i++) if (!used.has(i)) next.push(cur[i]);
+      return next;
+    };
+    if (serverHasPinnedTopics && Array.isArray(sup?.pinned_topics)) {
+      sup.pinned_topics = reorderArr(sup.pinned_topics);
+      syncPinnedTopicsFallbackFromState();
+      return sup.pinned_topics.map((x) => cleanTopicText(extractPinnedTopicDisplay(x))).filter(Boolean);
+    }
+    const reordered = dedupPinnedFallbackList(reorderArr(loadCommittedPinnedTopicsFallback())).slice(0, 120);
+    _pinnedTopicsCommittedFallback = reordered;
+    syncPinnedTopicsFallbackFromState();
+    return reordered.map((x) => cleanTopicText(extractPinnedTopicDisplay(x))).filter(Boolean);
+  }
   function resolveLegacyMigratableTopics(legacyList, supPayload = null) {
     const out = [];
     const seen = new Set();
@@ -17578,7 +17605,7 @@
   const ICON_BOOKMARK_SM = `<svg class="np-bm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13l-6-4-6 4V4z"/><path d="M15 4v3h3"/></svg>`;
   const ICON_PIN = ICON_BOOKMARK;
   const ICON_TOPIC_PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 2.5v1.5H7V12l3-2.5L9 4z"/><path d="M12 13.5V20"/></svg>`;
-  const ICON_TOPIC_PIN_FILLED = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 2.5v1.5H7V12l3-2.5L9 4z" fill="currentColor" fill-opacity=".22"/><path d="M12 13.5V20"/></svg>`;
+  const ICON_TOPIC_PIN_FILLED = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 2.5v1.5H7V12l3-2.5L9 4z" fill="currentColor" fill-opacity=".85"/><path d="M12 13.5V20"/></svg>`;
   let flashEntry = { id: "", until: 0 };
   const SUPER_JUMP_DIST = 120;
   const SUPER_JUMP_DIST_MOBILE = 180;
@@ -55736,7 +55763,7 @@
     if (cl.contains("np-fold-more")) return cl.contains("np-th-inactive-fold") ? "fold-inact" : el.querySelector?.(".np-th-search-more.is-solo") ? "fold-search" : "fold-more";
     if (el.tagName === "LI") { const wk = el.querySelector?.("[data-th-worker]")?.getAttribute?.("data-th-worker"); return wk ? "wk:" + wk : el.querySelector?.("[data-th-wk-more]") ? "wk-more" : ""; }
     if (el.id) return "#" + el.id;
-    for (const c of ["th-pop-item", "th-rename-btn", "th-pin-btn", "th-wk-list", "np-fold", "np-empty", "np-skel-row"]) if (cl.contains(c)) return c;
+    for (const c of ["th-pop-main", "th-title-box", "th-end", "th-pop-item", "th-rename-btn", "th-pin-btn", "th-wk-list", "np-fold", "np-empty", "np-skel-row"]) if (cl.contains(c)) return c;
     return "";
   }
   const _nbSlotKey = (el, counts) => { const b = _nbKey(el) || ("@" + el.tagName), n = counts.get(b) || 0; counts.set(b, n + 1); return n ? `${b}#${n}` : b; };
@@ -55987,12 +56014,13 @@
       const renameBtnHtml = canRename
         ? `<button type="button" class="th-rename-btn" data-th-rename="1" data-th-rename-root="${esc(th.rootId || "")}" data-th-rename-topic="${esc(cleanRowTopic)}" data-th-rename-title="${esc(dispTitle)}" title="${esc(renameLbl)}" aria-label="${esc(renameLbl)}">${ICON_EDIT_MINI}</button>`
         : "";
-      const pinMarkHtml = isPinned ? `<span class="th-pin-mark" aria-hidden="true">${ICON_TOPIC_PIN_FILLED}</span>` : "";
-
-      const cls = `th-pop-item${isAct ? " active" : ""}${stuck ? " is-stuck" : ""}${pending ? ` is-pending is-pending-${pendingKind}` : ""}${hasCollieBusy && !pending && !stuck ? " is-collie-busy" : ""}${unread && !pending && !stuck ? " is-unread" : ""}${waitingCueActive && !unread ? " is-waiting" : ""}${(!isClosed && (isPinned || inProgress || progress || unread)) ? " is-active" : " is-inactive"}${progress ? " has-task" : ""}`;
+      const endHtml = (cueHtml || renameBtnHtml) ? `<span class="th-end">${cueHtml}${renameBtnHtml}</span>` : "";
+      const rowActiveTone = !isClosed && (isPinned || inProgress || progress || unread);
+      const cls = `th-pop-item${isAct ? " active" : ""}${stuck ? " is-stuck" : ""}${pending ? ` is-pending is-pending-${pendingKind}` : ""}${hasCollieBusy && !pending && !stuck ? " is-collie-busy" : ""}${unread && !pending && !stuck ? " is-unread" : ""}${waitingCueActive && !unread ? " is-waiting" : ""}${rowActiveTone ? " is-active" : " is-inactive"}${progress ? " has-task" : ""}`;
+      const mainCls = `th-pop-main${endHtml ? " has-cue" : ""}${pending ? ` is-pending-${pendingKind}` : ""}${rowActiveTone ? "" : " is-inactive"}`;
       const baseTip = (pinnedFallback && !th.rootId) ? tx("notes.pinnedFallbackTip", "", { title: dispTitle }) : dispFullTitle;
       const tip = crossDayDate && fullDateTip ? `${baseTip} · ${fullDateTip}` : baseTip;
-      return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>${previewHtml}</button>${renameBtnHtml}${pinBtnHtml}</div>${workerSubHtml}</div>`;
+      return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}${rowActiveTone ? "" : " is-inactive"}"><div class="${mainCls}">${leadHtml}<div class="th-title-box"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><span class="th-pop-title">${esc(dispTitle)}</span></button>${pinBtnHtml}</div>${endHtml}</div>${previewHtml}</div>${workerSubHtml}</div>`;
     };
     const extraActive = shownActive.slice(THREADS_COMPACT_ACTIVE);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
@@ -56099,11 +56127,11 @@
   }
 
   // ───────────────────────────── In-place Topic Filter (.topic-crumb in header)
-  const [tsbEl, tsbMobBackBtn, tsbPillEl, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn, tsbExitBtn] = [
-    "topic-crumb", "tsb-mob-back", "tsb-pill", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close", "tsb-exit-btn",
+  const [tsbEl, tsbMobBackBtn, tsbPillEl, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbPinBtn, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
+    "topic-crumb", "tsb-mob-back", "tsb-pill", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-pin-btn", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
-  var tcActiveEl = $("#tc-active"), tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin");
-  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null;
+  var tcActiveEl = $("#tc-active"), tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
+  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcSuppressClickUntil = 0;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
@@ -56267,11 +56295,16 @@
     closeTsbMoreMenu();
     _tcCtxTarget = target;
     tcCtxPinBtn.textContent = tx(target.pinned ? "notes.unpinTopic" : "notes.pinTopic");
+    if (tcCtxRenameBtn) {
+      const canRen = !!target.canRename && !globalThis.__collieDemo;
+      tcCtxRenameBtn.hidden = !canRen;
+      if (canRen) tcCtxRenameBtn.textContent = tx("topic.renameTitle");
+    }
     if (typeof tcCtxMenu.showPopover === "function") {
       try { tcCtxMenu.showPopover(); } catch {}
     }
     if (!tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.classList?.add?.("is-open");
-    const mw = tcCtxMenu.offsetWidth || 140, mh = tcCtxMenu.offsetHeight || 44;
+    const mw = tcCtxMenu.offsetWidth || 140, mh = tcCtxMenu.offsetHeight || 76;
     const vw = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280;
     const vh = typeof innerHeight === "number" && innerHeight > 0 ? innerHeight : 800;
     const x = Math.max(8, Math.min(Number(ev?.clientX) || 16, vw - mw - 8));
@@ -56478,35 +56511,49 @@
       tcActiveEl.hidden = !active;
       tcActiveEl.classList?.toggle?.("is-renaming", editing);
       tcActiveEl.classList?.toggle?.("is-temp", isTempActive);
-      if (active) tcActiveEl.dataset.tsbStatus = activeStatus;
-      else delete tcActiveEl.dataset.tsbStatus;
+      if (active) {
+        tcActiveEl.dataset.tsbStatus = activeStatus;
+        tcActiveEl.dataset.tcTopic = meta.rawTopic || "";
+        tcActiveEl.dataset.tcRoot = activeThreadRoot || "";
+      } else {
+        delete tcActiveEl.dataset.tsbStatus;
+        delete tcActiveEl.dataset.tcTopic;
+        delete tcActiveEl.dataset.tcRoot;
+      }
     }
+    if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
     syncTopbarPinnedDom(bareItems, hasActiveWrap ? tcActiveEl : tsbPillEl);
     if (!active) {
       clearStageTransient();
       if (!hasActiveWrap) {
         setItem(tsbPillEl, true);
         setItem(tsbRenameForm, true);
+        setItem(tsbPinBtn, true);
         setItem(tsbMoreBtn, true);
-        setItem(tsbExitBtn, true);
       }
       return;
     }
-    if (!hasActiveWrap) setItem(tsbExitBtn, false);
     setItem(tsbPillEl, editing);
     if (tsbTitleBtn) {
       setItem(tsbTitleBtn, editing, meta.title);
       tsbTitleBtn.classList?.toggle?.("is-renameable", canRename);
-      const tip = canRename ? tx(meta.isNamed ? "topic.clickRenameTitle" : "topic.nameTitle") : meta.title;
+      const tip = tx("topic.exitFilterAria");
       if (tsbTitleBtn.title !== tip) tsbTitleBtn.title = tip;
     }
     setItem(tsbRenameForm, !editing);
     if (!editing) setItem(tsbRenameErrEl, true, "");
     const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
-    setItem(tsbMoreBtn, !(hasPin || canRename || hasClose));
-    setItem(tsbActPinBtn, !hasPin, tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic"));
+    if (tsbPinBtn) {
+      tsbPinBtn.hidden = !hasPin;
+      tsbPinBtn.classList?.toggle?.("is-pinned", meta.isPinned);
+      tsbPinBtn.setAttribute?.("aria-pressed", meta.isPinned ? "true" : "false");
+      const pinLbl = tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic");
+      if (tsbPinBtn.getAttribute?.("aria-label") !== pinLbl) tsbPinBtn.setAttribute?.("aria-label", pinLbl);
+      if (tsbPinBtn.title !== pinLbl) tsbPinBtn.title = pinLbl;
+    }
+    setItem(tsbMoreBtn, !(canRename || hasClose));
     setItem(tsbActRenameBtn, !canRename, tx(meta.isNamed ? "topic.renameTitle" : "topic.nameTitle"));
-    setItem(tsbActSep, !(hasClose && (hasPin || canRename)));
+    setItem(tsbActSep, !(hasClose && canRename));
     if (tsbActCloseBtn) {
       setItem(tsbActCloseBtn, !hasClose, tx(meta.isClosed ? "topic.reopenAction" : "topic.closeAction"));
       tsbActCloseBtn.disabled = topicCloseBusy;
@@ -56951,6 +56998,38 @@
     _topicPinChainByKey.set(canonKey, nextChain);
     try { await nextChain; } finally { if (_topicPinChainByKey.get(canonKey) === nextChain) _topicPinChainByKey.delete(canonKey); }
   }
+  var _topicPinOrderChain = Promise.resolve();
+  async function reorderPinnedTopics(orderedTopics) {
+    const clean = Array.isArray(orderedTopics) ? orderedTopics.map((t) => topicDisp(t)).filter(Boolean) : [];
+    if (clean.length < 2) return;
+    const opSeq = ++_topicPinSeq;
+    const fullOrder = typeof applyPinnedTopicsOrderLocal === "function" ? applyPinnedTopicsOrderLocal(clean) : clean;
+    _tsbUiSig = "";
+    invalidateCollieThreadsMenu();
+    renderCollieThreadsMenu();
+    syncTopicStageUI();
+    if (globalThis.__collieDemo) return;
+    const run = _topicPinOrderChain.catch(() => {}).then(async () => {
+      try {
+        const res = await api("/api/super/topics/pin", { body: { order: fullOrder || clean } });
+        if (Array.isArray(res?.pinned_topics) && opSeq >= _topicPinAppliedSeq) {
+          serverHasPinnedTopics = true; markPinnedTopicsMigrated();
+          _topicPinAppliedSeq = opSeq;
+          sup.pinned_topics = res.pinned_topics.slice();
+          syncPinnedTopicsFallbackFromState();
+          _tsbUiSig = "";
+          invalidateCollieThreadsMenu();
+          renderCollieThreadsMenu();
+          syncTopicStageUI();
+        }
+      } catch (err) {
+        if (err && [400, 404, 405, 501].includes(err.status)) return;
+        if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
+      }
+    });
+    _topicPinOrderChain = run;
+    await run;
+  }
 
   async function toggleTopicClosed(rawTopic, wantClosed) {
     const topic = cleanTopicText(rawTopic || ""), closed = !!wantClosed;
@@ -57223,8 +57302,14 @@
   }
 
   // ── Header Topic Breadcrumb Event Wiring ──
-  for (const el of [tsbExitBtn, tsbMobBackBtn]) el?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbPinBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    const meta = getActiveTopicStageMeta();
+    if (meta?.rawTopic) toggleTopicPin(normalizePinnedTopicKey(meta.rawTopic), activeThreadRoot, meta.rawTopic, meta.title);
+  });
   tsbEl?.addEventListener("click", (e) => {
+    if (_tcSuppressClickUntil && performance.now() < _tcSuppressClickUntil) { stopEv(e); return; }
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (!pinBtn) return;
     stopEv(e);
@@ -57233,25 +57318,167 @@
     if (rootId) enterTopicFilter(rootId, "", latestId || rootId, { defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) });
     else if (topic) openTopicByTitle(topic, { fromSearch: false });
   });
+  // Native pointer drag-to-reorder for desktop topbar pinned topics (zero deps, mouse-only so mobile touch scroll is untouched).
+  const _tcReducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const _tcVisiblePinSlots = () => {
+    if (!tsbEl) return [];
+    const out = [];
+    for (const ch of Array.from(tsbEl.children || [])) {
+      const isPinSlot = ch?.classList?.contains?.("tc-pin-item")
+        || (ch === tcActiveEl && !ch.hidden && !ch.classList?.contains?.("is-temp") && !ch.classList?.contains?.("is-renaming"));
+      if (!isPinSlot || !ch.dataset?.tcTopic) continue;
+      const r = ch.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) out.push(ch);
+    }
+    return out;
+  };
+  const _tcClearDropMarker = () => {
+    if (!tsbEl) return;
+    tsbEl.removeAttribute?.("data-drop");
+    tsbEl.style?.removeProperty?.("--drop-x");
+    tsbEl.style?.removeProperty?.("--drop-y");
+    tsbEl.style?.removeProperty?.("--drop-h");
+  };
+  const _tcPlaceNodeBefore = (node, ref) => {
+    if (!tsbEl || !node || node === ref) return;
+    if (typeof tsbEl.moveBefore === "function" && node.isConnected && tsbEl.isConnected) {
+      try { tsbEl.moveBefore(node, ref || null); return; } catch {}
+    }
+    if (ref && ref.parentNode === tsbEl) tsbEl.insertBefore(node, ref);
+    else tsbEl.appendChild(node);
+  };
+  const _tcAnimateFlip = (els, beforeRects) => {
+    if (_tcReducedMotion()) return;
+    for (const el of els) {
+      const prev = beforeRects.get(el), next = el?.getBoundingClientRect?.();
+      if (!prev || !next || typeof el.animate !== "function") continue;
+      const dx = prev.left - next.left;
+      if (Math.abs(dx) < 1) continue;
+      try { el.animate([{ translate: `${dx.toFixed(1)}px 0` }, { translate: "0 0" }], { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }); } catch {}
+    }
+  };
+  const _tcUpdateDropSpot = (d, clientX) => {
+    const rects = d.rects, n = rects.length;
+    let dropIdx = n;
+    for (let i = 0; i < n; i++) {
+      const mid = rects[i].left + rects[i].width / 2;
+      if (clientX < mid) { dropIdx = i; break; }
+    }
+    d.targetIdx = dropIdx;
+    if (dropIdx === d.origIdx || dropIdx === d.origIdx + 1) {
+      _tcClearDropMarker();
+      return;
+    }
+    let gx;
+    if (dropIdx === 0) gx = rects[0].left - 5;
+    else if (dropIdx === n) gx = rects[n - 1].right + 5;
+    else gx = (rects[dropIdx - 1].right + rects[dropIdx].left) / 2;
+    const refR = rects[Math.min(dropIdx, n - 1)];
+    tsbEl?.setAttribute?.("data-drop", "1");
+    tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx)}px`);
+    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3)}px`);
+    tsbEl?.style?.setProperty?.("--drop-h", `${Math.max(18, Math.round(refR.height - 6))}px`);
+  };
+  const _tcEndDrag = (commit) => {
+    const d = _tcDrag;
+    if (!d) return;
+    _tcDrag = null;
+    const { item, started, pointerId, slots, origIdx, targetIdx } = d;
+    if (started) {
+      _tcSuppressClickUntil = performance.now() + 260;
+      try { if (item.hasPointerCapture?.(pointerId)) item.releasePointerCapture?.(pointerId); } catch {}
+      document.documentElement?.classList?.remove?.("tc-dragging");
+      _tcClearDropMarker();
+      const willMove = !!commit && targetIdx !== origIdx && targetIdx !== origIdx + 1;
+      const beforeRects = new Map();
+      for (const s of slots) {
+        try { s.getAnimations?.().forEach?.((a) => a.finish?.()); } catch {}
+        const r = s.getBoundingClientRect?.();
+        if (r) beforeRects.set(s, r);
+      }
+      item.classList?.remove?.("is-dragging");
+      item.style?.removeProperty?.("translate");
+      if (willMove) {
+        const nextSlots = slots.slice();
+        const [moved] = nextSlots.splice(origIdx, 1);
+        const insIdx = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
+        nextSlots.splice(insIdx, 0, moved);
+        const refNode = insIdx + 1 < nextSlots.length ? nextSlots[insIdx + 1] : null;
+        _tcPlaceNodeBefore(moved, refNode);
+        const nextOrder = nextSlots.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
+        _tcAnimateFlip(nextSlots, beforeRects);
+        if (nextOrder.length >= 2) reorderPinnedTopics(nextOrder);
+      } else {
+        _tcAnimateFlip([item], beforeRects);
+      }
+    }
+  };
   let _tcCtxRightDown = false, _tcCtxPending = null;
-  tsbEl?.addEventListener("pointerdown", (e) => { if (e.button === 2) _tcCtxRightDown = true; });
+  tsbEl?.addEventListener("pointerdown", (e) => {
+    if (e.button === 2) { _tcCtxRightDown = true; return; }
+    if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState) return;
+    if (e.target?.closest?.(".tc-acts, .tsb-rename-form, .tsb-more-pop")) return;
+    const rawItem = e.target?.closest?.(".tc-pin-item, #tc-active");
+    if (!rawItem) return;
+    if (rawItem === tcActiveEl && (tcActiveEl.classList?.contains?.("is-temp") || tcActiveEl.classList?.contains?.("is-renaming"))) return;
+    const slots = _tcVisiblePinSlots();
+    const origIdx = slots.indexOf(rawItem);
+    if (slots.length < 2 || origIdx < 0) return;
+    _tcDrag = {
+      pointerId: e.pointerId,
+      item: rawItem,
+      startX: e.clientX,
+      startY: e.clientY,
+      started: false,
+      slots,
+      rects: slots.map((el) => el.getBoundingClientRect()),
+      origIdx,
+      targetIdx: origIdx,
+    };
+  });
+  document.addEventListener("pointermove", (e) => {
+    const d = _tcDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    const dx = e.clientX - d.startX, dy = e.clientY - d.startY;
+    if (!d.started) {
+      if (Math.hypot(dx, dy) < 6) return;
+      d.started = true;
+      closeTcCtxMenu();
+      closeTsbMoreMenu();
+      try { d.item.setPointerCapture?.(d.pointerId); } catch {}
+      document.documentElement?.classList?.add?.("tc-dragging");
+      d.item.classList?.add?.("is-dragging");
+    }
+    e.preventDefault();
+    d.item.style.translate = `${Math.round(dx)}px 0`;
+    _tcUpdateDropSpot(d, e.clientX);
+  });
   document.addEventListener("pointerup", (e) => {
+    if (_tcDrag && e.pointerId === _tcDrag.pointerId) { _tcEndDrag(true); return; }
     if (e.button !== 2 && !_tcCtxRightDown) return;
     _tcCtxRightDown = false;
     const pend = _tcCtxPending;
     _tcCtxPending = null;
     if (pend) openTcCtxMenu(pend.pos, pend.target);
   });
+  document.addEventListener("pointercancel", (e) => {
+    if (_tcDrag && e.pointerId === _tcDrag.pointerId) _tcEndDrag(false);
+  });
+  tsbEl?.addEventListener("lostpointercapture", (e) => {
+    if (_tcDrag && _tcDrag.started && e.pointerId === _tcDrag.pointerId) _tcEndDrag(false);
+  });
+  if (typeof addEventListener === "function") addEventListener("blur", () => { if (_tcDrag) _tcEndDrag(false); });
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches) return;
     let target = null;
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (pinBtn) {
       const topic = topicDisp(pinBtn.dataset?.tcTopic || "");
-      if (topic) target = { rootId: String(pinBtn.dataset?.tcRoot || "").trim(), topic, title: pinBtn.title || topic, pinned: true, opener: pinBtn };
+      const rootId = String(pinBtn.dataset?.tcRoot || "").trim();
+      if (topic) target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: true, canRename: !!(rootId || topic), opener: pinBtn };
     } else if (e.target?.closest?.("#tsb-pill") && activeThreadRoot) {
       const meta = getActiveTopicStageMeta();
-      if (meta?.isNamed) target = { rootId: activeThreadRoot, topic: meta.rawTopic, title: meta.title, pinned: meta.isPinned, opener: tsbTitleBtn };
+      if (meta?.isNamed) target = { rootId: activeThreadRoot, latestId: "", topic: meta.rawTopic, title: meta.title, pinned: meta.isPinned, canRename: canRenameThreadObj(meta.th), opener: tsbTitleBtn };
     }
     if (!target) return;
     stopEv(e);
@@ -57265,6 +57492,19 @@
     closeTcCtxMenu();
     if (t?.topic) toggleTopicPin(normalizePinnedTopicKey(t.topic), t.rootId, t.topic, t.title);
   });
+  tcCtxRenameBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    const t = _tcCtxTarget;
+    closeTcCtxMenu();
+    if (!t || globalThis.__collieDemo) return;
+    if (t.rootId && t.rootId === activeThreadRoot) { startStageTitleRename(); return; }
+    if (t.rootId) {
+      enterTopicFilter(t.rootId, "", t.latestId || t.rootId, { immediate: true, defaultBottom: true, ...(t.topic ? { fallbackTopic: t.topic } : {}) });
+      startStageTitleRename();
+    } else if (t.topic) {
+      openTopicByTitle(t.topic, { fromSearch: false }).then?.(() => { if (activeThreadRoot) startStageTitleRename(); });
+    }
+  });
   tcCtxMenu?.addEventListener("toggle", (e) => {
     if (e.newState !== "open") {
       _tcCtxTarget = null;
@@ -57273,28 +57513,31 @@
       tcCtxMenu.style?.removeProperty?.("top");
     }
   });
-  tsbTitleBtn?.addEventListener("click", (e) => { e.preventDefault(); if (tsbTitleBtn.classList?.contains?.("is-renameable")) startStageTitleRename(); });
+  tsbTitleBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (_tcSuppressClickUntil && performance.now() < _tcSuppressClickUntil) return;
+    exitTopicFilter();
+  });
   if (tsbTitleInput && tsbRenameForm) wireTopicRenameInput(tsbTitleInput, tsbRenameForm, {
     surface: "stage", getCtx: () => tsbRenameState, isActive: () => !!tsbRenameState,
     onInput: () => updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic)),
     onCancel: cancelStageTitleRename,
   });
-  if (tsbMoreList && !_tsbHasNativeFocusGroup) {
-    tsbMoreList.setAttribute("role", "menu");
-    for (const btn of tsbMoreList.querySelectorAll(".tsb-more-item")) btn.setAttribute("role", "menuitem");
-    tsbMoreList.addEventListener("keydown", (e) => {
+  const _wireMenuKeyNav = (listEl) => {
+    if (!listEl || _tsbHasNativeFocusGroup) return;
+    listEl.setAttribute("role", "menu");
+    for (const btn of listEl.querySelectorAll(".tsb-more-item")) btn.setAttribute("role", "menuitem");
+    listEl.addEventListener("keydown", (e) => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-      const items = [...tsbMoreList.querySelectorAll(".tsb-more-item:not([hidden]):not(:disabled)")];
+      const items = [...listEl.querySelectorAll(".tsb-more-item:not([hidden]):not(:disabled)")];
       if (!items.length) return;
       e.preventDefault();
       const idx = items.indexOf(document.activeElement);
       focusNS(items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (idx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]);
     });
-  }
-  if (tcCtxList && !_tsbHasNativeFocusGroup) {
-    tcCtxList.setAttribute("role", "menu");
-    tcCtxPinBtn?.setAttribute?.("role", "menuitem");
-  }
+  };
+  _wireMenuKeyNav(tsbMoreList);
+  _wireMenuKeyNav(tcCtxList);
   tsbMoreBtn?.addEventListener("click", (e) => { stopEv(e); isTsbMoreOpen() ? closeTsbMoreMenu() : openTsbMoreMenu({ focusFirst: e.detail === 0 }); });
   tsbMoreBtn?.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openTsbMoreMenu({ focusFirst: true }); } });
   tsbMoreMenu?.addEventListener("toggle", (e) => {
@@ -57310,8 +57553,7 @@
     const act = btn.dataset.tsbAct, meta = getActiveTopicStageMeta();
     closeTsbMoreMenu();
     if (!meta) return;
-    if (act === "pin" && meta.rawTopic) toggleTopicPin(normalizePinnedTopicKey(meta.rawTopic), activeThreadRoot, meta.rawTopic, meta.title);
-    else if (act === "rename") startStageTitleRename();
+    if (act === "rename") startStageTitleRename();
     else if (act === "close" && meta.rawTopic) toggleTopicClosed(meta.rawTopic, !meta.isClosed);
   });
   document.addEventListener("pointerdown", (e) => {
@@ -57328,6 +57570,7 @@
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+    if (_tcDrag) { ev.preventDefault(); _tcEndDrag(false); return; }
     const close = isTcCtxOpen() ? closeTcCtxMenu : isTsbMoreOpen() ? closeTsbMoreMenu : topicMergePending ? dismissTopicMergeBar : tsbRenameState ? cancelStageTitleRename : nbRenameState ? cancelNotesTopicRename : null;
     if (close) { ev.preventDefault(); close({ restoreFocus: true }); return; }
     if (view !== "collie" || !activeThreadRoot) return;

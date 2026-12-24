@@ -236,9 +236,9 @@ assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay synced wit
 // ─── 1. Static CSS checks for Fixes 1, 2, 3, and 5 ───
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
   // Fix 1: hover reveal applies to ALL hover-capable fine-pointer viewports (both wide card and drawer),
-  //        zero resting unpinned pin fence in drawer or touch modes.
+  //        zero resting unpinned pin fence in drawer or touch modes; single interactive pin lives beside title.
   assert.ok(
-    css.includes("@media (hover: hover) and (pointer: fine) {\n  .th-row-wrap:not(.no-pin):hover .th-pin-btn,"),
+    css.includes("@media (hover: hover) and (pointer: fine) {\n  .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned),"),
     label + ": Fix 1 enables hover/focus pin reveal across all hover-capable viewports (including drawer)",
   );
   assert.ok(
@@ -249,8 +249,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(
     css.includes("@media (hover: none), (pointer: coarse)") &&
       css.includes(".notepane .th-pin-btn.is-pinned {") &&
-      css.includes(".notepane .th-row-wrap.is-pinned .th-pin-mark { display: none; }"),
-    label + ": Fix 1 touch mode displays ONLY pinned rows' solid pin without unpinned pin fence",
+      !css.includes(".th-pin-mark"),
+    label + ": Fix 1 touch mode displays ONLY pinned rows' solid pin beside title without duplicate pin mark or unpinned fence",
   );
 
   // Fix 2: worker sub-row +N tail badge styled
