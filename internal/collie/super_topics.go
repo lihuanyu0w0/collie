@@ -460,10 +460,6 @@ func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopi
 // when it has no explicit topic yet. Uses copy-on-write on sp.st.Entries so
 // concurrent JSON marshaling of a previous superView stays race-free.
 func (sp *Super) bindEntryTopicLocked(eid, topic string) bool {
-	return sp.bindEntryTopicWithRecedeLocked(eid, topic, true)
-}
-
-func (sp *Super) bindEntryTopicWithRecedeLocked(eid, topic string, allowRecede bool) bool {
 	eid = strings.TrimSpace(eid)
 	topic = cleanTopic(topic)
 	if eid == "" || topic == "" {
@@ -487,9 +483,6 @@ func (sp *Super) bindEntryTopicWithRecedeLocked(eid, topic string, allowRecede b
 		}
 		sp.markDirtyLocked()
 		sp.reviveClosedTopicLocked(topic, "", cp.ID, false)
-		if allowRecede && cp.Role == "user" && cp.Re == nil {
-			sp.recedeAdjacentOptionForEntryLocked(cp.ID)
-		}
 		return true
 	}
 	if sp.db != nil {
