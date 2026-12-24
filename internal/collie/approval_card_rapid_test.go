@@ -1640,7 +1640,8 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		}
 		assertTokenStatus(t, sp, db, approvedID, approvalStatusActive)
 
-		// (d) Receded (non-terminal) card MUST still accept late silent pick and activate token.
+		// (d) Historical receded (non-terminal) card MUST still accept late silent pick and activate token;
+		//     meanwhile an unquoted note must NOT auto-recede an open approval card.
 		recededID := mustPostReply(t, call, map[string]any{
 			"text":            "Draft D ready?",
 			"options":         []string{"Confirm send", "Cancel"},
@@ -1650,20 +1651,25 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"text": "quick unrelated note",
 		}); code != http.StatusOK {
-			t.Fatalf("unquoted note to recede D: HTTP %d %s", code, raw)
+			t.Fatalf("unquoted note after D: HTTP %d %s", code, raw)
 		}
 		sp.mu.Lock()
-		eRec := cloneEntry(sp.findEntryLocked(recededID))
-		sp.mu.Unlock()
-		if eRec.Pick == nil || eRec.Pick.State != PickStateReceded {
-			t.Fatalf("expected D receded, got %+v", eRec.Pick)
+		eRec := sp.findEntryLocked(recededID)
+		if eRec.Pick != nil {
+			sp.mu.Unlock()
+			t.Fatalf("unquoted note must NOT auto-recede D, got %+v", eRec.Pick)
 		}
+		// Seed historical persisted PickStateReceded state directly to verify backward compatibility.
+		eRec.Pick = &DecisionPick{State: PickStateReceded, At: time.Now()}
+		sp.untrackPendingLocked(recededID)
+		sp.persistEntryMutationLocked(eRec)
+		sp.mu.Unlock()
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"re":   recededID,
 			"pick": true,
 			"text": "Confirm send",
 		}); code != http.StatusOK {
-			t.Fatalf("late pick on receded card: HTTP %d %s, want 200", code, raw)
+			t.Fatalf("late pick on historical receded card: HTTP %d %s, want 200", code, raw)
 		}
 		assertTokenStatus(t, sp, db, recededID, approvalStatusActive)
 	})
@@ -1745,25 +1751,26 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 			t.Fatalf("reloaded entry Pick=%+v, want custom", dbEntry)
 		}
 
-		// Also verify quoting a receded approval card (receded -> custom) revokes its pending token.
+		// Also verify quoting a historical receded approval card (receded -> custom) revokes its pending token.
 		recededID := mustPostReply(t, call, map[string]any{
 			"text":            "Approve receded draft?",
 			"options":         []string{"Confirm receded", "Cancel receded"},
 			"approval_action": approvalActionFeishuReply,
 			"approval_target": "chat:receded-quote",
 		})
-		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"text": "side remark to recede card",
-		}); code != http.StatusOK {
-			t.Fatalf("recede card: HTTP %d %s", code, raw)
-		}
+		sp.mu.Lock()
+		eRecQ := sp.findEntryLocked(recededID)
+		eRecQ.Pick = &DecisionPick{State: PickStateReceded, At: time.Now()}
+		sp.untrackPendingLocked(recededID)
+		sp.persistEntryMutationLocked(eRecQ)
+		sp.mu.Unlock()
 		assertTokenStatus(t, sp, db, recededID, approvalStatusPending)
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"re":   recededID,
 			"pick": false,
 			"text": "Do not send, cancel via text",
 		}); code != http.StatusOK {
-			t.Fatalf("quote receded card: HTTP %d %s", code, raw)
+			t.Fatalf("quote historical receded card: HTTP %d %s", code, raw)
 		}
 		assertTokenStatus(t, sp, db, recededID, approvalStatusRevoked)
 	})

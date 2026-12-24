@@ -386,6 +386,7 @@ for (const [label, css] of [["web/app.css", webCssSrc], ["docs/demo/app.css", de
   assert.ok(css.includes(".reply-opt.reply-opt-delegate:not(:disabled):hover"), label + ": hover wash state exists");
   assert.ok(css.includes(".reply-opt.reply-opt-delegate { min-block-size: 44px;"), label + ": coarse pointer 44px target exists");
   assert.ok(css.includes(".reply-opt.reply-opt-delegate { border-radius: 18px; white-space: nowrap; }"), label + ": mobile nowrap rule exists");
+  assert.ok(css.includes(".rr-orig-opt.is-delegate {") && css.includes(".rr-orig-opt.is-delegate .reply-delegate-paw {"), label + ": expanded delegate receipt highlight CSS exists");
   assert.ok(css.includes("@media (forced-colors: active)") && css.includes("border-color: ButtonBorder;"), label + ": forced-colors fallback exists");
 }
 for (const [label, cacheSrc] of [["web/cache.js", webCacheSrc], ["docs/demo/cache.js", demoCacheSrc]]) {
@@ -744,21 +745,74 @@ async function runSuite(label, appSrc, i18nSrc) {
   const receiptHtml = T.replyOptsMarkup(card10, 0, [card10], new Set());
   assert.ok(receiptHtml.includes('class="reply-receipt"') && receiptHtml.includes("就决定交给你了") && !receiptHtml.includes("reply-opt-delegate"),
     label + ": options row collapses into decision receipt with 就决定交给你了");
+  assert.ok(receiptHtml.includes('class="rr-orig-opt is-picked is-delegate" data-delegate-picked="1"')
+    && receiptHtml.includes('<span class="rr-orig-opt">宽松 12px</span><span class="rr-orig-opt">紧凑 8px</span><span class="rr-orig-opt is-picked is-delegate" data-delegate-picked="1">'),
+    label + ": expanded delegate receipt keeps preset options muted and highlights selected delegate item: " + receiptHtml);
 
-  // 8) In-place receipt patch (is-sending -> SSE settled) preserves <details> identity for delegate receipts!
-  const mkReceiptNode = (sending, textVal) => {
+  // 7b) Custom delegate label (e.g. 原神，启动！ & HTML-escaped text) highlights inside expanded receipt;
+  //     preset option pick, custom text reply, dismissed, and superseded do NOT add a delegate pill.
+  const customDelCard = {
+    id: "e10c", role: "collie", text: "三选一方案", at: nowIso,
+    options: ["方案 A", "方案 B", "方案 C"],
+    pick: { state: "picked", text: "原神，启动！", at: nowIso },
+  };
+  const customDelHtml = T.replyOptsMarkup(customDelCard, 0, [customDelCard], new Set());
+  assert.ok(customDelHtml.includes('<span class="rr-orig-opt">方案 A</span><span class="rr-orig-opt">方案 B</span><span class="rr-orig-opt">方案 C</span><span class="rr-orig-opt is-picked is-delegate" data-delegate-picked="1">')
+    && customDelHtml.includes('class="reply-delegate-paw"')
+    && customDelHtml.includes("<span>原神，启动！</span></span>"),
+    label + ": custom delegate expanded receipt highlights 原神，启动！ alongside 3 preset options: " + customDelHtml);
+
+  const xssDelCard = {
+    id: "e10x", role: "collie", text: "安全转义测试", at: nowIso,
+    options: ["一", "二"],
+    pick: { state: "picked", text: "<b>原神，启动！</b>", at: nowIso },
+  };
+  const xssDelHtml = T.replyOptsMarkup(xssDelCard, 0, [xssDelCard], new Set());
+  assert.ok(xssDelHtml.includes("&lt;b&gt;原神，启动！&lt;/b&gt;") && !xssDelHtml.includes("<b>原神，启动！</b>"),
+    label + ": custom delegate expanded receipt escapes HTML safely");
+
+  const presetPickedCard = {
+    id: "e10p", role: "collie", text: "常规选择", at: nowIso,
+    options: ["方案 A", "方案 B", "方案 C"],
+    pick: { state: "picked", text: "方案 B", at: nowIso },
+  };
+  const presetPickedHtml = T.replyOptsMarkup(presetPickedCard, 0, [presetPickedCard], new Set());
+  assert.ok(presetPickedHtml.includes('<span class="rr-orig-opt is-picked">✓ 方案 B</span>') && !presetPickedHtml.includes("data-delegate-picked"),
+    label + ": normal preset pick never duplicates a delegate pill");
+
+  for (const nonDel of [
+    { id: "e10q", role: "collie", text: "文字回复", at: nowIso, options: ["A", "B"], pick: { state: "custom", text: "我自己写", at: nowIso } },
+    { id: "e10d", role: "collie", text: "已划掉", at: nowIso, options: ["A", "B"], pick: { state: "dismissed", at: nowIso } },
+    { id: "e10s", role: "collie", text: "被顶替", at: nowIso, options: ["A", "B"], pick: { state: "superseded", by: "e10p", at: nowIso } },
+  ]) {
+    const h = T.replyOptsMarkup(nonDel, 0, [nonDel], new Set());
+    assert.ok(!h.includes("data-delegate-picked"), label + ": state=" + nonDel.pick.state + " must not emit delegate picked pill");
+  }
+
+  // 8) In-place receipt patch (is-sending -> SSE settled) preserves <details> identity for delegate receipts
+  //    both with a highlighted .rr-orig-opt.is-picked.is-delegate node and in minimal mocks!
+  const mkReceiptNode = (sending, textVal, withPickedOrig = false) => {
     const valEl = makeEl("", "SPAN"); valEl.textContent = textVal;
     const sumEl = makeEl("", "SUMMARY");
+    const pickedEl = withPickedOrig ? makeEl("", "SPAN") : null;
+    if (pickedEl) {
+      pickedEl.className = "rr-orig-opt is-picked is-delegate";
+      pickedEl.textContent = textVal;
+    }
     const node = makeEl("", "DETAILS");
     node.className = "reply-receipt" + (sending ? " is-sending" : "");
     node.dataset.entry = "e10";
-    node.querySelector = (s) => (s === ".rr-val" ? valEl : s.includes("summary") ? sumEl : null);
+    node.querySelector = (s) => (s === ".rr-orig-opt.is-picked" ? pickedEl : s === ".rr-val" ? valEl : s.includes("summary") ? sumEl : null);
     return node;
   };
   const oldRec = mkReceiptNode(true, "就决定交给你了");
   const newRec = mkReceiptNode(false, "就决定交给你了");
   const patchRes = T.patchReplyReceiptInPlace(oldRec, newRec);
   assert.ok(patchRes && !oldRec.classList.contains("is-sending"), label + ": delegate receipt patches in-place without DOM replacement");
+  const oldDelRec = mkReceiptNode(true, "原神，启动！", true);
+  const newDelRec = mkReceiptNode(false, "原神，启动！", true);
+  const patchDelRes = T.patchReplyReceiptInPlace(oldDelRec, newDelRec);
+  assert.ok(patchDelRes && !oldDelRec.classList.contains("is-sending"), label + ": expanded custom delegate receipt with .is-picked patches in-place");
 
   // 9) English click sends "Your call" and rollback restores state on API failure.
   sandbox.CollieI18n.setLang("en");

@@ -20710,6 +20710,13 @@ button.rr-orig-opt:disabled{opacity:.56;cursor:default}
   background: var(--ok-tint);
   color: var(--ok-fg); font-weight: 550;
 }
+.rr-orig-opt.is-delegate {
+  max-width: 100%;
+}
+.rr-orig-opt.is-delegate .reply-delegate-paw {
+  width: 12px; height: 12px; flex: none; display: block;
+  fill: currentColor; stroke: none; opacity: .92;
+}
 .rr-custom-note {
   font-size: 12.5px; color: var(--fg-2); padding-left: 8px;
   border-left: 2px solid var(--line-2); line-height: 1.5;
@@ -20795,6 +20802,8 @@ button.rr-orig-opt:disabled{opacity:.56;cursor:default}
   .reply-receipt-reply::before { background: CanvasText; forced-color-adjust: none; }
   .reply-receipt .rr-ico,
   .inplace-receipt .rr-ico { background: transparent; fill: CanvasText; stroke: none; opacity: 1; }
+  .rr-orig-opt.is-picked { border-color: Highlight; color: HighlightText; background: Highlight; forced-color-adjust: none; }
+  .rr-orig-opt.is-delegate .reply-delegate-paw { fill: currentColor; opacity: 1; }
   .inplace-reply .ir-reply-ico { stroke: CanvasText; }
   .reply-receipt > summary::after { background-color: CanvasText; opacity: 1; forced-color-adjust: none; }
   .inplace-receipt .ir-chev,

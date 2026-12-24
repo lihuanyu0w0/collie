@@ -16285,7 +16285,7 @@
     if (optList.length) {
       const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
       const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
-        && (e.pick?.state === "receded" || optimisticallyReceded(e.id, allEntries));
+        && e.pick?.state === "receded";
       if (isPending || isReceded) {
         const isSwitchCard = Array.isArray(e.switch_options) && e.switch_options.length > 0;
         const showDelegate = !isSwitchCard && shouldShowDelegateDecisionBtn(e, optList, allEntries);
@@ -16325,7 +16325,7 @@
     if (optList.length) {
       const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
       const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
-        && (e.pick?.state === "receded" || optimisticallyReceded(e.id, allEntries));
+        && e.pick?.state === "receded";
       if (isPending || isReceded) {
         const switchOpts = Array.isArray(e.switch_options) && e.switch_options.length ? e.switch_options : null;
         if (switchOpts) {
@@ -16374,13 +16374,20 @@
         const val = (e.tone === "quota-switch" && curLang() === "en" && rawVal && !isDismissed && !isSuperseded && !isCustom) ? locEv(rawVal) : rawVal;
         const atStr = res.at ? hhmm(res.at) : "";
         const allowRepick = canRepick(e, res, allEntries);
+        const isPickedState = !isDismissed && !isSuperseded && !isCustom;
+        let matchedPreset = false;
         const origHtml = optList.map((o) => {
-          const hit = !isDismissed && !isSuperseded && !isCustom && o === res.text;
+          const hit = isPickedState && o === res.text;
+          if (hit) matchedPreset = true;
           const oDisp = (e.tone === "quota-switch" && curLang() === "en") ? locEv(o) : o;
           return allowRepick
             ? `<button type="button" class="rr-orig-opt is-clickable" data-opt="${esc(o)}"${res.sending ? " disabled" : ""}>${esc(oDisp)}</button>`
             : `<span class="rr-orig-opt${hit ? " is-picked" : ""}">${hit ? "✓ " : ""}${esc(oDisp)}</span>`;
         }).join("");
+        const extraPicked = isPickedState && !matchedPreset ? String(val || "").trim() : "";
+        const delegatePickedHtml = extraPicked
+          ? `<span class="rr-orig-opt is-picked is-delegate" data-delegate-picked="1">${ICON_DELEGATE_PAW}<span>${esc(extraPicked)}</span></span>`
+          : "";
         const lblHtml = lbl ? `<span class="rr-lbl">${esc(lbl)}</span>` : "";
         const valHtml = val ? `<span class="rr-val">${esc(val)}</span>` : "";
         const gotoHtml = isSuperseded && e.pick && e.pick.by
@@ -16405,7 +16412,7 @@
           ? (slotMs.reason === "retrying" ? tx("collie.msgState.retryingAria", "Collie 正在重试") : tx("collie.msgState.processingAria", "Collie 正在处理"))
           : slotMs?.kind === "queued" ? userQueuedStateLabel(slotMs.reason || "") : "";
         const sumTitleAttr = sumTitle ? ` title="${esc(sumTitle)}"` : "";
-        const receiptHtml = `<details class="reply-receipt${stateClass}${msClass}${res.sending ? " is-sending" : ""}" data-entry="${esc(e.id)}"${msAttrs}${justSettled ? ' data-just-settled="1"' : ""}><summary${sumTitleAttr}>${ICON_RECEIPT_PAW}${lblHtml}${valHtml}${atStr ? `<span class="rr-time">· ${esc(atStr)}</span>` : ""}${gotoHtml}</summary><div class="rr-body">${noteHtml}${mediaHtml}<div class="rr-body-cap">${esc(tx("collie.origOptions", "原候选选项"))}</div><div class="rr-orig-list">${origHtml}</div></div></details>`;
+        const receiptHtml = `<details class="reply-receipt${stateClass}${msClass}${res.sending ? " is-sending" : ""}" data-entry="${esc(e.id)}"${msAttrs}${justSettled ? ' data-just-settled="1"' : ""}><summary${sumTitleAttr}>${ICON_RECEIPT_PAW}${lblHtml}${valHtml}${atStr ? `<span class="rr-time">· ${esc(atStr)}</span>` : ""}${gotoHtml}</summary><div class="rr-body">${noteHtml}${mediaHtml}<div class="rr-body-cap">${esc(tx("collie.origOptions", "原候选选项"))}</div><div class="rr-orig-list">${origHtml}${delegatePickedHtml}</div></div></details>`;
         const rxInfo = allowSlot ? resolveDecisionReceiptReactions(e, res, allEntries, opts) : null;
         const reactSlotHtml = rxInfo ? renderReceiptReactionSlotHtml(rxInfo.entryId, rxInfo.reactions, { silentAck: rxInfo.silentAck, busy: rxInfo.busy }) : "";
         const actionSlotHtml = receiptHasActionSlot(slotMs) ? renderReceiptActionSlotHtml(slotMs) : "";
@@ -18107,47 +18114,6 @@
       scrollReadTimer = 0;
       maybeAdvanceReadByScroll();
     }, delayMs);
-  }
-
-  const ADJACENT_RECEDE_MAX_MS = 5 * 60 * 1000;
-  function findAdjacentRecedeTarget(list, userMsgIdx) {
-    if (!Array.isArray(list) || userMsgIdx <= 0) return null;
-    const u = list[userMsgIdx];
-    if (!u || u.role !== "user" || u.re?.entry) return null;
-    const byId = new Map();
-    for (let i = 0; i < list.length; i++) {
-      if (list[i]?.id) byId.set(list[i].id, list[i]);
-    }
-    const uTopic = effectiveEntryTopic(u, list, byId);
-    for (let j = userMsgIdx - 1; j >= 0; j--) {
-      const prev = list[j];
-      if (!prev || prev.role === "event") continue;
-      const prevTopic = effectiveEntryTopic(prev, list, byId);
-      if (uTopic && topicsConflict(prevTopic, uTopic)) continue;
-      if (prev.role !== "collie" || !prev.id) return null;
-      if (prevTopic !== uTopic) return null;
-      const hasOpts = Array.isArray(prev.options) && prev.options.some((o) => typeof o === "string" && o.trim());
-      if (!hasOpts) return null;
-      if (prev.pick && prev.pick.state) return null;
-      if (dismissedLocal.has(prev.id) || pickedReplyOpts.has(prev.id)) return null;
-      const prevAt = +new Date(prev.at) || 0;
-      const uAt = +new Date(u.at) || Date.now();
-      if (!prevAt) return null;
-      const age = Math.max(0, uAt - prevAt);
-      return age <= ADJACENT_RECEDE_MAX_MS ? prev : null;
-    }
-    return null;
-  }
-  function optimisticallyReceded(id, list = chatEntries()) {
-    if (!id || !pendingSays.length || !Array.isArray(list) || !list.length) return false;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i];
-      if (!m || !m._localId) continue;
-      if (m.role !== "user" || m.re?.entry) continue;
-      const hit = findAdjacentRecedeTarget(list, i);
-      if (hit && hit.id === id) return true;
-    }
-    return false;
   }
 
   let older = [], olderMore = null, olderBusy = false, olderBgFetch = false, olderShowRow = false, olderRowTimer = 0;
@@ -31431,7 +31397,6 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return true;
     if (!pendingSays.length) return false;
-    if (optimisticallyReceded(id, list)) return true;
     return pendingSays.some((m) => userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
   }
   function activePending() {
