@@ -892,3 +892,123 @@ for (const lang of ["zh", "en"]) {
 		t.Fatalf("Node VM equivalence failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestAppPanelsLazySearchTimelineBridge(t *testing.T) {
+	t.Parallel()
+	panelsJS, err := FS.ReadFile("app-panels.js")
+	if err != nil {
+		t.Fatalf("FS.ReadFile(app-panels.js): %v", err)
+	}
+	bridgeSrc, err := rawFS.ReadFile("js/07p-panels-bridge.js")
+	if err != nil {
+		t.Fatalf("read 07p-panels-bridge.js: %v", err)
+	}
+	bootSrc, err := rawFS.ReadFile("js/20-input-menus-boot.js")
+	if err != nil {
+		t.Fatalf("read 20-input-menus-boot.js: %v", err)
+	}
+	if !bytes.Contains(bridgeSrc, []byte("ICON_TOPIC_PIN_FILLED")) || !bytes.Contains(bootSrc, []byte("ICON_TOPIC_PIN_FILLED")) {
+		t.Fatalf("ICON_TOPIC_PIN_FILLED must be bridged in both 07p-panels-bridge.js and 20-input-menus-boot.js")
+	}
+
+	tmpDir := t.TempDir()
+	panelsPath := filepath.Join(tmpDir, "app-panels.js")
+	if err := os.WriteFile(panelsPath, panelsJS, 0o600); err != nil {
+		t.Fatalf("write app-panels.js: %v", err)
+	}
+	evalScript := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const panelsSrc = fs.readFileSync(process.argv[1], "utf8");
+const ctx = {
+  window: null, globalThis: null, console, Map, Set, Date, Math, RegExp, JSON, Array, Object, Number, String, Boolean, Promise, URL,
+  document: { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] },
+  HTMLDialogElement: { prototype: { closedBy: "any" } },
+};
+ctx.window = ctx;
+ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(panelsSrc, ctx);
+assert.strictEqual(typeof ctx.window.__collieRegisterPanels, "function");
+const noopEl = () => ({ addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [], classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, dataset: {}, style: {}, setAttribute() {}, removeAttribute() {} });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+const baseFn = {
+  $: () => noopEl(),
+  $$: () => [],
+  esc,
+  tx: (k, fb) => fb || k,
+  highlightTermsHTML: (s) => esc(s),
+  formatSubtleDayLabel: () => "Today",
+  formatCalendarTimeCompact: () => "12:00",
+  sepTime: () => "12:00",
+  allKnownEntries: () => [],
+  cleanTopicText: (s) => String(s || "").trim(),
+  normalizeTopicKey: (s) => String(s || "").trim().toLowerCase(),
+  cleanNotebookTitle: (s) => String(s || "").trim(),
+  cleanSourceBadgeLabel: (s) => String(s || "").trim(),
+  entryIdNum: (id) => Number(String(id || "").replace(/\D+/g, "")) || 0,
+  resolveVisibleEntryId: (id) => id,
+  isPendingChatDelete: () => false,
+  localCalendarDayKey: () => "2026-12-24",
+  formatHHMM24: () => "12:00",
+  formatCompactElapsed: () => "1m",
+  inPlaceReplySummaryText: () => "",
+  parseTaskStatusPrefix: () => null,
+  splitUserAttachmentBlock: (s) => ({ body: String(s || ""), paths: [], suffix: "" }),
+  toValidTs: (v) => Number(v) || 0,
+  ICON_TOPIC_PIN_FILLED: '<svg class="pin-svg"></svg>',
+  COAT_GROUPS: [],
+  COATS: [],
+  FONTS: [],
+  INT_ICONS: {},
+  KIND_LABEL: {},
+  RECOMMENDED_ROUTINE_DEFAULTS: [],
+  THINKING_PHRASE_PACKS: [],
+  autoCache: {},
+  intModal: noopEl(),
+  memFileCache: new Map(),
+  memImportFile: noopEl(),
+  pairing: {},
+  prefs: {},
+  store: { get: () => null, set() {} },
+  timerForm: noopEl(),
+  timerModal: noopEl(),
+  timerRunsOpen: new Set(),
+};
+const exports = ctx.window.__collieRegisterPanels({
+  s: { sup: { entries: [], threads: [], pinned_topics: [] } },
+  fn: new Proxy(baseFn, { get: (t, k) => (k in t ? t[k] : () => noopEl()) }),
+});
+const res = exports.buildSearchListParts({
+  q: "",
+  isTopicMode: false,
+  isMineMode: false,
+  isEmptyQuery: true,
+  isOverview: true,
+  timelineHits: [{ id: "e10", at: "2026-12-24T08:00:00Z", snippet: "hello timeline", topic: "Pinned Topic" }],
+  timelineHasMore: false,
+  mineOverviewHasMore: false,
+  moreLoading: false,
+  shownTopics: [{ key: "tp:pinned", topic: "Pinned Topic", topicKey: "pinned", title: "Pinned Topic", fullTitle: "Pinned Topic", preview: "preview", atMs: 1700000000000, rootId: "e1", latestId: "e2", focusId: "e2", entryId: "e2", entryIds: ["e1", "e2"], totalCount: 2, pinned: true, local: true }],
+  totalTopics: 1,
+  topicHasMore: false,
+  topicsExpanded: false,
+  activeHits: [],
+  hitsHasMore: false,
+  hitsNextCursor: "",
+  shownTasks: [],
+  totalTasks: 0,
+  workerHasMore: false,
+  tasksExpanded: false,
+  memResults: [],
+  searchPending: false,
+});
+assert.ok(res && typeof res.html === "string" && Array.isArray(res.flat), "buildSearchListParts should return { html, flat }");
+assert.ok(res.html.includes('class="ss-topic-pin"') && res.html.includes('class="pin-svg"'), "pinned topic search row should render ICON_TOPIC_PIN_FILLED");
+assert.ok(res.html.includes("hello timeline"), "timeline hit should render cleanly");
+`
+	if out, err := runNodeScript(t, "", evalScript, panelsPath); err != nil {
+		t.Fatalf("lazy search timeline bridge regression failed: %v\n%s", err, string(out))
+	}
+}

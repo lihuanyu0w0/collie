@@ -4254,7 +4254,7 @@
         formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
         highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
         normalizeTopicKey, parseTaskStatusPrefix, resolveVisibleEntryId, sepTime,
-        splitUserAttachmentBlock, toValidTs,
+        splitUserAttachmentBlock, toValidTs, ICON_TOPIC_PIN_FILLED,
       },
       s: {
         get view() { return view; }, set view(v) { view = v; },
