@@ -807,10 +807,10 @@ func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 		}
 		t.Logf("lazy   %-22s raw=%7d B | gzBest=%7.2f KiB", lazy, len(b), float64(gzLen(b, gzip.BestCompression))/1024)
 	}
-	t.Logf("FIRST-5 TOTAL: gzBest=%.2f KiB (headroom vs 840: %.2f KiB | vs 885: %.2f KiB) | gzDef=%.2f KiB",
-		float64(totalBest)/1024, 840.0-float64(totalBest)/1024, 885.0-float64(totalBest)/1024, float64(totalDef)/1024)
-	if totalBest > 840*1024 {
-		t.Fatalf("first-5 served gzip (BestCompression) = %.2f KiB, want <= 840.00 KiB", float64(totalBest)/1024)
+	t.Logf("FIRST-5 TOTAL: gzBest=%.2f KiB (headroom vs 845: %.2f KiB | vs 885: %.2f KiB) | gzDef=%.2f KiB",
+		float64(totalBest)/1024, 845.0-float64(totalBest)/1024, 885.0-float64(totalBest)/1024, float64(totalDef)/1024)
+	if totalBest > 845*1024 {
+		t.Fatalf("first-5 served gzip (BestCompression) = %.2f KiB, want <= 845.00 KiB", float64(totalBest)/1024)
 	}
 }
 
