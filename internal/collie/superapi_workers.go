@@ -30,10 +30,11 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		Model     string  `json:"model"`
 		Effort    string  `json:"effort"`
 		Subscribe *bool   `json:"subscribe"`
-		OneShot   bool    `json:"oneshot"`
-		Resume    string  `json:"resume"` // a stopped worker to carry on from
-		Origin    string  `json:"origin"` // optional originating trigger or entry id
-		Topic     string  `json:"topic"`  // optional short topic title for thread grouping
+		OneShot   bool              `json:"oneshot"`
+		Resume    string            `json:"resume"` // a stopped worker to carry on from
+		Origin    string            `json:"origin"` // optional originating trigger or entry id
+		Topic     string            `json:"topic"`  // optional short topic title for thread grouping
+		Meta      map[string]string `json:"meta,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -45,13 +46,19 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Topic = topic
+	if err := validateEntityMeta(body.Meta, false); err != nil {
+		writeJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
 	session := ""
+	var resumedOld *Worker
 	if body.Resume != "" {
 		old, err := s.sup.resumeFrom(body.Resume)
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return
 		}
+		resumedOld = old
 		// Its own computer, directory and agent: that is where the conversation is.
 		body.Kind, body.Cwd, session = old.Kind, old.Cwd, old.Session
 		m := old.Machine
@@ -106,8 +113,28 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	} else if body.Machine != nil {
 		machine = s.machineByName(*body.Machine)
 	}
-	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{oneShot: body.OneShot})
+	fallbackAgent := isRouterCreatedBy(body.By) || body.By == "worker"
+	metaActor, actorStatus, err := s.resolveEntityMetaActor(r, "", fallbackAgent)
 	if err != nil {
+		writeJSON(w, actorStatus, map[string]any{"error": err.Error()})
+		return
+	}
+	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{
+		oneShot:     body.OneShot,
+		meta:        body.Meta,
+		metaActor:   metaActor,
+		resumedFrom: resumedOld,
+	})
+	if err != nil {
+		var mpe *metaProtectedError
+		if errors.As(err, &mpe) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":          err.Error(),
+				"code":           "meta_human_protected",
+				"protected_keys": mpe.Keys,
+			})
+			return
+		}
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
@@ -136,7 +163,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	case <-time.After(8 * time.Second):
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback, cwdCreatedEmpty, wkTopic, wkTopicWarn, wkMachine := wk.Cwd, wk.cwdFallbackNote, wk.cwdCreatedEmpty, wk.Topic, wk.topicLockWarning, wk.Machine
+	wkCwd, cwdFallback, cwdCreatedEmpty, wkTopic, wkTopicWarn, wkMachine, wkMeta := wk.Cwd, wk.cwdFallbackNote, wk.cwdCreatedEmpty, wk.Topic, wk.topicLockWarning, wk.Machine, cloneStringMap(wk.Meta)
 	s.sup.mu.Unlock()
 	machineResp := wkMachine
 	if machineResp == "" {
@@ -163,6 +190,9 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if wk.OneShot {
 		res["oneshot"] = true
+	}
+	if len(wkMeta) > 0 {
+		res["meta"] = wkMeta
 	}
 	writeJSON(w, 202, res)
 }
@@ -1000,8 +1030,13 @@ func (s *Server) superWorker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superList(w http.ResponseWriter, r *http.Request) {
+	filters, err := parseMetaFilterPairs(r.URL.Query()["meta"])
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, s.sup.List())
+	io.WriteString(w, s.sup.ListWithMetaFilter(filters))
 }
 
 func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {
@@ -1061,6 +1096,8 @@ func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {
 			cp := *th
 			cp.Subscribers = slices.Clone(th.Subscribers)
 			cp.Triggers = slices.Clone(th.Triggers)
+			cp.Meta = cloneStringMap(th.Meta)
+			cp.MetaProvenance = cloneStringMap(th.MetaProvenance)
 			ths = append(ths, &cp)
 		}
 	}

@@ -16,19 +16,27 @@ import (
 // Scheduled timer APIs (`GET/POST /api/super/timers`, `PATCH /api/super/timers/{id}`, `POST /api/super/timers/{id}/delete`, `POST /api/super/timers/{id}/run`).
 
 func (s *Server) superTimers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	metaFilters, err := parseMetaFilterPairs(q["meta"])
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
 	sp := s.sup
 	now := sp.now()
 	sp.mu.Lock()
 	sorted := sortedTimers(sp.st.Timers)
-	all := make([]*Timer, len(sorted))
-	for i, t := range sorted {
-		all[i] = cloneTimer(t)
+	all := make([]*Timer, 0, len(sorted))
+	for _, t := range sorted {
+		if !matchesEntityMeta(t.Meta, metaFilters) {
+			continue
+		}
+		all = append(all, cloneTimer(t))
 	}
 	builtinTimers := sp.builtinTimersSnapshotLocked(now)
 	routineRuns := sp.routineRunsSnapshotLocked()
 	sp.mu.Unlock()
 
-	q := r.URL.Query()
 	endedOnly := q.Get("ended_only") == "1" || q.Get("ended_only") == "true"
 	rawEndedLimit := strings.TrimSpace(q.Get("ended_limit"))
 	if !endedOnly && rawEndedLimit == "" {
@@ -132,13 +140,14 @@ func sortedTimers(ts []*Timer) []*Timer {
 
 func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Spec     string `json:"spec"`
-		Text     string `json:"text"`
-		Thread   string `json:"thread"`
-		Target   string `json:"target"`
-		Topic    string `json:"topic"`
-		Owner    string `json:"owner"`
-		CheckCmd string `json:"check_cmd"`
+		Spec     string            `json:"spec"`
+		Text     string            `json:"text"`
+		Thread   string            `json:"thread"`
+		Target   string            `json:"target"`
+		Topic    string            `json:"topic"`
+		Owner    string            `json:"owner"`
+		CheckCmd string            `json:"check_cmd"`
+		Meta     map[string]string `json:"meta,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -165,6 +174,16 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	if err := validateEntityMeta(body.Meta, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	fallbackAgent := isRouterCreatedBy(body.Owner) || body.Owner == "worker"
+	metaActor, actorStatus, err := s.resolveEntityMetaActor(r, "", fallbackAgent)
+	if err != nil {
+		writeJSON(w, actorStatus, map[string]any{"error": err.Error()})
+		return
+	}
 	next, err := parseSpec(body.Spec, time.Now())
 	if err != nil || strings.TrimSpace(body.Text) == "" {
 		msg := "text is required"
@@ -183,7 +202,8 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		topic = sp.captureActiveTurnTopicLocked(body.Thread)
 	}
 	t := &Timer{ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: body.Target,
-		Topic: topic, Text: body.Text, CheckCmd: checkCmd, NextRun: next, Enabled: true, Owner: body.Owner}
+		Topic: topic, Text: body.Text, CheckCmd: checkCmd, NextRun: next, Enabled: true, Owner: body.Owner,
+		Meta: cloneStringMap(body.Meta), MetaProvenance: makeMetaProvenance(body.Meta, metaActor)}
 	sp.st.Timers = append(sp.st.Timers, t)
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)

@@ -453,10 +453,11 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		SourceURL             string   `json:"source_url"`
 		SourceHandoff         bool     `json:"source_handoff"`
 		NoCopyOpen            bool     `json:"no_copy_open"`
-		ApprovalAction        string   `json:"approval_action"`
-		ApprovalTarget        string   `json:"approval_target"`
-		ApprovalPayloadSHA256 string   `json:"approval_payload_sha256"`
-		ApprovalOptions       []string `json:"approval_options"`
+		ApprovalAction        string            `json:"approval_action"`
+		ApprovalTarget        string            `json:"approval_target"`
+		ApprovalPayloadSHA256 string            `json:"approval_payload_sha256"`
+		ApprovalOptions       []string          `json:"approval_options"`
+		Meta                  map[string]string `json:"meta,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -481,16 +482,25 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	if err := validateEntityMeta(body.Meta, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	metaActor, actorStatus, err := s.resolveEntityMetaActor(r, "", true)
+	if err != nil {
+		writeJSON(w, actorStatus, map[string]any{"error": err.Error()})
+		return
+	}
 	if s.sup.dreaming() {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "dream session is offline and silent; write findings to dreams/ instead of messaging the human"})
 		return
 	}
 	scan := s.sup.scanRouterTurnGrounding(r.Context())
-	e, explicitSuperseded, warn, err := s.sup.postReplyWithGroundingAndSupersedes(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
+	e, explicitSuperseded, warn, err := s.sup.postReplyWithGroundingSupersedesAndMeta(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,
-	}, body.NoCopyOpen, topic, supersedes, scan, scope)
+	}, body.NoCopyOpen, topic, supersedes, scan, scope, body.Meta, metaActor)
 	if err != nil {
 		log.Printf("super reply: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -507,6 +517,9 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(explicitSuperseded) > 0 {
 		res["superseded"] = explicitSuperseded
+	}
+	if len(e.Meta) > 0 {
+		res["meta"] = cloneStringMap(e.Meta)
 	}
 	if warn != "" {
 		res["warning"] = warn
