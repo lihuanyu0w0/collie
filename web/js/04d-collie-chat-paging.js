@@ -1696,7 +1696,11 @@
       return;
     }
     const sourceId = opts?.sourceId || rawId;
-    let targetId = resolveVisibleEntryId(opts?.targetId || rawId, allKnownEntries());
+    const directCandidate = opts?.targetId || rawId;
+    const directEl = (!isPendingChatDelete(rawId) && !isPendingChatDelete(directCandidate))
+      ? document.querySelector(entrySelector(directCandidate))
+      : null;
+    let targetId = directEl ? directCandidate : resolveVisibleEntryId(directCandidate, allKnownEntries());
     if (!targetId) return;
     const originSc = $("#super-thread")?.parentElement;
     let originEntryId = typeof opts?.recordReturn === "string" ? opts.recordReturn : (opts?.originEntryId || "");
@@ -1708,6 +1712,7 @@
       scrollTop: originSc.scrollTop,
       fromBottom: !anchorWin && (originSc.scrollHeight - originSc.scrollTop - originSc.clientHeight) <= 42,
       fromAnchorWin: !!anchorWin,
+      fromTopicWindow: false,
       dir: "down",
       returning: false,
     } : null;
@@ -1737,6 +1742,9 @@
     const resolveAndFind = () => {
       const entries = chatEntries();
       const known = allKnownEntries();
+      const directSel = entrySelector(targetId);
+      const directHit = (isPendingChatDelete(rawId) || isPendingChatDelete(targetId)) ? null : document.querySelector(directSel);
+      if (directHit) return { el: directHit, entries, sel: directSel };
       let nextId = resolveVisibleEntryId(targetId, known);
       if (nextId === targetId && sourceId && sourceId !== targetId) {
         const fromSrc = resolveVisibleEntryId(sourceId, known);
@@ -1752,13 +1760,42 @@
     };
 
     let found = resolveAndFind();
-    if (!found.el && activeThreadRoot && typeof exitTopicFilter === "function") {
-      exitTopicFilter();
-      found = resolveAndFind();
+    let switchedWindow = false;
+    if (!found.el && activeThreadRoot) {
+      if (typeof resolveTargetInActiveTopicSync === "function") {
+        let res = resolveTargetInActiveTopicSync(targetId);
+        if (res?.status === "probe" && typeof probeTargetInActiveTopicServer === "function") {
+          res = await probeTargetInActiveTopicServer(targetId, res.curTh, res.curKey, isCanceled);
+          if (isCanceled() || res?.status === "canceled") return;
+        }
+        if (res?.status === "mounted" || res?.status === "switched") {
+          if (res.status === "mounted" && candidateOrigin && originSc) {
+            candidateOrigin.scrollTop = originSc.scrollTop;
+          } else if (res.status === "switched") {
+            switchedWindow = true;
+            if (candidateOrigin) {
+              candidateOrigin.fromTopicWindow = true;
+              candidateOrigin.fromBottom = false;
+            }
+          }
+          found = resolveAndFind();
+        } else if (opts?.fromTopicQuote && res?.otherTopic?.rootId && typeof openThreadDrawer === "function") {
+          cancelActiveJump(false);
+          if (res.otherTopic.staged && typeof commitStagedTopic === "function") {
+            commitStagedTopic(res.otherTopic.staged, targetId, targetId, res.otherTopic.topic || "", { fromTopicQuote: true }, activeThreadRoot);
+          } else {
+            openThreadDrawer(res.otherTopic.rootId, targetId, targetId, res.otherTopic.topic ? { fallbackTopic: res.otherTopic.topic } : undefined);
+          }
+          return;
+        }
+      }
+      if (!found.el && activeThreadRoot && typeof exitTopicFilter === "function") {
+        exitTopicFilter({ skipRestoreMain: true });
+        found = resolveAndFind();
+      }
     }
     let m = found.el;
     let sel = found.sel;
-    let switchedWindow = false;
     const targetDeleted = () => isPendingChatDelete(rawId) || isPendingChatDelete(targetId);
     const maybeExitAnchorToLiveTail = () => {
       if (!m && anchorWin && (sup.entries || []).some((x) => x?.id === targetId)) {

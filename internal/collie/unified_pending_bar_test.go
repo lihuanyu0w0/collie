@@ -340,6 +340,7 @@ async function runSuite(label, appSrc) {
   assert.equal(T.getPendingOpen(), false, label + ": clicking a pending row auto-closes pending list");
 
   // EN copy parity (2 items so expanded list stays open)
+  T.setDrawers(null, "");
   sandbox.CollieI18n.setLang("en");
   T.setSup({
     router: { alive: true, status: "idle" },

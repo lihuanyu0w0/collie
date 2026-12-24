@@ -2331,10 +2331,13 @@
     if (prevView === "collie" && next !== "collie") {
       if (replyTo?.mode === "supplement" && isSuperComposerEmpty()) setReply(null);
       if (activeThreadRoot) {
+        const colSc = viewScroller("collie");
+        const snap = typeof saveViewScrollPos === "function" ? saveViewScrollPos(colSc) : captureColliePos(colSc);
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
-          scrollTop: viewScroller("collie")?.scrollTop || 0,
+          scrollTop: colSc?.scrollTop || 0,
+          ...(snap ? { snap } : null),
         });
       } else {
         threadByIdx.delete(prevIdx);
@@ -2492,7 +2495,11 @@
         }
       } else if (savedThread?.rootId) {
         openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
-          restoreScrollTop: savedThread.scrollTop,
+          ...(savedThread.snap && !savedThread.snap.atBottom
+            ? { restoreSnap: savedThread.snap }
+            : savedThread.snap?.atBottom
+              ? { defaultBottom: true, ignoreSavedPos: true }
+              : { restoreScrollTop: savedThread.scrollTop }),
           immediate: true,
           focusInput: false,
         });

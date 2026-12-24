@@ -2308,13 +2308,18 @@
     }
     ScrollController.restoreGeometry(scroller, holdRestore);
     updateSuperJump();
-    ScrollController.scheduleRestoreRAF(() => {
+    const runRestorePass = (allowFollowup) => {
       const curRestore = ScrollController.restore;
       if (view !== "collie" || !curRestore) return;
+      const beforeTop = scroller.scrollTop;
       ScrollController.restoreGeometry(scroller, curRestore);
       captureViewScroll("collie", null, navCur);
       updateSuperJump();
-    });
+      if (allowFollowup && Math.abs(scroller.scrollTop - beforeTop) > 2) {
+        ScrollController.scheduleRestoreRAF(() => runRestorePass(false));
+      }
+    };
+    ScrollController.scheduleRestoreRAF(() => runRestorePass(true));
   }
 
   function applySuperBottomOrRevealScroll(scroller, allEntries, forceBottom, newTailEl, revealCtx = null) {
