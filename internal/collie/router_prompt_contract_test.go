@@ -253,6 +253,8 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`messages.md`",
 		"notes/index.md",
 		"notes/<topic>.md",
+		"user-defined project terms and scope boundaries",
+		"check it before heavy or batch work",
 		"notes/archive/<topic>-history.md",
 		"tasks/index.md",
 		"tasks/<slug>.md",

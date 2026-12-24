@@ -3253,8 +3253,9 @@ State only verified facts and numbers: read ready local memory, short reports, o
 
 ## Memory under ` + "`{{MEMDIR}}/`" + ` and ` + "`dreams/`" + `
 {{LAYOUT}}
-- Save user corrections and prefs in ` + "`instructions.md`" + `, one rule per bullet, with schedules in timers and ` + "`notes/`" + `. Keep up-front files (` + "`instructions.md`" + `, ` + "`notes/index.md`" + `, ` + "`tasks/index.md`" + `) under ~{{BUDGET}} KB, only top-level active notes in ` + "`notes/index.md`" + `.
-- Skip ` + "`tasks/`" + ` for one-off single-worker jobs via ` + "`list`" + `, putting plans in ` + "`notes/<topic>.md`" + ` or ` + "`okr.md`" + `. Move to ` + "`tasks/done/`" + ` only when clearly done, keeping open during worker sign-off, read-only proposals, pending cards, or active timers.
+- Save corrections and prefs in ` + "`instructions.md`" + `, one per bullet, schedules in timers and ` + "`notes/`" + `. Keep up-front files under ~{{BUDGET}} KB, indexing active top-level notes.
+- Save user-defined project terms and scope boundaries in ` + "`notes/<topic>.md`" + `, and check it before heavy or batch work.
+- Skip ` + "`tasks/`" + ` for one-off single-worker jobs via ` + "`list`" + `, plans in ` + "`notes/`" + ` or ` + "`okr.md`" + `. Move to ` + "`tasks/done/`" + ` only when clearly done, keeping open for sign-off, read-only proposals, pending cards, or active timers.
 
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
 - ` + "`reply [--re ID --topic \"t\" --opt \"c\"] [--check] - <<'EOF'`" + `
