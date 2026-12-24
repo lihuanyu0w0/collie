@@ -93,6 +93,7 @@ func runMemoryGit(ctx context.Context, gitBin, workDir string, env []string, arg
 	cmd := exec.CommandContext(ctx, gitBin, args...)
 	cmd.Dir = workDir
 	cmd.Env = env
+	cmd.WaitDelay = 2 * time.Second
 	return cmd.CombinedOutput()
 }
 
@@ -119,7 +120,8 @@ func ensureMemoryHistoryRepo(ctx context.Context, gitBin, gitDir, memDir string,
 		!bytes.Contains(cfgBytes, []byte("bare = false")) ||
 		!bytes.Contains(cfgBytes, []byte("name = Collie")) ||
 		!bytes.Contains(cfgBytes, []byte("email = collie@local")) ||
-		!bytes.Contains(cfgBytes, []byte("gpgsign = false"))
+		!bytes.Contains(cfgBytes, []byte("gpgsign = false")) ||
+		!bytes.Contains(cfgBytes, []byte("autoDetach = false"))
 	if needCfg {
 		cfgPairs := [][2]string{
 			{"core.bare", "false"},
@@ -128,6 +130,7 @@ func ensureMemoryHistoryRepo(ctx context.Context, gitBin, gitDir, memDir string,
 			{"commit.gpgsign", "false"},
 			{"tag.gpgsign", "false"},
 			{"core.quotepath", "false"},
+			{"gc.autoDetach", "false"},
 		}
 		for _, kv := range cfgPairs {
 			if out, err := runMemoryGit(ctx, gitBin, memDir, env, "--git-dir="+gitDir, "config", kv[0], kv[1]); err != nil {
@@ -140,7 +143,7 @@ func ensureMemoryHistoryRepo(ctx context.Context, gitBin, gitDir, memDir string,
 	// .gitignore inside router/memory/.
 	excludeDir := filepath.Join(gitDir, "info")
 	if err := os.MkdirAll(excludeDir, 0o700); err == nil {
-		const excludeBody = "*.tmp\n*.temp\n*.swp\n*.swo\n.DS_Store\n"
+		const excludeBody = "*.tmp\n*.temp\n.*.tmp\n.collie-sync-*\n*.swp\n*.swo\n.DS_Store\n"
 		excludePath := filepath.Join(excludeDir, "exclude")
 		if cur, err := os.ReadFile(excludePath); err != nil || string(cur) != excludeBody {
 			_ = os.WriteFile(excludePath, []byte(excludeBody), 0o600)
@@ -182,10 +185,12 @@ func (sp *Super) snapshotMemoryHistory(ctx context.Context, message string) bool
 	repoMu.Lock()
 	defer repoMu.Unlock()
 
-	// Clear an orphaned index.lock left by a hard-killed process.
-	lockPath := filepath.Join(gitDir, "index.lock")
-	if lfi, lerr := os.Stat(lockPath); lerr == nil && time.Since(lfi.ModTime()) >= memorySnapshotStaleLockAge {
-		_ = os.Remove(lockPath)
+	// Clear orphaned index.lock / HEAD.lock left by a hard-killed process.
+	for _, lockName := range []string{"index.lock", "HEAD.lock"} {
+		lockPath := filepath.Join(gitDir, lockName)
+		if lfi, lerr := os.Stat(lockPath); lerr == nil && time.Since(lfi.ModTime()) >= memorySnapshotStaleLockAge {
+			_ = os.Remove(lockPath)
+		}
 	}
 
 	env := memoryGitEnv()
@@ -341,14 +346,19 @@ func (sp *Super) captureInstructionsGuardSnapshot(list []*Trigger, now time.Time
 	return snap
 }
 
-func (sp *Super) updateInstructionsGuardLocked(list []*Trigger, startNewTurn bool, preSnap *instructionsGuardSnapshot) {
+func (sp *Super) updateInstructionsGuardLocked(list []*Trigger, startNewTurn bool, preSnap *instructionsGuardSnapshot, preSnapGen uint64) {
 	if sp == nil {
 		return
 	}
 	if startNewTurn {
 		if isPureExternalUntrustedBatch(list) {
-			sp.routerInstructionsGuard = preSnap
+			if sp.instructionsGuardGen == preSnapGen {
+				sp.routerInstructionsGuard = preSnap
+			} else {
+				sp.routerInstructionsGuard = nil
+			}
 		} else {
+			sp.instructionsGuardGen++
 			sp.routerInstructionsGuard = nil
 		}
 		return
@@ -356,10 +366,11 @@ func (sp *Super) updateInstructionsGuardLocked(list []*Trigger, startNewTurn boo
 	// Mid-turn delivery joining an active turn: if any human or trusted trigger
 	// joins the turn, disarm so normal human instruction edits are never reverted.
 	if !isPureExternalUntrustedBatch(list) {
+		sp.instructionsGuardGen++
 		sp.routerInstructionsGuard = nil
 		return
 	}
-	if sp.routerInstructionsGuard != nil {
+	if sp.routerInstructionsGuard != nil && sp.instructionsGuardGen == preSnapGen {
 		sp.routerInstructionsGuard.mergeTriggers(list)
 	}
 }
@@ -385,6 +396,7 @@ func (sp *Super) disarmInstructionsGuard() {
 		return
 	}
 	sp.mu.Lock()
+	sp.instructionsGuardGen++
 	sp.routerInstructionsGuard = nil
 	sp.mu.Unlock()
 }
@@ -410,15 +422,23 @@ func (sp *Super) verifyInstructionsGuard(clear bool) bool {
 // atomically rolled back, logged, and surfaced as a security alert in chat:main.
 // Must be called WITHOUT holding sp.mu.
 func (sp *Super) enforceInstructionsGuard(guard *instructionsGuardSnapshot) bool {
+	return sp.enforceInstructionsGuardWithOptions(guard, false)
+}
+
+// enforceInstructionsGuardWithOptions allows pre-Dream boundary checks to run
+// before the Dream agent starts even though sp.dream is already set.
+func (sp *Super) enforceInstructionsGuardWithOptions(guard *instructionsGuardSnapshot, ignoreDreaming bool) bool {
 	if sp == nil || guard == nil || strings.TrimSpace(guard.Path) == "" {
 		return false
 	}
-	// Never interfere with an active Dream session.
-	sp.mu.Lock()
-	isDreaming := sp.dream != nil
-	sp.mu.Unlock()
-	if isDreaming {
-		return false
+	if !ignoreDreaming {
+		// Never interfere with an active Dream session.
+		sp.mu.Lock()
+		isDreaming := sp.dream != nil
+		sp.mu.Unlock()
+		if isDreaming {
+			return false
+		}
 	}
 
 	fi, statErr := os.Lstat(guard.Path)

@@ -104,6 +104,7 @@ type routerRuntime struct {
 	routerTurnTriggers      []string                    // trigger IDs delivered to the router in the active/latest turn
 	routerTurnDeliverAfter  map[string]int64            // trigger ID → max Entry idNum right before prompt delivery (immune to st.Entries head trimming)
 	routerInstructionsGuard *instructionsGuardSnapshot  // pre-turn instructions.md snapshot for pure external untrusted turns
+	instructionsGuardGen    uint64                      // monotonic generation bumped on human save/import/chat disarm to prevent stale in-flight arming
 	routerSilentAckSeq      uint64                      // monotonic counter for live silent-ack flashes
 	routerSilentAck         *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
 	routerMissed            map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart

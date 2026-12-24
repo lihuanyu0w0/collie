@@ -1543,14 +1543,17 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	bin := sp.binForTarget(target)
 	prompt := formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn, reuseHints)
 
-	var preInstructionsGuard *instructionsGuardSnapshot
+	var (
+		preInstructionsGuard    *instructionsGuardSnapshot
+		preInstructionsGuardGen uint64
+	)
 	if target == routerName {
-		// If a previous pure external turn finished faster than routerSettled's
-		// settle grace window and a fresh turn is starting now, verify & restore
-		// instructions.md before capturing the new turn's baseline or sending prompt.
+		// Before starting a fresh turn or letting a mid-turn human message disarm
+		// an active pure-external guard, verify & restore any prior external tamper.
 		var prevGuard *instructionsGuardSnapshot
 		sp.mu.Lock()
-		if (sp.routerAskedAt.IsZero() || (freshRouterTurnBoundary && len(sp.routerPendingAck) == 0)) && sp.routerInstructionsGuard != nil {
+		preInstructionsGuardGen = sp.instructionsGuardGen
+		if (sp.routerAskedAt.IsZero() || (freshRouterTurnBoundary && len(sp.routerPendingAck) == 0) || !isPureExternalUntrustedBatch(list)) && sp.routerInstructionsGuard != nil {
 			prevGuard = sp.takeInstructionsGuardLocked()
 		}
 		sp.mu.Unlock()
@@ -1684,7 +1687,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			sp.clearRouterFreshLocked()
 		}
 		startNewTurn := sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
-		sp.updateInstructionsGuardLocked(list, startNewTurn, preInstructionsGuard)
+		sp.updateInstructionsGuardLocked(list, startNewTurn, preInstructionsGuard, preInstructionsGuardGen)
 		deliveredIDs := routerDelivery.Triggers
 		sp.recordRouterPromptLocked(prompt)
 		sp.routerAckSeq++

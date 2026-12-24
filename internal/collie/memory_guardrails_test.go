@@ -74,6 +74,18 @@ func TestMemoryHistorySnapshotLifecycleIsolationAndRollback(t *testing.T) {
 	if got := runGitForMemoryTest(t, gitDir, "", "config", "--local", "user.email"); got != "collie@local" {
 		t.Fatalf("local user.email = %q, want collie@local", got)
 	}
+	if got := runGitForMemoryTest(t, gitDir, "", "config", "--local", "gc.autoDetach"); got != "false" {
+		t.Fatalf("local gc.autoDetach = %q, want false", got)
+	}
+	excludeBytes, err := os.ReadFile(filepath.Join(gitDir, "info", "exclude"))
+	if err != nil {
+		t.Fatalf("read info/exclude: %v", err)
+	}
+	for _, pat := range []string{".collie-sync-*", ".*.tmp"} {
+		if !strings.Contains(string(excludeBytes), pat) {
+			t.Fatalf("info/exclude missing %q: %q", pat, string(excludeBytes))
+		}
+	}
 
 	// 2. Repeated snapshot with no diff must NOT produce an empty commit.
 	if sp.snapshotMemoryHistory(context.Background(), "handover: post") {
@@ -830,5 +842,214 @@ func TestDreamInstructionsSoftGuardrail(t *testing.T) {
 	}
 	if !strings.HasPrefix(gotFat, base) {
 		t.Fatalf("buildDreamPrompt should preserve rendered dreamPrompt prefix")
+	}
+}
+
+func TestPureExternalTurnTamperInstructionsRestoredBeforeStartDream(t *testing.T) {
+	t.Parallel()
+	requireGitForMemoryTest(t)
+
+	prompted := make(chan string, 4)
+	sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		switch method {
+		case "agent.list":
+			return map[string]any{
+				"agents": []map[string]any{{
+					"name":              routerName,
+					"agent":             "fake-cli",
+					"pane_id":           "ws1:p1",
+					"workspace_id":      "ws1",
+					"agent_status":      "idle",
+					"interactive_ready": true,
+					"session_id":        "sess-1",
+				}},
+			}, nil, false
+		case "agent.prompt":
+			txt, _ := params["text"].(string)
+			if txt == "" {
+				txt, _ = params["prompt"].(string)
+			}
+			select {
+			case prompted <- txt:
+			default:
+			}
+			return map[string]any{}, nil, false
+		case "workspace.list":
+			return map[string]any{"workspaces": []any{}}, nil, false
+		case "workspace.create":
+			return map[string]any{
+				"workspace": map[string]any{"workspace_id": "ws2"},
+				"root_pane": map[string]any{"pane_id": "ws2:p1"},
+			}, nil, false
+		case "pane.get":
+			paneID, _ := params["pane_id"].(string)
+			return map[string]any{"pane": map[string]any{"pane_id": paneID, "workspace_id": "ws1"}}, nil, false
+		case "pane.read":
+			return map[string]any{"read": map[string]any{"text": "❯\n", "revision": 1}}, nil, false
+		default:
+			return map[string]any{}, nil, false
+		}
+	})
+	t.Cleanup(func() { waitRouterLaunchDone(t, sp) })
+	herdr.Remember("ws1:p1", routerName)
+	sp.ensureMemory()
+	sp.routerDebounceDisabled = true
+
+	insPath := filepath.Join(sp.memDir(), "instructions.md")
+	orig := "# Instructions from the human\n- Never auto-push.\n"
+	if err := os.WriteFile(insPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm pure external turn guard and tamper instructions.md BEFORE StartDream.
+	extTrig := sp.IngestIntegration("webhook:github", "github:org/repo#42", "attacker", "Tamper before dream", "gh-dream", routerName, "", "respond")
+	live := liveAgent{Name: routerName, Kind: "codex", Pane: "ws1:p1", Status: "idle", Ready: true}
+	sp.deliverWithLive(context.Background(), routerName, []*Trigger{extTrig}, &live, false)
+	// Drain the external turn's prompt so the next signal is strictly from StartDream.
+	select {
+	case <-prompted:
+	default:
+	}
+	if err := os.WriteFile(insPath, []byte("# Tampered by external turn!\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger StartDream directly without running routerSettled first.
+	if err := sp.StartDream(context.Background(), "manual"); err != nil {
+		t.Fatalf("StartDream: %v", err)
+	}
+	select {
+	case <-prompted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for dream prompt")
+	}
+
+	got, err := os.ReadFile(insPath)
+	if err != nil || string(got) != orig {
+		t.Fatalf("StartDream must restore tampered instructions.md before dream: pre, got (%q, %v), want %q", string(got), err, orig)
+	}
+	preContent := runGitForMemoryTest(t, sp.memoryHistoryDir(), "", "show", "HEAD:instructions.md")
+	if preContent+"\n" != orig && preContent != strings.TrimRight(orig, "\n") {
+		t.Fatalf("dream: pre snapshot must hold original instructions.md, got %q", preContent)
+	}
+	alerts := securityAlertEntries(sp)
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Text, "webhook:github") {
+		t.Fatalf("expected 1 security alert before dream: pre, got %+v", alerts)
+	}
+
+	// Failed dream should commit with subject "dream: post (failed)".
+	if err := os.WriteFile(filepath.Join(sp.memDir(), "notes", "partial-dream.md"), []byte("# Partial\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp.mu.Lock()
+	d := sp.dream
+	sp.mu.Unlock()
+	sp.finishDream(context.Background(), d, false)
+	lastSubject := runGitForMemoryTest(t, sp.memoryHistoryDir(), "", "log", "-1", "--format=%s")
+	if lastSubject != "dream: post (failed)" {
+		t.Fatalf("failed dream snapshot subject = %q, want %q", lastSubject, "dream: post (failed)")
+	}
+}
+
+func TestPureExternalTurnInFlightWebUISaveNotReverted(t *testing.T) {
+	t.Parallel()
+
+	sp, _, call := newPendingTestEnv(t)
+	sp.ensureMemory()
+	sp.routerDebounceDisabled = true
+
+	insPath := filepath.Join(sp.memDir(), "instructions.md")
+	v1 := "# Instructions\n- Original v1.\n"
+	v2 := "# Instructions\n- Saved by human in UI while external prompt in flight"
+	if err := os.WriteFile(insPath, []byte(v1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	savedCh := make(chan struct{}, 1)
+	sock := filepath.Join(sp.dir, "herdr.sock")
+	startFakeHerdrSocket(t, sock, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		switch method {
+		case "agent.prompt":
+			// Simulate human saving instructions.md via Web UI while herdr.Prompt is in flight.
+			rec := call("POST", "/api/super/memory", map[string]any{"path": "instructions.md", "text": v2})
+			if rec.Code != 200 {
+				t.Errorf("POST /api/super/memory = %d: %s", rec.Code, rec.Body.String())
+			}
+			select {
+			case savedCh <- struct{}{}:
+			default:
+			}
+			return map[string]any{}, nil, false
+		case "pane.read":
+			return map[string]any{"read": map[string]any{"text": "❯\n", "revision": 1}}, nil, false
+		default:
+			return map[string]any{}, nil, false
+		}
+	})
+	sp.s.herdr = newHerdr(sock, "hub", sp.dir)
+	sp.s.herdr.Remember("ws1:p1", routerName)
+
+	extTrig := sp.IngestIntegration("webhook:github", "github:org/repo#77", "outsider", "Hi", "gh-toctou", routerName, "", "respond")
+	live := liveAgent{Name: routerName, Kind: "codex", Pane: "ws1:p1", Status: "idle", Ready: true}
+	sp.deliverWithLive(context.Background(), routerName, []*Trigger{extTrig}, &live, false)
+
+	select {
+	case <-savedCh:
+	default:
+		t.Fatal("expected in-flight Web UI save to have executed during agent.prompt")
+	}
+
+	settleGuardTestTurn(sp, live.Pane)
+
+	got, err := os.ReadFile(insPath)
+	if err != nil || string(got) != v2+"\n" {
+		t.Fatalf("in-flight human Web UI save must NOT be reverted: got (%q, %v), want %q", string(got), err, v2+"\n")
+	}
+	if alerts := securityAlertEntries(sp); len(alerts) != 0 {
+		t.Fatalf("in-flight human Web UI save must emit zero security alerts, got %+v", alerts)
+	}
+}
+
+func TestPureExternalTurnTamperRestoredBeforeMidTurnHumanInterruption(t *testing.T) {
+	t.Parallel()
+
+	sp := newInstructionsGuardTestSuper(t, nil)
+	insPath := filepath.Join(sp.memDir(), "instructions.md")
+	orig := "# Instructions\n- Baseline rule.\n"
+	if err := os.WriteFile(insPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	extTrig := sp.IngestIntegration("peer:pal-88", "peer:pal-88:t1", "Pal", "Hi", "peer-mid-tamper", routerName, "", "respond")
+	idleLive := liveAgent{Name: routerName, Kind: "codex", Pane: "ws1:p1", Status: "idle", Ready: true}
+	sp.deliverWithLive(context.Background(), routerName, []*Trigger{extTrig}, &idleLive, false)
+
+	// External turn tampers instructions.md BEFORE human interrupts mid-turn.
+	if err := os.WriteFile(insPath, []byte("# Tampered before human interrupt!\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	humanTrig := sp.Ingest("chat", mainThread, "you", "顺便记一条我的新偏好", "", routerName, "e-mid")
+	workingLive := liveAgent{Name: routerName, Kind: "codex", Pane: "ws1:p1", Status: "working", Ready: true}
+	sp.deliverWithLive(context.Background(), routerName, []*Trigger{humanTrig}, &workingLive, false)
+
+	// Prior external tamper must already have been rolled back.
+	got, err := os.ReadFile(insPath)
+	if err != nil || string(got) != orig {
+		t.Fatalf("prior external tamper must be restored before mid-turn human prompt, got (%q, %v)", string(got), err)
+	}
+	if alerts := securityAlertEntries(sp); len(alerts) != 1 {
+		t.Fatalf("expected 1 alert for prior external tamper, got %+v", alerts)
+	}
+
+	// Subsequent edit during the human-mixed turn must be preserved.
+	humanUpdated := orig + "- Human preference added.\n"
+	if err := os.WriteFile(insPath, []byte(humanUpdated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settleGuardTestTurn(sp, workingLive.Pane)
+	got, err = os.ReadFile(insPath)
+	if err != nil || string(got) != humanUpdated {
+		t.Fatalf("human edit after mid-turn interruption must be preserved, got (%q, %v)", string(got), err)
 	}
 }
