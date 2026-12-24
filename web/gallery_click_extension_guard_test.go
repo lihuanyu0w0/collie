@@ -13,7 +13,6 @@ func TestGalleryThumbExtensionGuardCSS(t *testing.T) {
 	sources, files := loadGuardedCSSSources(t)
 
 	requiredProps := map[string]string{
-		"pointer-events":      "none",
 		"user-select":         "none",
 		"-webkit-user-select": "none",
 		"-webkit-user-drag":   "none",
@@ -30,10 +29,16 @@ func TestGalleryThumbExtensionGuardCSS(t *testing.T) {
 					if want, ok := requiredProps[d.prop]; ok && d.val == want {
 						foundThumb[d.prop] = true
 					}
+					if d.prop == "pointer-events" && strings.HasPrefix(d.val, "none") {
+						t.Errorf("%s:%d: %q must not set pointer-events: %s (blocks native right-click copy image on thumbnails)", d.file, d.line, sel, d.val)
+					}
 				}
 				if sel == ".md-img-btn img" {
 					if want, ok := requiredProps[d.prop]; ok && d.val == want {
 						foundMdImgBtn[d.prop] = true
+					}
+					if d.prop == "pointer-events" && strings.HasPrefix(d.val, "none") {
+						t.Errorf("%s:%d: %q must not set pointer-events: %s (blocks native right-click copy image on thumbnails)", d.file, d.line, sel, d.val)
 					}
 				}
 				if d.prop == "pointer-events" && strings.HasPrefix(d.val, "none") {
@@ -60,13 +65,21 @@ func TestGalleryThumbExtensionGuardCSS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read docs/demo/app.css: %v", err)
 	}
-	for _, needle := range []string{
-		".thumb img,\n.md-img-btn img {",
-		"pointer-events: none;",
-		"-webkit-user-drag: none;",
-	} {
-		if !strings.Contains(string(demoCSS), needle) {
-			t.Errorf("docs/demo/app.css out of sync (run sh scripts/demo.sh); missing %q", needle)
+	const thumbRuleHeader = ".thumb img,\n.md-img-btn img {"
+	demoCSSStr := string(demoCSS)
+	idx := strings.Index(demoCSSStr, thumbRuleHeader)
+	if idx < 0 {
+		t.Errorf("docs/demo/app.css out of sync (run sh scripts/demo.sh); missing %q", thumbRuleHeader)
+	} else {
+		rest := demoCSSStr[idx:]
+		if end := strings.Index(rest, "}"); end >= 0 {
+			block := rest[:end]
+			if strings.Contains(block, "pointer-events: none") {
+				t.Errorf("docs/demo/app.css .thumb img/.md-img-btn img block must not contain pointer-events: none")
+			}
+			if !strings.Contains(block, "-webkit-user-drag: none;") {
+				t.Errorf("docs/demo/app.css .thumb img/.md-img-btn img block missing -webkit-user-drag: none;")
+			}
 		}
 	}
 
