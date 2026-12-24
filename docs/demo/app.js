@@ -7818,12 +7818,31 @@
   const gmSw = (e, v, d) => { if (e) { e.setAttribute?.("aria-checked", v ? "true" : "false"); if (d != null) e.disabled = !!d; } };
   function gmIn(e, c = "is-gm-in", rt, ms = 0) {
     if (!e?.classList) return;
-    if (e._gmI) { clearTimeout(e._gmI[1]); e.classList.remove(e._gmI[0]); e._gmI = 0; }
+    const hadSame = !!c && (e._gmI?.[0] === c || e.classList.contains(c));
+    if (e._gmI) { if (e._gmI[2]) cancelAnimationFrame?.(e._gmI[2]); clearTimeout(e._gmI[1]); e.classList.remove(e._gmI[0]); e._gmI = 0; }
+    if (hadSame) e.classList.remove(c);
     if (!c || !gmLive()) return;
-    if (rt) void e.offsetWidth;
-    e.classList.add(c);
-    const dur = ms > 0 ? ms : (c === "is-np-reveal" ? 340 : 240);
-    e._gmI = [c, setTimeout(() => gmIn(e, ""), dur)];
+    const rec = e._gmI = [c, 0, 0];
+    const go = () => {
+      if (e._gmI !== rec) return;
+      rec[2] = 0;
+      if (e.isConnected === false || !gmLive()) { e._gmI = 0; return; }
+      e.classList.add(c);
+      rec[1] = setTimeout(() => { if (e._gmI === rec) gmIn(e, ""); }, ms > 0 ? ms : c === "is-np-reveal" ? 340 : 240);
+    };
+    if (rt && hadSame && typeof requestAnimationFrame === "function") {
+      let r1 = 0;
+      const id1 = requestAnimationFrame(() => {
+        r1 = 1;
+        if (e._gmI !== rec) return;
+        rec[2] = 0;
+        if (e.isConnected === false || !gmLive()) { e._gmI = 0; return; }
+        let r2 = 0;
+        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
+        if (!r2 && e._gmI === rec) rec[2] = id2;
+      });
+      if (!r1 && e._gmI === rec) rec[2] = id1;
+    } else go();
   }
   function gmStop(e) {
     if (!e?._gmF) return;
@@ -10292,6 +10311,7 @@
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       clearSuperEnterMarks($("#super-thread"));
       clearSuperFlipMarks($("#super-thread"));
+      if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
@@ -27939,7 +27959,7 @@
     };
 
     const isTopicStageAnimating = (el) => !!(el?.classList && (
-      el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
+      el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
     ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
       if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;
@@ -55732,6 +55752,42 @@
   function scheduleDeferredThreadsMenuRender() {
     if (!_deferredMenuTimer) _deferredMenuTimer = setTimeout(() => { _deferredMenuTimer = 0; renderCollieThreadsMenu(); }, 0);
   }
+  var _tfA = 0;
+  function cancelTfAnim(box = $("#super-thread")) {
+    if (_tfA) { if (_tfA.r) cancelAnimationFrame?.(_tfA.r); clearTimeout(_tfA.t); _tfA = 0; }
+    box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
+    if (box?.dataset) delete box.dataset.tf;
+  }
+  function playTfAnim(box, cls, dur) {
+    const hadSame = !!(cls && box?.classList && (box.classList.contains(cls) || _tfA?.c === cls));
+    cancelTfAnim(box);
+    if (!box?.classList || !cls || !gmLive()) return;
+    const st = _tfA = { c: cls, r: 0, t: 0 };
+    const go = () => {
+      if (_tfA !== st) return;
+      st.r = 0;
+      box.classList.remove("is-tf-prep");
+      if (box.dataset) delete box.dataset.tf;
+      if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
+      box.classList.add(cls);
+      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 40);
+    };
+    if (hadSame && typeof requestAnimationFrame === "function") {
+      if (box.dataset) box.dataset.tf = cls;
+      box.classList.add("is-tf-prep");
+      let r1 = 0;
+      const id1 = requestAnimationFrame(() => {
+        r1 = 1;
+        if (_tfA !== st) return;
+        st.r = 0;
+        if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
+        let r2 = 0;
+        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
+        if (!r2 && _tfA === st) st.r = id2;
+      });
+      if (!r1 && _tfA === st) st.r = id1;
+    } else go();
+  }
   function clearPendingTopicSwitch() {
     if (pendingTopicSwitch?.softTimer) clearTimeout(pendingTopicSwitch.softTimer);
     pendingTopicSwitch = null;
@@ -56377,7 +56433,7 @@
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
     clearStageTransient();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 170 : 200;
+    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 180 : 220;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -56400,13 +56456,12 @@
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
-      if (!opts.immediate && cls) {
-        const box = $("#super-thread");
-        gmIn(box, cls, box?._gmI?.[0] === cls ? 1 : 0, dur);
-      }
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
+      const box = $("#super-thread");
+      if (!opts.immediate && cls) playTfAnim(box, cls, dur);
+      else cancelTfAnim(box);
+      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
     } else {
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
+      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
     }
@@ -56500,12 +56555,14 @@
       } else {
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
-      if (!opts.immediate) {
-        const box = $("#super-thread");
-        gmIn(box, "is-tf-exit", box?._gmI?.[0] === "is-tf-exit" ? 1 : 0, 180);
-      }
-    } else if (deferMenu) scheduleDeferredThreadsMenuRender();
-    else renderCollieThreadsMenu();
+      const box = $("#super-thread");
+      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 170);
+      else cancelTfAnim(box);
+    } else {
+      cancelTfAnim($("#super-thread"));
+      if (deferMenu) scheduleDeferredThreadsMenuRender();
+      else renderCollieThreadsMenu();
+    }
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }

@@ -2114,6 +2114,7 @@
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       clearSuperEnterMarks($("#super-thread"));
       clearSuperFlipMarks($("#super-thread"));
+      if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;

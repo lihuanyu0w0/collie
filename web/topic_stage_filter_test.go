@@ -121,6 +121,12 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#super-thread.is-tf-exit",
 			"#super-thread.is-tf-swap",
 			"#super-thread.is-tf-pending",
+			"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }",
+			"#super-thread.is-tf-prep[data-tf=\"is-tf-enter\"] { opacity: .42; translate: 8px 0 0; }",
+			"#super-thread.is-tf-prep[data-tf=\"is-tf-swap\"] { opacity: .48; translate: 6px 0 0; }",
+			"@keyframes tf-enter { from { opacity: .42; translate: 8px 0 0; }",
+			"@keyframes tf-exit { from { opacity: .48; translate: -7px 0 0; }",
+			"@keyframes tf-swap { from { opacity: .48; translate: 6px 0 0; }",
 			".tsb-pill {",
 			"var(--topic-pill-mix)",
 			"var(--topic-pill-hover-mix)",
@@ -133,19 +139,6 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing right-aligned topic-crumb/motion rule %q", label, want)
-			}
-		}
-		if label == "web/app.css" {
-			for _, want := range []string{
-				"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }",
-				"#super-thread.is-tf-prep[data-tf=\"is-tf-enter\"] { opacity: .42; translate: 8px 0 0; }",
-				"@keyframes tf-enter { from { opacity: .42; translate: 8px 0 0; }",
-				"@keyframes tf-exit { from { opacity: .48; translate: -7px 0 0; }",
-				"@keyframes tf-swap { from { opacity: .48; translate: 6px 0 0; }",
-			} {
-				if !strings.Contains(src, want) {
-					t.Fatalf("%s missing topic motion rule %q", label, want)
-				}
 			}
 		}
 		for _, forbidden := range []string{
@@ -746,6 +739,7 @@ const hookCode = [
   "    enterTopicFilter, exitTopicFilter, openTopicByTitle, getActiveTopicSendContext, syncTopicStageUI,",
   "    toggleTopicPin, toggleTopicClosed, startStageTitleRename, submitTopicRename,",
   "    openTsbMoreMenu, closeTsbMoreMenu, isTsbMoreOpen, renderSuper, renderPendingBar, unifiedPendingCount, route, sendSuper,",
+  "    setCollieParked, gmIn, cancelTfAnim,",
   "  };",
   "})();",
 ].join("\n");
@@ -1100,6 +1094,136 @@ assert.ok(T, "test hooks must be exposed");
   T.route();
   assert.equal(T.getState().activeThreadRoot, null, "routing to bare #/collie must exit topic filter");
   assert.equal(T.getState().tdEntriesLen, 0, "exiting topic filter must clear cold tdEntries buffer");
+
+  // ── E8. Real async rAF queue: Frame-0 sync on first/different transition, double-rAF replay on consecutive is-tf-swap & zero .is-tf-prep lockup ──
+  {
+    const prevRAF = sandbox.requestAnimationFrame;
+    const prevCAF = sandbox.cancelAnimationFrame;
+    let rafSeq = 0;
+    const rafQueue = new Map();
+    const canceledRafs = [];
+    sandbox.requestAnimationFrame = (fn) => {
+      const id = ++rafSeq;
+      rafQueue.set(id, fn);
+      return id;
+    };
+    sandbox.cancelAnimationFrame = (id) => {
+      if (rafQueue.delete(id)) canceledRafs.push(id);
+    };
+    const flushOneFrame = () => {
+      const batch = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, fn] of batch) fn(performance.now());
+      return batch.length;
+    };
+
+    try {
+      T.cancelTfAnim(superThread);
+      T.gmIn(tsbPill, "");
+      pendingTimers.length = 0;
+      rafQueue.clear();
+
+      // 1) Main -> e10 (!hadSame): Frame-0 synchronous .is-tf-enter without .is-tf-prep
+      T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-enter"), true, "async rAF: first enter must add .is-tf-enter synchronously on Frame 0");
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "async rAF: first enter must not enter .is-tf-prep");
+
+      // 2) e10 -> e20 (is-tf-enter -> is-tf-swap, !hadSame): Frame-0 synchronous .is-tf-swap & .is-tc-swap
+      T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-enter"), false, "async rAF: switching to swap must clear .is-tf-enter");
+      assert.equal(superThread.classList.contains("is-tf-swap"), true, "async rAF: first swap must add .is-tf-swap synchronously on Frame 0");
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "async rAF: first swap must not enter .is-tf-prep");
+      assert.equal(tsbPill.classList.contains("is-tc-swap"), true, "async rAF: first pill swap must add .is-tc-swap synchronously on Frame 0");
+
+      // 3) Consecutive e20 -> e30 (is-tf-swap -> is-tf-swap, hadSame): .is-tf-prep + double rAF crosses Frame 0 Style Recalc then replays
+      rafQueue.clear();
+      pendingTimers.length = 0;
+      T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "consecutive is-tf-swap Frame 0 must unload previous .is-tf-swap");
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "consecutive is-tf-swap Frame 0 must stage .is-tf-prep");
+      assert.equal(superThread.dataset.tf, "is-tf-swap", "consecutive is-tf-swap Frame 0 must set data-tf=is-tf-swap");
+      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "consecutive gmIn pill swap Frame 0 must unload previous .is-tc-swap");
+
+      // Hop 1 (end of Frame 0 before Style Recalc): must stay in .is-tf-prep and queue Hop 2
+      assert.ok(flushOneFrame() > 0, "consecutive is-tf-swap must queue Hop 1 rAF");
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "after Hop 1 rAF, #super-thread must remain in .is-tf-prep across Style Recalc");
+      assert.equal(superThread.dataset.tf, "is-tf-swap", "after Hop 1 rAF, data-tf must remain is-tf-swap");
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "after Hop 1 rAF, .is-tf-swap must not re-add in the same frame");
+      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "after Hop 1 rAF, gmIn pill swap must wait for Hop 2 across Style Recalc");
+
+      // Hop 2 (Frame 1): unmounts .is-tf-prep, truly replays .is-tf-swap, arms dur+40 cleanup timer
+      assert.ok(flushOneFrame() > 0, "consecutive is-tf-swap must queue Hop 2 rAF");
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "after Hop 2 rAF, #super-thread must exit .is-tf-prep cleanly");
+      assert.equal(superThread.dataset.tf, undefined, "after Hop 2 rAF, data-tf must be deleted");
+      assert.equal(superThread.classList.contains("is-tf-swap"), true, "after Hop 2 rAF, #super-thread must replay .is-tf-swap");
+      assert.equal(tsbPill.classList.contains("is-tc-swap"), true, "after Hop 2 rAF, gmIn pill swap must replay .is-tc-swap");
+      const swapClean = pendingTimers.find((t) => t.active && t.ms === 220);
+      assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (180 + 40 = 220ms)");
+
+      // 4) Rapid interruption between Hop 1 and Hop 2 cancels Hop 2 rAF cleanly and still replays without getting stuck in .is-tf-prep
+      rafQueue.clear();
+      canceledRafs.length = 0;
+      T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "rapid switch #1 enters .is-tf-prep");
+      flushOneFrame(); // Hop 1 -> queues Hop 2
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "rapid switch #1 still in .is-tf-prep after Hop 1");
+      T.enterTopicFilter("e20", "", "e21", { defaultBottom: true }); // interrupts before Hop 2
+      assert.ok(canceledRafs.length > 0, "interrupting between Hop 1 and Hop 2 must cancel pending Hop 2 rAF");
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "interrupted consecutive swap stays safely in .is-tf-prep");
+      flushOneFrame(); // new Hop 1
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "new Hop 1 holds .is-tf-prep across Style Recalc");
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "new Hop 1 does not prematurely add .is-tf-swap");
+      flushOneFrame(); // new Hop 2
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "new Hop 2 clears .is-tf-prep without sticking");
+      assert.equal(superThread.dataset.tf, undefined, "new Hop 2 deletes data-tf");
+      assert.equal(superThread.classList.contains("is-tf-swap"), true, "new Hop 2 replays .is-tf-swap cleanly");
+
+      // 5) setCollieParked(true) mid-double-rAF cancels pending rAF & clears .is-tf-prep immediately
+      rafQueue.clear();
+      canceledRafs.length = 0;
+      T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "pre-park consecutive swap enters .is-tf-prep");
+      flushOneFrame(); // Hop 1 -> Hop 2 pending
+      T.setCollieParked(true);
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "setCollieParked(true) must immediately clear .is-tf-prep");
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "setCollieParked(true) must immediately clear .is-tf-swap");
+      assert.equal(superThread.dataset.tf, undefined, "setCollieParked(true) must immediately delete data-tf");
+      assert.ok(canceledRafs.length > 0, "setCollieParked(true) must cancel pending Hop 2 rAF");
+      flushOneFrame();
+      flushOneFrame();
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "stale rAF after setCollieParked(true) must never restore .is-tf-prep");
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "stale rAF after setCollieParked(true) must never restore .is-tf-swap");
+      T.setCollieParked(false);
+
+      // 6) gmLive() flipping false between Hop 1 and Hop 2 cleans up .is-tf-prep instead of sticking
+      T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-swap"), true, "post-unpark fresh swap starts synchronously");
+      rafQueue.clear();
+      T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-prep"), true, "consecutive swap stages .is-tf-prep");
+      flushOneFrame(); // Hop 1 -> Hop 2 queued
+      mockReducedMotion = true;
+      flushOneFrame(); // Hop 2 re-checks gmLive()
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "reduced motion before Hop 2 must clear .is-tf-prep cleanly");
+      assert.equal(superThread.dataset.tf, undefined, "reduced motion before Hop 2 must delete data-tf");
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "reduced motion before Hop 2 must not add .is-tf-swap");
+      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "reduced motion before Hop 2 must prevent gmIn from adding .is-tc-swap");
+      mockReducedMotion = false;
+
+      // 7) Cleanup timer (dur + 40 = 220ms) removes .is-tf-swap cleanly
+      pendingTimers.length = 0;
+      T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
+      assert.equal(superThread.classList.contains("is-tf-swap"), true, "fresh swap after reduced-motion recovery starts synchronously");
+      const finalClean = pendingTimers.find((t) => t.active && t.ms === 220);
+      assert.ok(finalClean, "fresh swap must arm 220ms (dur + 40) cleanup timer");
+      finalClean.fn();
+      assert.equal(superThread.classList.contains("is-tf-swap"), false, "cleanup timer must clear .is-tf-swap");
+      T.exitTopicFilter({ immediate: true });
+    } finally {
+      sandbox.requestAnimationFrame = prevRAF;
+      sandbox.cancelAnimationFrame = prevCAF;
+    }
+  }
 })().catch((err) => {
   console.error(err);
   process.exit(1);

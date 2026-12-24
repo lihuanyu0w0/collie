@@ -747,26 +747,41 @@
   function scheduleDeferredThreadsMenuRender() {
     if (!_deferredMenuTimer) _deferredMenuTimer = setTimeout(() => { _deferredMenuTimer = 0; renderCollieThreadsMenu(); }, 0);
   }
-  let _tfA = 0;
+  var _tfA = 0;
   function cancelTfAnim(box = $("#super-thread")) {
     if (_tfA) { if (_tfA.r) cancelAnimationFrame?.(_tfA.r); clearTimeout(_tfA.t); _tfA = 0; }
     box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
     if (box?.dataset) delete box.dataset.tf;
   }
   function playTfAnim(box, cls, dur) {
+    const hadSame = !!(cls && box?.classList && (box.classList.contains(cls) || _tfA?.c === cls));
     cancelTfAnim(box);
     if (!box?.classList || !cls || !gmLive()) return;
-    const st = _tfA = { r: 0, t: 0 }; let ran = 0;
-    if (box.dataset) box.dataset.tf = cls;
-    box.classList.add("is-tf-prep");
+    const st = _tfA = { c: cls, r: 0, t: 0 };
     const go = () => {
-      ran = 1; if (_tfA !== st) return; st.r = 0;
-      box.classList.remove("is-tf-prep"); if (box.dataset) delete box.dataset.tf;
+      if (_tfA !== st) return;
+      st.r = 0;
+      box.classList.remove("is-tf-prep");
+      if (box.dataset) delete box.dataset.tf;
       if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
       box.classList.add(cls);
-      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 20);
+      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 40);
     };
-    if (typeof requestAnimationFrame === "function") { const id = requestAnimationFrame(go); if (!ran && _tfA === st) st.r = id; } else go();
+    if (hadSame && typeof requestAnimationFrame === "function") {
+      if (box.dataset) box.dataset.tf = cls;
+      box.classList.add("is-tf-prep");
+      let r1 = 0;
+      const id1 = requestAnimationFrame(() => {
+        r1 = 1;
+        if (_tfA !== st) return;
+        st.r = 0;
+        if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
+        let r2 = 0;
+        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
+        if (!r2 && _tfA === st) st.r = id2;
+      });
+      if (!r1 && _tfA === st) st.r = id1;
+    } else go();
   }
   function clearPendingTopicSwitch() {
     if (pendingTopicSwitch?.softTimer) clearTimeout(pendingTopicSwitch.softTimer);

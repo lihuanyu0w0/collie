@@ -4023,11 +4023,31 @@
   const gmSw = (e, v, d) => { if (e) { e.setAttribute?.("aria-checked", v ? "true" : "false"); if (d != null) e.disabled = !!d; } };
   function gmIn(e, c = "is-gm-in", rt, ms = 0) {
     if (!e?.classList) return;
+    const hadSame = !!c && (e._gmI?.[0] === c || e.classList.contains(c));
     if (e._gmI) { if (e._gmI[2]) cancelAnimationFrame?.(e._gmI[2]); clearTimeout(e._gmI[1]); e.classList.remove(e._gmI[0]); e._gmI = 0; }
+    if (hadSame) e.classList.remove(c);
     if (!c || !gmLive()) return;
-    const rec = e._gmI = [c, 0, 0]; let ran = 0;
-    const go = () => { ran = 1; if (e._gmI !== rec) return; rec[2] = 0; e.classList.add(c); rec[1] = setTimeout(() => { if (e._gmI === rec) gmIn(e, ""); }, ms > 0 ? ms : c === "is-np-reveal" ? 340 : 240); };
-    if (rt && typeof requestAnimationFrame === "function") { const id = requestAnimationFrame(go); if (!ran && e._gmI === rec) rec[2] = id; } else go();
+    const rec = e._gmI = [c, 0, 0];
+    const go = () => {
+      if (e._gmI !== rec) return;
+      rec[2] = 0;
+      if (e.isConnected === false || !gmLive()) { e._gmI = 0; return; }
+      e.classList.add(c);
+      rec[1] = setTimeout(() => { if (e._gmI === rec) gmIn(e, ""); }, ms > 0 ? ms : c === "is-np-reveal" ? 340 : 240);
+    };
+    if (rt && hadSame && typeof requestAnimationFrame === "function") {
+      let r1 = 0;
+      const id1 = requestAnimationFrame(() => {
+        r1 = 1;
+        if (e._gmI !== rec) return;
+        rec[2] = 0;
+        if (e.isConnected === false || !gmLive()) { e._gmI = 0; return; }
+        let r2 = 0;
+        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
+        if (!r2 && e._gmI === rec) rec[2] = id2;
+      });
+      if (!r1 && e._gmI === rec) rec[2] = id1;
+    } else go();
   }
   function gmStop(e) {
     if (!e?._gmF) return;
