@@ -144,6 +144,7 @@
     return typeof isIOSWebKit === "function" && isIOSWebKit() && isStandaloneMode();
   }
   function suspendBgSharedStreams() {
+    if (sseWatchdogTimer) { clearInterval(sseWatchdogTimer); sseWatchdogTimer = 0; }
     if (liveEvRetryTimer) { clearTimeout(liveEvRetryTimer); liveEvRetryTimer = 0; }
     if (liveEvOfflineTimer) { clearTimeout(liveEvOfflineTimer); liveEvOfflineTimer = 0; }
     try { liveEv?.suspend?.(); } catch {}
@@ -154,9 +155,11 @@
     }
   }
   function resumeBgSharedStreams() {
+    if (document.hidden) return false;
     let resumedMain = false;
     if (liveEv?.isSuspended) {
       resumedMain = true;
+      lastSSEActivityAt = Date.now();
       try { liveEv.resume(); } catch {}
     }
     for (const [, r] of remote) {
@@ -1438,7 +1441,7 @@
     // When already attached to a live shared channel, avoid tearing down the
     // channel or bouncing Web Locks leadership on routine resume/reconnect.
     if (liveEv && liveEv._isShared && !liveEv.isClosed && !opts?.recreate) {
-      if (liveEv.isSuspended) liveEv.resume();
+      if (liveEv.isSuspended) { lastSSEActivityAt = Date.now(); liveEv.resume(); }
       else if (opts?.force || liveEv.isLeader) liveEv.forceReconnect(true);
       else liveEv.probeLeader();
       ensureSSEWatchdog();
@@ -1690,7 +1693,7 @@
     if (booted && !cachePreAuth) resumeStream(name, { force: true });
   });
   bindResumeEv("pageshow", (ev) => !!ev?.persisted);
-  bindResumeEv("online");
+  bindResumeEv("online", () => !document.hidden);
   addEventListener("focus", () => {
     if (document.hidden) return;
     const now = Date.now();

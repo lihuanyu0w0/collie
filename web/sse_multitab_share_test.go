@@ -1217,10 +1217,17 @@ async function runSuiteForBundle(label, src) {
     assert.equal(cIOS.activeES((u) => u.startsWith("http://10.0.0.2:7788/api/events")).length, 0, label + " [13a]: remote native EventSource closed on suspend");
     assert.equal(tIOS.T.getSseOffline(), false, label + " [13a]: clean suspend does not flash offline");
 
-    // Verify hbTimer stopped, stray background retries blocked, and 30m checkUpdates skipped while hidden.
+    // Verify hbTimer stopped, stray background retries blocked, hidden "online" ignored, and 30m checkUpdates skipped while hidden.
     const hbWhileSuspended = tIOS.hbSentCount;
     const totalESWhileSuspended = cIOS.esAll.length;
     const verFetchesBefore = tIOS.fetchCalls.filter((c) => c.url.startsWith("/api/version")).length;
+    tIOS.dispatchWin("online");
+    await cIOS.advanceTime(50);
+    assert.equal(tIOS.T.getLiveEv().isSuspended, true, label + " [13a]: background online must NOT wake suspended main handle");
+    assert.equal(tIOS.T.getRemote().get("mac-studio")?.es?.isSuspended, true, label + " [13a]: background online must NOT wake suspended remote handle");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:main"), false, label + " [13a]: main WebLock stays empty after background online");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:remote:mac-studio"), false, label + " [13a]: remote WebLock stays empty after background online");
+    assert.equal(cIOS.esAll.length, totalESWhileSuspended, label + " [13a]: zero new EventSource opened by background online");
     tIOS.T.getLiveEv().forceReconnect(true);
     tIOS.T.getLiveEv().probeLeader();
     for (let i = 0; i < 4; i++) {
@@ -1275,6 +1282,19 @@ async function runSuiteForBundle(label, src) {
     assert.equal(cIPad.activeMainES().length, 1, label + " [13b]: still strictly 1 active main ES during iPad handoff");
     assert.equal(cIPad.lockQueueLen("collie:sse:v1:main"), 0, label + " [13b]: suspended iPad window does not stay queued on WebLock");
 
+    // Hold suspended iPad window in background >35s (40s) while server keeps visible Leader healthy with pings:
+    // 1) background online does not wake ipadLead;
+    // 2) foreground return does not trigger an overdue watchdog force:true reconnect disrupting ipadFol's healthy Leader ES.
+    const ipadFolESBefore = cIPad.activeMainES()[0];
+    const ipadTotalESBefore = cIPad.esAll.length;
+    ipadLead.dispatchWin("online");
+    for (let i = 0; i < 4; i++) {
+      await cIPad.advanceTime(10000);
+      ipadFolESBefore.emit("ping", { ts: Date.now() });
+    }
+    assert.equal(ipadLead.T.getLiveEv().isSuspended, true, label + " [13b]: iPad window stayed suspended after background online + 40s");
+    assert.equal(cIPad.activeMainES()[0], ipadFolESBefore, label + " [13b]: visible iPad Leader ES untouched during 40s");
+
     // Bring suspended iPad window back -> rejoins as Follower sharing ipadFol's single connection!
     ipadLead.setHidden(false);
     await cIPad.advanceTime(120);
@@ -1282,6 +1302,8 @@ async function runSuiteForBundle(label, src) {
     assert.equal(ipadLead.T.getLiveEv().isSharedFollower, true, label + " [13b]: returning iPad window rejoined as Follower");
     assert.equal(ipadLead.T.getLiveEv().readyState, 1, label + " [13b]: returning iPad window OPEN via sibling Leader");
     assert.equal(cIPad.activeMainES().length, 1, label + " [13b]: both iPad windows still share strictly 1 main ES");
+    assert.equal(cIPad.activeMainES()[0], ipadFolESBefore, label + " [13b]: returning iPad window did NOT force-reconnect visible Leader ES");
+    assert.equal(cIPad.esAll.length, ipadTotalESBefore, label + " [13b]: zero extra EventSource opened after >35s background resume");
     cIPad.activeMainES()[0].emit("super", {
       router: { status: "idle" },
       chat_revision: 4,
