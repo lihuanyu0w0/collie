@@ -410,7 +410,7 @@
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
     const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
-    if (!opts.resetScrollTop) {
+    if (!opts.resetScrollTop || !(npBodyEl && npBodyEl.scrollTop > 1)) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
     }
     stopNotebookTransition();
@@ -427,18 +427,27 @@
     const closing = opts.isCollapse != null ? !!opts.isCollapse : deltaH < -0.5;
     const dur = closing ? 240 : 280;
     const easing = closing ? "cubic-bezier(0.32, 0.72, 0, 1)" : "cubic-bezier(0.22, 1, 0.36, 1)";
+    const afterY = new Map();
+    for (const s of beforeY.keys()) { const y = snapY(s); if (y !== null) afterY.set(s, y); }
     const anims = [];
     let cardAnim = null;
     if (Math.abs(deltaH) >= 1) {
+      const ceilH = Math.max(fromH, toH).toFixed(1) + "px";
       try {
-        cardAnim = notesPane.animate([{ height: fromH.toFixed(1) + "px" }, { height: toH.toFixed(1) + "px" }], { duration: dur, easing, fill: "none" });
+        cardAnim = notesPane.animate(
+          [{ height: fromH.toFixed(1) + "px", maxHeight: ceilH }, { height: toH.toFixed(1) + "px", maxHeight: ceilH }],
+          { duration: dur, easing, fill: "none" }
+        );
         if (cardAnim) anims.push(cardAnim);
       } catch {}
     }
+    let refDy = 0;
     for (const [s, bY] of beforeY) {
-      const aY = snapY(s);
-      if (aY === null) continue;
-      const dy = Math.max(-240, Math.min(240, bY - aY));
+      const aY = afterY.get(s);
+      if (aY === undefined) continue;
+      const parentDy = (s !== npRefEl && npRefEl?.contains?.(s)) ? refDy : 0;
+      const dy = Math.max(-240, Math.min(240, (bY - aY) - parentDy));
+      if (s === npRefEl) refDy = Math.abs(dy) >= 1 ? dy : 0;
       if (Math.abs(dy) < 1) continue;
       try {
         const a = s.animate([{ transform: `translate3d(0, ${dy.toFixed(1)}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], { duration: dur, easing });
@@ -1059,7 +1068,7 @@
       notesOpen = false;
       return;
     }
-    const notesClassChanging = view === "collie" && !opts.skipScrollAnchor && !(opts.fromDrawer && opts.deferShift) && (wasNotesLeft !== notesLeft || hadNotes !== keepSlot);
+    const notesClassChanging = view === "collie" && !opts.skipScrollAnchor && !(opts.fromDrawer && opts.deferShift) && (wasNotesLeft !== notesLeft || autoCollapseSide || autoRestoreSide);
     if (notesClassChanging && !opts.fromDrawer && !opts.fromSidebar && collieLayoutLock) cancelCollieLayoutLock();
     const notesSc = notesClassChanging && !collieInitialAnchor && !activeJump ? viewScroller("collie") : null;
     const notesScrollSnap = notesSc && notesSc.clientHeight > 0
@@ -1114,6 +1123,11 @@
     notesOpen = wantOpen;
     if (wasNotesLeft !== notesLeft) col.classList.toggle("notes-left", notesLeft);
     if (hadNotes !== keepSlot) col.classList.toggle("has-notes", keepSlot);
+    const shiftMode = view === "collie" && !hasRightDrawer && keepSlot ? "notes" : "none";
+    if (opts.deferShift) {
+      _collieShiftMode = shiftMode;
+      _collieShiftTarget = shiftMode === "notes" && wideNotes ? computeCollieShiftPx(280, preSideW) : 0;
+    } else syncCollieLeftShift(shiftMode, { immediate: immediate || view !== "collie" || hasRightDrawer, sideW: preSideW });
     if (notesScrollSnap) {
       applyColliePos(notesSc, notesScrollSnap);
       syncCollieResizeBaseline();
@@ -1147,11 +1161,6 @@
       document.body?.classList?.toggle("collie-has-notes", wantBodyNotes);
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
-    const shiftMode = view === "collie" && !hasRightDrawer && keepSlot ? "notes" : "none";
-    if (opts.deferShift) {
-      _collieShiftMode = shiftMode;
-      _collieShiftTarget = shiftMode === "notes" && wideNotes ? computeCollieShiftPx(280, preSideW) : 0;
-    } else syncCollieLeftShift(shiftMode, { immediate: immediate || view !== "collie" || hasRightDrawer, sideW: preSideW });
     if (wasHidden !== !wantOpen) {
       const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 380 : 370);
       notesPane._slideSettleAt = (!immediate && wantOpen) ? performance.now() + openSettleMs : 0;

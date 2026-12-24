@@ -652,7 +652,8 @@ html.is-idle .np-skel-bar { animation: none; }
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-collie .composer,
   #v-collie.is-collie-gliding .thread,
   #v-collie.is-collie-gliding .working-row,
-  #v-collie.is-collie-gliding .composer { will-change: transform; }
+  #v-collie.is-collie-gliding .composer,
+  #v-collie.is-collie-gliding .topic-crumb { will-change: transform; }
   #v-collie.is-collie-gliding .working-row .wk-t { animation-play-state: paused; }
 }
 @supports (-webkit-touch-callout: none) {
@@ -920,7 +921,7 @@ html.is-idle .np-skel-bar { animation: none; }
     transform-origin: right center;
     opacity: 1; visibility: visible;
     transform: translate3d(0, 0, 0);
-    transition: transform 350ms var(--np-ease), visibility 0ms;
+    transition: transform 350ms var(--np-ease), visibility 0ms, content-visibility 0ms allow-discrete;
   }
   :root[data-theme="dark"] .notepane,
   :root[data-theme="dark"] .notepane.is-expanded {
@@ -935,7 +936,7 @@ html.is-idle .np-skel-bar { animation: none; }
     opacity: 1; visibility: hidden;
     transform: translate3d(100%, 0, 0);
     pointer-events: none;
-    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms);
+    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms), content-visibility 0ms linear var(--sheet-dismiss-dur, 240ms) allow-discrete;
   }
   .notepane.is-drag-dismissing {
     pointer-events: none;
