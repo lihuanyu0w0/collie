@@ -630,7 +630,7 @@
       if (view === "collie") renderSuper(snap ? { restore: snap } : undefined);
       else {
         renderCollieThreadsMenu();
-        if (activeThreadRoot) syncTopicStageUI();
+        syncTopicStageUI();
       }
     };
     dismissedLocal.add(id);

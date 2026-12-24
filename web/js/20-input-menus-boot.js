@@ -3064,7 +3064,7 @@
       "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
       "#login", "#quota-popover", "#collie-head-pop", "#side-plugins-pop", "#hub-switch-pop", "#pending-list", "#cite-suggest",
-      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu",
+      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu", "#tc-ctx-menu",
     ]) setVHProp($(sel), v);
     setVHProp(pickPop, v);
     setVHProp(dirPop, v);

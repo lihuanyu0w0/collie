@@ -290,29 +290,31 @@
         </div>
         <div class="topic-crumb" id="topic-crumb" role="region" data-i18n-aria="topic.stageBarAria" aria-label="当前话题" hidden>
           <button type="button" class="icon-btn tsb-mob-back" id="tsb-mob-back" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-          <span class="tsb-pill" id="tsb-pill">
-            <span class="tsb-dot" aria-hidden="true"></span>
-            <button type="button" class="tsb-title-btn" id="tsb-title" data-i18n-title="topic.clickRenameTitle" title="点击重命名话题"></button>
-          </span>
-          <form class="tsb-rename-form" id="tsb-rename-form" hidden>
-            <span class="tsb-dot" aria-hidden="true"></span>
-            <input type="text" class="tsb-title-input" id="tsb-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
-          </form>
-          <span class="tc-acts">
-            <button type="button" class="icon-btn tsb-more-btn" id="tsb-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tsb-more-menu" data-i18n-aria="topic.moreActionsAria" data-i18n-title="topic.moreActionsAria" aria-label="话题操作" title="话题操作">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>
-            </button>
-            <div class="tsb-more-pop" id="tsb-more-menu" popover="auto">
-              <div class="tsb-more-list" id="tsb-more-list" focusgroup="menu nomemory" aria-labelledby="tsb-more-btn">
-                <button type="button" class="tsb-more-item" id="tsb-act-pin" data-tsb-act="pin"></button>
-                <button type="button" class="tsb-more-item" id="tsb-act-rename" data-tsb-act="rename"></button>
-                <hr class="tsb-more-sep" id="tsb-act-sep">
-                <button type="button" class="tsb-more-item" id="tsb-act-close" data-tsb-act="close"></button>
+          <span class="tc-active" id="tc-active" hidden>
+            <span class="tsb-pill" id="tsb-pill">
+              <span class="tsb-dot" aria-hidden="true"></span>
+              <button type="button" class="tsb-title-btn" id="tsb-title" data-i18n-title="topic.clickRenameTitle" title="点击重命名话题"></button>
+            </span>
+            <form class="tsb-rename-form" id="tsb-rename-form" hidden>
+              <span class="tsb-dot" aria-hidden="true"></span>
+              <input type="text" class="tsb-title-input" id="tsb-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
+            </form>
+            <span class="tc-acts">
+              <button type="button" class="icon-btn tsb-more-btn" id="tsb-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tsb-more-menu" data-i18n-aria="topic.moreActionsAria" data-i18n-title="topic.moreActionsAria" aria-label="话题操作" title="话题操作">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>
+              </button>
+              <div class="tsb-more-pop" id="tsb-more-menu" popover="auto">
+                <div class="tsb-more-list" id="tsb-more-list" focusgroup="menu nomemory" aria-labelledby="tsb-more-btn">
+                  <button type="button" class="tsb-more-item" id="tsb-act-pin" data-tsb-act="pin"></button>
+                  <button type="button" class="tsb-more-item" id="tsb-act-rename" data-tsb-act="rename"></button>
+                  <hr class="tsb-more-sep" id="tsb-act-sep">
+                  <button type="button" class="tsb-more-item" id="tsb-act-close" data-tsb-act="close"></button>
+                </div>
               </div>
-            </div>
-            <button type="button" class="icon-btn tsb-exit-btn" id="tsb-exit-btn" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
-            </button>
+              <button type="button" class="icon-btn tsb-exit-btn" id="tsb-exit-btn" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+              </button>
+            </span>
           </span>
         </div>
         <div class="d-head-acts">
@@ -327,6 +329,11 @@
         </div>
       </header>
 
+      <div class="tc-ctx-pop" id="tc-ctx-menu" popover="auto">
+        <div class="tsb-more-list" id="tc-ctx-list" focusgroup="menu nomemory" data-i18n-aria="topic.moreActionsAria" aria-label="话题操作">
+          <button type="button" class="tsb-more-item" id="tc-ctx-pin" data-tc-ctx-act="pin"></button>
+        </div>
+      </div>
       <div class="tsb-rename-err" id="tsb-rename-err" role="alert" aria-live="polite" hidden></div>
       <div class="router-pending-bar peer-req-bar" id="peer-req-bar" hidden></div>
       </div>

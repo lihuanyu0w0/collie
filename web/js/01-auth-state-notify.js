@@ -637,7 +637,7 @@
         msgStateRevealTimer = 0;
         syncMsgStateTracking(sup, true);
         if (view === "collie") renderSuper({ busyTimer: true });
-        if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI();
+        if (typeof syncTopicStageUI === "function") syncTopicStageUI();
       }, soonestDelay);
     }
   }
@@ -988,7 +988,7 @@
     }
     if (booted && !cachePreAuth) {
       try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+      try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
       try { renderCollieThreadsMenu?.(); } catch {}
     }
   }
@@ -2153,6 +2153,7 @@
           syncPinnedTopicsFallbackFromState();
           if (typeof invalidateCollieThreadsMenu === "function") invalidateCollieThreadsMenu();
           if (typeof renderCollieThreadsMenu === "function") renderCollieThreadsMenu();
+          if (typeof syncTopicStageUI === "function") syncTopicStageUI();
         }
       } finally {
         _pinnedTopicsMigrating = false;
@@ -2170,6 +2171,7 @@
       if (!changed) return false;
       if (typeof invalidateCollieThreadsMenu === "function") invalidateCollieThreadsMenu({ keepDomSig: true });
       if (!opts.skipRender && typeof renderCollieThreadsMenu === "function") renderCollieThreadsMenu();
+      if (!opts.skipRender && typeof syncTopicStageUI === "function") syncTopicStageUI();
       return true;
     };
     if (rawList.length > 0) {

@@ -7633,14 +7633,58 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 /* ─── topic filter header (.topic-crumb) ─── */
 .topic-crumb {
   --tc-x: calc((100% - var(--col)) / 2); --tc-s: 0px; --tc-l: 224px; --tc-r: 160px;
-  --tc-rx: max(var(--tc-r), var(--tc-x));
+  --tc-rx: max(calc(var(--tc-r) + env(safe-area-inset-right, 0px)), var(--tc-x));
   position: absolute; top: 50%; right: var(--tc-rx); z-index: 2;
   display: inline-flex; align-items: center; gap: 6px; min-width: 0;
   max-width: clamp(0px, 100% - var(--tc-rx) + var(--tc-s) - var(--tc-l), var(--col));
   transform: translate(var(--tc-s), -50%);
 }
-.topic-crumb[hidden], .tsb-pill[hidden], .tsb-title-btn[hidden], .tsb-rename-form[hidden], .tsb-rename-err[hidden],
+.topic-crumb.has-pins { gap: 12px; }
+.topic-crumb.has-pins.is-active { gap: 10px; }
+.topic-crumb[hidden], .tc-active[hidden], .tsb-pill[hidden], .tsb-title-btn[hidden], .tsb-rename-form[hidden], .tsb-rename-err[hidden],
 .tsb-more-item[hidden], .tsb-more-sep[hidden], .tsb-mob-back { display: none; }
+/* Bare pinned topic item in main view / unselected state (frameless text + 5px active / 3px idle status dot) */
+.tc-pin-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 1 auto; min-width: 0; max-width: 144px; min-block-size: 28px;
+  padding: 0 3px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--fg-2);
+  font: 450 12.5px/1.35 var(--sans); letter-spacing: -.01em;
+  white-space: nowrap; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease;
+}
+.tc-pin-item:is(:hover, :focus-visible) { color: var(--fg); }
+.tc-pin-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent); outline-offset: 1px; }
+.tc-pin-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-pin-dot {
+  width: 3px; height: 3px; border-radius: 50%; flex: none;
+  background: color-mix(in srgb, var(--fg-3) 56%, var(--line-2));
+  transition: background-color 160ms ease, width 160ms ease, height 160ms ease;
+}
+.tc-pin-dot.is-running { width: 5px; height: 5px; background: var(--sem-ok-dot); }
+.tc-pin-dot.is-attn { width: 5px; height: 5px; background: var(--sem-warn-dot); }
+.tc-pin-dot.is-idle { width: 3px; height: 3px; background: color-mix(in srgb, var(--fg-3) 56%, var(--line-2)); }
+
+/* Active selected topic capsule (1px neutral gray / deep graphite, zero shadow; x always visible) */
+.tc-active {
+  display: inline-flex; align-items: center; gap: 0;
+  flex: 0 1 auto; min-width: 0; max-width: 248px; min-block-size: 28px;
+  padding: 0 3px 0 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--st-tint);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.topic-crumb:not(.has-pins) .tc-active { max-width: 100%; }
+.tc-active:has(> .tsb-pill > .tsb-title-btn.is-renameable:is(:hover, :focus-visible)) {
+  background: var(--st-tint-strong);
+}
+.tc-active:has(> .tsb-pill > .tsb-title-btn:focus-visible) {
+  outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent);
+  outline-offset: 1px;
+}
+.tc-active.is-renaming {
+  padding: 0; border-color: transparent; background: transparent; max-width: 280px;
+}
 /* Frameless same-color soft pill matching inline .re-topic-pill tokens (never wraps actions or mobile back) */
 .tsb-pill {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
@@ -7655,7 +7699,18 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent);
   outline-offset: 1px;
 }
+.tc-active > .tsb-pill {
+  padding: 0; border-radius: 0; background: transparent; gap: 6px;
+}
+.tc-active > .tsb-pill:has(> .tsb-title-btn.is-renameable:is(:hover, :focus-visible)) {
+  background: transparent;
+}
+.tc-active > .tsb-pill:has(> .tsb-title-btn:focus-visible) { outline: none; }
 .tsb-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--topic-dot, var(--topic-dot-0)); transition: background-color 180ms ease; }
+.tc-active .tsb-dot { width: 3.5px; height: 3.5px; background: color-mix(in srgb, var(--fg-3) 56%, var(--line-2)); }
+.tc-active[data-tsb-status="running"] .tsb-dot { width: 5px; height: 5px; background: var(--sem-ok-dot); }
+.tc-active[data-tsb-status="attn"] .tsb-dot { width: 5px; height: 5px; background: var(--sem-warn-dot); }
+.tc-active[data-tsb-status="idle"] .tsb-dot { width: 3.5px; height: 3.5px; background: color-mix(in srgb, var(--fg-3) 56%, var(--line-2)); }
 .tsb-title-btn, .tsb-more-item, .topic-slice-retry {
   border: 0; background: transparent; cursor: pointer; touch-action: manipulation;
   transition: background-color 120ms ease, color 120ms ease;
@@ -7665,9 +7720,12 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   border-radius: 0; color: var(--fg); font: 550 13.5px/1.35 var(--sans);
   letter-spacing: -.01em; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.tc-active .tsb-title-btn { font-size: 12.5px; }
 .tsb-title-btn:not(.is-renameable) { cursor: default; }
 :is(.tsb-more-item, .tsb-exit-btn, .tsb-mob-back, .tsb-more-btn):is(:hover, :focus-visible),
 .tsb-more-btn:is(:active, [aria-expanded="true"]), .topic-slice-retry:hover { background: var(--bg-2); color: var(--fg); }
+.tc-active :is(.tsb-more-btn, .tsb-exit-btn):is(:hover, :focus-visible),
+.tc-active .tsb-more-btn:is(:active, [aria-expanded="true"]) { background: var(--st-tint-strong); color: var(--fg); }
 .tsb-pill > .tsb-title-btn:is(:hover, :focus-visible) { background: transparent; outline: none; }
 .tsb-more-btn:focus { box-shadow: none; outline: none; }
 :is(.tsb-exit-btn, .tsb-mob-back, .tsb-more-item):focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent); outline-offset: -1.5px; }
@@ -7683,19 +7741,31 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .tsb-rename-err { padding: 0 16px 6px; font-size: 12px; line-height: 1.4; color: var(--danger); }
 .collie-top > .topic-merge-hint { padding: 0 16px 7px; }
 .tc-acts { display: inline-flex; align-items: center; gap: 1px; flex: none; }
-.tsb-more-btn, .tsb-exit-btn { width: 26px; height: 26px; border-radius: 7px; color: var(--fg-3); }
+.tc-active .tc-acts { margin-left: 2px; gap: 0; }
+.tsb-more-btn, .tsb-exit-btn { width: 26px; height: 26px; border-radius: 7px; color: var(--fg-3); touch-action: manipulation; }
+.tc-active :is(.tsb-more-btn, .tsb-exit-btn) { position: relative; width: 20px; height: 20px; border-radius: 999px; }
+.tc-active :is(.tsb-more-btn, .tsb-exit-btn)::after { content: ""; position: absolute; inset: -3px -1px; }
 .tsb-more-btn svg { width: 15px; height: 15px; fill: currentColor; stroke: none; }
+.tc-active .tsb-more-btn svg { width: 13px; height: 13px; }
 :is(.tsb-exit-btn, .tsb-mob-back) svg { fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
 .tsb-exit-btn svg { width: 13.5px; height: 13.5px; }
+.tc-active .tsb-exit-btn svg { width: 11.5px; height: 11.5px; }
 .tsb-mob-back svg { width: 18px; height: 18px; }
 
-.tsb-more-pop[popover] {
+.tsb-more-pop[popover], .tc-ctx-pop[popover] {
   margin: 0; padding: 5px; min-width: 156px; max-width: min(236px, calc(100vw - 24px));
   border: 1px solid var(--line-2); border-radius: 12px;
   background: var(--pin-list-bg); color: var(--fg);
   box-shadow: var(--pin-list-shadow); box-sizing: border-box; overflow: hidden; contain: layout style;
 }
-@supports not selector(:popover-open) { .tsb-more-pop[popover]:not(.\:popover-open):not(.is-open) { display: none; } }
+.tc-ctx-pop[popover] {
+  position: fixed; inset: auto; margin: 0;
+  min-width: 132px; z-index: var(--z-header-pop);
+}
+.tc-ctx-pop[popover]::backdrop { display: none; }
+.tc-ctx-pop[popover]:is(:popover-open, .\:popover-open),
+.tc-ctx-pop.is-open { display: block; }
+@supports not selector(:popover-open) { :is(.tsb-more-pop, .tc-ctx-pop)[popover]:not(.\:popover-open):not(.is-open) { display: none; } }
 @supports (position-area: block-end) { .tsb-more-btn { anchor-name: --tsb-more-anchor; } }
 .tsb-more-list { display: flex; flex-direction: column; gap: 1px; }
 .tsb-more-item {
@@ -7731,6 +7801,29 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 }
 @keyframes tc-swap { from { opacity: .45; } }
 
+/* Compact desktop & iPad landscape (collie-top <= 840px, e.g. 1024x768 with sidebar): cap to 3 items with crisp ellipsis */
+@container collie-top (inline-size <= 840px) {
+  .topic-crumb.has-pins { gap: 8px; }
+  .tc-pin-item { max-width: 108px; }
+  .tc-pin-item.is-wide-only { display: none; }
+  .topic-crumb.has-pins.is-active .tc-pin-item { max-width: 84px; }
+  .topic-crumb.has-pins.is-active .tc-active { max-width: 184px; }
+}
+/* Narrow container fallback (e.g. desktop with wide drawer open): single active capsule only */
+@container collie-top (inline-size < 580px) {
+  .tc-pin-item { display: none; }
+  .topic-crumb:not(.is-active) { display: none; }
+  .topic-crumb.has-pins.is-active .tc-active { max-width: 100%; }
+}
+
+/* iPad portrait & narrow tablet (761px–1000px, e.g. 768x1024): smooth fallback to single active capsule */
+@media (max-width: 1000px) {
+  .tc-pin-item { display: none; }
+  .topic-crumb:not(.is-active) { display: none; }
+  .topic-crumb { --tc-l: 204px; --tc-r: 148px; }
+  .tc-active { max-width: 100%; }
+}
+
 @media (max-width: 760px) {
   #v-collie .d-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   #v-collie .d-head > :is(.back, .chp-title, .topic-crumb) { grid-area: 1 / 1; }
@@ -7741,13 +7834,26 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   #v-collie.is-topic-filtered :is(.d-head > .back, #collie-head-btn) { opacity: 0; translate: -6px 0; pointer-events: none; visibility: hidden; }
   #v-collie.is-topic-filtered .super-search-trig, .tsb-exit-btn { display: none; }
   .topic-crumb { position: static; z-index: 3; display: flex; width: 100%; max-width: 100%; height: 100%; transform: none; }
+  .topic-crumb:not(.is-active) { display: none; }
+  .tc-active {
+    display: inline-flex; align-items: center; gap: 2px;
+    flex: 0 1 auto; min-width: 0; max-width: calc(100% - 34px); min-block-size: 34px;
+    padding: 0 3px 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--st-tint);
+  }
+  .tc-active.is-renaming {
+    flex: 1 1 auto; max-width: none; padding: 0; border-color: transparent; background: transparent;
+  }
   .tsb-mob-back { display: inline-grid; margin-left: -6px; }
-  .tsb-pill { flex: 0 1 auto; padding: 3px 9px 3px 7px; max-width: calc(100% - 68px); }
-  .tsb-pill > .tsb-title-btn { flex: 0 1 auto; padding: 0; font-size: 14px; }
+  .tsb-pill, .tc-active > .tsb-pill {
+    flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0;
+    border: 0; border-radius: 0; background: transparent;
+  }
+  .tsb-pill > .tsb-title-btn, .tc-active .tsb-title-btn { flex: 0 1 auto; padding: 0; font-size: 14px; }
   .tsb-rename-form { flex: 1 1 auto; width: auto; max-width: none; }
   .tsb-title-input { font-size: 16px; line-height: 1.3; }
-  .tc-acts { margin-left: auto; }
-  .tsb-more-btn { width: 32px; height: 32px; }
+  .tc-acts, .tc-active .tc-acts { margin-left: 0; gap: 0; }
+  .tsb-more-btn, .tc-active .tsb-more-btn { width: 28px; height: 28px; border-radius: 999px; }
+  .tc-active .tsb-more-btn svg { width: 14px; height: 14px; }
   .tsb-rename-err, .collie-top > .topic-merge-hint { padding-inline: 12px; }
   @media (prefers-reduced-motion: no-preference) {
     /* Staggered mobile header handoff: outgoing exits 90ms/0ms, incoming enters 150ms/65ms to eliminate double-< ghosting. */
@@ -7770,16 +7876,36 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   }
 }
 @media (pointer: coarse) {
+  .topic-crumb { --tc-r: 138px; }
+  .tc-pin-item { min-block-size: 36px; padding-inline: 6px; }
+  .tc-active { min-block-size: 36px; padding: 0 3px 0 10px; gap: 2px; }
+  .tc-active > .tsb-pill, .tc-active .tsb-title-btn { min-block-size: 34px; display: inline-flex; align-items: center; }
+  .tc-active .tc-acts { gap: 0; margin-left: 0; }
+  .tc-active :is(.tsb-more-btn, .tsb-exit-btn) { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
   :is(.tsb-mob-back, .tsb-more-btn, .tsb-exit-btn) { position: relative; }
   :is(.tsb-mob-back, .tsb-more-btn, .tsb-exit-btn)::after { content: ""; position: absolute; inset: -6px; }
+  .tc-active :is(.tsb-more-btn, .tsb-exit-btn)::after { inset: -4px 0; }
   .tsb-more-item { min-block-size: 38px; padding: 7px 11px; font-size: 13px; }
+  @container collie-top (inline-size <= 840px) {
+    .topic-crumb.has-pins.is-active .tc-pin-item { max-width: 82px; }
+    .topic-crumb.has-pins.is-active .tc-active { max-width: 206px; }
+  }
+}
+@media (max-width: 760px) and (pointer: coarse) {
+  .tc-active { min-block-size: 36px; padding: 0 3px 0 10px; gap: 2px; }
+  .tc-active > .tsb-pill { min-block-size: 34px; padding: 0; }
+  .tc-active .tc-acts { margin-left: 0; }
+  .tc-active .tsb-more-btn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+  .tc-active .tsb-more-btn::after { inset: -3px -2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.tsb-pill, .tsb-dot, .tsb-title-btn, .tsb-title-input, .tsb-more-btn, .tsb-exit-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
+  :is(.tc-pin-item, .tc-pin-dot, .tc-active, .tsb-pill, .tsb-dot, .tsb-title-btn, .tsb-title-input, .tsb-more-btn, .tsb-exit-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
 }
 @media (forced-colors: active) {
-  .tsb-pill { border: 1px solid CanvasText; background: transparent; }
-  .tsb-dot { background: Highlight; forced-color-adjust: none; }
+  .tc-active, .tsb-pill { border: 1px solid CanvasText; background: transparent; }
+  .tc-pin-dot, .tc-active .tsb-dot, .tsb-dot { background: Highlight; forced-color-adjust: none; }
+  .tc-pin-dot.is-idle, .tc-active[data-tsb-status="idle"] .tsb-dot { background: GrayText; }
+  .tc-pin-item:focus-visible, .tc-active :is(.tsb-more-btn, .tsb-exit-btn):focus-visible { outline: 2px solid Highlight; }
   .tsb-more-pop[popover] { border-color: CanvasText; }
   .tsb-title-input { border-bottom-color: Highlight; }
 }
