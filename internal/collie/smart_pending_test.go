@@ -1713,6 +1713,7 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 	}
 	sp.mu.Lock()
 	e1After := sp.findEntryLocked(opt1.ID)
+	dismissedAfter := sp.st.Dismissed[opt1.ID]
 	trigAfter := len(sp.st.Triggers)
 	tokAfter := sp.findApprovalByEntryLocked(opt1.ID)
 	tokStatusAfter := ""
@@ -1726,6 +1727,9 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 	sp.mu.Unlock()
 	if e1After == nil || e1After.Pick == nil || e1After.Pick.State != "picked" || e1After.Pick.Text != "方案 A" {
 		t.Fatalf("opt1.Pick after repick = %+v, want picked 方案 A", e1After)
+	}
+	if dismissedAfter {
+		t.Fatalf("repick must clear st.Dismissed[%s]", opt1.ID)
 	}
 	if trigAfter != trigBefore+1 {
 		t.Fatalf("repick trigger delta = %d, want 1", trigAfter-trigBefore)

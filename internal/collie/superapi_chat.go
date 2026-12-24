@@ -308,6 +308,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if isSilentPick {
 		pickedLabel = strings.TrimSpace(body.Text)
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: pickedLabel, At: now}
+		delete(next.st.Dismissed, pickTarget.ID)
 		next.untrackPendingLocked(pickTarget.ID)
 		next.persistEntryMutationLocked(pickTarget)
 		next.resolveDreamSkillsForEntryLocked(pickTarget.ID, "picked", now)
