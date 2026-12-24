@@ -2436,31 +2436,16 @@
     const openTh = e.target.closest("[data-open-thread]");
     if (openTh) {
       e.preventDefault();
+      const rowMsgId = openTh.closest?.("#super-thread .say, #super-thread .mine")?.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "";
       if (activeThreadRoot && openTh.classList?.contains?.("re") && openTh.closest?.("#super-thread")) {
         const gotoId = String(openTh.dataset?.goto || "").trim();
         if (gotoId) {
-          const focus = e.detail === 0 && openTh.matches?.(":focus-visible");
-          const originRow = openTh.closest?.("#v-collie .say, #v-collie .mine");
-          const originId = originRow?.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "";
-          const opts = { recordReturn: originId || true, fromTopicQuote: true };
-          if (focus) opts.focus = true;
-          jumpToEntry(gotoId, opts);
+          jumpToEntry(gotoId, { recordReturn: rowMsgId || true, fromTopicQuote: true, ...(e.detail === 0 && openTh.matches?.(":focus-visible") ? { focus: true } : {}) });
           return;
         }
-        if (typeof isSameActiveTopicTarget === "function" && isSameActiveTopicTarget(openTh.dataset.openThread)) {
-          return;
-        }
+        if (isSameActiveTopicTarget(openTh.dataset.openThread)) return;
       }
-      const mainRow = openTh.closest?.("#super-thread .say, #super-thread .mine");
-      const mainAnchorId = mainRow
-        ? (mainRow.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "")
-        : "";
-      openThreadDrawer(
-        openTh.dataset.openThread,
-        openTh.dataset.focusMsg || "",
-        openTh.dataset.focusMsg || "",
-        mainAnchorId ? { mainAnchorId } : undefined,
-      );
+      openThreadDrawer(openTh.dataset.openThread, openTh.dataset.focusMsg || "", openTh.dataset.focusMsg || "", rowMsgId ? { mainAnchorId: rowMsgId } : undefined);
       return;
     }
     const a = e.target.closest("a.cite-pill[data-goto], a.re[data-goto], a.re[data-goto-worker], a.mine-reply-jump[data-goto], a.inplace-reply[data-goto]");

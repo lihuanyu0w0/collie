@@ -3396,7 +3396,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 .np-th-inactive-toggle:hover { background: var(--bg-2); color: var(--fg-2); }
 .np-th-inactive-toggle:hover .np-sec-title { color: var(--fg-2); }
-.np-th-inactive-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -1px; }
+:is(.np-th-inactive-toggle, .np-th-search-btn, .np-th-search-more):focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -1px; }
 .np-th-inactive-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
 .np-th-inactive-label .np-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-th-search-btn {
@@ -3416,7 +3416,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .np-th-subhead:focus-within .np-th-search-btn { opacity: .82; }
 .np-th-search-btn:hover,
 .np-th-search-btn:focus-visible { background: var(--bg-2); color: var(--fg); opacity: 1; }
-.np-th-search-btn:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -1px; }
 .np-th-search-more {
   position: relative;
   display: inline-flex; align-items: center; gap: 5px;
@@ -3432,7 +3431,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .82;
 }
 .np-th-search-more:hover { background: var(--bg-2); color: var(--fg-2); }
-.np-th-search-more:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -1px; }
 @media (hover: none), (pointer: coarse) {
   .np-th-search-btn { opacity: .64; }
   .np-th-search-btn::after { content: ""; position: absolute; inset: -6px; }
@@ -3693,51 +3691,30 @@ html.is-idle .th-pop-dot.is-worker::after {
   padding: 1px 0; border: 0; background: transparent;
   transition: opacity 120ms ease;
 }
-/* Single unified interactive pin slot right beside the topic title (never occupies right status column) */
-.th-pin-btn {
+/* Unified title-adjacent pin slot & trailing hover rename icon (never hides right status badges) */
+.th-pin-btn, .th-rename-btn {
   position: relative; z-index: 2; flex: none;
   width: 0; height: 18px; padding: 0; border: 0; border-radius: 5px;
-  overflow: hidden; background: transparent; color: var(--fg-3);
-  display: inline-grid; place-items: center; cursor: pointer;
-  opacity: 0; pointer-events: none; touch-action: manipulation;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-.th-pin-btn svg { width: 11px; height: 11px; stroke-width: 1.75; flex: none; }
-.th-pin-btn.is-pinned {
-  width: 18px; overflow: visible; color: var(--fg-2);
-  opacity: 1; pointer-events: auto;
-}
-.th-pin-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
-.th-pin-btn:focus-visible {
-  width: 18px; overflow: visible; opacity: 1; pointer-events: auto;
-  outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; color: var(--fg);
-}
-/* Subtle trailing pencil rename icon beside status badge on desktop hover (never hides 待拍板 / 4/5) */
-.th-rename-btn {
-  position: relative; z-index: 2; flex: none;
-  width: 0; height: 18px; padding: 0; margin-left: -4px; border: 0; border-radius: 5px;
   overflow: hidden; background: transparent; color: var(--fg-3);
   display: inline-grid; place-items: center; cursor: pointer;
   opacity: 0; pointer-events: none;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
+.th-pin-btn { touch-action: manipulation; }
+.th-rename-btn { margin-left: -4px; }
 .th-end > .th-rename-btn:only-child { margin-left: 0; }
-.th-rename-btn svg { width: 11px; height: 11px; stroke-width: 1.75; flex: none; }
-.th-rename-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
-.th-rename-btn:focus-visible {
+:is(.th-pin-btn, .th-rename-btn) svg { width: 11px; height: 11px; stroke-width: 1.75; flex: none; }
+.th-pin-btn.is-pinned { width: 18px; overflow: visible; color: var(--fg-2); opacity: 1; pointer-events: auto; }
+:is(.th-pin-btn, .th-rename-btn):hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+:is(.th-pin-btn, .th-rename-btn):focus-visible {
   width: 18px; margin-left: 0; overflow: visible; opacity: 1; pointer-events: auto;
   outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: -1px; color: var(--fg);
 }
 @media (hover: hover) and (pointer: fine) {
   .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned),
-  .th-row-wrap:not(.no-pin):focus-within .th-pin-btn:not(.is-pinned) {
-    width: 18px; overflow: visible; opacity: .78; pointer-events: auto;
-  }
+  .th-row-wrap:not(.no-pin):focus-within .th-pin-btn:not(.is-pinned) { width: 18px; overflow: visible; opacity: .78; pointer-events: auto; }
   .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned):hover { opacity: 1; }
-  .th-row-wrap.has-rename:hover .th-rename-btn,
-  .th-row-wrap.has-rename:focus-within .th-rename-btn {
-    width: 18px; margin-left: 0; overflow: visible; opacity: 1; pointer-events: auto;
-  }
+  .th-row-wrap.has-rename:is(:hover, :focus-within) .th-rename-btn { width: 18px; margin-left: 0; overflow: visible; opacity: 1; pointer-events: auto; }
 }
 .th-row-wrap.is-renaming .th-rename-btn,
 .th-row-wrap.is-renaming .th-pin-btn { display: none; }

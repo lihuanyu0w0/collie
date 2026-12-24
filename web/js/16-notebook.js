@@ -1,6 +1,5 @@
   // ───────────────────────────── Unified Minimalist Right Floating Side Card（「小本本」）
-  const NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3;
-  const NOTES_WB_COMPACT_FILES = 3, NOTES_WB_COMPACT_TIMERS = 2;
+  const NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3, NB_WB_FILES = 3, NB_WB_TIMERS = 2;
   const NOTES_TABS = ["threads", "pins"], NOTES_REF_KEYS = ["plans", "files", "timers"];
   const NP_ICON_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
   const NP_ICON_SHRINK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l6.5-6.5M10 14l-6.5 6.5"/></svg>';
@@ -11,9 +10,9 @@
   const npExpBtn = $("#np-exp-btn");
   const npSecPlansEl = $("#np-sec-plans"), npPlansCountEl = $("#np-plans-count"), npPlansMoreEl = $("#np-plans-more");
   const npPlansListEl = $("#np-plans-list"), npPlansTreeEl = $("#np-plans-tree"), npPlansGroupsEl = $("#np-plans-groups"), npPlansFootEl = $("#np-plans-foot");
-  var npWbFilesEl = $("#np-wb-files"), npWbFilesListEl = $("#np-wb-files-list"), npWbFilesCountEl = $("#np-wb-files-count"), npWbFilesMoreEl = $("#np-wb-files-more");
-  var npWbTimersEl = $("#np-wb-timers"), npWbTimersListEl = $("#np-wb-timers-list"), npWbTimersCountEl = $("#np-wb-timers-count"), npWbTimersMoreEl = $("#np-wb-timers-more");
-  var npSecOtherTopicsEl = $("#np-sec-other-topics"), npOtherTopicsListEl = $("#np-other-topics-list"), npOtherTopicsCountEl = $("#np-other-topics-count"), npOtherTopicsMoreEl = $("#np-other-topics-more");
+  var _npW = { files: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-files" + s)), timers: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-timers" + s)) };
+  var _npO = ["sec-other-topics", "other-topics-list", "other-topics-count", "other-topics-more"].map((k) => $("#np-" + k));
+  var npOtherTopicsListEl = _npO[1];
   const npDateEl = $("#np-date"), npHeadEl = $("#np-head"), npBodyEl = $("#np-body"), npRefEl = $("#np-ref");
   const thPopList = $("#collie-threads-list");
 
@@ -28,7 +27,7 @@
   var notesExpanded = threadsExpanded, _npHasExtraPins = false, _lastNotesDrawerMode = null;
   let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
   var notesWbExpanded = new Set();
-  var _npOtherTopicsFolded = false, _npOtherTopicsExpanded = false, _npOtherTopicsOpenHist = false, _npOtherTopicsExtras = 0, _npOtherTopicsTotal = 0, _npOtherTopicsActiveExtra = 0, _npOtherTopicsHistExtra = 0, _npHasOtherTopics = false;
+  var _npOtherTopicsFolded = false, _npOtherTopicsExpanded = false, _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
   let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
@@ -145,119 +144,74 @@
     if (!files.length) return "0";
     return files.map((f) => [f?.kind || "", f?.path || "", f?.url || "", f?.name || "", f?.title || "", f?.ext || "", f?.topic || "", f?.root_id || "", f?.at || ""].join("|")).join("\x1e");
   }
-  function activeNotebookTopicMatchContext() {
+  function nbTopicCtx() {
     const curRoot = activeThreadRoot || "";
-    if (!curRoot) return { curRoot: "", curTopicKey: "", curRoots: null, curWorkers: null, waitingNextMs: 0, otherNamedTopicKeys: null, detailArtifacts: null };
+    if (!curRoot) return { curRoot: "", curTopicKey: "", curRoots: null, curWorkers: null, waitingNextMs: 0, otherKeys: null, detailArts: null };
     const det = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
     const allTopics = [...(sup?.topics || []), ...(sup?.threads || [])];
     const byRoot = allTopics.find((x) => x?.root_id === curRoot) || null;
-    const rawTopic = cleanTopicText(byRoot?.topic || det?.topic || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") || "");
-    const curTopicKey = normalizeTopicKey(rawTopic);
+    const curTopicKey = normalizeTopicKey(cleanTopicText(byRoot?.topic || det?.topic || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") || ""));
     const byKey = curTopicKey ? allTopics.find((x) => x && normalizeTopicKey(x.topic || "") === curTopicKey) : null;
-    const t = byKey || byRoot || det;
-    const curRoots = new Set([curRoot, byRoot?.root_id, byKey?.root_id, det?.root_id].filter(Boolean));
-    const curWorkers = new Set();
-    const wByName = new Map((sup?.workers || []).filter((w) => w?.name).map((w) => [String(w.name), w]));
-    const addTopicWorker = (name, wObj) => {
-      const wn = String(name || "").trim();
-      if (!wn) return;
-      if (curTopicKey && wObj?.topic && normalizeTopicKey(wObj.topic) !== curTopicKey) return;
-      curWorkers.add(wn);
+    const t = byKey || byRoot || det, curRoots = new Set([curRoot, byRoot?.root_id, byKey?.root_id, det?.root_id].filter(Boolean));
+    const curWorkers = new Set(), wByName = new Map((sup?.workers || []).filter((w) => w?.name).map((w) => [String(w.name), w]));
+    const addW = (n, w) => {
+      const wn = String(n || "").trim();
+      if (wn && !(curTopicKey && w?.topic && normalizeTopicKey(w.topic) !== curTopicKey)) curWorkers.add(wn);
     };
     for (const src of [byKey, byRoot, det]) {
       if (!src) continue;
-      for (const n of src.active_workers || []) addTopicWorker(n, wByName.get(String(n)));
-      for (const n of src.workers || []) {
-        const link = src.worker_links?.[n];
-        if (link && link.owns === false) continue;
-        addTopicWorker(n, wByName.get(String(n)));
-      }
+      for (const n of src.active_workers || []) addW(n, wByName.get(String(n)));
+      for (const n of src.workers || []) if (src.worker_links?.[n]?.owns !== false) addW(n, wByName.get(String(n)));
     }
     for (const w of sup?.workers || []) {
       if (!w?.name) continue;
       const wTk = normalizeTopicKey(w.topic || "");
-      if (curTopicKey && wTk) {
-        if (wTk === curTopicKey) curWorkers.add(String(w.name));
-      } else if (w.origin_entry && (t?.entry_ids?.includes?.(w.origin_entry) || det?.entry_ids?.includes?.(w.origin_entry) || curRoots.has(w.origin_entry))) {
-        addTopicWorker(w.name, w);
-      }
+      if (curTopicKey && wTk) { if (wTk === curTopicKey) curWorkers.add(String(w.name)); }
+      else if (w.origin_entry && (t?.entry_ids?.includes?.(w.origin_entry) || det?.entry_ids?.includes?.(w.origin_entry) || curRoots.has(w.origin_entry))) addW(w.name, w);
     }
-    const otherNamedTopicKeys = !curTopicKey ? new Set(allTopics.map((x) => normalizeTopicKey(x?.topic || "")).filter(Boolean)) : null;
-    const wt = !toValidTs(t?.waiting_timer_next_run) && curTopicKey
-      ? (sup?.waiting_timers || []).find((x) => x && normalizeTopicKey(x.topic || "") === curTopicKey)
-      : null;
-    const detMatches = !!(det && Array.isArray(det.artifacts) && det.artifacts.length
-      && (curRoots.has(det.root_id) || (curTopicKey && normalizeTopicKey(det.topic || "") === curTopicKey)));
+    const wt = !toValidTs(t?.waiting_timer_next_run) && curTopicKey ? (sup?.waiting_timers || []).find((x) => x && normalizeTopicKey(x.topic || "") === curTopicKey) : null;
+    const detOk = !!(det?.artifacts?.length && (curRoots.has(det.root_id) || (curTopicKey && normalizeTopicKey(det.topic || "") === curTopicKey)));
     return {
       curRoot, curTopicKey, curRoots, curWorkers,
       waitingNextMs: toValidTs(t?.waiting_timer_next_run) || toValidTs(wt?.next_run),
-      otherNamedTopicKeys,
-      detailArtifacts: detMatches ? det.artifacts : null,
+      otherKeys: curTopicKey ? null : new Set(allTopics.map((x) => normalizeTopicKey(x?.topic || "")).filter(Boolean)),
+      detailArts: detOk ? det.artifacts : null,
     };
   }
-  const matchNotebookTopicText = (raw, key) => !!(raw && key && normalizeTopicKey(cleanNotebookTitle(raw)) === key);
-  function isNotebookArtifactInTopic(f, ctx) {
+  const nbTopicKey = (v) => normalizeTopicKey(cleanNotebookTitle(v || ""));
+  function nbArtInTopic(f, ctx) {
     if (!f || !ctx?.curRoot) return false;
-    const fTopicKey = normalizeTopicKey(cleanNotebookTitle(f.topic || ""));
-    if (ctx.curTopicKey) {
-      if (fTopicKey) return fTopicKey === ctx.curTopicKey;
-      return !!(f.root_id && ctx.curRoots?.has(f.root_id));
-    }
-    if (!f.root_id || !ctx.curRoots?.has(f.root_id)) return false;
-    if (fTopicKey && ctx.otherNamedTopicKeys?.has(fTopicKey)) return false;
-    return true;
+    const fTk = nbTopicKey(f.topic);
+    if (ctx.curTopicKey) return fTk ? fTk === ctx.curTopicKey : !!(f.root_id && ctx.curRoots?.has(f.root_id));
+    return !!(f.root_id && ctx.curRoots?.has(f.root_id) && !(fTk && ctx.otherKeys?.has(fTk)));
   }
-  function isNotebookTimerInTopic(tm, ctx) {
+  function nbTimerInTopic(tm, ctx) {
     if (!tm || !ctx?.curRoot) return false;
-    const tmTopicKey = normalizeTopicKey(cleanNotebookTitle(tm.topic || ""));
-    if (ctx.curTopicKey && tmTopicKey) return tmTopicKey === ctx.curTopicKey;
-    if (!ctx.curTopicKey && tmTopicKey && ctx.otherNamedTopicKeys?.has(tmTopicKey)) return false;
-    if (tm.root_id && ctx.curRoots?.has(tm.root_id)) return true;
-    if (tm.target && ctx.curWorkers?.has(String(tm.target))) return true;
-    return !!(ctx.waitingNextMs > 0 && /^(?:in|at)\s+/i.test(String(tm.spec || "").trim()) && Math.abs((toValidTs(tm.next_run) || 0) - ctx.waitingNextMs) <= 1000);
+    const tk = nbTopicKey(tm.topic);
+    if (ctx.curTopicKey && tk) return tk === ctx.curTopicKey;
+    if (!ctx.curTopicKey && tk && ctx.otherKeys?.has(tk)) return false;
+    return !!(
+      (tm.root_id && ctx.curRoots?.has(tm.root_id))
+      || (tm.target && ctx.curWorkers?.has(String(tm.target)))
+      || (ctx.waitingNextMs > 0 && /^(?:in|at)\s+/i.test(String(tm.spec || "").trim()) && Math.abs((toValidTs(tm.next_run) || 0) - ctx.waitingNextMs) <= 1000)
+    );
   }
-  function isNotebookPlanRelatedToTopic(p, ctx) {
-    const key = ctx?.curTopicKey || "";
-    if (!p || key.length < 2) return false;
-    for (const raw of [p.objective, p.title, p.detail]) {
-      const hay = normalizeTopicKey(stripNotebookInternalPrefix(raw) || String(raw || ""));
-      if (hay && hay.includes(key)) return true;
-    }
-    return false;
-  }
-  function notebookArtifactCanonKey(f) {
-    if (!f) return "";
-    if (f.kind === "link" && f.url) {
-      return "link:" + String(f.url).trim().replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase();
-    }
-    return f.path ? "file:" + String(f.path).trim().toLowerCase() : "";
-  }
-  function collectTopicWorkbenchArtifacts(allFiles, ctx) {
+  const nbPlanInTopic = (p, ctx) => !!(p && (ctx?.curTopicKey || "").length >= 2 && [p.objective, p.title, p.detail].some((raw) => normalizeTopicKey(stripNotebookInternalPrefix(raw) || String(raw || "")).includes(ctx.curTopicKey)));
+  const nbArtKey = (f) => !f ? "" : (f.kind === "link" && f.url) ? "link:" + String(f.url).trim().replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase() : (f.path ? "file:" + String(f.path).trim().toLowerCase() : "");
+  function nbTopicArts(allFiles, ctx) {
     if (!ctx?.curRoot) return [];
-    const byKey = new Map();
-    const out = [];
+    const byKey = new Map(), out = [];
     const push = (f, strict) => {
-      if (!f) return;
-      if (strict && !isNotebookArtifactInTopic(f, ctx)) return;
-      const k = notebookArtifactCanonKey(f) || `anon:${out.length}`;
-      const existing = byKey.get(k);
-      if (existing === undefined) {
-        byKey.set(k, out.length);
-        out.push(f);
-        return;
-      }
-      if ((toValidTs(f.at) || 0) > (toValidTs(out[existing].at) || 0)) out[existing] = f;
+      if (!f || (strict && !nbArtInTopic(f, ctx))) return;
+      const k = nbArtKey(f) || `anon:${out.length}`, prev = byKey.get(k);
+      if (prev === undefined) { byKey.set(k, out.length); out.push(f); }
+      else if ((toValidTs(f.at) || 0) > (toValidTs(out[prev].at) || 0)) out[prev] = f;
     };
     for (const f of allFiles || []) push(f, true);
-    for (const f of ctx.detailArtifacts || []) {
-      const fTopicKey = normalizeTopicKey(cleanNotebookTitle(f?.topic || ""));
-      if (ctx.curTopicKey && fTopicKey && fTopicKey !== ctx.curTopicKey) continue;
-      push(f, false);
-    }
-    out.sort((a, b) => (toValidTs(b?.at) || 0) - (toValidTs(a?.at) || 0));
-    return out;
+    for (const f of ctx.detailArts || []) { const fTk = nbTopicKey(f?.topic); if (!ctx.curTopicKey || !fTk || fTk === ctx.curTopicKey) push(f, false); }
+    return out.sort((a, b) => (toValidTs(b?.at) || 0) - (toValidTs(a?.at) || 0));
   }
-  function prioritizeNotebookTopicItems(items, fn) {
+  function nbPrioritize(items, fn) {
     if (!Array.isArray(items) || items.length < 2) return items || [];
     const hit = [], rest = [];
     for (const it of items) (fn(it) ? hit : rest).push(it);
@@ -265,10 +219,8 @@
   }
   function syncNotebookActiveArtifactMarks() {
     if (notesPane && (notebookData || activeThreadRoot)) { renderNotebook({ noMorph: true, skipTasks: true }); return; }
-    const ctx = activeNotebookTopicMatchContext();
-    for (const el of $("#np-files-list")?.querySelectorAll?.(".np-file") || []) {
-      nbSetCls(el, "is-cur", isNotebookArtifactInTopic({ root_id: el.dataset?.npRoot || "", topic: el.dataset?.npTopic || "" }, ctx));
-    }
+    const ctx = nbTopicCtx();
+    for (const el of $("#np-files-list")?.querySelectorAll?.(".np-file") || []) nbSetCls(el, "is-cur", nbArtInTopic({ root_id: el.dataset?.npRoot || "", topic: el.dataset?.npTopic || "" }, ctx));
   }
   function notebookTimersFingerprint(data = notebookData) {
     const timers = Array.isArray(data?.timers) ? data.timers : [];
@@ -456,7 +408,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [npWbFilesEl, npWbTimersEl, npRefEl, npSecOtherTopicsEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -510,7 +462,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([npWbFilesEl, npWbTimersEl, npSecOtherTopicsEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([_npW.files[0], _npW.timers[0], _npO[0], npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
@@ -549,66 +501,45 @@
   const nbSetProp = (el, k, v) => { if (el && el[k] !== v) el[k] = v; };
   const nbSetCls = (el, c, v) => { if (el?.classList && el.classList.contains(c) !== v) el.classList.toggle(c, v); };
   const nbSetTabHidden = (el, hide) => { nbSetProp(el, "tabIndex", hide ? -1 : 0); nbSetAttr(el, "aria-hidden", hide ? "true" : "false"); };
+  function syncNbFoldMore(sec, moreBtn, open, hideMore, txt, title, inertVal) {
+    if (moreBtn) {
+      nbSetProp(moreBtn, "hidden", hideMore);
+      nbSetTabHidden(moreBtn, hideMore);
+      nbSetAttr(moreBtn, "aria-expanded", open ? "true" : "false");
+      if (!hideMore) { nbSetProp(moreBtn, "textContent", txt); nbSetProp(moreBtn, "title", title); }
+    }
+    for (const el of sec.querySelectorAll?.(".np-fold-more") || []) {
+      if ("inert" in el) nbSetProp(el, "inert", inertVal);
+      nbSetAttr(el, "aria-hidden", inertVal ? "true" : "false");
+    }
+  }
   function syncNotebookRefSections() {
-    const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode();
+    const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), shrink = tx("notes.shrink");
     const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
-    const wbSig = topicMode
-      ? `${[...notesWbExpanded].sort().join(",")}|${_npWbExtras.files}:${_npWbTotals.files}:${npWbFilesEl?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${npWbTimersEl?.hidden ? 1 : 0}`
-      : "0";
-    const otherSig = `${_npHasOtherTopics ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${_npOtherTopicsExtras}:${_npOtherTopicsTotal}:${_npOtherTopicsActiveExtra}:${_npOtherTopicsHistExtra}`;
+    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
+    const ot = _npOt, otSec = _npO[0], otherSig = `${ot.has ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${ot.ex}:${ot.tot}:${ot.act}:${ot.hEx}`;
     const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
     _lastNpRefSig = refSig;
     nbSetCls(notesPane, "is-topic-mode", topicMode);
     nbSetAttr(notesPane, "data-topic-mode", topicMode ? "1" : "0");
-    for (const [key, sec, moreBtn, total, titleKey] of [
-      ["files", npWbFilesEl, npWbFilesMoreEl, _npWbTotals.files, "notes.moreFilesTitle"],
-      ["timers", npWbTimersEl, npWbTimersMoreEl, _npWbTotals.timers, "notes.moreTimersTitle"],
-    ]) {
+    for (const [key, titleKey] of [["files", "notes.moreFilesTitle"], ["timers", "notes.moreTimersTitle"]]) {
+      const [sec, , , moreBtn] = _npW[key];
       if (!sec) continue;
       if (!topicMode) { nbSetProp(sec, "hidden", true); continue; }
-      const wbOpen = allOpen || notesWbExpanded.has(key);
+      const wbOpen = allOpen || notesWbExpanded.has(key), rem = _npWbExtras[key] || 0;
       nbSetCls(sec, "is-wb-open", wbOpen);
-      const rem = _npWbExtras[key] || 0;
-      if (moreBtn) {
-        const hideMore = allOpen || sec.hidden || rem <= 0;
-        nbSetProp(moreBtn, "hidden", hideMore);
-        nbSetTabHidden(moreBtn, hideMore);
-        nbSetAttr(moreBtn, "aria-expanded", wbOpen ? "true" : "false");
-        if (!hideMore) {
-          nbSetProp(moreBtn, "textContent", wbOpen ? tx("notes.shrink") : `+${rem}`);
-          nbSetProp(moreBtn, "title", wbOpen ? tx("notes.shrink") : tx(titleKey, "", { n: total }));
-        }
-      }
-      const inertVal = sec.hidden || !wbOpen;
-      for (const el of sec.querySelectorAll?.(".np-fold-more") || []) {
-        if ("inert" in el) nbSetProp(el, "inert", inertVal);
-        nbSetAttr(el, "aria-hidden", inertVal ? "true" : "false");
-      }
+      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || !wbOpen);
     }
-    const showOther = topicMode && _npHasOtherTopics;
-    if (npSecOtherTopicsEl) {
-      nbSetProp(npSecOtherTopicsEl, "hidden", !showOther);
+    const showOther = topicMode && ot.has;
+    if (otSec) {
+      nbSetProp(otSec, "hidden", !showOther);
       const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
-      nbSetCls(npSecOtherTopicsEl, "is-folded", _npOtherTopicsFolded);
-      nbSetCls(npSecOtherTopicsEl, "is-other-open", otherOpen);
-      nbSetAttr(npSecOtherTopicsEl.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
-      if (npOtherTopicsMoreEl) {
-        const hideOtherMore = !showOther || _npOtherTopicsFolded || _npOtherTopicsExtras <= 0;
-        nbSetProp(npOtherTopicsMoreEl, "hidden", hideOtherMore);
-        nbSetTabHidden(npOtherTopicsMoreEl, hideOtherMore);
-        nbSetAttr(npOtherTopicsMoreEl, "aria-expanded", otherOpen ? "true" : "false");
-        if (!hideOtherMore) {
-          const compactTxt = _npOtherTopicsActiveExtra > 0 ? `+${_npOtherTopicsExtras}` : tx("notes.moreHistory", "+{n} 历史", { n: _npOtherTopicsHistExtra || _npOtherTopicsExtras });
-          nbSetProp(npOtherTopicsMoreEl, "textContent", otherOpen ? tx("notes.shrink") : compactTxt);
-          nbSetProp(npOtherTopicsMoreEl, "title", otherOpen ? tx("notes.collapseOtherTopics") : tx("notes.expandOtherTopics", "", { n: _npOtherTopicsTotal }));
-        }
-      }
-      const otherInert = !showOther || _npOtherTopicsFolded || !otherOpen;
-      for (const el of npSecOtherTopicsEl.querySelectorAll?.(".np-fold-more") || []) {
-        if ("inert" in el) nbSetProp(el, "inert", otherInert);
-        nbSetAttr(el, "aria-hidden", otherInert ? "true" : "false");
-      }
+      nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
+      nbSetCls(otSec, "is-other-open", otherOpen);
+      nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
+      const compactTxt = ot.act > 0 ? `+${ot.ex}` : tx("notes.moreHistory", "+{n} 历史", { n: ot.hEx || ot.ex });
+      syncNbFoldMore(otSec, _npO[3], otherOpen, !showOther || _npOtherTopicsFolded || ot.ex <= 0, otherOpen ? shrink : compactTxt, otherOpen ? tx("notes.collapseOtherTopics") : tx("notes.expandOtherTopics", "", { n: ot.tot }), !showOther || _npOtherTopicsFolded || !otherOpen);
     }
     const secFilesEl = $("#np-sec-files"), secTimersEl = $("#np-sec-timers");
     if (secFilesEl) nbSetProp(secFilesEl, "hidden", topicMode);
@@ -619,7 +550,7 @@
       ["timers", secTimersEl, $("#np-timers-more"), timersTotal, "notes.moreTimersTitle"],
     ]) {
       if (!sec) continue;
-      const folded = notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key);
+      const folded = notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key), rem = _npRefExtras[key] || 0;
       nbSetCls(sec, "is-folded", folded);
       nbSetCls(sec, "is-ref-open", refOpen && !folded);
       nbSetAttr(sec.querySelector?.(`[data-np-fold="${key}"]`), "aria-expanded", folded ? "false" : "true");
@@ -628,27 +559,10 @@
         nbSetProp(npPlansListEl, "hidden", showTree);
         nbSetProp(npPlansTreeEl, "hidden", !showTree);
       }
-      const rem = _npRefExtras[key] || 0;
-      if (moreBtn) {
-        const hideMore = sec.hidden || allOpen || folded || rem <= 0;
-        nbSetProp(moreBtn, "hidden", hideMore);
-        nbSetTabHidden(moreBtn, hideMore);
-        nbSetAttr(moreBtn, "aria-expanded", refOpen ? "true" : "false");
-        if (!hideMore) {
-          nbSetProp(moreBtn, "textContent", refOpen ? tx("notes.shrink") : (key === "plans" && _npPlansMoreDoneOnly ? tx("notes.morePlansDone", "", { n: rem }) : `+${rem}`));
-          nbSetProp(moreBtn, "title", refOpen ? tx("notes.shrink") : tx(titleKey, "", { n: total }));
-        }
-      }
-      const inertVal = sec.hidden || folded || !refOpen;
-      for (const el of sec.querySelectorAll?.(".np-fold-more") || []) {
-        if ("inert" in el) nbSetProp(el, "inert", inertVal);
-        nbSetAttr(el, "aria-hidden", inertVal ? "true" : "false");
-      }
+      const txt = refOpen ? shrink : (key === "plans" && _npPlansMoreDoneOnly ? tx("notes.morePlansDone", "", { n: rem }) : `+${rem}`);
+      syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, refOpen ? shrink : tx(titleKey, "", { n: total }), sec.hidden || folded || !refOpen);
     }
-    if (npRefEl) {
-      const hideRef = topicMode && (!showOther) && !!npSecPlansEl?.hidden;
-      nbSetProp(npRefEl, "hidden", hideRef);
-    }
+    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!npSecPlansEl?.hidden);
     scheduleNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
@@ -708,7 +622,7 @@
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
       if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
-      if (typeof _npOtherTopicsOpenHist !== "undefined") _npOtherTopicsOpenHist = false;
+      if (typeof _npOt !== "undefined") _npOt.hist = false;
     }
     runNotebookTransition(() => {
       if (typeof isNotebookTopicMode === "function" && isNotebookTopicMode() && typeof renderCollieThreadsMenu === "function") {
@@ -719,56 +633,34 @@
       if (typeof renderNotebookPins === "function") renderNotebookPins();
     }, { isCollapse: !want, resetScrollTop: true });
   }
-  function toggleNotebookWbExpand(key) {
+  const runNbSecToggle = (fn, isCollapse, revealEl, revealCls = "is-np-reveal") => runNotebookTransition(() => { fn(); syncNotebookRefSections(); }, { isCollapse, revealEl, revealCls });
+  function toggleNbWb(key) {
     if ((key !== "files" && key !== "timers") || isNotebookExpanded()) return;
-    const willOpen = !notesWbExpanded.has(key);
-    runNotebookTransition(() => {
-      willOpen ? notesWbExpanded.add(key) : notesWbExpanded.delete(key);
-      syncNotebookRefSections();
-    }, { isCollapse: !willOpen, revealEl: key === "files" ? npWbFilesListEl : npWbTimersListEl, revealCls: "is-np-reveal" });
+    const open = !notesWbExpanded.has(key);
+    runNbSecToggle(() => (open ? notesWbExpanded.add(key) : notesWbExpanded.delete(key)), !open, _npW[key][1]);
   }
-  function toggleNotebookOtherTopicsFold() {
-    const willFold = !_npOtherTopicsFolded;
-    runNotebookTransition(() => {
-      _npOtherTopicsFolded = willFold;
-      syncNotebookRefSections();
-    }, { isCollapse: willFold, revealEl: !willFold ? $("#np-body-other-topics") : null, revealCls: "is-np-reveal" });
+  function toggleNbOtFold() {
+    const fold = !_npOtherTopicsFolded;
+    runNbSecToggle(() => { _npOtherTopicsFolded = fold; }, fold, fold ? null : $("#np-body-other-topics"));
   }
-  function toggleNotebookOtherTopicsExpand() {
-    const willOpen = !_npOtherTopicsExpanded;
-    runNotebookTransition(() => {
+  function toggleNbOtExp() {
+    const open = !_npOtherTopicsExpanded;
+    runNbSecToggle(() => {
       _npOtherTopicsFolded = false;
-      _npOtherTopicsExpanded = willOpen;
-      _npOtherTopicsOpenHist = willOpen && _npOtherTopicsHistExtra > 0;
-      if (typeof renderCollieThreadsMenu === "function" && _npOtherTopicsHistExtra > 0) {
-        invalidateCollieThreadsMenu();
-        renderCollieThreadsMenu();
-      }
-      syncNotebookRefSections();
-    }, { isCollapse: !willOpen, revealEl: willOpen ? npOtherTopicsListEl : null, revealCls: "is-np-reveal" });
+      _npOtherTopicsExpanded = open;
+      _npOt.hist = open && _npOt.hEx > 0;
+      if (typeof renderCollieThreadsMenu === "function" && _npOt.hEx > 0) { invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); }
+    }, !open, open ? npOtherTopicsListEl : null);
   }
   function toggleNotebookRefFold(key) {
     if (!NOTES_REF_KEYS.includes(key)) return;
-    const bodyEl = $(`#np-body-${key}`);
     const willFold = !notesFolded.has(key);
-    runNotebookTransition(() => {
-      willFold ? notesFolded.add(key) : notesFolded.delete(key);
-      store.set("notesFold", [...notesFolded]);
-      syncNotebookRefSections();
-    }, { isCollapse: willFold, revealEl: !willFold ? bodyEl : null, revealCls: "is-np-reveal" });
+    runNbSecToggle(() => { willFold ? notesFolded.add(key) : notesFolded.delete(key); store.set("notesFold", [...notesFolded]); }, willFold, !willFold ? $(`#np-body-${key}`) : null);
   }
   function toggleNotebookRefExpand(key) {
     if (!NOTES_REF_KEYS.includes(key) || isNotebookExpanded()) return;
     const willOpen = !notesRefExpanded.has(key);
-    runNotebookTransition(() => {
-      notesFolded.delete(key);
-      willOpen ? notesRefExpanded.add(key) : notesRefExpanded.delete(key);
-      syncNotebookRefSections();
-    }, {
-      isCollapse: !willOpen,
-      revealEl: key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : null,
-      revealCls: key === "plans" ? (willOpen ? "is-np-reveal" : "is-gm-swap") : "is-np-reveal",
-    });
+    runNbSecToggle(() => { notesFolded.delete(key); willOpen ? notesRefExpanded.add(key) : notesRefExpanded.delete(key); }, !willOpen, key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : null, key === "plans" && !willOpen ? "is-gm-swap" : "is-np-reveal");
   }
   function pickCompactGoals(allPlans, limit = NOTES_COMPACT_PLANS) {
     const doing = [], ready = [], confirm = [], waiting = [];
@@ -811,14 +703,10 @@
     const data = notebookData || { date: "", tasks: [], plans: [], okr: null, artifacts: [], timers: [] };
     const lang = curLang();
     const loadTag = coldLoading ? "L" : "R";
-    const topicCtx = activeNotebookTopicMatchContext();
-    const topicMode = isNotebookTopicMode();
-    const detArtSig = topicCtx.detailArtifacts ? notebookArtifactsFingerprint({ artifacts: topicCtx.detailArtifacts }) : "";
-    const rootsSig = topicCtx.curRoots ? [...topicCtx.curRoots].sort().join(",") : "";
-    const filesTopicSig = topicCtx.curRoot ? `${topicMode ? 1 : 0}|${rootsSig}|${topicCtx.curTopicKey}|${detArtSig}` : `${topicMode ? 1 : 0}`;
-    const timersTopicSig = topicCtx.curRoot
-      ? `${topicMode ? 1 : 0}|${rootsSig}|${topicCtx.curTopicKey}|${topicCtx.waitingNextMs}|${topicCtx.curWorkers ? [...topicCtx.curWorkers].sort().join(",") : ""}`
-      : `${topicMode ? 1 : 0}`;
+    const topicCtx = nbTopicCtx(), topicMode = isNotebookTopicMode(), tmBit = topicMode ? 1 : 0;
+    const baseTopicSig = topicCtx.curRoot ? `${tmBit}|${topicCtx.curRoots ? [...topicCtx.curRoots].sort().join(",") : ""}|${topicCtx.curTopicKey}` : `${tmBit}`;
+    const filesTopicSig = topicCtx.curRoot ? `${baseTopicSig}|${topicCtx.detailArts ? notebookArtifactsFingerprint({ artifacts: topicCtx.detailArts }) : ""}` : baseTopicSig;
+    const timersTopicSig = topicCtx.curRoot ? `${baseTopicSig}|${topicCtx.waitingNextMs}|${topicCtx.curWorkers ? [...topicCtx.curWorkers].sort().join(",") : ""}` : baseTopicSig;
     const plansTopicSig = topicMode && topicCtx.curTopicKey ? `1|${topicCtx.curTopicKey}` : "0";
     const dateSig = `${lang}|${loadTag}|${data.date || ""}`;
     const tasksSig = `${loadTag}|${notebookTasksFingerprint(data)}`;
@@ -890,22 +778,15 @@
           if (npPlansFootEl) { npPlansFootEl.innerHTML = ""; npPlansFootEl.hidden = true; }
         } else {
           const rawObjs = Array.isArray(okr?.objectives) ? okr.objectives.filter((o) => o && Array.isArray(o.items) && o.items.length > 0) : [];
-          const rankPlans = topicMode && topicCtx.curTopicKey.length >= 2;
-          const orderedPlans = rankPlans ? prioritizeNotebookTopicItems(allPlans, (p) => isNotebookPlanRelatedToTopic(p, topicCtx)) : allPlans;
+          const rankPlans = topicMode && topicCtx.curTopicKey.length >= 2, relPlan = (p) => nbPlanInTopic(p, topicCtx);
+          const orderedPlans = rankPlans ? nbPrioritize(allPlans, relPlan) : allPlans;
           const baseGroups = rawObjs.length ? rawObjs : (orderedPlans.length ? [{ id: "obj-all", title: "", line: 0, items: orderedPlans }] : []);
           const planGroups = rankPlans
-            ? prioritizeNotebookTopicItems(
-                baseGroups.map((g) => ({ ...g, items: prioritizeNotebookTopicItems(g.items, (p) => isNotebookPlanRelatedToTopic(p, topicCtx)) })),
-                (g) => isNotebookPlanRelatedToTopic({ objective: g.title, title: g.title }, topicCtx) || g.items.some((p) => isNotebookPlanRelatedToTopic(p, topicCtx)),
-              )
+            ? nbPrioritize(baseGroups.map((g) => ({ ...g, items: nbPrioritize(g.items, relPlan) })), (g) => relPlan({ objective: g.title, title: g.title }) || g.items.some(relPlan))
             : baseGroups;
           const hasGoals = orderedPlans.length > 0;
           if (npSecPlansEl) npSecPlansEl.hidden = !hasGoals;
-          const topPlans = hasGoals
-            ? (rankPlans
-                ? prioritizeNotebookTopicItems(pickCompactGoals(orderedPlans, orderedPlans.length), (p) => isNotebookPlanRelatedToTopic(p, topicCtx)).slice(0, NOTES_COMPACT_PLANS)
-                : pickCompactGoals(orderedPlans, NOTES_COMPACT_PLANS))
-            : [];
+          const topPlans = hasGoals ? (rankPlans ? nbPrioritize(pickCompactGoals(orderedPlans, orderedPlans.length), relPlan).slice(0, NOTES_COMPACT_PLANS) : pickCompactGoals(orderedPlans, NOTES_COMPACT_PLANS)) : [];
           const activePlansCnt = hasGoals ? orderedPlans.filter((p) => p && p.status !== "done" && p.state !== "done").length : 0;
           const donePlansCnt = hasGoals ? Math.max(0, orderedPlans.length - activePlansCnt) : 0;
           const extraActivePlans = activePlansCnt > 0 ? Math.max(0, activePlansCnt - topPlans.length) : 0;
@@ -962,6 +843,14 @@
           : `<li class="np-empty">${esc(tx(emptyKey))}</li>`;
       };
       const curTag = `<span class="np-cur-tag">${esc(tx("notes.thisTopicTag"))}</span>`;
+      const syncWbList = (key, items, limit, rowFn, emptyKey) => {
+        const [el, listEl, cntEl] = _npW[key], n = items ? items.length : 0;
+        _npWbTotals[key] = n;
+        _npWbExtras[key] = Math.max(0, n - limit);
+        if (el) el.hidden = n === 0;
+        if (cntEl) cntEl.textContent = n ? String(n) : "";
+        if (listEl) { if (n) renderRefList(listEl, items, limit, rowFn, emptyKey); else listEl.innerHTML = ""; }
+      };
 
       if (filesChanged) {
         const filesCntEl = $("#np-files-count"), filesListEl = $("#np-files-list");
@@ -970,11 +859,9 @@
           const ext = String(f.ext || (isLink ? "link" : "")).toLowerCase(), ts = toValidTs(f.at);
           const dayLbl = ts ? formatSubtleDayLabel(ts, { hideToday: true }) : "", timeTxt = ts ? (dayLbl ? `${dayLbl} ${hhmm(ts)}` : hhmm(ts)) : "";
           const topicLbl = cleanNotebookTitle(f.topic || "");
-          const sub = scoped
-            ? [(f.title && f.name && f.title !== f.name) ? f.name : "", timeTxt].filter(Boolean).join(" · ")
-            : [topicLbl || f.name, timeTxt].filter(Boolean).join(" · ");
+          const sub = [scoped ? ((f.title && f.name && f.title !== f.name) ? f.name : "") : (topicLbl || f.name), timeTxt].filter(Boolean).join(" · ");
           const subHtml = sub ? `<div class="np-fold" style="--stagger: 25ms"><div class="np-fold-inner"><div class="np-file-sub">${esc(sub)}</div></div></div>` : "";
-          const isCur = !scoped && isNotebookArtifactInTopic(f, topicCtx), curCls = isCur ? " is-cur" : "";
+          const isCur = !scoped && nbArtInTopic(f, topicCtx), curCls = isCur ? " is-cur" : "";
           const metaAttrs = `${f.root_id ? ` data-np-root="${esc(f.root_id)}"` : ""}${topicLbl ? ` data-np-topic="${esc(topicLbl)}"` : ""}`;
           const ico = isLink ? '<svg class="np-file-ico is-link" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>' : '<svg class="np-file-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
           const extCls = isLink ? " is-link" : (ext === "html" || ext === "htm" ? " is-html" : "");
@@ -986,81 +873,41 @@
         };
         if (coldLoading) {
           _npRefExtras.files = 0;
-          _npWbExtras.files = 0;
-          _npWbTotals.files = 0;
           if (filesCntEl) filesCntEl.textContent = "";
           if (filesListEl) filesListEl.innerHTML = skelRowHTML(66);
-          if (npWbFilesEl) npWbFilesEl.hidden = true;
-          if (npWbFilesCountEl) npWbFilesCountEl.textContent = "";
-          if (npWbFilesListEl) npWbFilesListEl.innerHTML = "";
+          syncWbList("files", null, NB_WB_FILES);
         } else {
-          const orderedFiles = topicCtx.curRoot ? prioritizeNotebookTopicItems(allFiles, (f) => isNotebookArtifactInTopic(f, topicCtx)) : allFiles;
+          const orderedFiles = topicCtx.curRoot ? nbPrioritize(allFiles, (f) => nbArtInTopic(f, topicCtx)) : allFiles;
           _npRefExtras.files = Math.max(0, orderedFiles.length - NOTES_COMPACT_FILES);
           if (filesCntEl) filesCntEl.textContent = orderedFiles.length ? String(orderedFiles.length) : "";
           renderRefList(filesListEl, orderedFiles, NOTES_COMPACT_FILES, (f) => makeFileRowHTML(f, false), "notes.emptyFiles");
-          if (topicMode) {
-            const topicFiles = collectTopicWorkbenchArtifacts(allFiles, topicCtx);
-            _npWbTotals.files = topicFiles.length;
-            _npWbExtras.files = Math.max(0, topicFiles.length - NOTES_WB_COMPACT_FILES);
-            if (npWbFilesEl) npWbFilesEl.hidden = topicFiles.length === 0;
-            if (npWbFilesCountEl) npWbFilesCountEl.textContent = topicFiles.length ? String(topicFiles.length) : "";
-            if (npWbFilesListEl) {
-              if (topicFiles.length) renderRefList(npWbFilesListEl, topicFiles, NOTES_WB_COMPACT_FILES, (f) => makeFileRowHTML(f, true), "notes.emptyFiles");
-              else npWbFilesListEl.innerHTML = "";
-            }
-          } else {
-            _npWbTotals.files = 0;
-            _npWbExtras.files = 0;
-            if (npWbFilesEl) npWbFilesEl.hidden = true;
-            if (npWbFilesCountEl) npWbFilesCountEl.textContent = "";
-            if (npWbFilesListEl) npWbFilesListEl.innerHTML = "";
-          }
+          syncWbList("files", topicMode ? nbTopicArts(allFiles, topicCtx) : null, NB_WB_FILES, (f) => makeFileRowHTML(f, true), "notes.emptyFiles");
           if (wantColdReveal && !topicMode && filesListEl && !notesFolded.has("files")) changedEls.push(filesListEl);
-          if (wantColdReveal && topicMode && npWbFilesEl && !npWbFilesEl.hidden) changedEls.push(npWbFilesEl);
+          if (wantColdReveal && topicMode && _npW.files[0] && !_npW.files[0].hidden) changedEls.push(_npW.files[0]);
         }
       }
 
       if (timersChanged) {
         const timersCntEl = $("#np-timers-count"), timersListEl = $("#np-timers-list");
         const makeTimerRowHTML = (tm, scoped) => {
-          const clk = formatNotebookTimerClock(tm.next_run), freq = formatNotebookTimerFreq(tm.spec), isCur = !scoped && isNotebookTimerInTopic(tm, topicCtx);
+          const clk = formatNotebookTimerClock(tm.next_run), freq = formatNotebookTimerFreq(tm.spec), isCur = !scoped && nbTimerInTopic(tm, topicCtx);
           const tip = tx("notes.timerOpenTitle", "", { text: tm.text || "" }), tpAttr = tm.topic ? ` data-np-timer-topic="${esc(cleanNotebookTitle(tm.topic))}"` : "";
           const tail = isCur ? `<span class="np-timer-tail">${curTag}${freq ? `<span class="np-timer-freq">${esc(freq)}</span>` : ""}</span>` : (freq ? `<span class="np-timer-freq">${esc(freq)}</span>` : "<span></span>");
           return `<li><button type="button" class="np-timer np-timer-btn${isCur ? " is-cur" : ""}" data-np-timer="${esc(tm.id || "")}" data-np-timer-spec="${esc(tm.spec || "")}" data-np-timer-text="${esc(tm.text || "")}" data-np-timer-next="${esc(tm.next_run || "")}"${tpAttr} title="${esc(tip)}"><span class="np-timer-at">${esc(clk)}</span><span class="np-timer-txt">${esc(tm.text)}</span>${tail}</button></li>`;
         };
         if (coldLoading) {
           _npRefExtras.timers = 0;
-          _npWbExtras.timers = 0;
-          _npWbTotals.timers = 0;
           if (timersCntEl) timersCntEl.textContent = "";
           if (timersListEl) timersListEl.innerHTML = skelRowHTML(54);
-          if (npWbTimersEl) npWbTimersEl.hidden = true;
-          if (npWbTimersCountEl) npWbTimersCountEl.textContent = "";
-          if (npWbTimersListEl) npWbTimersListEl.innerHTML = "";
+          syncWbList("timers", null, NB_WB_TIMERS);
         } else {
-          const orderedTimers = topicCtx.curRoot ? prioritizeNotebookTopicItems(allTimers, (tm) => isNotebookTimerInTopic(tm, topicCtx)) : allTimers;
+          const orderedTimers = topicCtx.curRoot ? nbPrioritize(allTimers, (tm) => nbTimerInTopic(tm, topicCtx)) : allTimers;
           _npRefExtras.timers = Math.max(0, orderedTimers.length - NOTES_COMPACT_TIMERS);
           if (timersCntEl) timersCntEl.textContent = orderedTimers.length ? String(orderedTimers.length) : "";
           renderRefList(timersListEl, orderedTimers, NOTES_COMPACT_TIMERS, (tm) => makeTimerRowHTML(tm, false), "notes.emptyTimers");
-          if (topicMode) {
-            const topicTimers = allTimers.filter((tm) => isNotebookTimerInTopic(tm, topicCtx));
-            _npWbTotals.timers = topicTimers.length;
-            _npWbExtras.timers = Math.max(0, topicTimers.length - NOTES_WB_COMPACT_TIMERS);
-            if (npWbTimersEl) npWbTimersEl.hidden = topicTimers.length === 0;
-            if (npWbTimersCountEl) npWbTimersCountEl.textContent = topicTimers.length ? String(topicTimers.length) : "";
-            if (npWbTimersListEl) {
-              if (topicTimers.length) renderRefList(npWbTimersListEl, topicTimers, NOTES_WB_COMPACT_TIMERS, (tm) => makeTimerRowHTML(tm, true), "notes.emptyTimers");
-              else npWbTimersListEl.innerHTML = "";
-            }
-          } else {
-            _npWbTotals.timers = 0;
-            _npWbExtras.timers = 0;
-            if (npWbTimersEl) npWbTimersEl.hidden = true;
-            if (npWbTimersCountEl) npWbTimersCountEl.textContent = "";
-            if (npWbTimersListEl) npWbTimersListEl.innerHTML = "";
-          }
+          syncWbList("timers", topicMode ? allTimers.filter((tm) => nbTimerInTopic(tm, topicCtx)) : null, NB_WB_TIMERS, (tm) => makeTimerRowHTML(tm, true), "notes.emptyTimers");
           if (wantColdReveal && !topicMode && timersListEl && !notesFolded.has("timers")) changedEls.push(timersListEl);
-          if (wantColdReveal && topicMode && npWbTimersEl && !npWbTimersEl.hidden) changedEls.push(npWbTimersEl);
+          if (wantColdReveal && topicMode && _npW.timers[0] && !_npW.timers[0].hidden) changedEls.push(_npW.timers[0]);
         }
       }
 
@@ -1653,9 +1500,9 @@
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
     if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
     const wbMoreBtn = ev.target.closest("[data-np-wb-more]");
-    if (wbMoreBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookWbExpand(wbMoreBtn.dataset.npWbMore); return; }
-    if (ev.target.closest("[data-np-other-topics-toggle]")) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookOtherTopicsFold(); return; }
-    if (ev.target.closest("[data-np-other-topics-more]")) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookOtherTopicsExpand(); return; }
+    if (wbMoreBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWb(wbMoreBtn.dataset.npWbMore); return; }
+    if (ev.target.closest("[data-np-other-topics-toggle]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtFold(); return; }
+    if (ev.target.closest("[data-np-other-topics-more]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtExp(); return; }
     const foldBtn = ev.target.closest("[data-np-fold]");
     if (foldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookRefFold(foldBtn.dataset.npFold); return; }
     const refMoreBtn = ev.target.closest("[data-np-ref-more]");

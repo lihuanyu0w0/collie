@@ -52,7 +52,6 @@
     const ms = Date.parse(s);
     return Number.isFinite(ms) && ms > 0 ? s : "";
   }
-  const RECENT_DONE_WORKER_MS = 24 * 60 * 60 * 1000, MAX_RECENT_DONE_WORKERS = 3;
   var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null, _nbWkExpRoot = "";
   const wkCreatedMs = (w, a) => (a && typeof liveCreatedMs === "function" ? liveCreatedMs(a) : 0) || toValidTs(w?.created_at);
   function notebookWorkerMetaText(wk, now = Date.now()) {
@@ -141,34 +140,19 @@
       const isCur = !!curRoot && (topic.root_id === curRoot || (curKey && th.topicKey === curKey));
       let recentDoneWorkers = null;
       if (isCur) {
-        const activeSet = new Set(activeWorkers.map((w) => w.name)), seenDone = new Set(), doneList = [];
-        const considerDone = (name) => {
+        const activeSet = new Set(activeWorkers.map((w) => w.name)), seen = new Set(), done = [];
+        const addDone = (name) => {
           const wn = String(name || "").trim();
-          if (!wn || activeSet.has(wn) || seenDone.has(wn)) return;
-          seenDone.add(wn);
-          const link = topic.worker_links?.[wn];
-          if (link && link.owns === false) return;
-          const w = workerByName.get(wn);
-          if (!w) return;
-          const wTk = normalizeTopicKey(w.topic || "");
-          if (th.topicKey && wTk && wTk !== th.topicKey) return;
-          const st = String(w.status || "").toLowerCase();
-          if (!(w.ended || w.stopped || st === "done" || st === "idle" || st === "gone" || st === "failed")) return;
+          if (!wn || activeSet.has(wn) || seen.has(wn) || topic.worker_links?.[wn]?.owns === false) return;
+          seen.add(wn);
+          const w = workerByName.get(wn), wTk = normalizeTopicKey(w?.topic || ""), st = String(w?.status || "").toLowerCase();
+          if (!w || (th.topicKey && wTk && wTk !== th.topicKey) || !(w.ended || w.stopped || ["done", "idle", "gone", "failed"].includes(st))) return;
           const doneAt = toValidTs(w.report_at) || toValidTs(w.ended_at) || toValidTs(w.created_at);
-          if (!doneAt || now - doneAt > RECENT_DONE_WORKER_MS) return;
-          doneList.push({
-            name: wn, label: w.label || "", status: st || "done", ended: true, isRecentDone: true,
-            createdAt: wkCreatedMs(w, null), doneAt, note: w.note || w.last_report || "",
-          });
+          if (doneAt && now - doneAt <= 864e5) done.push({ name: wn, label: w.label || "", status: st || "done", ended: true, isRecentDone: true, createdAt: wkCreatedMs(w, null), doneAt, note: w.note || w.last_report || "" });
         };
-        for (const n of topic.workers || []) considerDone(n);
-        if (th.topicKey) {
-          for (const w of sup.workers || []) if (w?.name && normalizeTopicKey(w.topic || "") === th.topicKey) considerDone(w.name);
-        }
-        if (doneList.length) {
-          doneList.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0) || a.name.localeCompare(b.name));
-          recentDoneWorkers = doneList.slice(0, MAX_RECENT_DONE_WORKERS);
-        }
+        for (const n of topic.workers || []) addDone(n);
+        if (th.topicKey) for (const w of sup.workers || []) if (w?.name && normalizeTopicKey(w.topic || "") === th.topicKey) addDone(w.name);
+        if (done.length) recentDoneWorkers = done.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0) || a.name.localeCompare(b.name)).slice(0, 3);
       }
       if (isStub && !unread && !th.topic && !isPinned && !isCur) continue;
       const latestAt = toValidTs(th.latest?.at), recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
@@ -306,16 +290,23 @@
     const inactBody = el.closest?.(".np-th-inactive-body");
     return !(inactBody && !inactBody.closest?.(".np-th-sec-inactive.is-open"));
   }
-  function _nbAnimateListUpdate(html, opts) {
-    const canRealDom = typeof document !== "undefined" && typeof document.createElement === "function"
-      && typeof thPopList.insertBefore === "function" && typeof thPopList.removeChild === "function" && typeof thPopList.querySelectorAll === "function";
-    const canAnim = !!opts?.canAnim && canRealDom && typeof thPopList.animate === "function";
-    if (!canAnim && !opts?.keepAnims) stopNotebookListAnims();
-    if (!canRealDom) { thPopList.innerHTML = html; return; }
+  function _nbPrepDom(target, html) {
+    if (!target || typeof document === "undefined" || typeof document.createElement !== "function" || typeof target.insertBefore !== "function" || typeof target.removeChild !== "function" || typeof target.querySelectorAll !== "function") return null;
     const tmp = document.createElement("div");
-    if (typeof tmp.isEqualNode !== "function" || typeof tmp.hasAttribute !== "function") { thPopList.innerHTML = html; return; }
+    if (typeof tmp.isEqualNode !== "function" || typeof tmp.hasAttribute !== "function") return null;
     tmp.innerHTML = html;
-    if (!tmp.children || (html.trim() && !tmp.children.length)) { thPopList.innerHTML = html; return; }
+    return (!tmp.children || (html.trim() && !tmp.children.length)) ? null : tmp;
+  }
+  function _nbCardPool(root) {
+    const pool = new Map();
+    for (const c of root.querySelectorAll(".th-card")) { const k = _nbKey(c); if (k && !pool.has(k)) pool.set(k, c); }
+    return pool;
+  }
+  function _nbAnimateListUpdate(html, opts) {
+    const tmp = _nbPrepDom(thPopList, html);
+    const canAnim = !!opts?.canAnim && !!tmp && typeof thPopList.animate === "function";
+    if (!canAnim && !opts?.keepAnims) stopNotebookListAnims();
+    if (!tmp) { thPopList.innerHTML = html; return; }
     const wide = typeof isWideNotesViewport === "function" && isWideNotesViewport(), beforeTop = new Map();
     let beforeRefTop = null, beforePaneH = 0;
     // Phase 1 (reads): capture live positions before cancelling previous FLIPs.
@@ -330,10 +321,8 @@
       stopNotebookListAnims({ keepFade: true });
     }
     // Phase 2 (writes): recursive keyed morph with cross-container .th-card pool reuse.
-    const cardPool = new Map();
-    for (const c of thPopList.querySelectorAll(".th-card")) { const k = _nbKey(c); if (k && !cardPool.has(k)) cardPool.set(k, c); }
     const entered = [];
-    _nbMorphChildren(thPopList, tmp, { cardPool, claimed: new Set(), entered: canAnim ? entered : null });
+    _nbMorphChildren(thPopList, tmp, { cardPool: _nbCardPool(thPopList), claimed: new Set(), entered: canAnim ? entered : null });
     for (const [el, a] of _nbFadeAnims) if (!el?.isConnected) { _nbCancel(a); _nbFadeAnims.delete(el); }
     if (!canAnim) return;
     for (const c of thPopList.querySelectorAll(".th-card")) if (_nbIsVisible(c) && !beforeTop.has(c) && !entered.includes(c)) entered.push(c);
@@ -380,16 +369,9 @@
 
   function _nbMorphContainer(target, html) {
     if (!target) return;
-    const canRealDom = typeof document !== "undefined" && typeof document.createElement === "function"
-      && typeof target.insertBefore === "function" && typeof target.removeChild === "function" && typeof target.querySelectorAll === "function";
-    if (!canRealDom) { target.innerHTML = html; return; }
-    const tmp = document.createElement("div");
-    if (typeof tmp.isEqualNode !== "function" || typeof tmp.hasAttribute !== "function") { target.innerHTML = html; return; }
-    tmp.innerHTML = html;
-    if (!tmp.children || (html.trim() && !tmp.children.length)) { target.innerHTML = html; return; }
-    const cardPool = new Map();
-    for (const c of target.querySelectorAll(".th-card")) { const k = _nbKey(c); if (k && !cardPool.has(k)) cardPool.set(k, c); }
-    _nbMorphChildren(target, tmp, { cardPool, claimed: new Set(), entered: null });
+    const tmp = _nbPrepDom(target, html);
+    if (!tmp) { target.innerHTML = html; return; }
+    _nbMorphChildren(target, tmp, { cardPool: _nbCardPool(target), claimed: new Set(), entered: null });
   }
 
   function renderCollieThreadsMenu(threadInfo, allEntries) {
@@ -415,7 +397,7 @@
         return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
       }).join(",")).join(";"),
       endedWkSig,
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, topicModeNow && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, topicModeNow && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
@@ -438,7 +420,7 @@
       : null;
     const focusedMeta = focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, splitTopicZones ? 1 : 0, splitTopicZones && expNow ? 1 : 0, splitTopicZones && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, splitTopicZones ? 1 : 0, splitTopicZones && expNow ? 1 : 0, splitTopicZones && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (typeof syncTopicStageUI === "function") syncTopicStageUI(null, nbData); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -469,13 +451,13 @@
     thPopList.classList?.toggle?.("is-topic-focused", hasFocused);
     const searchIconSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>';
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
+    const resetOtherTopicsState = () => {
+      if (typeof _npOt !== "undefined") Object.assign(_npOt, { has: false, ex: 0, tot: 0, act: 0, hEx: 0 });
+      if (npOtherTopicsListEl?.innerHTML) npOtherTopicsListEl.innerHTML = "";
+    };
     if (!allRows.length) {
       _npHasExtraThreads = false;
-      if (typeof _npHasOtherTopics !== "undefined") {
-        _npHasOtherTopics = false;
-        _npOtherTopicsExtras = _npOtherTopicsTotal = _npOtherTopicsActiveExtra = _npOtherTopicsHistExtra = 0;
-      }
-      if (typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && npOtherTopicsListEl.innerHTML) npOtherTopicsListEl.innerHTML = "";
+      resetOtherTopicsState();
       _nbAnimateListUpdate((cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml), { canAnim: false, keepAnims: false });
       _npDomGen++;
       syncNotebookExpanded();
@@ -549,8 +531,15 @@
       return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}${rowActiveTone ? "" : " is-inactive"}"><div class="${mainCls}">${leadHtml}<div class="th-title-box"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><span class="th-pop-title">${esc(dispTitle)}</span></button>${pinBtnHtml}</div>${endHtml}</div>${previewHtml}</div>${workerSubHtml}</div>`;
     };
     const searchHistLabel = tx("notes.searchHistoryTopics");
-    const moreHistBtnHtml = (shownInactive.length < inactiveRows.length || sup.earlier)
-      ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory"))}</span></button>` : "";
+    const nbFold = (h, ms, cls = "") => `<div class="np-fold np-fold-more${cls}" style="--stagger: ${ms}ms"><div class="np-fold-inner">${h}</div></div>`;
+    const renderActiveFold = (rows, limit, sepIdx, foldPreview, focusSep = false) => {
+      const renderSlice = (slice, off) => slice.map((r, i) => {
+        const idx = off + i, sep = focusSep && hasFocused && idx === 1 ? "focus" : (sepIdx > 0 && idx === sepIdx) ? "calm" : "";
+        return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, foldPreview);
+      }).join("");
+      const extra = rows.slice(limit);
+      return { extra, html: rows.length ? renderSlice(rows.slice(0, limit), 0) + (extra.length ? nbFold(`<div class="np-th-sublist">${renderSlice(extra, limit)}</div>`, 40) : "") : "" };
+    };
     const buildInactiveInner = (isSolo, forceOpen = false, listRows = shownInactive, totalCount = inactiveRows.length) => {
       const inactOpen = !!(forceOpen || inactiveThreadsOpen);
       const moreHistHtml = (listRows.length < totalCount || sup.earlier)
@@ -560,35 +549,14 @@
 
     if (splitTopicZones) {
       _npHasExtraThreads = false;
-      const otherActive = shownActive.filter((r) => r !== focusedRow);
-      const otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow);
-      const otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
-      const otherLimit = exp ? 3 : 2;
-      const extraOther = otherActive.slice(otherLimit);
-      const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5);
-      const otherCalmIdx = otherCalmCi > 0 ? otherCalmCi : -1;
-      const renderOtherSlice = (slice, off) => slice.map((r, i) => {
-        const sep = (otherCalmIdx > 0 && off + i === otherCalmIdx) ? "calm" : "";
-        return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, false);
-      }).join("");
-      const otherActiveHtml = otherActive.length
-        ? renderOtherSlice(otherActive.slice(0, otherLimit), 0)
-          + (extraOther.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderOtherSlice(extraOther, otherLimit)}</div></div></div>` : "")
-        : "";
-      const otherHistForceOpen = typeof _npOtherTopicsOpenHist !== "undefined" && !!_npOtherTopicsOpenHist;
+      const otherActive = shownActive.filter((r) => r !== focusedRow), otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow), otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
+      const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5), { extra: extraOther, html: otherActiveHtml } = renderActiveFold(otherActive, exp ? 3 : 2, otherCalmCi > 0 ? otherCalmCi : -1, false);
       const otherInactiveHtml = otherShownInactive.length
-        ? (otherActive.length > 0
-            ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner">${buildInactiveInner(false, otherHistForceOpen, otherShownInactive, otherInactiveAll.length)}</div></div>`
-            : buildInactiveInner(true, otherHistForceOpen, otherShownInactive, otherInactiveAll.length))
+        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, !!_npOt.hist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, !!_npOt.hist, otherShownInactive, otherInactiveAll.length))
         : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
-      _npHasOtherTopics = otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier;
-      _npOtherTopicsTotal = otherActive.length + otherInactiveAll.length;
-      _npOtherTopicsActiveExtra = extraOther.length;
-      _npOtherTopicsHistExtra = otherActive.length > 0 ? otherShownInactive.length : 0;
-      _npOtherTopicsExtras = extraOther.length + (otherActive.length > 0 ? otherShownInactive.length : 0);
-      if (typeof npOtherTopicsCountEl !== "undefined" && npOtherTopicsCountEl) {
-        npOtherTopicsCountEl.textContent = _npOtherTopicsTotal > 0 ? String(_npOtherTopicsTotal) : "";
-      }
+      const hEx = otherActive.length > 0 ? otherShownInactive.length : 0, tot = otherActive.length + otherInactiveAll.length;
+      Object.assign(_npOt, { has: otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier, tot, act: extraOther.length, hEx, ex: extraOther.length + hEx });
+      if (_npO?.[2]) _npO[2].textContent = tot > 0 ? String(tot) : "";
       _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });
       _nbMorphContainer(npOtherTopicsListEl, otherActiveHtml + otherInactiveHtml);
       _npDomGen++;
@@ -596,12 +564,8 @@
       return;
     }
 
-    if (typeof _npHasOtherTopics !== "undefined") {
-      _npHasOtherTopics = false;
-      _npOtherTopicsExtras = _npOtherTopicsTotal = _npOtherTopicsActiveExtra = _npOtherTopicsHistExtra = 0;
-    }
-    if (typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && npOtherTopicsListEl.innerHTML) npOtherTopicsListEl.innerHTML = "";
-    const extraActive = shownActive.slice(THREADS_COMPACT_ACTIVE);
+    resetOtherTopicsState();
+    const { extra: extraActive, html: activeHtml } = renderActiveFold(shownActive, THREADS_COMPACT_ACTIVE, calmSplitIdx, true, true);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
     if (npThreadsMoreEl && _npHasExtraThreads) {
       npThreadsMoreEl.textContent = extraActive.length ? `+${extraActive.length}` : tx("notes.moreHistory", "+{n} 历史", { n: shownInactive.length });
@@ -609,17 +573,8 @@
         ? (inactiveRows.length ? tx("notes.moreThreadsActiveWithHistTitle", "", { active: activeRows.length, hist: inactiveRows.length }) : tx("notes.moreThreadsActiveTitle", "", { n: activeRows.length }))
         : tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length });
     }
-    const renderActiveSlice = (slice, off) => slice.map((r, i) => {
-      const sep = (hasFocused && off + i === 1) ? "focus" : (calmSplitIdx > 0 && off + i === calmSplitIdx) ? "calm" : "";
-      return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, true);
-    }).join("");
-    const activeRowsHtml = shownActive.length
-      ? renderActiveSlice(shownActive.slice(0, THREADS_COMPACT_ACTIVE), 0)
-        + (extraActive.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>` : "")
-      : `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
-    const inactiveSecHtml = shownInactive.length
-      ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner">${buildInactiveInner(shownActive.length === 0)}</div></div>`
-      : soloSearchHtml;
+    const activeRowsHtml = activeHtml || `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
+    const inactiveSecHtml = shownInactive.length ? nbFold(buildInactiveInner(shownActive.length === 0), 50, " np-th-inactive-fold") : soloSearchHtml;
     _nbAnimateListUpdate(activeRowsHtml + inactiveSecHtml, { canAnim: canListAnim, keepAnims });
     _npDomGen++;
     syncNotebookExpanded();
@@ -638,11 +593,9 @@
       e.stopPropagation();
       const sec = toggleBtn.closest?.(".np-th-sec-inactive");
       const inOther = !!(typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && sec && npOtherTopicsListEl.contains?.(sec));
-      const willOpen = !((inOther && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist) || inactiveThreadsOpen);
+      const willOpen = !((inOther && typeof _npOt !== "undefined" && _npOt.hist) || inactiveThreadsOpen);
       const mutate = () => {
-        if (inOther && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist && !willOpen) {
-          _npOtherTopicsOpenHist = false;
-        }
+        if (inOther && typeof _npOt !== "undefined" && _npOt.hist && !willOpen) _npOt.hist = false;
         inactiveThreadsOpen = willOpen;
         store.set("notesInactiveThreadsOpen", inactiveThreadsOpen);
         sec?.classList?.toggle("is-open", willOpen);
@@ -715,8 +668,8 @@
     "topic-crumb", "tsb-mob-back", "tsb-pill", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-pin-btn", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
   var tcActiveEl = $("#tc-active"), tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
-  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcSuppressClickUntil = 0;
-  const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_SCROLL_POS_MAX = 32, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
+  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0;
+  const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
   var _topicSliceLRU = new Map(), _topicScrollPos = new Map();
@@ -773,25 +726,22 @@
     _topicSliceLRU.delete(key); _topicSliceLRU.set(key, rec);
     return rec;
   }
+  const _nbTopicHosts = () => [thPopList, npOtherTopicsListEl].filter(Boolean);
   function setNbLoading(rootId = "", fallbackTopic = "") {
-    const hosts = [thPopList, typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl : null].filter(Boolean);
+    const hosts = _nbTopicHosts();
     if (!hosts.length) return;
     for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item.is-loading") || []) el.classList.remove("is-loading");
     if (!rootId && !fallbackTopic) return;
     const tk = normalizeTopicKey(fallbackTopic);
-    for (const h of hosts) {
-      for (const el of h.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
-        if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) { el.classList.add("is-loading"); return; }
-      }
+    for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
+      if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) { el.classList.add("is-loading"); return; }
     }
   }
   function syncNbActiveCls(rootId = "") {
-    for (const h of [thPopList, typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl : null]) {
-      for (const el of h?.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
-        const on = !!rootId && el.dataset?.thPick === rootId;
-        el.classList.toggle("active", on); el.setAttribute?.("aria-pressed", on ? "true" : "false");
-        el.closest?.(".th-row-wrap")?.classList?.toggle("is-active", on);
-      }
+    for (const h of _nbTopicHosts()) for (const el of h.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
+      const on = !!rootId && el.dataset?.thPick === rootId;
+      el.classList.toggle("active", on); el.setAttribute?.("aria-pressed", on ? "true" : "false");
+      el.closest?.(".th-row-wrap")?.classList?.toggle("is-active", on);
     }
   }
   function scheduleDeferredThreadsMenuRender() {
@@ -840,11 +790,8 @@
     if (location.hash !== target) replaceHash(target);
     _topicFilterHashSynced = !!rootId && location.hash === target;
   }
-  function isTsbMoreOpen() {
-    if (!tsbMoreMenu) return false;
-    try { if (tsbMoreMenu.matches?.(":popover-open")) return true; } catch {}
-    return !!tsbMoreMenu.classList?.contains?.("is-open");
-  }
+  const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
+  function isTsbMoreOpen() { return _isPopOpen(tsbMoreMenu); }
   function closeTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu) return;
     const wasOpen = isTsbMoreOpen();
@@ -864,19 +811,18 @@
     if (!_tsbSupportsAnchorCSS()) anchorPopover?.(tsbMoreMenu, tsbMoreBtn, { align: "right", gap: 6 });
     if (opts.focusFirst) focusNS(tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)"));
   }
-  function isTcCtxOpen() {
-    if (!tcCtxMenu) return false;
-    try { if (tcCtxMenu.matches?.(":popover-open")) return true; } catch {}
-    return !!tcCtxMenu.classList?.contains?.("is-open");
-  }
+  function isTcCtxOpen() { return _isPopOpen(tcCtxMenu); }
+  const _tcResetCtx = () => {
+    _tcCtxTarget = null;
+    tcCtxMenu?.classList?.remove?.("is-open");
+    tcCtxMenu?.style?.removeProperty?.("left");
+    tcCtxMenu?.style?.removeProperty?.("top");
+  };
   function closeTcCtxMenu(opts = {}) {
     if (!tcCtxMenu) return;
     const wasOpen = isTcCtxOpen(), ret = opts.restoreFocus ? _tcCtxTarget?.opener : null;
-    _tcCtxTarget = null;
     try { if (tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.hidePopover?.(); } catch {}
-    tcCtxMenu.classList?.remove?.("is-open");
-    tcCtxMenu.style?.removeProperty?.("left");
-    tcCtxMenu.style?.removeProperty?.("top");
+    _tcResetCtx();
     if (wasOpen && ret) focusNS(ret);
   }
   function openTcCtxMenu(ev, target) {
@@ -889,71 +835,33 @@
       tcCtxRenameBtn.hidden = !canRen;
       if (canRen) tcCtxRenameBtn.textContent = tx("topic.renameTitle");
     }
-    if (typeof tcCtxMenu.showPopover === "function") {
-      try { tcCtxMenu.showPopover(); } catch {}
-    }
+    try { tcCtxMenu.showPopover?.(); } catch {}
     if (!tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.classList?.add?.("is-open");
-    const mw = tcCtxMenu.offsetWidth || 140, mh = tcCtxMenu.offsetHeight || 76;
-    const vw = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280;
-    const vh = typeof innerHeight === "number" && innerHeight > 0 ? innerHeight : 800;
-    const x = Math.max(8, Math.min(Number(ev?.clientX) || 16, vw - mw - 8));
-    const y = Math.max(8, Math.min(Number(ev?.clientY) || 56, vh - mh - 8));
-    tcCtxMenu.style?.setProperty?.("left", `${Math.round(x)}px`);
-    tcCtxMenu.style?.setProperty?.("top", `${Math.round(y)}px`);
+    const vw = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280, vh = typeof innerHeight === "number" && innerHeight > 0 ? innerHeight : 800;
+    tcCtxMenu.style?.setProperty?.("left", `${Math.round(Math.max(8, Math.min(Number(ev?.clientX) || 16, vw - (tcCtxMenu.offsetWidth || 140) - 8)))}px`);
+    tcCtxMenu.style?.setProperty?.("top", `${Math.round(Math.max(8, Math.min(Number(ev?.clientY) || 56, vh - (tcCtxMenu.offsetHeight || 76) - 8)))}px`);
     focusNS(tcCtxPinBtn);
   }
-  function topbarTopicStatus(r) {
-    if (!r || r.isClosed) return "idle";
-    if (r.hasBlockedWorker || r.pending) return "attn";
-    if (r.hasActiveWorker || r.hasCollieBusy) return "running";
-    if (r.unread) return "attn";
-    return "idle";
-  }
+  const topbarTopicStatus = (r) => (!r || r.isClosed) ? "idle" : (r.hasBlockedWorker || r.pending) ? "attn" : (r.hasActiveWorker || r.hasCollieBusy) ? "running" : r.unread ? "attn" : "idle";
   function collectTopbarPinnedTopics(nbData) {
-    const allRows = nbData?.allRows || [];
-    const pinnedRows = allRows.filter((r) => r && r.isPinned && !r.isClosed);
+    const pinnedRows = (nbData?.allRows || []).filter((r) => r && r.isPinned && !r.isClosed);
     if (!pinnedRows.length) return [];
     const orderByKey = new Map();
-    const registerOrder = (list) => {
-      if (!Array.isArray(list)) return;
-      for (let i = 0; i < list.length; i++) {
-        for (const k of extractPinnedTopicKeys(list[i])) {
-          if (!orderByKey.has(k)) orderByKey.set(k, orderByKey.size);
-        }
-      }
-    };
-    registerOrder(computeEffectivePinnedTopicsRecords());
-    if (!serverHasPinnedTopics && Array.isArray(sup?.pinned_topics)) registerOrder(sup.pinned_topics);
-    const rankOf = (r, origIdx) => {
+    for (const list of [computeEffectivePinnedTopicsRecords(), !serverHasPinnedTopics ? sup?.pinned_topics : null]) {
+      for (const it of Array.isArray(list) ? list : []) for (const k of extractPinnedTopicKeys(it)) if (!orderByKey.has(k)) orderByKey.set(k, orderByKey.size);
+    }
+    const rankOf = (r, i) => {
       let best = Infinity;
-      for (const k of topicCandidatePinKeys(r.th)) {
-        const idx = orderByKey.get(k);
-        if (idx !== undefined && idx < best) best = idx;
-      }
-      return best === Infinity ? 10000 + origIdx : best;
+      for (const k of topicCandidatePinKeys(r.th)) { const idx = orderByKey.get(k); if (idx !== undefined && idx < best) best = idx; }
+      return best === Infinity ? 10000 + i : best;
     };
-    const ranked = pinnedRows.map((r, i) => ({ r, rank: rankOf(r, i), origIdx: i }));
-    ranked.sort((a, b) => a.rank - b.rank || a.origIdx - b.origIdx);
-    const out = [];
-    const seen = new Set();
-    for (const { r } of ranked) {
-      const th = r.th || {};
-      const topic = cleanTopicText(th.topic || (th._pinKey ? th.title : ""));
-      const topicKey = normalizeTopicKey(topic);
-      const rootId = String(th.rootId || "").trim();
+    const out = [], seen = new Set();
+    for (const { r } of pinnedRows.map((r, i) => ({ r, rank: rankOf(r, i), i })).sort((a, b) => a.rank - b.rank || a.i - b.i)) {
+      const th = r.th || {}, topic = cleanTopicText(th.topic || (th._pinKey ? th.title : "")), topicKey = normalizeTopicKey(topic), rootId = String(th.rootId || "").trim();
       const dedupKey = topicKey || rootId;
       if (!dedupKey || seen.has(dedupKey)) continue;
       seen.add(dedupKey);
-      const title = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || topic || tx("drawer.threadTitle");
-      out.push({
-        key: rootId ? `r:${rootId}` : `t:${topicKey}`,
-        rootId,
-        latestId: String(th.latest?.id || rootId || "").trim(),
-        topic,
-        topicKey,
-        title,
-        status: topbarTopicStatus(r),
-      });
+      out.push({ key: rootId ? `r:${rootId}` : `t:${topicKey}`, rootId, latestId: String(th.latest?.id || rootId || "").trim(), topic, topicKey, title: cleanNotebookTitle(th.title) || cleanTopicText(th.title) || topic || tx("drawer.threadTitle"), status: topbarTopicStatus(r) });
       if (out.length >= TOPBAR_MAX_PINS) break;
     }
     return out;
@@ -961,70 +869,42 @@
   function syncTopbarPinnedDom(bareItems, activeAnchor) {
     if (!tsbEl || typeof document?.createElement !== "function" || typeof tsbEl.insertBefore !== "function") return;
     const existing = new Map();
-    for (const child of [...(tsbEl.children || [])]) {
-      if (child?.classList?.contains?.("tc-pin-item")) {
-        const k = child.dataset?.tcKey || "";
-        if (k && !existing.has(k)) existing.set(k, child);
-        else child.remove?.();
+    for (const ch of [...(tsbEl.children || [])]) {
+      if (ch?.classList?.contains?.("tc-pin-item")) {
+        const k = ch.dataset?.tcKey || "";
+        if (k && !existing.has(k)) existing.set(k, ch);
+        else ch.remove?.();
       }
     }
     const used = new Set();
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
       if (!btn) {
-        btn = document.createElement("button");
-        btn.type = "button";
-        const dot = document.createElement("span");
-        dot.className = "tc-pin-dot";
-        dot.setAttribute("aria-hidden", "true");
-        const lbl = document.createElement("span");
-        lbl.className = "tc-pin-lbl";
-        btn.append(dot, lbl);
+        btn = mkTopicEl("button", "", "", { type: "button" });
+        btn.append(mkTopicEl("span", "tc-pin-dot", "", { "aria-hidden": "true" }), mkTopicEl("span", "tc-pin-lbl"));
       }
       used.add(btn);
-      const wantCls = item.wideOnly ? "tc-pin-item is-wide-only" : "tc-pin-item";
-      if (btn.className !== wantCls) btn.className = wantCls;
-      btn.dataset.tcKey = item.key;
-      btn.dataset.tcRoot = item.rootId || "";
-      btn.dataset.tcTopic = item.topic || "";
-      btn.dataset.tcLatest = item.latestId || "";
-      btn.dataset.tcStatus = item.status || "idle";
-      btn.setAttribute("aria-pressed", "false");
-      if (btn.title !== item.title) btn.title = item.title;
-      const dot = btn.children?.[0], lbl = btn.children?.[1];
-      const dotCls = `tc-pin-dot is-${item.status || "idle"}`;
-      if (dot && dot.className !== dotCls) dot.className = dotCls;
-      if (lbl && lbl.textContent !== item.title) lbl.textContent = item.title;
+      const st = item.status || "idle";
+      nbSetProp(btn, "className", item.wideOnly ? "tc-pin-item is-wide-only" : "tc-pin-item");
+      Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st });
+      nbSetAttr(btn, "aria-pressed", "false");
+      nbSetProp(btn, "title", item.title);
+      nbSetProp(btn.children?.[0], "className", `tc-pin-dot is-${st}`);
+      nbSetProp(btn.children?.[1], "textContent", item.title);
       return btn;
     };
     const placeBefore = (node, ref) => {
-      const kids = Array.from(tsbEl.children || []);
-      const curIdx = kids.indexOf(node);
-      const refIdx = ref ? kids.indexOf(ref) : kids.length;
+      const kids = [...(tsbEl.children || [])], curIdx = kids.indexOf(node), refIdx = ref ? kids.indexOf(ref) : kids.length;
       if (curIdx >= 0 && curIdx === refIdx - 1) return;
-      if (curIdx >= 0 && typeof tsbEl.moveBefore === "function" && node.isConnected && tsbEl.isConnected) {
-        try { tsbEl.moveBefore(node, ref || null); return; } catch {}
-      }
       if (curIdx >= 0 && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-      if (ref && ref.parentNode === tsbEl) tsbEl.insertBefore(node, ref);
-      else tsbEl.appendChild(node);
+      _nbPlace(tsbEl, node, ref && ref.parentNode === tsbEl ? ref : null);
     };
-    const anchor = (activeAnchor && activeAnchor.parentNode === tsbEl) ? activeAnchor : null;
-    const beforeItems = bareItems.filter((it) => !it.afterActive);
-    const afterItems = bareItems.filter((it) => it.afterActive);
-    for (const item of beforeItems) placeBefore(makeBtn(item), anchor);
-    const kidsNow = Array.from(tsbEl.children || []);
-    const aIdx = anchor ? kidsNow.indexOf(anchor) : -1;
-    let afterRef = null;
-    if (aIdx >= 0) {
-      for (let i = aIdx + 1; i < kidsNow.length; i++) {
-        if (!kidsNow[i]?.classList?.contains?.("tc-pin-item")) { afterRef = kidsNow[i]; break; }
-      }
-    }
-    for (const item of afterItems) placeBefore(makeBtn(item), afterRef);
-    for (const child of Array.from(tsbEl.children || [])) {
-      if (child?.classList?.contains?.("tc-pin-item") && !used.has(child)) child.remove?.();
-    }
+    const anchor = activeAnchor?.parentNode === tsbEl ? activeAnchor : null;
+    for (const it of bareItems) if (!it.afterActive) placeBefore(makeBtn(it), anchor);
+    const kidsNow = [...(tsbEl.children || [])], aIdx = anchor ? kidsNow.indexOf(anchor) : -1;
+    const afterRef = aIdx >= 0 ? (kidsNow.slice(aIdx + 1).find((k) => !k?.classList?.contains?.("tc-pin-item")) || null) : null;
+    for (const it of bareItems) if (it.afterActive) placeBefore(makeBtn(it), afterRef);
+    for (const ch of [...(tsbEl.children || [])]) if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) ch.remove?.();
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -1081,64 +961,35 @@
     const hasActiveWrap = !!(tcActiveEl && tsbEl && tcActiveEl.parentNode === tsbEl);
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
-      tsbEl.classList?.toggle?.("is-active", active);
-      tsbEl.classList?.toggle?.("has-pins", topPins.length > 0);
-      tsbEl.classList?.toggle?.("is-temp-active", isTempActive);
-      tsbEl.classList?.toggle?.("is-renaming", editing);
-      const wantAria = tx(active ? "topic.stageBarAria" : "topic.pinnedStripAria");
-      if (tsbEl.getAttribute?.("aria-label") !== wantAria) tsbEl.setAttribute?.("aria-label", wantAria);
-      if (active) {
-        tsbEl.dataset.topicRoot = activeThreadRoot;
-        tsbEl.dataset.tsbStatus = activeStatus;
-        tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`);
-      } else {
-        delete tsbEl.dataset.topicRoot;
-        delete tsbEl.dataset.tsbStatus;
-      }
+      for (const [c, v] of [["is-active", active], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
+      nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : "topic.pinnedStripAria"));
+      if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
+      else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
     }
     if (hasActiveWrap) {
       tcActiveEl.hidden = !active;
-      tcActiveEl.classList?.toggle?.("is-renaming", editing);
-      tcActiveEl.classList?.toggle?.("is-temp", isTempActive);
-      if (active) {
-        tcActiveEl.dataset.tsbStatus = activeStatus;
-        tcActiveEl.dataset.tcTopic = meta.rawTopic || "";
-        tcActiveEl.dataset.tcRoot = activeThreadRoot || "";
-      } else {
-        delete tcActiveEl.dataset.tsbStatus;
-        delete tcActiveEl.dataset.tcTopic;
-        delete tcActiveEl.dataset.tcRoot;
-      }
+      nbSetCls(tcActiveEl, "is-renaming", editing); nbSetCls(tcActiveEl, "is-temp", isTempActive);
+      if (active) Object.assign(tcActiveEl.dataset, { tsbStatus: activeStatus, tcTopic: meta.rawTopic || "", tcRoot: activeThreadRoot || "" });
+      else for (const k of ["tsbStatus", "tcTopic", "tcRoot"]) delete tcActiveEl.dataset[k];
     }
     if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
     syncTopbarPinnedDom(bareItems, hasActiveWrap ? tcActiveEl : tsbPillEl);
     if (!active) {
       clearStageTransient();
-      if (!hasActiveWrap) {
-        setItem(tsbPillEl, true);
-        setItem(tsbRenameForm, true);
-        setItem(tsbPinBtn, true);
-        setItem(tsbMoreBtn, true);
-      }
+      if (!hasActiveWrap) for (const el of [tsbPillEl, tsbRenameForm, tsbPinBtn, tsbMoreBtn]) setItem(el, true);
       return;
     }
     setItem(tsbPillEl, editing);
-    if (tsbTitleBtn) {
-      setItem(tsbTitleBtn, editing, meta.title);
-      tsbTitleBtn.classList?.toggle?.("is-renameable", canRename);
-      const tip = tx("topic.exitFilterAria");
-      if (tsbTitleBtn.title !== tip) tsbTitleBtn.title = tip;
-    }
+    if (tsbTitleBtn) { setItem(tsbTitleBtn, editing, meta.title); nbSetCls(tsbTitleBtn, "is-renameable", canRename); nbSetProp(tsbTitleBtn, "title", tx("topic.exitFilterAria")); }
     setItem(tsbRenameForm, !editing);
     if (!editing) setItem(tsbRenameErrEl, true, "");
     const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
     if (tsbPinBtn) {
-      tsbPinBtn.hidden = !hasPin;
-      tsbPinBtn.classList?.toggle?.("is-pinned", meta.isPinned);
-      tsbPinBtn.setAttribute?.("aria-pressed", meta.isPinned ? "true" : "false");
       const pinLbl = tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic");
-      if (tsbPinBtn.getAttribute?.("aria-label") !== pinLbl) tsbPinBtn.setAttribute?.("aria-label", pinLbl);
-      if (tsbPinBtn.title !== pinLbl) tsbPinBtn.title = pinLbl;
+      tsbPinBtn.hidden = !hasPin;
+      nbSetCls(tsbPinBtn, "is-pinned", meta.isPinned);
+      nbSetAttr(tsbPinBtn, "aria-pressed", meta.isPinned ? "true" : "false");
+      nbSetAttr(tsbPinBtn, "aria-label", pinLbl); nbSetProp(tsbPinBtn, "title", pinLbl);
     }
     setItem(tsbMoreBtn, !(canRename || hasClose));
     setItem(tsbActRenameBtn, !canRename, tx(meta.isNamed ? "topic.renameTitle" : "topic.nameTitle"));
@@ -1169,22 +1020,14 @@
     for (const ps of (pendingSays || [])) {
       if (ps && ((tk && normalizeTopicKey(ps.topic) === tk) || (ps.re?.entry && (ids.has(ps.re.entry) || ps.re.entry === activeThreadRoot)))) { push(ps); if (ps.id) ids.add(ps.id); }
     }
-    const knownById = info?.byId;
-    if (knownById) {
-      const minN0 = entryIdNum(order[0]?.id);
+    if (info?.byId) {
+      const minN0 = entryIdNum(order[0]?.id), curT = th?.topic || _topicFilterFallbackTopic;
       for (let i = 0; i < order.length; i++) {
-        const pid = order[i]?.re?.entry;
-        if (!pid || picked.has(pid) || isPendingChatDelete(pid)) continue;
-        const p = knownById.get(pid);
-        if (!p || (p.role !== "user" && p.role !== "collie") || isHiddenSuperEntry(p)) continue;
-        if (cleanTopicText(p.topic)) continue;
-        const pRoot = info.allMsgToRoot?.get(pid) || "";
-        const pTopic = pRoot ? (info.allThreads?.get(pRoot)?.topic || "") : "";
-        if (topicsConflict(pTopic, th?.topic || _topicFilterFallbackTopic)) continue;
-        const pn = entryIdNum(p.id);
-        if (th?.hasOlder && minN0 > 0 && pn > 0 && pn < minN0) continue;
-        push(p);
-        if (p.id) ids.add(p.id);
+        const pid = order[i]?.re?.entry, p = pid && !picked.has(pid) && !isPendingChatDelete(pid) ? info.byId.get(pid) : null;
+        if (!p || (p.role !== "user" && p.role !== "collie") || isHiddenSuperEntry(p) || cleanTopicText(p.topic)) continue;
+        const pRoot = info.allMsgToRoot?.get(pid) || "", pn = entryIdNum(p.id);
+        if (topicsConflict(pRoot ? (info.allThreads?.get(pRoot)?.topic || "") : "", curT) || (th?.hasOlder && minN0 > 0 && pn > 0 && pn < minN0)) continue;
+        push(p); if (p.id) ids.add(p.id);
       }
     }
     const wks = new Set(th?.workers || []), wBy = getWorkerLookup().byName, minN = entryIdNum(order[0]?.id), maxN = entryIdNum(order.at(-1)?.id);
@@ -1413,187 +1256,113 @@
     })();
     return true;
   }
-  function snapshotCurrentViewPos(sc) {
-    if (!sc || sc.clientHeight <= 0 || view !== "collie") return null;
-    const snap = captureColliePos(sc);
-    if (!snap) return null;
-    const liveRestore = typeof ScrollController?.activeRestore === "function" ? ScrollController.activeRestore() : null;
-    if (liveRestore && !liveRestore.unreadSep && !liveRestore.atBottom && liveRestore.anchorId
-      && Math.abs(sc.scrollTop - (liveRestore.scrollTop ?? sc.scrollTop)) <= 2 && !snap.anchorId) {
-      return { ...liveRestore, scrollTop: sc.scrollTop };
-    }
-    return snap;
-  }
+  const _activeTk = (th) => normalizeTopicKey(th?.topic || getActiveTopicStageMeta()?.rawTopic || _topicFilterFallbackTopic || "");
+  const _outsideRes = (rootId = "", topic = "", cnt = 0, staged = null) => ({
+    status: "outside",
+    otherTopic: (rootId && (topic || cnt >= 2)) ? { rootId, topic, ...(staged ? { staged } : {}) } : null,
+  });
   function saveViewScrollPos(sc, opts = {}) {
-    const snap = snapshotCurrentViewPos(sc);
+    if (!sc || sc.clientHeight <= 0 || view !== "collie") return null;
+    let snap = captureColliePos(sc);
     if (!snap) return null;
-    if (!activeThreadRoot) {
-      if (!opts.skipSaveMainPos) _topicFilterSavedMainPos = snap;
-      return snap;
-    }
-    const meta = getActiveTopicStageMeta();
-    const tk = normalizeTopicKey(meta?.rawTopic || _topicFilterFallbackTopic || "");
-    const rec = { rootId: activeThreadRoot, topicKey: tk, snap, hiddenHead: _topicHiddenHead };
+    const lr = typeof ScrollController?.activeRestore === "function" ? ScrollController.activeRestore() : null;
+    if (lr && !lr.unreadSep && !lr.atBottom && lr.anchorId && Math.abs(sc.scrollTop - (lr.scrollTop ?? sc.scrollTop)) <= 2 && !snap.anchorId) snap = { ...lr, scrollTop: sc.scrollTop };
+    if (!activeThreadRoot) { if (!opts.skipSaveMainPos) _topicFilterSavedMainPos = snap; return snap; }
+    const tk = _activeTk();
     _topicScrollPos.delete(activeThreadRoot);
-    if (tk) {
-      for (const [k, v] of [..._topicScrollPos]) {
-        if (k !== activeThreadRoot && v.topicKey && v.topicKey === tk) _topicScrollPos.delete(k);
-      }
-    }
-    _topicScrollPos.set(activeThreadRoot, rec);
-    while (_topicScrollPos.size > TOPIC_SCROLL_POS_MAX) _topicScrollPos.delete(_topicScrollPos.keys().next().value);
+    if (tk) for (const [k, v] of [..._topicScrollPos]) if (k !== activeThreadRoot && v.topicKey === tk) _topicScrollPos.delete(k);
+    _topicScrollPos.set(activeThreadRoot, { rootId: activeThreadRoot, topicKey: tk, snap, hiddenHead: _topicHiddenHead });
+    while (_topicScrollPos.size > 32) _topicScrollPos.delete(_topicScrollPos.keys().next().value);
     return snap;
   }
   function getSavedTopicScrollPos(rootId, fallbackTopic = "") {
     if (!_topicScrollPos.size) return null;
     if (rootId && _topicScrollPos.has(rootId)) return _topicScrollPos.get(rootId);
     const tk = normalizeTopicKey(fallbackTopic);
-    if (tk) {
-      for (const rec of _topicScrollPos.values()) {
-        if (rec.topicKey && rec.topicKey === tk) return rec;
-      }
-    }
-    return null;
+    return tk ? ([..._topicScrollPos.values()].find((r) => r.topicKey === tk) || null) : null;
   }
   function isSameActiveTopicTarget(targetRootId, targetTopic = "") {
     if (!activeThreadRoot) return false;
     const rid = String(targetRootId || "").trim();
     if (rid && rid === activeThreadRoot) return true;
-    const curMeta = getActiveTopicStageMeta();
-    const curKey = normalizeTopicKey(curMeta?.rawTopic || _topicFilterFallbackTopic || "");
-    const tKey = normalizeTopicKey(targetTopic);
+    const curKey = _activeTk(), tKey = normalizeTopicKey(targetTopic);
     if (curKey && tKey && curKey === tKey) return true;
-    if (rid && curKey) {
-      const info = computeReplyThreads(allKnownEntries());
-      const th = info.allThreads?.get(rid) || info.allThreads?.get(info.allMsgToRoot?.get(rid));
-      if (th?.topicKey && th.topicKey === curKey) return true;
-    }
-    return false;
+    if (!rid || !curKey) return false;
+    const info = computeReplyThreads(allKnownEntries());
+    return (info.allThreads?.get(rid) || info.allThreads?.get(info.allMsgToRoot?.get(rid)))?.topicKey === curKey;
   }
-  function computeRestoreHiddenHead(restoreTarget, savedHead, knownEntries, info) {
-    const full = resolveFilteredSuperEntries(knownEntries, info, { full: true });
-    const list = full?.entries || [];
+  function _restoreHead(restoreTarget, savedHead, knownEntries, info) {
+    const list = resolveFilteredSuperEntries(knownEntries, info, { full: true })?.entries || [];
     if (!list.length) return 0;
-    const wantIds = [restoreTarget?.anchorId, ...(Array.isArray(restoreTarget?.fallbackIds) ? restoreTarget.fallbackIds : [])].filter(Boolean);
-    let idx = -1;
-    for (const id of wantIds) {
-      idx = list.findIndex((x) => x?.id === id);
-      if (idx >= 0) break;
-    }
-    let head = (typeof savedHead === "number" && savedHead >= 0)
-      ? Math.min(savedHead, list.length)
-      : Math.max(0, list.length - TOPIC_INIT_TAIL);
-    if (idx >= 0) {
-      if (idx < head) head = Math.max(0, idx - 5);
-    } else if (wantIds.length || typeof restoreTarget?.scrollTop === "number") {
-      head = 0;
-    }
-    return head;
+    const want = [restoreTarget?.anchorId, ...(Array.isArray(restoreTarget?.fallbackIds) ? restoreTarget.fallbackIds : [])].filter(Boolean);
+    const idx = want.reduce((hit, id) => (hit >= 0 ? hit : list.findIndex((x) => x?.id === id)), -1);
+    let head = (typeof savedHead === "number" && savedHead >= 0) ? Math.min(savedHead, list.length) : Math.max(0, list.length - TOPIC_INIT_TAIL);
+    return idx >= 0 ? (idx < head ? Math.max(0, idx - 5) : head) : (want.length || typeof restoreTarget?.scrollTop === "number") ? 0 : head;
   }
   function resolveTargetInActiveTopicSync(targetId) {
-    if (!activeThreadRoot || !targetId) return { status: "outside", otherTopic: null };
-    const known = allKnownEntries();
-    const info = computeReplyThreads(known);
-    const fullSlice = resolveFilteredSuperEntries(known, info, { full: true });
-    const fullList = fullSlice?.entries || [];
-    const memIdx = fullList.findIndex((x) => x?.id === targetId);
+    if (!activeThreadRoot || !targetId) return _outsideRes();
+    const known = allKnownEntries(), info = computeReplyThreads(known), full = resolveFilteredSuperEntries(known, info, { full: true });
+    const memIdx = (full?.entries || []).findIndex((x) => x?.id === targetId);
     if (memIdx >= 0) {
       const sc = view === "collie" ? viewScroller("collie") : null;
       if (_topicHiddenHead > memIdx) {
-        const snap = sc ? ((typeof ScrollController?.capturePrependAnchor === "function") ? ScrollController.capturePrependAnchor(sc) : captureColliePos(sc)) : null;
+        const snap = sc ? (typeof ScrollController?.capturePrependAnchor === "function" ? ScrollController.capturePrependAnchor(sc) : captureColliePos(sc)) : null;
         _topicHiddenHead = Math.max(0, memIdx - 5);
         renderSuper({ force: true, noEnterAnim: true, ...(snap ? { restore: snap, once: true } : {}) });
-      } else {
-        renderSuper({ noEnterAnim: true });
-      }
+      } else renderSuper({ noEnterAnim: true });
       return { status: "mounted" };
     }
-    const curTh = fullSlice?.th || resolveActiveTopicThread(info);
-    const curKey = normalizeTopicKey(curTh?.topic || _topicFilterFallbackTopic || "");
-    const targetEnt = info.byId?.get(targetId) || null;
-    const targetRoot = info.allMsgToRoot?.get(targetId) || "";
-    const targetTh = targetRoot ? info.allThreads?.get(targetRoot) : null;
-    const targetTopic = cleanTopicText(targetEnt?.topic || targetTh?.topic || "");
-    const targetKey = normalizeTopicKey(targetTopic);
-    if (targetRoot && targetRoot !== activeThreadRoot && !(curKey && targetKey && curKey === targetKey)) {
-      const hasOtherTopic = !!(targetTh && (targetTh.topic || targetTh.totalCount >= 2));
-      return { status: "outside", otherTopic: hasOtherTopic ? { rootId: targetRoot, topic: targetTopic } : null };
-    }
-    const canProbeServer = /^e\d+$/.test(targetId) && !!(
-      curTh?.hasOlder || curTh?.hasNewer || curTh?.missingRoot || !targetEnt
-      || ((curTh?.totalCount || 0) > (curTh?.list?.length || 0))
-    );
-    return canProbeServer
+    const curTh = full?.th || resolveActiveTopicThread(info), curKey = normalizeTopicKey(curTh?.topic || _topicFilterFallbackTopic || "");
+    const ent = info.byId?.get(targetId) || null, rid = info.allMsgToRoot?.get(targetId) || "", tTh = rid ? info.allThreads?.get(rid) : null;
+    const tTopic = cleanTopicText(ent?.topic || tTh?.topic || ""), tKey = normalizeTopicKey(tTopic);
+    if (rid && rid !== activeThreadRoot && !(curKey && tKey && curKey === tKey)) return _outsideRes(rid, tTopic, tTh?.totalCount || 0);
+    return (/^e\d+$/.test(targetId) && !!(curTh?.hasOlder || curTh?.hasNewer || curTh?.missingRoot || !ent || (curTh?.totalCount || 0) > (curTh?.list?.length || 0)))
       ? { status: "probe", curTh, curKey }
-      : { status: "outside", otherTopic: null };
+      : _outsideRes();
   }
   async function probeTargetInActiveTopicServer(targetId, curTh, curKey, isCanceled) {
-    const seq = tdOpenSeq;
-    const stillCur = () => seq === tdOpenSeq && !!activeThreadRoot && !isCanceled?.();
+    const seq = tdOpenSeq, stillCur = () => seq === tdOpenSeq && !!activeThreadRoot && !isCanceled?.();
     try {
       const staged = await fetchThreadTopic("entry", targetId, stillCur, "", { stageOnly: true });
       if (!stillCur()) return { status: "canceled" };
-      if (staged?.topic?.root_id) {
-        const stTopic = staged.topic;
-        const stKey = normalizeTopicKey(stTopic.topic || "");
-        const sameTopic = stTopic.root_id === activeThreadRoot
-          || (curKey && stKey && curKey === stKey)
-          || (Array.isArray(stTopic.entry_ids) && stTopic.entry_ids.includes(activeThreadRoot))
-          || (Array.isArray(curTh?.entryIDs) && curTh.entryIDs.includes(stTopic.root_id));
-        if (sameTopic) {
-          tdEntries = [];
-          applyFetchedTopicResult(staged);
-          _topicHiddenHead = 0;
-          if (stTopic.root_id !== activeThreadRoot) {
-            activeThreadRoot = stTopic.root_id;
-            syncTopicFilterHash(activeThreadRoot);
-          }
+      const st = staged?.topic;
+      if (st?.root_id) {
+        const stKey = normalizeTopicKey(st.topic || "");
+        if (st.root_id === activeThreadRoot || (curKey && stKey && curKey === stKey) || st.entry_ids?.includes?.(activeThreadRoot) || curTh?.entryIDs?.includes?.(st.root_id)) {
+          tdEntries = []; applyFetchedTopicResult(staged); _topicHiddenHead = 0;
+          if (st.root_id !== activeThreadRoot) { activeThreadRoot = st.root_id; syncTopicFilterHash(activeThreadRoot); }
           renderSuper({ force: true, noEnterAnim: true });
           return { status: "switched" };
         }
-        const hasOtherTopic = !!(stTopic.topic || (stTopic.total_count || 0) >= 2);
-        return { status: "outside", otherTopic: hasOtherTopic ? { rootId: stTopic.root_id, topic: stTopic.topic || "", staged } : null };
+        return _outsideRes(st.root_id, st.topic || "", st.total_count || 0, staged);
       }
-    } catch {
-      if (isCanceled?.()) return { status: "canceled" };
-    }
-    return { status: "outside", otherTopic: null };
+    } catch { if (isCanceled?.()) return { status: "canceled" }; }
+    return _outsideRes();
   }
+  const _savedAnchor = (rec) => (rec?.snap && !rec.snap.atBottom && /^e\d+$/.test(rec.snap.anchorId || "")) ? rec.snap.anchorId : "";
+  const _resetTopicScroll = (resetNb) => {
+    ScrollController.cancelAnchors();
+    ScrollController.releaseBottomStick({ cancelRAF: true });
+    jumpReturnOrigin = null;
+    if (resetNb) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
+  };
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
     clearStageTransient();
-    if (departingRoot !== canonRoot) {
-      ScrollController.cancelAnchors();
-      ScrollController.releaseBottomStick({ cancelRAF: true });
-      jumpReturnOrigin = null;
-    }
+    if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 170 : 200;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
-    if (prev !== canonRoot) {
-      _nbWkExpRoot = "";
-      if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
-      if (typeof _npOtherTopicsOpenHist !== "undefined") _npOtherTopicsOpenHist = false;
-      if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
-    }
+    if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
     const hasExplicitTarget = !!(focusMsgId && !opts.defaultBottom);
-    const explicitRestore = opts.restoreSnap
-      || (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0 ? { atBottom: false, scrollTop: opts.restoreScrollTop } : null);
-    const savedTopic = (!hasExplicitTarget && !explicitRestore && !opts.ignoreSavedPos)
-      ? getSavedTopicScrollPos(canonRoot, _topicFilterFallbackTopic)
-      : null;
+    const explicitRestore = opts.restoreSnap || (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0 ? { atBottom: false, scrollTop: opts.restoreScrollTop } : null);
+    const savedTopic = (!hasExplicitTarget && !explicitRestore && !opts.ignoreSavedPos) ? getSavedTopicScrollPos(canonRoot, _topicFilterFallbackTopic) : null;
     const restoreTarget = explicitRestore || (savedTopic?.snap && !savedTopic.snap.atBottom ? savedTopic.snap : null);
-    if (hasExplicitTarget) {
-      _topicHiddenHead = 0;
-    } else if (restoreTarget) {
-      _topicHiddenHead = computeRestoreHiddenHead(restoreTarget, savedTopic?.hiddenHead, allKnownEntries(), info);
-    } else {
-      _topicHiddenHead = -1;
-    }
+    _topicHiddenHead = hasExplicitTarget ? 0 : restoreTarget ? _restoreHead(restoreTarget, savedTopic?.hiddenHead, allKnownEntries(), info) : -1;
     _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash(canonRoot);
     else _topicFilterHashSynced = location.hash.includes("topic=");
@@ -1628,12 +1397,9 @@
     if (!rootId) return;
     clearPendingTopicSwitch();
     const prev = activeThreadRoot, seq = ++tdOpenSeq, fallbackTopic = cleanTopicText(opts.fallbackTopic || "");
-    const savedHint = (!focusMsgId && !opts.ignoreSavedPos && typeof opts.restoreScrollTop !== "number" && !opts.restoreSnap)
-      ? getSavedTopicScrollPos(rootId, fallbackTopic)
-      : null;
-    const savedAnchorHint = (savedHint?.snap && !savedHint.snap.atBottom && /^e\d+$/.test(savedHint.snap.anchorId || ""))
-      ? savedHint.snap.anchorId
-      : "";
+    const allowSaved = !focusMsgId && !opts.ignoreSavedPos && typeof opts.restoreScrollTop !== "number" && !opts.restoreSnap;
+    const savedHint = allowSaved ? getSavedTopicScrollPos(rootId, fallbackTopic) : null;
+    const savedAnchorHint = _savedAnchor(savedHint);
     let hydratedFromLRU = false;
     if (!opts._loaded && !opts.forceFetch) {
       const lruRec = tsLRUGet(rootId, fallbackTopic, focusMsgId || savedAnchorHint);
@@ -1648,12 +1414,7 @@
     const resolved = (focusRoot ? resolveThread(info, focusRoot, focusMsgId) : null) || resolveThread(info, rootId, anchorId || focusMsgId || rootId);
     const canonRoot = resolved?.rootId || rootId, effAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     const effFallback = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
-    const savedRec = savedHint || ((!focusMsgId && !opts.ignoreSavedPos && typeof opts.restoreScrollTop !== "number" && !opts.restoreSnap)
-      ? getSavedTopicScrollPos(canonRoot, effFallback)
-      : null);
-    const savedAnchorId = (savedRec?.snap && !savedRec.snap.atBottom && /^e\d+$/.test(savedRec.snap.anchorId || ""))
-      ? savedRec.snap.anchorId
-      : "";
+    const savedAnchorId = _savedAnchor(savedHint || (allowSaved ? getSavedTopicScrollPos(canonRoot, effFallback) : null));
     const fetchKey = [focusMsgId, savedAnchorId, effAnchor, canonRoot, rootId].find((x) => /^e\d+$/.test(x || "")) || "";
     const targetCheckId = focusMsgId || savedAnchorId;
     const needFocusFetch = !!(targetCheckId && /^e\d+$/.test(targetCheckId) && !info.byId?.has(targetCheckId) && !opts._loaded && (sup.earlier || !resolved));
@@ -1695,14 +1456,9 @@
     tsLRUSaveActive();
     tdOpenSeq++;
     clearStageTransient();
-    ScrollController.cancelAnchors();
-    ScrollController.releaseBottomStick({ cancelRAF: true });
-    jumpReturnOrigin = null;
+    _resetTopicScroll(true);
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
-    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = _nbWkExpRoot = "";
-    if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
-    if (typeof _npOtherTopicsOpenHist !== "undefined") _npOtherTopicsOpenHist = false;
-    if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
+    activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
@@ -1732,10 +1488,7 @@
     const topic = topicDisp(rawTopic);
     if (!topic) return;
     clearPendingTopicSwitch();
-    const savedRec = !opts.ignoreSavedPos ? getSavedTopicScrollPos("", topic) : null;
-    const savedAnchorId = (savedRec?.snap && !savedRec.snap.atBottom && /^e\d+$/.test(savedRec.snap.anchorId || ""))
-      ? savedRec.snap.anchorId
-      : "";
+    const savedRec = !opts.ignoreSavedPos ? getSavedTopicScrollPos("", topic) : null, savedAnchorId = _savedAnchor(savedRec);
     const lruRec = tsLRUGet("", topic, savedAnchorId);
     if (lruRec) {
       if (superSearchOpen) closeSuperSearchFn?.(false);
@@ -1747,17 +1500,10 @@
     try {
       let staged = null;
       if (savedAnchorId) {
-        try {
-          staged = await fetchThreadTopic("entry", savedAnchorId, stillCur, "", { stageOnly: true });
-        } catch (err) {
-          if (!stillCur()) return;
-          if (err?.status !== 404) throw err;
-          if (savedRec?.rootId) _topicScrollPos.delete(savedRec.rootId);
-          staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
-        }
-      } else {
-        staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
+        try { staged = await fetchThreadTopic("entry", savedAnchorId, stillCur, "", { stageOnly: true }); }
+        catch (err) { if (!stillCur()) return; if (err?.status !== 404) throw err; if (savedRec?.rootId) _topicScrollPos.delete(savedRec.rootId); }
       }
+      if (!staged) staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
       if (!stillCur() || !staged?.topic?.root_id) { clearPendingTopicSwitch(); return; }
       clearPendingTopicSwitch();
       if (superSearchOpen) closeSuperSearchFn?.(false);
@@ -1791,7 +1537,7 @@
     for (const [lk, lv] of [...pinnedTopicsLocal.entries()]) if (lk === canonKey || cands.some((ck) => lv.keys.includes(ck))) pinnedTopicsLocal.delete(lk);
     const keys = cands.length ? cands : [canonKey], fallbackRec = { key: canonKey, root_id: cleanRootId, topic: cleanTopic };
     pinnedTopicsLocal.set(canonKey, { canonKey, pinned: nextPinned, seq: opSeq, inflight: true, keys, rootId: cleanRootId, topic: cleanTopic });
-    const refresh = () => { syncPinnedTopicsFallbackFromState(); invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI(); };
+    const refresh = () => { syncPinnedTopicsFallbackFromState(); _refreshPinsUI(); };
     const dropLoc = () => { if (pinnedTopicsLocal.get(canonKey)?.seq === opSeq) pinnedTopicsLocal.delete(canonKey); };
     const settleLatest = () => { const ok = opSeq >= (_topicPinSettledSeq.get(canonKey) || 0); if (ok) _topicPinSettledSeq.set(canonKey, opSeq); return ok; };
     refresh();
@@ -1822,36 +1568,27 @@
     try { await nextChain; } finally { if (_topicPinChainByKey.get(canonKey) === nextChain) _topicPinChainByKey.delete(canonKey); }
   }
   var _topicPinOrderChain = Promise.resolve();
+  const _refreshPinsUI = () => { _tsbUiSig = ""; invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI(); };
   async function reorderPinnedTopics(orderedTopics) {
     const clean = Array.isArray(orderedTopics) ? orderedTopics.map((t) => topicDisp(t)).filter(Boolean) : [];
     if (clean.length < 2) return;
-    const opSeq = ++_topicPinSeq;
-    const fullOrder = typeof applyPinnedTopicsOrderLocal === "function" ? applyPinnedTopicsOrderLocal(clean) : clean;
-    _tsbUiSig = "";
-    invalidateCollieThreadsMenu();
-    renderCollieThreadsMenu();
-    syncTopicStageUI();
+    const opSeq = ++_topicPinSeq, fullOrder = typeof applyPinnedTopicsOrderLocal === "function" ? applyPinnedTopicsOrderLocal(clean) : clean;
+    _refreshPinsUI();
     if (globalThis.__collieDemo) return;
     const run = _topicPinOrderChain.catch(() => {}).then(async () => {
       try {
         const res = await api("/api/super/topics/pin", { body: { order: fullOrder || clean } });
         if (Array.isArray(res?.pinned_topics) && opSeq >= _topicPinAppliedSeq) {
           serverHasPinnedTopics = true; markPinnedTopicsMigrated();
-          _topicPinAppliedSeq = opSeq;
-          sup.pinned_topics = res.pinned_topics.slice();
-          syncPinnedTopicsFallbackFromState();
-          _tsbUiSig = "";
-          invalidateCollieThreadsMenu();
-          renderCollieThreadsMenu();
-          syncTopicStageUI();
+          _topicPinAppliedSeq = opSeq; sup.pinned_topics = res.pinned_topics.slice();
+          syncPinnedTopicsFallbackFromState(); _refreshPinsUI();
         }
       } catch (err) {
         if (err && [400, 404, 405, 501].includes(err.status)) return;
         if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
       }
     });
-    _topicPinOrderChain = run;
-    await run;
+    await (_topicPinOrderChain = run);
   }
 
   async function toggleTopicClosed(rawTopic, wantClosed) {
@@ -1864,8 +1601,7 @@
       for (const arr of [sup?.topics, sup?.threads]) if (Array.isArray(arr)) for (let i = 0; i < arr.length; i++) if (arr[i] && normalizeTopicKey(arr[i].topic) === tk) arr[i] = { ...arr[i], closed };
       if (_threadTopicDetail?.topic && normalizeTopicKey(_threadTopicDetail.topic.topic) === tk) _threadTopicDetail = { ..._threadTopicDetail, topic: { ..._threadTopicDetail.topic, closed } };
       tsLRUDel("", topic);
-      _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
-      invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI();
+      _topicInfoCache = _topicRenderKeyCache = null; _refreshPinsUI();
       toast?.(tx(closed ? "topic.closedToast" : "topic.reopenedToast", "", { topic }));
       if (typeof loadSuper === "function") loadSuper().catch?.(() => {});
       return true;
@@ -2134,179 +1870,100 @@
   }
 
   // ── Header Topic Breadcrumb Event Wiring ──
-  tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
-  tsbPinBtn?.addEventListener("click", (e) => {
-    stopEv(e);
-    const meta = getActiveTopicStageMeta();
-    if (meta?.rawTopic) toggleTopicPin(normalizePinnedTopicKey(meta.rawTopic), activeThreadRoot, meta.rawTopic, meta.title);
+  const _tcClearDrop = () => { tsbEl?.removeAttribute?.("data-drop"); for (const p of ["--drop-x", "--drop-y", "--drop-h"]) tsbEl?.style?.removeProperty?.(p); };
+  const _tcPinSlots = () => !tsbEl ? [] : [...(tsbEl.children || [])].filter((ch) => {
+    const ok = ch?.classList?.contains?.("tc-pin-item") || (ch === tcActiveEl && !ch.hidden && !ch.classList?.contains?.("is-temp") && !ch.classList?.contains?.("is-renaming"));
+    const r = ok && ch.dataset?.tcTopic ? ch.getBoundingClientRect?.() : null;
+    return !!(r && r.width > 0 && r.height > 0);
   });
-  tsbEl?.addEventListener("click", (e) => {
-    if (_tcSuppressClickUntil && performance.now() < _tcSuppressClickUntil) { stopEv(e); return; }
-    const pinBtn = e.target?.closest?.(".tc-pin-item");
-    if (!pinBtn) return;
-    stopEv(e);
-    closeTcCtxMenu();
-    const rootId = String(pinBtn.dataset?.tcRoot || "").trim(), topic = topicDisp(pinBtn.dataset?.tcTopic || ""), latestId = String(pinBtn.dataset?.tcLatest || "").trim();
-    if (rootId) enterTopicFilter(rootId, "", latestId || rootId, { defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) });
-    else if (topic) openTopicByTitle(topic, { fromSearch: false });
-  });
-  // Native pointer drag-to-reorder for desktop topbar pinned topics (zero deps, mouse-only so mobile touch scroll is untouched).
-  const _tcReducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const _tcVisiblePinSlots = () => {
-    if (!tsbEl) return [];
-    const out = [];
-    for (const ch of Array.from(tsbEl.children || [])) {
-      const isPinSlot = ch?.classList?.contains?.("tc-pin-item")
-        || (ch === tcActiveEl && !ch.hidden && !ch.classList?.contains?.("is-temp") && !ch.classList?.contains?.("is-renaming"));
-      if (!isPinSlot || !ch.dataset?.tcTopic) continue;
-      const r = ch.getBoundingClientRect?.();
-      if (r && r.width > 0 && r.height > 0) out.push(ch);
-    }
-    return out;
-  };
-  const _tcClearDropMarker = () => {
-    if (!tsbEl) return;
-    tsbEl.removeAttribute?.("data-drop");
-    tsbEl.style?.removeProperty?.("--drop-x");
-    tsbEl.style?.removeProperty?.("--drop-y");
-    tsbEl.style?.removeProperty?.("--drop-h");
-  };
-  const _tcPlaceNodeBefore = (node, ref) => {
-    if (!tsbEl || !node || node === ref) return;
-    if (typeof tsbEl.moveBefore === "function" && node.isConnected && tsbEl.isConnected) {
-      try { tsbEl.moveBefore(node, ref || null); return; } catch {}
-    }
-    if (ref && ref.parentNode === tsbEl) tsbEl.insertBefore(node, ref);
-    else tsbEl.appendChild(node);
-  };
-  const _tcAnimateFlip = (els, beforeRects) => {
-    if (_tcReducedMotion()) return;
+  const _tcFlip = (els, before) => {
+    if (typeof gmLive === "function" && !gmLive()) return;
     for (const el of els) {
-      const prev = beforeRects.get(el), next = el?.getBoundingClientRect?.();
-      if (!prev || !next || typeof el.animate !== "function") continue;
-      const dx = prev.left - next.left;
-      if (Math.abs(dx) < 1) continue;
-      try { el.animate([{ translate: `${dx.toFixed(1)}px 0` }, { translate: "0 0" }], { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }); } catch {}
+      const p = before.get(el), n = el?.getBoundingClientRect?.(), dx = p && n ? p.left - n.left : 0;
+      if (Math.abs(dx) >= 1 && typeof el.animate === "function") try { el.animate([{ translate: `${dx.toFixed(1)}px 0` }, { translate: "0 0" }], { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }); } catch {}
     }
-  };
-  const _tcUpdateDropSpot = (d, clientX) => {
-    const rects = d.rects, n = rects.length;
-    let dropIdx = n;
-    for (let i = 0; i < n; i++) {
-      const mid = rects[i].left + rects[i].width / 2;
-      if (clientX < mid) { dropIdx = i; break; }
-    }
-    d.targetIdx = dropIdx;
-    if (dropIdx === d.origIdx || dropIdx === d.origIdx + 1) {
-      _tcClearDropMarker();
-      return;
-    }
-    let gx;
-    if (dropIdx === 0) gx = rects[0].left - 5;
-    else if (dropIdx === n) gx = rects[n - 1].right + 5;
-    else gx = (rects[dropIdx - 1].right + rects[dropIdx].left) / 2;
-    const refR = rects[Math.min(dropIdx, n - 1)];
-    tsbEl?.setAttribute?.("data-drop", "1");
-    tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx)}px`);
-    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3)}px`);
-    tsbEl?.style?.setProperty?.("--drop-h", `${Math.max(18, Math.round(refR.height - 6))}px`);
   };
   const _tcEndDrag = (commit) => {
     const d = _tcDrag;
     if (!d) return;
     _tcDrag = null;
     const { item, started, pointerId, slots, origIdx, targetIdx } = d;
-    if (started) {
-      _tcSuppressClickUntil = performance.now() + 260;
-      try { if (item.hasPointerCapture?.(pointerId)) item.releasePointerCapture?.(pointerId); } catch {}
-      document.documentElement?.classList?.remove?.("tc-dragging");
-      _tcClearDropMarker();
-      const willMove = !!commit && targetIdx !== origIdx && targetIdx !== origIdx + 1;
-      const beforeRects = new Map();
-      for (const s of slots) {
-        try { s.getAnimations?.().forEach?.((a) => a.finish?.()); } catch {}
-        const r = s.getBoundingClientRect?.();
-        if (r) beforeRects.set(s, r);
-      }
-      item.classList?.remove?.("is-dragging");
-      item.style?.removeProperty?.("translate");
-      if (willMove) {
-        const nextSlots = slots.slice();
-        const [moved] = nextSlots.splice(origIdx, 1);
-        const insIdx = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
-        nextSlots.splice(insIdx, 0, moved);
-        const refNode = insIdx + 1 < nextSlots.length ? nextSlots[insIdx + 1] : null;
-        _tcPlaceNodeBefore(moved, refNode);
-        const nextOrder = nextSlots.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
-        _tcAnimateFlip(nextSlots, beforeRects);
-        if (nextOrder.length >= 2) reorderPinnedTopics(nextOrder);
-      } else {
-        _tcAnimateFlip([item], beforeRects);
-      }
-    }
+    if (!started) return;
+    _tcNoClick = performance.now() + 260;
+    try { if (item.hasPointerCapture?.(pointerId)) item.releasePointerCapture?.(pointerId); } catch {}
+    document.documentElement?.classList?.remove?.("tc-dragging");
+    _tcClearDrop();
+    const before = new Map();
+    for (const s of slots) { try { s.getAnimations?.().forEach?.((a) => a.finish?.()); } catch {} const r = s.getBoundingClientRect?.(); if (r) before.set(s, r); }
+    item.classList?.remove?.("is-dragging");
+    item.style?.removeProperty?.("translate");
+    if (commit && targetIdx !== origIdx && targetIdx !== origIdx + 1) {
+      const next = slots.slice(), [moved] = next.splice(origIdx, 1), ins = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
+      next.splice(ins, 0, moved);
+      _nbPlace(tsbEl, moved, next[ins + 1] || null);
+      const order = next.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
+      _tcFlip(next, before);
+      if (order.length >= 2) reorderPinnedTopics(order);
+    } else _tcFlip([item], before);
   };
   let _tcCtxRightDown = false, _tcCtxPending = null;
+  tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbPinBtn?.addEventListener("click", (e) => { stopEv(e); const m = getActiveTopicStageMeta(); if (m?.rawTopic) toggleTopicPin(normalizePinnedTopicKey(m.rawTopic), activeThreadRoot, m.rawTopic, m.title); });
+  tsbEl?.addEventListener("click", (e) => {
+    if (_tcNoClick && performance.now() < _tcNoClick) { stopEv(e); return; }
+    const pinBtn = e.target?.closest?.(".tc-pin-item");
+    if (!pinBtn) return;
+    stopEv(e); closeTcCtxMenu();
+    const rootId = String(pinBtn.dataset?.tcRoot || "").trim(), topic = topicDisp(pinBtn.dataset?.tcTopic || ""), latestId = String(pinBtn.dataset?.tcLatest || "").trim();
+    if (rootId) enterTopicFilter(rootId, "", latestId || rootId, { defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) });
+    else if (topic) openTopicByTitle(topic, { fromSearch: false });
+  });
   tsbEl?.addEventListener("pointerdown", (e) => {
     if (e.button === 2) { _tcCtxRightDown = true; return; }
-    if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState) return;
-    if (e.target?.closest?.(".tc-acts, .tsb-rename-form, .tsb-more-pop")) return;
-    const rawItem = e.target?.closest?.(".tc-pin-item, #tc-active");
-    if (!rawItem) return;
-    if (rawItem === tcActiveEl && (tcActiveEl.classList?.contains?.("is-temp") || tcActiveEl.classList?.contains?.("is-renaming"))) return;
-    const slots = _tcVisiblePinSlots();
-    const origIdx = slots.indexOf(rawItem);
-    if (slots.length < 2 || origIdx < 0) return;
-    _tcDrag = {
-      pointerId: e.pointerId,
-      item: rawItem,
-      startX: e.clientX,
-      startY: e.clientY,
-      started: false,
-      slots,
-      rects: slots.map((el) => el.getBoundingClientRect()),
-      origIdx,
-      targetIdx: origIdx,
-    };
+    if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState || e.target?.closest?.(".tc-acts, .tsb-rename-form, .tsb-more-pop")) return;
+    const item = e.target?.closest?.(".tc-pin-item, #tc-active");
+    if (!item || (item === tcActiveEl && (tcActiveEl.classList?.contains?.("is-temp") || tcActiveEl.classList?.contains?.("is-renaming")))) return;
+    const slots = _tcPinSlots(), origIdx = slots.indexOf(item);
+    if (slots.length >= 2 && origIdx >= 0) _tcDrag = { pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, started: false, slots, rects: slots.map((el) => el.getBoundingClientRect()), origIdx, targetIdx: origIdx };
   });
   document.addEventListener("pointermove", (e) => {
     const d = _tcDrag;
     if (!d || e.pointerId !== d.pointerId) return;
-    const dx = e.clientX - d.startX, dy = e.clientY - d.startY;
+    const dx = e.clientX - d.startX;
     if (!d.started) {
-      if (Math.hypot(dx, dy) < 6) return;
-      d.started = true;
-      closeTcCtxMenu();
-      closeTsbMoreMenu();
+      if (Math.hypot(dx, e.clientY - d.startY) < 6) return;
+      d.started = true; closeTcCtxMenu(); closeTsbMoreMenu();
       try { d.item.setPointerCapture?.(d.pointerId); } catch {}
       document.documentElement?.classList?.add?.("tc-dragging");
       d.item.classList?.add?.("is-dragging");
     }
     e.preventDefault();
     d.item.style.translate = `${Math.round(dx)}px 0`;
-    _tcUpdateDropSpot(d, e.clientX);
+    const rects = d.rects, n = rects.length, di = rects.findIndex((r) => e.clientX < r.left + r.width / 2), dropIdx = di < 0 ? n : di;
+    d.targetIdx = dropIdx;
+    if (dropIdx === d.origIdx || dropIdx === d.origIdx + 1) { _tcClearDrop(); return; }
+    const gx = dropIdx === 0 ? rects[0].left - 5 : dropIdx === n ? rects[n - 1].right + 5 : (rects[dropIdx - 1].right + rects[dropIdx].left) / 2, refR = rects[Math.min(dropIdx, n - 1)];
+    tsbEl?.setAttribute?.("data-drop", "1");
+    tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx)}px`);
+    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3)}px`);
+    tsbEl?.style?.setProperty?.("--drop-h", `${Math.max(18, Math.round(refR.height - 6))}px`);
   });
   document.addEventListener("pointerup", (e) => {
     if (_tcDrag && e.pointerId === _tcDrag.pointerId) { _tcEndDrag(true); return; }
     if (e.button !== 2 && !_tcCtxRightDown) return;
     _tcCtxRightDown = false;
-    const pend = _tcCtxPending;
-    _tcCtxPending = null;
+    const pend = _tcCtxPending; _tcCtxPending = null;
     if (pend) openTcCtxMenu(pend.pos, pend.target);
   });
-  document.addEventListener("pointercancel", (e) => {
-    if (_tcDrag && e.pointerId === _tcDrag.pointerId) _tcEndDrag(false);
-  });
-  tsbEl?.addEventListener("lostpointercapture", (e) => {
-    if (_tcDrag && _tcDrag.started && e.pointerId === _tcDrag.pointerId) _tcEndDrag(false);
-  });
-  if (typeof addEventListener === "function") addEventListener("blur", () => { if (_tcDrag) _tcEndDrag(false); });
+  document.addEventListener("pointercancel", (e) => { if (_tcDrag?.pointerId === e.pointerId) _tcEndDrag(false); });
+  tsbEl?.addEventListener("lostpointercapture", (e) => { if (_tcDrag?.started && _tcDrag.pointerId === e.pointerId) _tcEndDrag(false); });
+  if (typeof addEventListener === "function") addEventListener("blur", () => _tcEndDrag(false));
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches) return;
     let target = null;
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (pinBtn) {
-      const topic = topicDisp(pinBtn.dataset?.tcTopic || "");
-      const rootId = String(pinBtn.dataset?.tcRoot || "").trim();
+      const topic = topicDisp(pinBtn.dataset?.tcTopic || ""), rootId = String(pinBtn.dataset?.tcRoot || "").trim();
       if (topic) target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: true, canRename: !!(rootId || topic), opener: pinBtn };
     } else if (e.target?.closest?.("#tsb-pill") && activeThreadRoot) {
       const meta = getActiveTopicStageMeta();
@@ -2315,41 +1972,19 @@
     if (!target) return;
     stopEv(e);
     const pos = { clientX: e.clientX, clientY: e.clientY };
-    if (_tcCtxRightDown) _tcCtxPending = { pos, target };
-    else openTcCtxMenu(pos, target);
+    if (_tcCtxRightDown) _tcCtxPending = { pos, target }; else openTcCtxMenu(pos, target);
   });
-  tcCtxPinBtn?.addEventListener("click", (e) => {
-    stopEv(e);
-    const t = _tcCtxTarget;
-    closeTcCtxMenu();
-    if (t?.topic) toggleTopicPin(normalizePinnedTopicKey(t.topic), t.rootId, t.topic, t.title);
-  });
+  tcCtxPinBtn?.addEventListener("click", (e) => { stopEv(e); const t = _tcCtxTarget; closeTcCtxMenu(); if (t?.topic) toggleTopicPin(normalizePinnedTopicKey(t.topic), t.rootId, t.topic, t.title); });
   tcCtxRenameBtn?.addEventListener("click", (e) => {
     stopEv(e);
-    const t = _tcCtxTarget;
-    closeTcCtxMenu();
+    const t = _tcCtxTarget; closeTcCtxMenu();
     if (!t || globalThis.__collieDemo) return;
-    if (t.rootId && t.rootId === activeThreadRoot) { startStageTitleRename(); return; }
-    if (t.rootId) {
-      enterTopicFilter(t.rootId, "", t.latestId || t.rootId, { immediate: true, defaultBottom: true, ...(t.topic ? { fallbackTopic: t.topic } : {}) });
-      startStageTitleRename();
-    } else if (t.topic) {
-      openTopicByTitle(t.topic, { fromSearch: false }).then?.(() => { if (activeThreadRoot) startStageTitleRename(); });
-    }
+    if (t.rootId && t.rootId === activeThreadRoot) startStageTitleRename();
+    else if (t.rootId) { enterTopicFilter(t.rootId, "", t.latestId || t.rootId, { immediate: true, defaultBottom: true, ...(t.topic ? { fallbackTopic: t.topic } : {}) }); startStageTitleRename(); }
+    else if (t.topic) openTopicByTitle(t.topic, { fromSearch: false }).then?.(() => activeThreadRoot && startStageTitleRename());
   });
-  tcCtxMenu?.addEventListener("toggle", (e) => {
-    if (e.newState !== "open") {
-      _tcCtxTarget = null;
-      tcCtxMenu.classList?.remove?.("is-open");
-      tcCtxMenu.style?.removeProperty?.("left");
-      tcCtxMenu.style?.removeProperty?.("top");
-    }
-  });
-  tsbTitleBtn?.addEventListener("click", (e) => {
-    e.preventDefault();
-    if (_tcSuppressClickUntil && performance.now() < _tcSuppressClickUntil) return;
-    exitTopicFilter();
-  });
+  tcCtxMenu?.addEventListener("toggle", (e) => { if (e.newState !== "open") _tcResetCtx(); });
+  tsbTitleBtn?.addEventListener("click", (e) => { e.preventDefault(); if (!(_tcNoClick && performance.now() < _tcNoClick)) exitTopicFilter(); });
   if (tsbTitleInput && tsbRenameForm) wireTopicRenameInput(tsbTitleInput, tsbRenameForm, {
     surface: "stage", getCtx: () => tsbRenameState, isActive: () => !!tsbRenameState,
     onInput: () => updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic)),

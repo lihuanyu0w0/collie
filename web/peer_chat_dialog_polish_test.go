@@ -79,14 +79,12 @@ func TestPeerChatDialogPolishVM(t *testing.T) {
 		{"docs/demo/app.css", string(demoCSSBytes)},
 	} {
 		for _, needle := range []string{
-			"--pm-chat-canvas: #f7f8f6;",
-			"--pm-chat-in-bg: #ffffff;",
-			"--pm-chat-out-bg: #e6f1eb;",
-			"--pm-chat-canvas: var(--bg);",
-			"--pm-chat-in-bg: #1e1e23;",
-			"--pm-chat-out-bg: #192922;",
-			"--pm-chat-primary-bg: #1f6f4a;",
-			"--pm-chat-primary-bg: #2a7b55;",
+			"--pm-chat-out-bg: #f4f4f2;",
+			"--pm-chat-out-bg: #1f1f23;",
+			"background: var(--bg);",
+			"border: 1px solid var(--line);",
+			"box-shadow: none;",
+			"background: var(--fg); color: var(--bg);",
 			"width: min(700px, 92vw);",
 			"height: min(82dvh, 780px);",
 			"width: 96vw;",
@@ -105,6 +103,20 @@ func TestPeerChatDialogPolishVM(t *testing.T) {
 				t.Fatalf("%s missing expected peer chat dialog CSS %q", pair.name, needle)
 			}
 		}
+		for _, forbidden := range []string{
+			"#e6f1eb",
+			"#192922",
+			"#1f6f4a",
+			"#2a7b55",
+			"#1f6b47",
+		} {
+			if strings.Contains(pair.css, forbidden) {
+				t.Fatalf("%s must remain pure achromatic Collie monochrome without green %q", pair.name, forbidden)
+			}
+		}
+		if peerCSSBytes, err := rawFS.ReadFile("css/04-integrations-peers.css"); err == nil && strings.Contains(string(peerCSSBytes), "#7fd1a3") {
+			t.Fatalf("web/css/04-integrations-peers.css must remain pure monochrome without #7fd1a3")
+		}
 		if strings.Contains(pair.css, ".pm-chat-expand {\n") {
 			start := strings.Index(pair.css, ".pm-chat-expand {")
 			end := strings.Index(pair.css[start:], "}")
@@ -113,9 +125,9 @@ func TestPeerChatDialogPolishVM(t *testing.T) {
 				t.Fatalf("%s .pm-chat-expand must not use text-decoration: underline", pair.name)
 			}
 		}
-		// Ensure dark tokens appear in both system media query and explicit data-theme="dark".
-		if strings.Count(pair.css, "--pm-chat-out-bg: #192922;") != 2 {
-			t.Fatalf("%s must define dark peer chat tokens in both @media prefers-color-scheme:dark and :root[data-theme=\"dark\"]", pair.name)
+		// Ensure dark monochrome outgoing bubble token appears in both system media query and explicit data-theme="dark".
+		if strings.Count(pair.css, "--pm-chat-out-bg: #1f1f23;") != 2 {
+			t.Fatalf("%s must define dark monochrome peer chat token in both @media prefers-color-scheme:dark and :root[data-theme=\"dark\"]", pair.name)
 		}
 	}
 

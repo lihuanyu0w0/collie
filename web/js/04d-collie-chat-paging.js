@@ -1695,12 +1695,9 @@
       }
       return;
     }
-    const sourceId = opts?.sourceId || rawId;
-    const directCandidate = opts?.targetId || rawId;
-    const directEl = (!isPendingChatDelete(rawId) && !isPendingChatDelete(directCandidate))
-      ? document.querySelector(entrySelector(directCandidate))
-      : null;
-    let targetId = directEl ? directCandidate : resolveVisibleEntryId(directCandidate, allKnownEntries());
+    const sourceId = opts?.sourceId || rawId, candId = opts?.targetId || rawId;
+    const findDirect = (id) => (isPendingChatDelete(rawId) || isPendingChatDelete(id)) ? null : document.querySelector(entrySelector(id));
+    let targetId = findDirect(candId) ? candId : resolveVisibleEntryId(candId, allKnownEntries());
     if (!targetId) return;
     const originSc = $("#super-thread")?.parentElement;
     let originEntryId = typeof opts?.recordReturn === "string" ? opts.recordReturn : (opts?.originEntryId || "");
@@ -1740,11 +1737,8 @@
     };
 
     const resolveAndFind = () => {
-      const entries = chatEntries();
-      const known = allKnownEntries();
-      const directSel = entrySelector(targetId);
-      const directHit = (isPendingChatDelete(rawId) || isPendingChatDelete(targetId)) ? null : document.querySelector(directSel);
-      if (directHit) return { el: directHit, entries, sel: directSel };
+      const entries = chatEntries(), known = allKnownEntries(), directHit = findDirect(targetId);
+      if (directHit) return { el: directHit, entries, sel: entrySelector(targetId) };
       let nextId = resolveVisibleEntryId(targetId, known);
       if (nextId === targetId && sourceId && sourceId !== targetId) {
         const fromSrc = resolveVisibleEntryId(sourceId, known);
@@ -1754,45 +1748,30 @@
         targetId = nextId;
         if (activeJump?.seq === seq) activeJump.targetId = targetId;
       }
-      const curSel = entrySelector(targetId);
-      const el = (isPendingChatDelete(rawId) || isPendingChatDelete(targetId)) ? null : document.querySelector(curSel);
-      return { el, entries, sel: curSel };
+      return { el: findDirect(targetId), entries, sel: entrySelector(targetId) };
     };
 
-    let found = resolveAndFind();
-    let switchedWindow = false;
+    let found = resolveAndFind(), switchedWindow = false;
     if (!found.el && activeThreadRoot) {
       if (typeof resolveTargetInActiveTopicSync === "function") {
         let res = resolveTargetInActiveTopicSync(targetId);
-        if (res?.status === "probe" && typeof probeTargetInActiveTopicServer === "function") {
+        if (res?.status === "probe") {
           res = await probeTargetInActiveTopicServer(targetId, res.curTh, res.curKey, isCanceled);
           if (isCanceled() || res?.status === "canceled") return;
         }
         if (res?.status === "mounted" || res?.status === "switched") {
-          if (res.status === "mounted" && candidateOrigin && originSc) {
-            candidateOrigin.scrollTop = originSc.scrollTop;
-          } else if (res.status === "switched") {
-            switchedWindow = true;
-            if (candidateOrigin) {
-              candidateOrigin.fromTopicWindow = true;
-              candidateOrigin.fromBottom = false;
-            }
-          }
+          if (res.status === "mounted" && candidateOrigin && originSc) candidateOrigin.scrollTop = originSc.scrollTop;
+          else if (res.status === "switched") { switchedWindow = true; if (candidateOrigin) { candidateOrigin.fromTopicWindow = true; candidateOrigin.fromBottom = false; } }
           found = resolveAndFind();
-        } else if (opts?.fromTopicQuote && res?.otherTopic?.rootId && typeof openThreadDrawer === "function") {
+        } else if (opts?.fromTopicQuote && res?.otherTopic?.rootId) {
           cancelActiveJump(false);
-          if (res.otherTopic.staged && typeof commitStagedTopic === "function") {
-            commitStagedTopic(res.otherTopic.staged, targetId, targetId, res.otherTopic.topic || "", { fromTopicQuote: true }, activeThreadRoot);
-          } else {
-            openThreadDrawer(res.otherTopic.rootId, targetId, targetId, res.otherTopic.topic ? { fallbackTopic: res.otherTopic.topic } : undefined);
-          }
+          const ot = res.otherTopic;
+          if (ot.staged) commitStagedTopic(ot.staged, targetId, targetId, ot.topic || "", { fromTopicQuote: true }, activeThreadRoot);
+          else openThreadDrawer(ot.rootId, targetId, targetId, ot.topic ? { fallbackTopic: ot.topic } : undefined);
           return;
         }
       }
-      if (!found.el && activeThreadRoot && typeof exitTopicFilter === "function") {
-        exitTopicFilter({ skipRestoreMain: true });
-        found = resolveAndFind();
-      }
+      if (!found.el && activeThreadRoot) { exitTopicFilter({ skipRestoreMain: true }); found = resolveAndFind(); }
     }
     let m = found.el;
     let sel = found.sel;
