@@ -3625,8 +3625,9 @@ window.__collieRegisterPanels = function(__H) {
   }
 
   // ── 1-on-1 Pals conversation view (reuses GET /api/super/peers/{id}/messages) ──
-  const PEER_CHAT_LONG_CHARS = 360;
+  const PEER_CHAT_LONG_CHARS = 340;
   const PEER_CHAT_LONG_LINES = 8;
+  const PEER_CHAT_GROUP_GAP_MS = 15 * 60 * 1000;
 
   function peerDeliveryStatusInfo(msg) {
     if (!msg || msg.direction !== "out") return null;
@@ -3647,23 +3648,67 @@ window.__collieRegisterPanels = function(__H) {
   }
 
   function isPeerChatBodyLong(text) {
-    const s = String(text || "");
-    if (s.length > PEER_CHAT_LONG_CHARS) return true;
-    let lines = 1;
-    for (let i = 0; i < s.length; i++) {
-      if (s.charCodeAt(i) === 10 && ++lines > PEER_CHAT_LONG_LINES) return true;
+    const s = String(text || "").trim();
+    if (!s) return false;
+    if (s.length > 460) return true;
+    const lines = s.split("\n");
+    if (lines.length > PEER_CHAT_LONG_LINES) return true;
+    let visualLines = 0;
+    let wideUnits = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (!ln.trim()) {
+        visualLines += 0.65;
+        continue;
+      }
+      let w = 0;
+      for (let j = 0; j < ln.length; j++) {
+        w += ln.charCodeAt(j) > 0x2e7f ? 1 : 0.54;
+      }
+      wideUnits += w;
+      visualLines += Math.max(1, Math.ceil(w / 36));
+      if (visualLines > PEER_CHAT_LONG_LINES + 0.5) return true;
     }
-    return false;
+    return wideUnits > PEER_CHAT_LONG_CHARS;
   }
 
-  function truncatePeerChatBody(text) {
-    const s = String(text || "");
-    const lines = s.split("\n");
-    let clipped = lines.length > PEER_CHAT_LONG_LINES ? lines.slice(0, PEER_CHAT_LONG_LINES).join("\n") : s;
-    if (clipped.length > PEER_CHAT_LONG_CHARS) {
-      clipped = clipped.slice(0, PEER_CHAT_LONG_CHARS).trimEnd();
+  function peerChatKindKey(kind) {
+    const k = String(kind || "").toLowerCase();
+    if (k === "fyi") return "fyi";
+    if (k === "assist" || k === "handoff") return "assist";
+    if (k === "reply") return "reply";
+    if (k === "ack") return "ack";
+    return k ? "ask" : "";
+  }
+
+  function peerHistorySubtitle(p, d) {
+    const isRevoked = p?.status === "revoked_by_peer";
+    if (isRevoked) return tx("peer.revokedStatus", "已失效 · 需重配");
+    if (p) {
+      const subParts = [];
+      const modeShort = peerModeInfo(p.mode || "advise").short;
+      if (modeShort) subParts.push(modeShort);
+      if (p.status === "paused") {
+        subParts.push(tx("peer.pausedStatus", "已暂停接收"));
+      } else if (p.status === "pending_incoming") {
+        subParts.push(tx("peer.row.pendingIn", "待你审批"));
+      } else if (p.status === "pending_outgoing") {
+        subParts.push(tx("peer.row.pendingOut", "等待对方通过"));
+      } else if (p.auto_approve_send === true || p.auto_approve_by_env === true) {
+        subParts.push(tx("peer.historySubAutoSend", "自动发信"));
+      }
+      if (subParts.length) return subParts.join(" · ");
     }
-    return clipped + "…";
+    return d.historyLoading
+      ? tx("peer.historyLoading", "正在加载往来对话…")
+      : tx("peer.historySubEmpty", "双人专属往来视图");
+  }
+
+  function renderPeerChatBodyHTML(text) {
+    const s = String(text || "");
+    if (!s) return "";
+    if (typeof md === "function") return md(s, { untrustedBasic: true });
+    return `<p>${esc(s)}</p>`;
   }
 
   function syncPeerHistoryHeader() {
@@ -3688,22 +3733,14 @@ window.__collieRegisterPanels = function(__H) {
       if (iconEl) iconEl.innerHTML = `<span class="pm-hist-av">${peerAvatarImgHTML(p || d.historyPeerId, peerName)}</span>`;
       if (titleEl) titleEl.textContent = peerName;
       if (stateEl) stateEl.innerHTML = "";
-      if (subEl) {
-        const countStr = d.historyTotal > 0
-          ? tx("peer.historySubCount", "共 {n} 条往来", { n: d.historyTotal })
-          : d.historyLoading
-            ? tx("peer.historyLoading", "正在加载往来对话…")
-            : tx("peer.historySubEmpty", "双人专属往来视图");
-        const modePart = p && !isRevoked ? peerModeInfo(p.mode || "advise").short : (isRevoked ? tx("peer.revokedStatus", "已失效 · 需重配") : "");
-        subEl.textContent = modePart ? `${countStr} · ${modePart}` : countStr;
-      }
+      if (subEl) subEl.textContent = peerHistorySubtitle(p, d);
       if (footEl) {
         footEl.innerHTML = `<div class="pm-hist-foot">
-          <button type="button" class="btn ghost small" id="peer-hist-search">
+          <button type="button" class="btn ghost small pm-hist-search-btn" id="peer-hist-search">
             <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
             <span>${esc(tx("peer.historyFooterSearch", "在主对话中搜索"))}</span>
           </button>
-          ${!isRevoked ? `<button type="button" class="btn primary small" id="peer-hist-compose">${esc(tx("peer.composeMenu", "发消息"))}</button>` : ""}
+          ${!isRevoked ? `<button type="button" class="btn primary small pm-hist-compose-btn" id="peer-hist-compose">${esc(tx("peer.composeMenu", "发消息"))}</button>` : ""}
         </div>`;
         $("#peer-hist-search", footEl)?.addEventListener("click", () => searchPeerInChat(d.historyPeerId, { fallbackName: peerName }));
         $("#peer-hist-compose", footEl)?.addEventListener("click", () => composeToPeer(d.historyPeerId, peerName));
@@ -3733,7 +3770,6 @@ window.__collieRegisterPanels = function(__H) {
 
     const p = d.historyPeer || (d.data?.peers || []).find((x) => x.id === d.historyPeerId) || null;
     const peerName = p?.name || d.historyFallbackName || d.historyPeerId;
-    const selfName = d.data?.hub_name || identityDisplayName() || tx("peer.historyYou", "我的 Collie");
     const isRevoked = p?.status === "revoked_by_peer";
 
     if (d.historyLoading && !d.historyMsgs.length) {
@@ -3752,7 +3788,7 @@ window.__collieRegisterPanels = function(__H) {
       slot.innerHTML = `<div class="pm-hist-empty">
         <h3>${esc(tx("peer.historyEmptyTitle", "还没有双人往来记录"))}</h3>
         <p>${esc(tx("peer.historyEmptyDesc", "与「{name}」互相发送的消息都会沉淀在这里，方便随时回顾与截屏分享。", { name: peerName }))}</p>
-        ${!isRevoked ? `<button type="button" class="btn primary small" id="peer-hist-empty-compose">${esc(tx("peer.composeMenu", "发消息"))}</button>` : ""}
+        ${!isRevoked ? `<button type="button" class="btn primary small pm-hist-compose-btn" id="peer-hist-empty-compose">${esc(tx("peer.composeMenu", "发消息"))}</button>` : ""}
       </div>`;
       $("#peer-hist-empty-compose", slot)?.addEventListener("click", () => composeToPeer(d.historyPeerId, peerName));
       return;
@@ -3761,8 +3797,9 @@ window.__collieRegisterPanels = function(__H) {
     // API returns newest-first; render chronologically oldest -> newest for natural chat reading.
     const chrono = [...d.historyMsgs].sort((a, b) => (+new Date(a.created_at || 0) || 0) - (+new Date(b.created_at || 0) || 0));
     const peerAvHTML = peerAvatarImgHTML(p || d.historyPeerId, peerName);
-    const selfAvHTML = collieAvatarImgHTML();
     let lastDay = "";
+    let lastDir = "";
+    let lastTs = 0;
     const parts = [];
     if (d.historyHasMore) {
       parts.push(`<div class="pm-chat-more">
@@ -3773,45 +3810,66 @@ window.__collieRegisterPanels = function(__H) {
       const m = chrono[i];
       const msgId = String(m.msg_id || `m_${i}`);
       const ts = +new Date(m.created_at || 0);
-      const dk = Number.isFinite(ts) && ts > 0 ? localDayKey(ts) : "";
+      const validTs = Number.isFinite(ts) && ts > 0;
+      const dk = validTs ? localDayKey(ts) : "";
+      const timeShort = validTs ? hhmm(ts) : "";
+      const timeFull = validTs ? fullTime(ts) : "";
+      let brokeGroup = false;
       if (dk && dk !== lastDay) {
         lastDay = dk;
+        brokeGroup = true;
         parts.push(`<div class="pm-chat-day"><span>${esc(daySepLabel(ts))}</span></div>`);
+      } else if (validTs && lastTs > 0 && (ts - lastTs) >= PEER_CHAT_GROUP_GAP_MS && timeShort) {
+        brokeGroup = true;
+        parts.push(`<div class="pm-chat-time-sep"><time datetime="${esc(m.created_at || "")}" title="${esc(timeFull)}">${esc(timeShort)}</time></div>`);
       }
       const isOut = m.direction === "out";
+      const dir = isOut ? "out" : "in";
+      const isGroupStart = brokeGroup || lastDir !== dir;
+      lastDir = dir;
+      if (validTs) lastTs = ts;
+
       const rawTitle = String(m.title || m.subject || "").trim();
       const rawBody = String(m.body || "").trim();
       const fullText = rawBody || rawTitle || "";
       const showSubj = shouldShowPeerSubject(rawTitle, rawBody);
       const isLong = isPeerChatBodyLong(fullText);
       const expanded = d.historyExpandedIds.has(msgId);
-      const displayText = isLong && !expanded ? truncatePeerChatBody(fullText) : fullText;
+      const bodyHtml = renderPeerChatBodyHTML(fullText);
       const kindLbl = m.kind ? peerEventKindBadge(m.kind) : "";
+      const kindKey = peerChatKindKey(m.kind);
       const stInfo = peerDeliveryStatusInfo(m);
-      const timeShort = Number.isFinite(ts) && ts > 0 ? hhmm(ts) : "";
-      const timeFull = Number.isFinite(ts) && ts > 0 ? fullTime(ts) : "";
       const isAnchor = !!(d.historyAnchorMsgId && d.historyAnchorMsgId === msgId);
       const copied = d.historyCopiedId === msgId;
-      const speaker = isOut ? selfName : peerName;
+      const copyLbl = copied ? tx("peer.historyCopied", "已复制") : tx("peer.historyCopy", "复制");
 
-      parts.push(`<article class="pm-chat-row ${isOut ? "is-out" : "is-in"}${isAnchor ? " is-anchor" : ""}" data-pm-msg-id="${esc(msgId)}">
-        <div class="pm-chat-av" aria-hidden="true">${isOut ? selfAvHTML : peerAvHTML}</div>
+      parts.push(`<article class="pm-chat-row ${isOut ? "is-out" : "is-in"}${isGroupStart ? " is-group-start" : " is-cont"}${isAnchor ? " is-anchor" : ""}" data-pm-msg-id="${esc(msgId)}">
+        ${!isOut ? (isGroupStart
+          ? `<div class="pm-chat-av" aria-hidden="true">${peerAvHTML}</div>`
+          : `<div class="pm-chat-av is-spacer" aria-hidden="true"></div>`) : ""}
         <div class="pm-chat-col">
-          <div class="pm-chat-who">
-            <span class="pm-chat-name">${esc(speaker)}</span>
-            ${kindLbl ? `<span class="pm-chat-kind">${esc(kindLbl)}</span>` : ""}
-          </div>
           <div class="pm-chat-bubble">
-            ${showSubj ? `<div class="pm-chat-subj">${esc(rawTitle)}</div>` : ""}
-            <div class="pm-chat-body">${esc(displayText)}</div>
-            ${isLong ? `<button type="button" class="pm-chat-expand" data-pm-hist-expand="${esc(msgId)}" aria-expanded="${expanded ? "true" : "false"}">${esc(expanded ? tx("peer.historyCollapse", "收起") : tx("peer.historyExpand", "展开全文"))}</button>` : ""}
-          </div>
-          <div class="pm-chat-meta tnum">
-            ${timeShort ? `<time datetime="${esc(m.created_at || "")}" title="${esc(timeFull)}">${esc(timeShort)}</time>` : ""}
-            ${stInfo ? `<span class="pm-chat-status ${stInfo.cls}">${esc(stInfo.label)}</span>` : ""}
-            <button type="button" class="pm-chat-copy" data-pm-hist-copy="${esc(msgId)}" title="${esc(tx("peer.historyCopy", "复制消息"))}">${esc(copied ? tx("peer.historyCopied", "已复制") : tx("peer.historyCopy", "复制"))}</button>
+            ${(showSubj || kindLbl) ? `<div class="pm-chat-head${showSubj ? "" : " is-kind-only"}">
+              ${kindLbl ? `<span class="pm-chat-kind${kindKey ? ` is-${esc(kindKey)}` : ""}">${esc(kindLbl)}</span>` : ""}
+              ${showSubj ? `<div class="pm-chat-subj">${esc(rawTitle)}</div>` : ""}
+            </div>` : ""}
+            <div class="pm-chat-body${isLong && !expanded ? " is-collapsed" : ""}">${bodyHtml}</div>
+            ${(isLong || stInfo || timeShort) ? `<div class="pm-chat-foot${isLong ? " has-expand" : ""}">
+              ${isLong ? `<button type="button" class="pm-chat-expand" data-pm-hist-expand="${esc(msgId)}" aria-expanded="${expanded ? "true" : "false"}"><span>${esc(expanded ? tx("peer.historyCollapse", "收起") : tx("peer.historyExpand", "展开全文"))}</span><svg class="pm-chat-expand-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg></button>` : ""}
+              ${(stInfo || timeShort) ? `<div class="pm-chat-stamp tnum">
+                ${stInfo ? `<span class="pm-chat-status ${stInfo.cls}">${esc(stInfo.label)}</span>` : ""}
+                ${stInfo && timeShort ? `<span class="pm-chat-dot" aria-hidden="true">·</span>` : ""}
+                ${timeShort ? `<time datetime="${esc(m.created_at || "")}" title="${esc(timeFull)}">${esc(timeShort)}</time>` : ""}
+              </div>` : ""}
+            </div>` : ""}
           </div>
         </div>
+        <button type="button" class="pm-chat-copy${copied ? " is-copied" : ""}" data-pm-hist-copy="${esc(msgId)}" aria-label="${esc(copyLbl)}" title="${esc(tx("peer.historyCopy", "复制消息"))}">
+          ${copied
+            ? `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`
+            : `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>`}
+          <span class="pm-chat-copy-lbl">${esc(copyLbl)}</span>
+        </button>
       </article>`);
     }
     slot.innerHTML = `<div class="pm-chat-list">${parts.join("")}</div>`;
@@ -3825,9 +3883,13 @@ window.__collieRegisterPanels = function(__H) {
       btn.addEventListener("click", () => {
         const mid = btn.dataset.pmHistExpand;
         if (!mid) return;
+        const wasFocused = typeof document !== "undefined" && document.activeElement === btn;
         if (d.historyExpandedIds.has(mid)) d.historyExpandedIds.delete(mid);
         else d.historyExpandedIds.add(mid);
         renderPeerHistory({ scrollMode: "preserve" });
+        if (wasFocused) {
+          slot.querySelector(`[data-pm-hist-expand="${CSS.escape(mid)}"]`)?.focus?.({ preventScroll: true });
+        }
       });
     });
     slot.querySelectorAll("[data-pm-hist-copy]").forEach((btn) => {
