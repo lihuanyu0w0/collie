@@ -1488,41 +1488,59 @@ var errWorkerReportUnknownPane = errors.New("could not tell which worker you are
 // restarts and restores a bare `agy --conversation <id>` pane). Requires a
 // known sessionID so conversation history is never lost.
 func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, canon, sessionID string) bool {
+	_, ok := sp.relaunchWorkerLossless(ctx, ref, canon, sessionID, false)
+	return ok
+}
+
+// relaunchWorkerLossless closes a worker's pane and relaunches it via
+// resumeArgs(canon, sessionID) without losing conversation history. When
+// network is true, it targets retrying workers for 2nd+ network-error retries.
+func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, canon, sessionID string, network bool) (workerRef, bool) {
 	name, oldPane := ref.name, ref.paneID
 	sessionID = strings.TrimSpace(sessionID)
-	if sp == nil || sp.s == nil || sp.s.herdr == nil || name == "" || oldPane == "" || sessionID == "" || !isNativeBypassCheckedKind(canon) {
-		return false
+	reason := "bypass"
+	if network {
+		reason = "network-retry"
+	}
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || name == "" || oldPane == "" || sessionID == "" ||
+		(!network && !isNativeBypassCheckedKind(canon)) || len(resumeArgs(canon, sessionID)) == 0 {
+		return ref, false
 	}
 	now := sp.now()
 	sp.mu.Lock()
 	w := sp.activeWorkerForRefLocked(ref)
-	if w == nil || (w.Status != workerStatusIdle && w.Status != workerStatusDone) || sp.isQuarantinedWorkerLocked(w) {
+	statusOK := w != nil && ((network && w.Status == workerStatusRetrying) ||
+		(!network && (w.Status == workerStatusIdle || w.Status == workerStatusDone)))
+	if !statusOK || sp.isQuarantinedWorkerLocked(w) {
 		sp.mu.Unlock()
-		return false
+		return ref, false
 	}
 	if sp.bypassRelaunching[name] {
 		sp.mu.Unlock()
-		return false
+		return ref, false
 	}
-	if sp.bypassRelaunchAt == nil {
-		sp.bypassRelaunchAt = map[string]time.Time{}
-	}
-	if last := sp.bypassRelaunchAt[name]; !last.IsZero() && now.Sub(last) < 45*time.Second {
-		sp.mu.Unlock()
-		return false
+	if !network {
+		if sp.bypassRelaunchAt == nil {
+			sp.bypassRelaunchAt = map[string]time.Time{}
+		}
+		if last := sp.bypassRelaunchAt[name]; !last.IsZero() && now.Sub(last) < 45*time.Second {
+			sp.mu.Unlock()
+			return ref, false
+		}
+		sp.bypassRelaunchAt[name] = now
+		delete(sp.workerNeedsBypassRelaunch, name)
 	}
 	if sp.bypassRelaunching == nil {
 		sp.bypassRelaunching = map[string]bool{}
 	}
 	sp.bypassRelaunching[name] = true
-	sp.bypassRelaunchAt[name] = now
-	delete(sp.workerNeedsBypassRelaunch, name)
 	obs := sp.observeWorkerLocked(w)
 	wsID, cwd, machine := w.WorkspaceID, w.Cwd, workerMachineID(w)
 	wKind, wModel, wEffort := w.Kind, w.Model, w.Effort
 	if wModel == "" && wEffort == "" && w.Run != nil {
 		wModel, wEffort = w.Run[0], w.Run[1]
 	}
+	askPerms := network && sp.st.Settings.AskPermissions
 	engDefaults := maps.Clone(sp.st.Settings.EngineDefaultEfforts)
 	sp.mu.Unlock()
 	bin := sp.binForTarget(name)
@@ -1533,6 +1551,10 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		sp.mu.Unlock()
 	}()
 
+	if err := sp.s.agentMissing(machine, canon); err != nil {
+		log.Printf("worker %s %s relaunch skipped (kind=%s): %v", name, reason, canon, err)
+		return ref, false
+	}
 	if wsID == "" {
 		var p Pane
 		if sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": oldPane}, &struct {
@@ -1542,18 +1564,24 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		}
 	}
 	if !sp.workerObservationCurrent(obs) {
-		return false
+		return ref, false
 	}
 	if wsID != "" {
 		closeCtx, closeCancel := context.WithTimeout(ctx, 8*time.Second)
 		_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
 		closeCancel()
 	}
+	sp.s.herdr.ForgetPane(oldPane)
 	if !sp.workerObservationCurrent(obs) {
-		return false
+		return ref, false
 	}
 
-	wargs := withBypass(modelArgsWithDefaults(wKind, wModel, wEffort, engDefaults), wKind, false)
+	wargs := withBypass(modelArgsWithDefaults(wKind, wModel, wEffort, engDefaults), wKind, askPerms)
+	if machine == "" && sp.s != nil {
+		if p := sp.s.localStandalonePlugin(canon); p != nil {
+			wargs = withBypassPlugin(modelArgsForPlugin(p, wModel, wEffort), p, askPerms)
+		}
+	}
 	args := append(resumeArgs(canon, sessionID), wargs...)
 	if canon == "claude" {
 		args = append(args, "--allowedTools", strings.Join(collieAllow(bin), ","))
@@ -1564,18 +1592,29 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 
 	var he *HerdrError
 	if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
-		log.Printf("worker %s bypass relaunch failed (kind=%s session=%s): %v", name, canon, sessionID, err)
-		sp.mu.Lock()
-		if sp.observedWorkerLocked(obs) != nil {
-			if sp.workerNeedsBypassRelaunch == nil {
-				sp.workerNeedsBypassRelaunch = map[string]bool{}
-			}
-			sp.workerNeedsBypassRelaunch[name] = true
+		if newWS != "" {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": newWS}, nil)
+			closeCancel()
 		}
-		sp.mu.Unlock()
-		return false
+		if newPane != "" {
+			sp.s.herdr.ForgetPane(newPane)
+		}
+		log.Printf("worker %s %s relaunch failed (kind=%s session=%s): %v", name, reason, canon, sessionID, err)
+		if !network {
+			sp.mu.Lock()
+			if sp.observedWorkerLocked(obs) != nil {
+				if sp.workerNeedsBypassRelaunch == nil {
+					sp.workerNeedsBypassRelaunch = map[string]bool{}
+				}
+				sp.workerNeedsBypassRelaunch[name] = true
+			}
+			sp.mu.Unlock()
+		}
+		return ref, false
 	}
 
+	var newRef workerRef
 	sp.mu.Lock()
 	if cur := sp.observedWorkerLocked(obs); cur != nil {
 		sp.bindWorkerLocked(cur, newPane, newWS, sessionID)
@@ -1585,6 +1624,7 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		sp.workerReadyAt[name] = time.Now()
 		delete(sp.workerMissed, name)
 		sp.clearWorkerBlockedLocked(name)
+		newRef = sp.workerRefLocked(cur)
 		sp.changedLocked()
 	} else {
 		sp.mu.Unlock()
@@ -1593,7 +1633,7 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 			_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": newWS}, nil)
 			cancel()
 		}
-		return false
+		return ref, false
 	}
 	if sp.bypassVerified == nil {
 		sp.bypassVerified = map[string]bool{}
@@ -1601,7 +1641,7 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 	delete(sp.bypassVerified, oldPane)
 	delete(sp.bypassVerifiedPID, oldPane)
 	delete(sp.bypassCheckedAt, oldPane)
-	if newPane != "" {
+	if !askPerms && newPane != "" {
 		sp.bypassVerified[newPane] = true
 		delete(sp.bypassVerifiedPID, newPane)
 		if sp.bypassCheckedAt == nil {
@@ -1614,8 +1654,8 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 	if hasDB {
 		sp.flush()
 	}
-	log.Printf("worker %s bypass relaunch succeeded: kind=%s pane=%s->%s session=%s", name, canon, oldPane, newPane, sessionID)
-	return true
+	log.Printf("worker %s %s relaunch succeeded: kind=%s pane=%s->%s session=%s", name, reason, canon, oldPane, newPane, sessionID)
+	return newRef, true
 }
 
 // workerLabels returns the display labels of active workers, keyed by pane_id

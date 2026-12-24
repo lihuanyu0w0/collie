@@ -438,7 +438,7 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
-	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region")
+	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region" || sp.routerErr.Code == "network")
 	sp.mu.Unlock()
 
 	forceBusy := body.Force && errors.Is(preflightErr, ErrHandoverRouterBusy)
@@ -539,7 +539,7 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
-	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region")
+	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region" || sp.routerErr.Code == "network")
 	sp.broadcastSSELocked()
 	sp.mu.Unlock()
 
@@ -684,6 +684,7 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	wasAuthErr := sp.routerErr != nil && sp.routerErr.Code == "auth"
 	wasRegionErr := sp.routerErr != nil && sp.routerErr.Code == "region"
 	sp.routerErr = nil
+	sp.routerNeedsNetRebuild = false
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 	resolvedSwitchIDs := sp.resolveOpenSwitchCardsLocked("已切至 "+sp.formatRouterTargetLabel(webKind, model), now)

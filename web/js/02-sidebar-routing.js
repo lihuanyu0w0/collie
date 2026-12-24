@@ -789,6 +789,15 @@
     if (isHubSwitchPopOpen()) renderHubSwitchPopBody();
   }
 
+  function routerErrorHeadState(r) {
+    const code = r && r.error ? r.error.code : "";
+    if (!code) return null;
+    if (code === "auth" && !r.alive) return { dot: "blocked", human: tx("collie.head.cliAuthNeeded", "底层引擎待登录") };
+    if (code === "region") return { dot: "blocked", human: tx("collie.head.regionBlocked", "地区受限") };
+    if (code === "network") return { dot: "blocked", human: tx("collie.head.networkError", "网络异常") };
+    return null;
+  }
+
   function renderSide() {
     sideRenderedOnce = true;
     const allEntries = chatEntries();
@@ -828,9 +837,11 @@
     const r = sup.router || {};
     const active = sup.workers.filter((w) => !w.ended);
     const running = active.filter(workerBusy).length;
+    const navBusy = r.status === "working" || r.status === "waiting" || r.status === "starting" || r.status === "dreaming" || r.status === "blocked" || r.status === "failed";
+    const navErr = !navBusy && !sup.paused ? routerErrorHeadState(r) : null;
     const navStText = r.turn_kind === "background" && (r.status === "working" || r.status === "waiting" || r.status === "starting")
       ? tx("collie.head.background")
-      : collieStatus(r.status);
+      : (navErr ? navErr.human : collieStatus(r.status));
     syncNavCollieLabel();
     setText($("#nav-collie-sub"), navStText + (running ? tx("side.runningTasks", "", { n: running }) : active.length ? tx("side.dispatchedTasks", "", { n: active.length }) : ""));
     const intErr = Math.max(0, Number(sup.integrations_summary?.error) || 0) + Math.max(0, Number(sup.plugins_summary?.error) || 0);
@@ -853,7 +864,7 @@
     for (const el of [$("#nav-auto"), $("#rail-auto")]) {
       if (el && el.title !== autoTip) el.title = autoTip;
     }
-    const dotCls = "dot " + collieDot(r.status);
+    const dotCls = "dot " + (navErr ? navErr.dot : collieDot(r.status));
     if ($("#nav-collie-dot").className !== dotCls) $("#nav-collie-dot").className = dotCls;
     syncNavPendingBadge(allEntries);
     // Keep #nav-int-err hidden: error count lives once in #nav-auto-sub to avoid duplicate digits (#t23443).

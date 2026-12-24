@@ -1215,8 +1215,12 @@ func (sp *Super) commitHumanRetryLocked(next *Super, primary, paired *Entry) err
 		sp.routerSilentAck = nil
 	}
 	if sp.routerErr != nil && (sp.routerErr.Code != "auth" || (!sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second)) {
-		sp.routerErr = nil
-		sp.routerLaunchAt = time.Time{}
+		if sp.routerErr.Code == "network" {
+			sp.routerNeedsNetRebuild = true
+		} else {
+			sp.routerErr = nil
+			sp.routerLaunchAt = time.Time{}
+		}
 	}
 	sp.webTypingUntil = time.Time{}
 	return nil

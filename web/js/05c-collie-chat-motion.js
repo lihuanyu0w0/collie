@@ -1431,7 +1431,8 @@
     if (collieId) superLastCollieId = collieId;
     const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
-    const errBlocked = authBlocked || regionBlocked;
+    const networkBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "network");
+    const errBlocked = authBlocked || regionBlocked || networkBlocked;
     const persistentState = r.status === "blocked" || r.status === "dreaming";
     const chatTurn = isWaitingCollieReply(r);
     const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend(allEntries));

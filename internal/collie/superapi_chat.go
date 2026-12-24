@@ -419,6 +419,8 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if sp.routerErr != nil && sp.routerErr.Code == "auth" && !sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second {
 		sp.routerErr = nil
 		sp.routerLaunchAt = time.Time{}
+	} else if sp.routerErr != nil && sp.routerErr.Code == "network" {
+		sp.routerNeedsNetRebuild = true
 	}
 	if trigChannel == "" {
 		sp.webTypingUntil = time.Time{}

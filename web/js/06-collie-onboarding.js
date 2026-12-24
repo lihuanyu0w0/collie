@@ -81,6 +81,10 @@
     const hint = ONB_HINT[code] || ONB_HINT.generic;
     return { text: tx(hint.key, hint.zh) };
   }
+  const ROUTER_RETRY_ICO = `<svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  function renderRouterNoticeCard({ cls = "", code, kind, title, stepHTML, retryAct, retryLabel, switchLabel }) {
+    return `<div class="router-auth-note${cls}" role="note" data-router-auth-code="${esc(code)}" data-router-auth-kind="${esc(kind)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(title)}</span></div><div class="ra-step">${stepHTML}</div></div><div class="ra-actions"><button type="button" class="ask-login-retry" data-act="${esc(retryAct)}">${ROUTER_RETRY_ICO}<span class="ask-login-retry-label">${esc(retryLabel)}</span></button><button type="button" class="ra-switch" data-act="open-engine-pop">${esc(switchLabel)}</button></div></div>`;
+  }
   function routerAuthNoticeError(r) {
     if (!r || r.alive || r.status === "starting") return null;
     if (!r.error || r.error.code !== "auth") return null;
@@ -90,15 +94,16 @@
     const err = routerAuthNoticeError(r);
     if (!err) return "";
     const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
-    const titleText = err.reason === "not_signed_in"
+    const title = err.reason === "not_signed_in"
       ? tx("collie.authNotice.titleNotSignedIn", "你已登录 Collie，但底层 {engine} CLI（{bin}）尚未登录", { engine: meta.engine, bin: meta.bin })
       : tx("collie.authNotice.titleExpired", "你已登录 Collie，但底层 {engine} CLI（{bin}）登录态已失效", { engine: meta.engine, bin: meta.bin });
     const cmdChip = `<span class="ra-cmd-wrap"><code class="ask-login-cmd">${esc(meta.cmd)}</code><button type="button" class="ra-copy" data-act="copy-cli-cmd" data-cmd="${esc(meta.cmd)}" aria-label="${esc(tx("collie.authNotice.copyAria", "复制终端登录命令 {cmd}", { cmd: meta.cmd }))}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><span class="ra-copy-tip" role="status"></span></span>`;
-    const stepTpl = tx("collie.authNotice.step", "请先在电脑终端运行 {cmd} 完成登录，再点「我已登录，重试」（排队中的消息不会丢）。");
-    const stepHTML = esc(stepTpl).replace("{cmd}", cmdChip);
-    const retryBtn = `<button type="button" class="ask-login-retry" data-act="login-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("collie.askLoginRetry", "我已登录，重试"))}</span></button>`;
-    const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("collie.authNotice.switchEngine", "切换引擎"))}</button>`;
-    return `<div class="router-auth-note" role="note" data-router-auth-code="auth" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${stepHTML}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
+    const stepHTML = esc(tx("collie.authNotice.step", "请先在电脑终端运行 {cmd} 完成登录，再点「我已登录，重试」（排队中的消息不会丢）。")).replace("{cmd}", cmdChip);
+    return renderRouterNoticeCard({
+      code: "auth", kind: meta.wk, title, stepHTML,
+      retryAct: "login-retry", retryLabel: tx("collie.askLoginRetry", "我已登录，重试"),
+      switchLabel: tx("collie.authNotice.switchEngine", "切换引擎"),
+    });
   }
   function routerRegionNoticeError(r) {
     if (!r || r.status === "starting" || r.status === "working") return null;
@@ -109,11 +114,30 @@
     const err = routerRegionNoticeError(r);
     if (!err) return "";
     const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
-    const titleText = tx("collie.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）");
-    const stepText = tx("collie.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。");
-    const retryBtn = `<button type="button" class="ask-login-retry" data-act="region-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("collie.regionNotice.retry", "重试"))}</span></button>`;
-    const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("collie.regionNotice.switchEngine", "切换其他引擎"))}</button>`;
-    return `<div class="router-auth-note router-region-note" role="note" data-router-auth-code="region" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${esc(stepText)}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
+    return renderRouterNoticeCard({
+      cls: " router-region-note", code: "region", kind: meta.wk,
+      title: tx("collie.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）"),
+      stepHTML: esc(tx("collie.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。")),
+      retryAct: "region-retry", retryLabel: tx("collie.regionNotice.retry", "重试"),
+      switchLabel: tx("collie.regionNotice.switchEngine", "切换其他引擎"),
+    });
+  }
+  function routerNetworkNoticeError(r) {
+    if (!r || r.status === "starting" || r.status === "working") return null;
+    if (!r.error || r.error.code !== "network") return null;
+    return r.error;
+  }
+  function renderRouterNetworkNotice(r) {
+    const err = routerNetworkNoticeError(r);
+    if (!err) return "";
+    const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
+    return renderRouterNoticeCard({
+      cls: " router-network-note", code: "network", kind: meta.wk,
+      title: tx("collie.networkNotice.title", "网络连接中断，自动重试后仍未恢复"),
+      stepHTML: esc(tx("collie.networkNotice.step", "可能是切网或 VPN 波动导致，恢复网络后点「重试连接」即可继续（排队消息不会丢）。")),
+      retryAct: "network-retry", retryLabel: tx("collie.networkNotice.retry", "重试连接"),
+      switchLabel: tx("collie.authNotice.switchEngine", "切换引擎"),
+    });
   }
   const ONB_COMPOSER_PH = {
     pick: { key: "collie.onb.composer.pick", zh: "选好引擎并启动后，即可在这里直接对话…" },

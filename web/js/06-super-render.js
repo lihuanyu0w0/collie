@@ -396,7 +396,7 @@
     return count ? `${count}:${h >>> 0}` : "0";
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey = "" }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFilterKey = "" }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
@@ -432,6 +432,7 @@
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
       routerRegionErr ? `${routerRegionErr.code}:${routerRegionErr.kind || ""}:${routerRegionErr.at || ""}` : "",
+      routerNetworkErr ? `${routerNetworkErr.code}:${routerNetworkErr.kind || ""}:${routerNetworkErr.at || ""}` : "",
       shouldShowMobileNudge() ? 1 : 0,
       morningNudge.status || "",
       peerEventBodyRev,
@@ -1792,6 +1793,7 @@
     return {
       key: eKey,
       role: "event",
+      ref: e.ref || "",
       sig,
       msgSig,
       canPromoteEventInPlace: true,
@@ -1810,7 +1812,7 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered = false, topicAfterItems = null }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFiltered = false, topicAfterItems = null }) {
     if (topicFiltered) {
       if (Array.isArray(topicAfterItems) && topicAfterItems.length) {
         for (const it of topicAfterItems) items.push(it);
@@ -1834,6 +1836,15 @@
       }
     }
     if (!anchorWin) {
+      // Collapse immediately adjacent trailing router error bars when an active
+      // router action card is rendered below, keeping a single calm notice layer.
+      if (routerAuthErr || routerRegionErr || routerNetworkErr) {
+        while (items.length) {
+          const tail = items[items.length - 1];
+          if (tail && tail.role === "event" && tail.tone === "error" && tail.ref === ROUTER) items.pop();
+          else break;
+        }
+      }
       const morningItem = renderMorningNudgeItem();
       if (morningItem) items.push(morningItem);
       if (routerAuthErr) {
@@ -1842,6 +1853,9 @@
       } else if (routerRegionErr) {
         const regionSig = `rr|${curLang()}|${routerRegionErr.code}|${routerRegionErr.kind || ""}`;
         items.push({ key: "__router_region__", sig: regionSig, render: () => renderRouterRegionNotice(r) });
+      } else if (routerNetworkErr) {
+        const netSig = `rn|${curLang()}|${routerNetworkErr.code}|${routerNetworkErr.kind || ""}`;
+        items.push({ key: "__router_network__", sig: netSig, render: () => renderRouterNetworkNotice(r) });
       }
     } else if (newerShowRow) {
       items.push({ key: "__newer__", sig: "newer|" + curLang(), render: () => earlierRowHTML("loading") });
@@ -1849,7 +1863,7 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, topicFiltered = false, activeTopicTh = null } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFiltered = false, activeTopicTh = null } = ctx;
     const items = [];
     const topicPages = topicFiltered && typeof getTopicSlicePageItems === "function"
       ? getTopicSlicePageItems(activeTopicTh)
@@ -2090,7 +2104,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered, topicAfterItems: topicPages.afterItems });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, routerNetworkErr, topicFiltered, topicAfterItems: topicPages.afterItems });
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (!it || it.role !== "collie") continue;
@@ -2661,6 +2675,7 @@
     const openFilePathNow = !$("#file-view")?.hidden ? (fvCur?.reqPath || "") : "";
     const routerAuthErr = !onbActiveNow ? routerAuthNoticeError(r) : null;
     const routerRegionErr = !onbActiveNow && !routerAuthErr ? routerRegionNoticeError(r) : null;
+    const routerNetworkErr = !onbActiveNow && !routerAuthErr && !routerRegionErr ? routerNetworkNoticeError(r) : null;
     const willAnchorAtUnread = shouldApplyUnreadAnchor && !!sessionUnreadMarkerId;
     const mainAtBottomForMsg = !anchorWin && !willAnchorAtUnread && (forceBottom || shouldApplyUnreadAnchor || initialBottomLock || stickBottomLock || pre.nearBottom);
     lastMsgNearBottom = mainAtBottomForMsg;
@@ -2670,7 +2685,7 @@
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr, topicFilterKey,
     });
     if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo);
 
@@ -2711,7 +2726,7 @@
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
-          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr,
+          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, routerNetworkErr,
           topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;

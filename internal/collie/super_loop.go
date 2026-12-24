@@ -1353,7 +1353,7 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 }
 
 func (sp *Super) reconcileMissingWorkerLocked(w *Worker, snapAt, now time.Time, plan *tickPlan) {
-	if sp.bypassRelaunching[w.Name] {
+	if sp.bypassRelaunching[w.Name] || (w.Status == workerStatusRetrying && sp.workerRetryTimers[w.Name] != nil) {
 		return
 	}
 	if w.Status == "starting" {
@@ -1883,6 +1883,7 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 	}
 	sp.mu.Lock()
 	retrying := sp.routerRetrying || sp.routerNudgeGraceActiveLocked()
+	needNetRebuild := sp.routerNeedsNetRebuild || (sp.routerErr != nil && sp.routerErr.Code == "network")
 	sp.mu.Unlock()
 	busy := (a.Status == "working" && !stale) || retrying
 	if busy {
@@ -1897,7 +1898,37 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 		sp.mu.Unlock()
 		return
 	}
-	if !busy && sp.shouldDeferDeliveryForHandover(len(fromHuman(list)) > 0, now) {
+	hasHuman := len(fromHuman(list)) > 0
+	if needNetRebuild && hasHuman && a.Status != "starting" {
+		rctx, rcancel := context.WithTimeout(parent, 90*time.Second)
+		rebuilt, _, newPane, _ := sp.relaunchRouterLossless(rctx, a.Pane, a.Kind, a.Session, "network-recover", true)
+		rcancel()
+		if !rebuilt {
+			sp.mu.Lock()
+			sp.routerLaunchAt = sp.now()
+			sp.mu.Unlock()
+			return
+		}
+		sp.mu.Lock()
+		sp.routerNeedsNetRebuild = false
+		if sp.routerErr != nil && sp.routerErr.Code == "network" {
+			sp.routerErr = nil
+		}
+		sp.routerRetries = 0
+		sp.cancelRouterRetryLocked()
+		sp.clearBlockedTriggersLocked()
+		sp.changedLocked()
+		sp.mu.Unlock()
+		if newPane != "" {
+			a.Pane = newPane
+		}
+		a.Status = "idle"
+		a.Ready = true
+		stale = false
+		busy = false
+		live[routerName] = a
+	}
+	if !busy && sp.shouldDeferDeliveryForHandover(hasHuman, now) {
 		return
 	}
 	if !busy && sp.maybeRotateIdleColdRouter(ctx, live, stale, now) {

@@ -177,6 +177,8 @@ type piRPCBridge struct {
 	stderr        io.Writer
 	tty           bool
 	endGraceDelay time.Duration
+	cancelTimeout time.Duration // optional test override (0 = defaultBridgeCancelTimeout)
+	cancelWD      bridgeCancelWatchdog
 
 	cmd      *exec.Cmd
 	rpcIn    io.WriteCloser
@@ -189,8 +191,15 @@ type piRPCBridge struct {
 	nextID   atomic.Int64
 	herdrSeq atomic.Int64
 
+	requestWG sync.WaitGroup
+	loopWG    sync.WaitGroup
+	childDone chan struct{}
+	childErr  error
+
 	pendMu  sync.Mutex
 	pending map[string]chan piRPCResponse
+	// Guarded by pendMu.
+	readClosed bool
 
 	stateMu       sync.Mutex
 	sessionID     string
@@ -235,7 +244,13 @@ func (b *piRPCBridge) run(ctx context.Context) error {
 		b.endGraceDelay = defaultPiEndGraceDelay
 	}
 	b.done = make(chan struct{})
-	defer close(b.done)
+	defer func() {
+		cancel()
+		close(b.done)
+		if b.cmd != nil {
+			b.cleanup()
+		}
+	}()
 
 	if err := os.MkdirAll(b.transcriptDir, 0o700); err != nil {
 		return fmt.Errorf("create transcript dir: %w", err)
@@ -245,12 +260,17 @@ func (b *piRPCBridge) run(ctx context.Context) error {
 	if err := b.startPi(ctx); err != nil {
 		return err
 	}
-	defer b.cleanup()
-
-	childDone := make(chan error, 1)
+	b.childDone = make(chan struct{})
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		b.copyStderr()
+	}()
 	go func() {
 		b.readRPCLoop()
-		childDone <- b.cmd.Wait()
+		<-stderrDone
+		b.childErr = b.cmd.Wait()
+		close(b.childDone)
 	}()
 
 	// 1) Handshake via get_state to obtain sessionId, model, thinkingLevel, sessionName.
@@ -266,9 +286,9 @@ func (b *piRPCBridge) run(ctx context.Context) error {
 	b.printBanner()
 
 	inputReady := make(chan struct{})
-	inputDone := make(chan struct{})
+	b.loopWG.Add(1)
 	go func() {
-		defer close(inputDone)
+		defer b.loopWG.Done()
 		b.inputLoop(ctx, cancel, inputReady)
 	}()
 	<-inputReady
@@ -278,19 +298,20 @@ func (b *piRPCBridge) run(ctx context.Context) error {
 	b.reportSession()
 
 	promptDone := make(chan struct{})
+	b.loopWG.Add(1)
 	go func() {
+		defer b.loopWG.Done()
 		defer close(promptDone)
 		b.promptLoop(ctx)
 	}()
 
+	var runErr error
 	select {
 	case <-ctx.Done():
 	case <-promptDone:
-		cancel()
-	case err := <-childDone:
-		cancel()
-		if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
-			return fmt.Errorf("pi rpc exited: %w", err)
+	case <-b.childDone:
+		if b.childErr != nil && ctx.Err() == nil {
+			runErr = fmt.Errorf("pi rpc exited: %w", b.childErr)
 		}
 	}
 	cancel()
@@ -298,12 +319,20 @@ func (b *piRPCBridge) run(ctx context.Context) error {
 	case <-promptDone:
 	case <-time.After(2 * time.Second):
 	}
-	return nil
+	if runErr == nil && b.cancelWD.expired() {
+		runErr = fmt.Errorf("pi cancel timed out after %s", b.cancelWD.timeoutOrDefault(b.cancelTimeout))
+	}
+	return runErr
 }
 
 func (b *piRPCBridge) startPi(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	rpcArgs := piRPCArgs(b.cfg)
-	cmd := exec.CommandContext(ctx, b.cfg.Bin, rpcArgs...)
+	// The bridge owns shutdown: CommandContext would SIGKILL pi on cancel
+	// before EOF/SIGTERM gives it a chance to flush session state.
+	cmd := exec.Command(b.cfg.Bin, rpcArgs...)
 	cmd.Dir = b.cfg.Cwd
 	cmd.Env = stripHerdrHookEnv(piEnv(os.Environ()))
 	in, err := cmd.StdinPipe()
@@ -325,7 +354,6 @@ func (b *piRPCBridge) startPi(ctx context.Context) error {
 		bumpProcessOOMScoreAdj(cmd.Process.Pid, workerOOMScoreAdj)
 	}
 	b.cmd, b.rpcIn, b.rpcOut, b.rpcErr = cmd, in, out, errPipe
-	go b.copyStderr()
 	return nil
 }
 
@@ -550,12 +578,16 @@ func (b *piRPCBridge) printBanner() {
 }
 
 func (b *piRPCBridge) cleanup() {
+	b.cancelWD.disarm()
 	b.stateMu.Lock()
 	if b.endTimer != nil {
 		b.endTimer.Stop()
 		b.endTimer = nil
 	}
 	b.stateMu.Unlock()
+	stopBridgeChildProcess(b.cmd, b.rpcIn, b.rpcOut, b.rpcErr, b.childDone, b.cancelWD.expired())
+	b.loopWG.Wait()
+	b.requestWG.Wait()
 	b.reportRelease()
 	removeACPPaneMeta(b.transcriptDir, b.paneID, os.Getpid())
 	b.stateMu.Lock()
@@ -564,10 +596,6 @@ func (b *piRPCBridge) cleanup() {
 		b.logFile = nil
 	}
 	b.stateMu.Unlock()
-	if b.rpcIn != nil {
-		_ = b.rpcIn.Close()
-	}
-	terminateChildProcess(b.cmd)
 }
 
 // ---------------------------------------------------------------- JSONL transport
@@ -582,14 +610,26 @@ func (b *piRPCBridge) sendJSON(v any) error {
 	if b.rpcIn == nil {
 		return io.ErrClosedPipe
 	}
+	if f, ok := b.rpcIn.(*os.File); ok {
+		if f.SetWriteDeadline(time.Now().Add(15*time.Second)) == nil {
+			defer f.SetWriteDeadline(time.Time{})
+		}
+	}
 	_, err = b.rpcIn.Write(append(raw, '\n'))
 	return err
 }
 
 func (b *piRPCBridge) callRPC(ctx context.Context, cmdType string, extra map[string]any) (piRPCResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return piRPCResponse{}, err
+	}
 	id := fmt.Sprintf("req-%d", b.nextID.Add(1))
 	ch := make(chan piRPCResponse, 1)
 	b.pendMu.Lock()
+	if b.readClosed {
+		b.pendMu.Unlock()
+		return piRPCResponse{}, io.EOF
+	}
 	b.pending[id] = ch
 	b.pendMu.Unlock()
 	defer func() {
@@ -625,6 +665,7 @@ func (b *piRPCBridge) readRPCLoop() {
 	r := bufio.NewReaderSize(b.rpcOut, 256*1024)
 	defer func() {
 		b.pendMu.Lock()
+		b.readClosed = true
 		for id, ch := range b.pending {
 			close(ch)
 			delete(b.pending, id)
@@ -671,7 +712,11 @@ func (b *piRPCBridge) dispatchLine(raw []byte) {
 	}
 	if head.Type == "extension_ui_request" {
 		cp := append([]byte(nil), raw...)
-		go b.handleExtUIRequest(cp)
+		b.requestWG.Add(1)
+		go func() {
+			defer b.requestWG.Done()
+			b.handleExtUIRequest(cp)
+		}()
 		return
 	}
 	b.handleEvent(head.Type, raw)
@@ -704,6 +749,13 @@ func (b *piRPCBridge) finishActiveTurn() {
 }
 
 func (b *piRPCBridge) handleEvent(evType string, raw []byte) {
+	switch evType {
+	case "agent_start", "turn_start", "compaction_start", "summarization_retry_scheduled",
+		"message_start", "message_update", "message_end",
+		"tool_execution_start", "tool_execution_end",
+		"auto_retry_start", "agent_end", "agent_settled":
+		b.cancelWD.noteProgress()
+	}
 	switch evType {
 	case "agent_start", "turn_start", "compaction_start", "summarization_retry_scheduled":
 		b.stateMu.Lock()
@@ -1212,6 +1264,7 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	}
 	_, err := b.callRPC(ctx, "prompt", params)
 	if err != nil {
+		b.cancelWD.disarm()
 		b.stateMu.Lock()
 		b.finishTurnLocked(seq)
 		b.streamedText = false
@@ -1232,6 +1285,7 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	case <-ctx.Done():
 	}
 
+	b.cancelWD.disarm()
 	b.stateMu.Lock()
 	b.cancelEndTimerLocked()
 	if b.turnSeq == seq {
@@ -1249,11 +1303,22 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	b.reportAgent("idle", "")
 }
 
-func (b *piRPCBridge) interruptTurn(ctx context.Context) {
-	ic, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_, _ = b.callRPC(ic, "clear_queue", nil)
-	_, _ = b.callRPC(ic, "abort", nil)
+func (b *piRPCBridge) armCancelWatchdog(turnSeq int64, cancel context.CancelFunc) {
+	b.cancelWD.arm(turnSeq, b.cancelTimeout, func(timeout time.Duration) {
+		b.printf("\n\x1b[33m%s cancel timed out after %s; exiting bridge for clean restart\x1b[0m\n", piBridgeLogPrefix, timeout.Round(time.Millisecond))
+		cancel()
+	})
+}
+
+func (b *piRPCBridge) interruptTurnAsync(ctx context.Context) {
+	b.requestWG.Add(1)
+	go func() {
+		defer b.requestWG.Done()
+		ic, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, _ = b.callRPC(ic, "clear_queue", nil)
+		_, _ = b.callRPC(ic, "abort", nil)
+	}()
 }
 
 func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, ready chan<- struct{}) {
@@ -1291,6 +1356,7 @@ func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, 
 				b.stateMu.Lock()
 				hasDlg := b.activeDialog != nil
 				working := b.working
+				turnSeq := b.turnSeq
 				b.stateMu.Unlock()
 				if hasDlg {
 					select {
@@ -1298,7 +1364,8 @@ func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, 
 					default:
 					}
 				} else if working {
-					go b.interruptTurn(ctx)
+					b.armCancelWatchdog(turnSeq, cancel)
+					b.interruptTurnAsync(ctx)
 				} else {
 					b.reportAgent("idle", "")
 				}
@@ -1306,6 +1373,7 @@ func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, 
 				b.stateMu.Lock()
 				hasDlg := b.activeDialog != nil
 				working := b.working
+				turnSeq := b.turnSeq
 				prev := b.lastCtrlC
 				b.lastCtrlC = time.Now()
 				b.stateMu.Unlock()
@@ -1316,7 +1384,8 @@ func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, 
 					}
 				} else if working && time.Since(prev) > 2*time.Second {
 					b.printf("\n\x1b[33m[Interrupting… press Ctrl-C again to exit]\x1b[0m\n")
-					go b.interruptTurn(ctx)
+					b.armCancelWatchdog(turnSeq, cancel)
+					b.interruptTurnAsync(ctx)
 				} else {
 					cancel()
 					return

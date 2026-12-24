@@ -8967,6 +8967,15 @@
     if (isHubSwitchPopOpen()) renderHubSwitchPopBody();
   }
 
+  function routerErrorHeadState(r) {
+    const code = r && r.error ? r.error.code : "";
+    if (!code) return null;
+    if (code === "auth" && !r.alive) return { dot: "blocked", human: tx("collie.head.cliAuthNeeded", "底层引擎待登录") };
+    if (code === "region") return { dot: "blocked", human: tx("collie.head.regionBlocked", "地区受限") };
+    if (code === "network") return { dot: "blocked", human: tx("collie.head.networkError", "网络异常") };
+    return null;
+  }
+
   function renderSide() {
     sideRenderedOnce = true;
     const allEntries = chatEntries();
@@ -9006,9 +9015,11 @@
     const r = sup.router || {};
     const active = sup.workers.filter((w) => !w.ended);
     const running = active.filter(workerBusy).length;
+    const navBusy = r.status === "working" || r.status === "waiting" || r.status === "starting" || r.status === "dreaming" || r.status === "blocked" || r.status === "failed";
+    const navErr = !navBusy && !sup.paused ? routerErrorHeadState(r) : null;
     const navStText = r.turn_kind === "background" && (r.status === "working" || r.status === "waiting" || r.status === "starting")
       ? tx("collie.head.background")
-      : collieStatus(r.status);
+      : (navErr ? navErr.human : collieStatus(r.status));
     syncNavCollieLabel();
     setText($("#nav-collie-sub"), navStText + (running ? tx("side.runningTasks", "", { n: running }) : active.length ? tx("side.dispatchedTasks", "", { n: active.length }) : ""));
     const intErr = Math.max(0, Number(sup.integrations_summary?.error) || 0) + Math.max(0, Number(sup.plugins_summary?.error) || 0);
@@ -9031,7 +9042,7 @@
     for (const el of [$("#nav-auto"), $("#rail-auto")]) {
       if (el && el.title !== autoTip) el.title = autoTip;
     }
-    const dotCls = "dot " + collieDot(r.status);
+    const dotCls = "dot " + (navErr ? navErr.dot : collieDot(r.status));
     if ($("#nav-collie-dot").className !== dotCls) $("#nav-collie-dot").className = dotCls;
     syncNavPendingBadge(allEntries);
     // Keep #nav-int-err hidden: error count lives once in #nav-auto-sub to avoid duplicate digits (#t23443).
@@ -11143,11 +11154,9 @@
     if (sup.paused) {
       return { dot: "idle", human: tx("collie.head.paused", "已暂停"), active: false, warn, pct, handover: false };
     }
-    if (!alive && r && r.error && r.error.code === "auth") {
-      return { dot: "blocked", human: tx("collie.head.cliAuthNeeded", "底层引擎待登录"), active: false, warn: false, pct, handover: false };
-    }
-    if (r && r.error && r.error.code === "region") {
-      return { dot: "blocked", human: tx("collie.head.regionBlocked", "地区受限"), active: false, warn: false, pct, handover: false };
+    const errSt = routerErrorHeadState(r);
+    if (errSt) {
+      return { ...errSt, active: false, warn: false, pct, handover: false };
     }
     if (!alive) {
       return { dot: "asleep", human: tx("collie.head.asleep", "休眠中"), active: false, warn: false, pct, handover: false };
@@ -23321,7 +23330,8 @@
     if (collieId) superLastCollieId = collieId;
     const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
-    const errBlocked = authBlocked || regionBlocked;
+    const networkBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "network");
+    const errBlocked = authBlocked || regionBlocked || networkBlocked;
     const persistentState = r.status === "blocked" || r.status === "dreaming";
     const chatTurn = isWaitingCollieReply(r);
     const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend(allEntries));
@@ -24037,6 +24047,10 @@
     const hint = ONB_HINT[code] || ONB_HINT.generic;
     return { text: tx(hint.key, hint.zh) };
   }
+  const ROUTER_RETRY_ICO = `<svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  function renderRouterNoticeCard({ cls = "", code, kind, title, stepHTML, retryAct, retryLabel, switchLabel }) {
+    return `<div class="router-auth-note${cls}" role="note" data-router-auth-code="${esc(code)}" data-router-auth-kind="${esc(kind)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(title)}</span></div><div class="ra-step">${stepHTML}</div></div><div class="ra-actions"><button type="button" class="ask-login-retry" data-act="${esc(retryAct)}">${ROUTER_RETRY_ICO}<span class="ask-login-retry-label">${esc(retryLabel)}</span></button><button type="button" class="ra-switch" data-act="open-engine-pop">${esc(switchLabel)}</button></div></div>`;
+  }
   function routerAuthNoticeError(r) {
     if (!r || r.alive || r.status === "starting") return null;
     if (!r.error || r.error.code !== "auth") return null;
@@ -24046,15 +24060,16 @@
     const err = routerAuthNoticeError(r);
     if (!err) return "";
     const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
-    const titleText = err.reason === "not_signed_in"
+    const title = err.reason === "not_signed_in"
       ? tx("collie.authNotice.titleNotSignedIn", "你已登录 Collie，但底层 {engine} CLI（{bin}）尚未登录", { engine: meta.engine, bin: meta.bin })
       : tx("collie.authNotice.titleExpired", "你已登录 Collie，但底层 {engine} CLI（{bin}）登录态已失效", { engine: meta.engine, bin: meta.bin });
     const cmdChip = `<span class="ra-cmd-wrap"><code class="ask-login-cmd">${esc(meta.cmd)}</code><button type="button" class="ra-copy" data-act="copy-cli-cmd" data-cmd="${esc(meta.cmd)}" aria-label="${esc(tx("collie.authNotice.copyAria", "复制终端登录命令 {cmd}", { cmd: meta.cmd }))}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><span class="ra-copy-tip" role="status"></span></span>`;
-    const stepTpl = tx("collie.authNotice.step", "请先在电脑终端运行 {cmd} 完成登录，再点「我已登录，重试」（排队中的消息不会丢）。");
-    const stepHTML = esc(stepTpl).replace("{cmd}", cmdChip);
-    const retryBtn = `<button type="button" class="ask-login-retry" data-act="login-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("collie.askLoginRetry", "我已登录，重试"))}</span></button>`;
-    const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("collie.authNotice.switchEngine", "切换引擎"))}</button>`;
-    return `<div class="router-auth-note" role="note" data-router-auth-code="auth" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${stepHTML}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
+    const stepHTML = esc(tx("collie.authNotice.step", "请先在电脑终端运行 {cmd} 完成登录，再点「我已登录，重试」（排队中的消息不会丢）。")).replace("{cmd}", cmdChip);
+    return renderRouterNoticeCard({
+      code: "auth", kind: meta.wk, title, stepHTML,
+      retryAct: "login-retry", retryLabel: tx("collie.askLoginRetry", "我已登录，重试"),
+      switchLabel: tx("collie.authNotice.switchEngine", "切换引擎"),
+    });
   }
   function routerRegionNoticeError(r) {
     if (!r || r.status === "starting" || r.status === "working") return null;
@@ -24065,11 +24080,30 @@
     const err = routerRegionNoticeError(r);
     if (!err) return "";
     const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
-    const titleText = tx("collie.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）");
-    const stepText = tx("collie.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。");
-    const retryBtn = `<button type="button" class="ask-login-retry" data-act="region-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("collie.regionNotice.retry", "重试"))}</span></button>`;
-    const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("collie.regionNotice.switchEngine", "切换其他引擎"))}</button>`;
-    return `<div class="router-auth-note router-region-note" role="note" data-router-auth-code="region" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${esc(stepText)}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
+    return renderRouterNoticeCard({
+      cls: " router-region-note", code: "region", kind: meta.wk,
+      title: tx("collie.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）"),
+      stepHTML: esc(tx("collie.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。")),
+      retryAct: "region-retry", retryLabel: tx("collie.regionNotice.retry", "重试"),
+      switchLabel: tx("collie.regionNotice.switchEngine", "切换其他引擎"),
+    });
+  }
+  function routerNetworkNoticeError(r) {
+    if (!r || r.status === "starting" || r.status === "working") return null;
+    if (!r.error || r.error.code !== "network") return null;
+    return r.error;
+  }
+  function renderRouterNetworkNotice(r) {
+    const err = routerNetworkNoticeError(r);
+    if (!err) return "";
+    const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
+    return renderRouterNoticeCard({
+      cls: " router-network-note", code: "network", kind: meta.wk,
+      title: tx("collie.networkNotice.title", "网络连接中断，自动重试后仍未恢复"),
+      stepHTML: esc(tx("collie.networkNotice.step", "可能是切网或 VPN 波动导致，恢复网络后点「重试连接」即可继续（排队消息不会丢）。")),
+      retryAct: "network-retry", retryLabel: tx("collie.networkNotice.retry", "重试连接"),
+      switchLabel: tx("collie.authNotice.switchEngine", "切换引擎"),
+    });
   }
   const ONB_COMPOSER_PH = {
     pick: { key: "collie.onb.composer.pick", zh: "选好引擎并启动后，即可在这里直接对话…" },
@@ -25501,7 +25535,7 @@
     return count ? `${count}:${h >>> 0}` : "0";
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey = "" }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFilterKey = "" }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
@@ -25537,6 +25571,7 @@
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
       routerRegionErr ? `${routerRegionErr.code}:${routerRegionErr.kind || ""}:${routerRegionErr.at || ""}` : "",
+      routerNetworkErr ? `${routerNetworkErr.code}:${routerNetworkErr.kind || ""}:${routerNetworkErr.at || ""}` : "",
       shouldShowMobileNudge() ? 1 : 0,
       morningNudge.status || "",
       peerEventBodyRev,
@@ -26897,6 +26932,7 @@
     return {
       key: eKey,
       role: "event",
+      ref: e.ref || "",
       sig,
       msgSig,
       canPromoteEventInPlace: true,
@@ -26915,7 +26951,7 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered = false, topicAfterItems = null }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFiltered = false, topicAfterItems = null }) {
     if (topicFiltered) {
       if (Array.isArray(topicAfterItems) && topicAfterItems.length) {
         for (const it of topicAfterItems) items.push(it);
@@ -26939,6 +26975,15 @@
       }
     }
     if (!anchorWin) {
+      // Collapse immediately adjacent trailing router error bars when an active
+      // router action card is rendered below, keeping a single calm notice layer.
+      if (routerAuthErr || routerRegionErr || routerNetworkErr) {
+        while (items.length) {
+          const tail = items[items.length - 1];
+          if (tail && tail.role === "event" && tail.tone === "error" && tail.ref === ROUTER) items.pop();
+          else break;
+        }
+      }
       const morningItem = renderMorningNudgeItem();
       if (morningItem) items.push(morningItem);
       if (routerAuthErr) {
@@ -26947,6 +26992,9 @@
       } else if (routerRegionErr) {
         const regionSig = `rr|${curLang()}|${routerRegionErr.code}|${routerRegionErr.kind || ""}`;
         items.push({ key: "__router_region__", sig: regionSig, render: () => renderRouterRegionNotice(r) });
+      } else if (routerNetworkErr) {
+        const netSig = `rn|${curLang()}|${routerNetworkErr.code}|${routerNetworkErr.kind || ""}`;
+        items.push({ key: "__router_network__", sig: netSig, render: () => renderRouterNetworkNotice(r) });
       }
     } else if (newerShowRow) {
       items.push({ key: "__newer__", sig: "newer|" + curLang(), render: () => earlierRowHTML("loading") });
@@ -26954,7 +27002,7 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, topicFiltered = false, activeTopicTh = null } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFiltered = false, activeTopicTh = null } = ctx;
     const items = [];
     const topicPages = topicFiltered && typeof getTopicSlicePageItems === "function"
       ? getTopicSlicePageItems(activeTopicTh)
@@ -27195,7 +27243,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, topicFiltered, topicAfterItems: topicPages.afterItems });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr, routerNetworkErr, topicFiltered, topicAfterItems: topicPages.afterItems });
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (!it || it.role !== "collie") continue;
@@ -27766,6 +27814,7 @@
     const openFilePathNow = !$("#file-view")?.hidden ? (fvCur?.reqPath || "") : "";
     const routerAuthErr = !onbActiveNow ? routerAuthNoticeError(r) : null;
     const routerRegionErr = !onbActiveNow && !routerAuthErr ? routerRegionNoticeError(r) : null;
+    const routerNetworkErr = !onbActiveNow && !routerAuthErr && !routerRegionErr ? routerNetworkNoticeError(r) : null;
     const willAnchorAtUnread = shouldApplyUnreadAnchor && !!sessionUnreadMarkerId;
     const mainAtBottomForMsg = !anchorWin && !willAnchorAtUnread && (forceBottom || shouldApplyUnreadAnchor || initialBottomLock || stickBottomLock || pre.nearBottom);
     lastMsgNearBottom = mainAtBottomForMsg;
@@ -27775,7 +27824,7 @@
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, topicFilterKey,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr, topicFilterKey,
     });
     if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo);
 
@@ -27816,7 +27865,7 @@
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
-          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr,
+          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr, routerNetworkErr,
           topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;
@@ -64615,16 +64664,21 @@
         }
         return;
       }
-      if (act === "region-retry") {
+      if (act === "region-retry" || act === "network-retry") {
         if (btn.dataset.busy === "1") return;
         btn.dataset.busy = "1";
         btn.disabled = true;
+        const isNet = act === "network-retry";
         const retryLabel = btn.querySelector(".ask-login-retry-label");
         const retryIdleLabel = retryLabel ? retryLabel.textContent : "";
-        if (retryLabel) retryLabel.textContent = tx("collie.regionNotice.retryBusy", "正在重试…");
+        if (retryLabel) retryLabel.textContent = isNet
+          ? tx("collie.networkNotice.retryBusy", "正在重试连接…")
+          : tx("collie.regionNotice.retryBusy", "正在重试…");
         try {
           await api("/api/super/router/restart", { method: "POST", body: {} });
-          toast(tx("collie.regionNotice.retryDone", "已触发重试，排队中的消息将重新投递"));
+          toast(isNet
+            ? tx("collie.networkNotice.retryDone", "已触发重试连接，排队中的消息将重新投递")
+            : tx("collie.regionNotice.retryDone", "已触发重试，排队中的消息将重新投递"));
           api("/api/super").then((d) => {
             sup = normSup(d);
             renderSide();

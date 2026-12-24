@@ -121,6 +121,10 @@ type routerRuntime struct {
 	routerQuickRetryWaits  []time.Duration             // optional test override for router quick-retry waits
 	routerRegionRetryWaits []time.Duration             // optional test override for router region-restricted retry waits
 	routerLastPrompts      []string                    // recent prompts delivered to router (for auth-wall self-trigger exclusion)
+
+	// Network-switch recovery overrides/state (<= 2 fields).
+	routerNetworkRetryWaits []time.Duration // optional test override for router network-error retry waits
+	routerNeedsNetRebuild   bool            // rebuild router pane losslessly on next network retry or human delivery
 	// routerErr is the classified last hard router failure (launch failure or
 	// exhausted API-error retries), surfaced as router.error for the Style A
 	// onboarding fail state. Cleared on successful launch, recovery, restart

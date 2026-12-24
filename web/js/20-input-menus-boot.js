@@ -2182,16 +2182,21 @@
         }
         return;
       }
-      if (act === "region-retry") {
+      if (act === "region-retry" || act === "network-retry") {
         if (btn.dataset.busy === "1") return;
         btn.dataset.busy = "1";
         btn.disabled = true;
+        const isNet = act === "network-retry";
         const retryLabel = btn.querySelector(".ask-login-retry-label");
         const retryIdleLabel = retryLabel ? retryLabel.textContent : "";
-        if (retryLabel) retryLabel.textContent = tx("collie.regionNotice.retryBusy", "正在重试…");
+        if (retryLabel) retryLabel.textContent = isNet
+          ? tx("collie.networkNotice.retryBusy", "正在重试连接…")
+          : tx("collie.regionNotice.retryBusy", "正在重试…");
         try {
           await api("/api/super/router/restart", { method: "POST", body: {} });
-          toast(tx("collie.regionNotice.retryDone", "已触发重试，排队中的消息将重新投递"));
+          toast(isNet
+            ? tx("collie.networkNotice.retryDone", "已触发重试连接，排队中的消息将重新投递")
+            : tx("collie.regionNotice.retryDone", "已触发重试，排队中的消息将重新投递"));
           api("/api/super").then((d) => {
             sup = normSup(d);
             renderSide();
