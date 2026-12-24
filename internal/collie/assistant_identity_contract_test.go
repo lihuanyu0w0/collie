@@ -653,6 +653,7 @@ const expose = [
   "  };",
 ].join("\n");
 vm.runInContext(appSrc.replace(bootMarker, expose + "\n})();"), ctx, { filename: "web/app.js" });
+vm.runInContext(require("./scripts/web-bundle.cjs").readWebAppPanelsJS(), ctx, { filename: "web/app-panels.js" });
 const T = ctx.__ID_TEST;
 const I = ctx.CollieI18n;
 

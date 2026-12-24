@@ -22,6 +22,7 @@ const demoHTML = fs.readFileSync(path.join(rootDir, "docs", "demo", "index.html"
 const webCSS = webBundle.readWebAppCSS(rootDir);
 const demoCSS = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.css"), "utf8");
 const webAppJS = webBundle.readWebAppJS(rootDir);
+const webPanelsJS = webBundle.readWebAppPanelsJS(rootDir);
 const demoAppJS = fs.readFileSync(path.join(rootDir, "docs", "demo", "app.js"), "utf8");
 const demoMockJS = fs.readFileSync(path.join(rootDir, "docs", "demo", "demo.js"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
@@ -424,6 +425,7 @@ async function runSuite(label, appSrc) {
     "  };\n})();";
   sandbox.__jumps = jumpCalls;
   vm.runInContext(patched, ctx, { filename: label });
+  vm.runInContext(webPanelsJS, ctx, { filename: "web/app-panels.js" });
   const MT = sandbox.__MT;
 
   const flush180 = async () => {

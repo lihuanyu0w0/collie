@@ -40,7 +40,6 @@ var AppJSFiles = []string{
 	"js/04b-collie-chat-receipts.js",
 	"js/04c-collie-chat-threads.js",
 	"js/04d-collie-chat-paging.js",
-	"js/05a-collie-search-timeline.js",
 	"js/05a-collie-search.js",
 	"js/05b-collie-chat-render.js",
 	"js/05c-collie-chat-motion.js",
@@ -76,6 +75,7 @@ var AppJSFiles = []string{
 // memory editor, integrations & settings). Excluded from first-screen /app.js.
 var AppPanelsJSFiles = []string{
 	"js/07p-panels-bridge.js",
+	"js/05a-collie-search-timeline.js",
 	"js/07b-integrations.js",
 	"js/07d-local-plugins-panel.js",
 	"js/08-peers.js",

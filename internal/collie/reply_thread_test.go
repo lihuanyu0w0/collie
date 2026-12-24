@@ -1153,8 +1153,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
 
   // wk-run: compact single-line healthy row (no static .sub line); hover tooltip preserves Chinese bracket topic and full task description
   const wkRunItem = liveListHtml.match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*w31%3Ap1(?:(?!<\/li>)[\s\S])*<\/li>/)?.[0] || "";
-  assert.ok(/<a class="item[^"]*\bis-slim\b/.test(wkRunItem), "healthy wk-run renders compact single-line row: " + wkRunItem);
-  assert.equal((wkRunItem.match(/class="sub(?:\s|")/g) || []).length, 0, "healthy wk-run omits static subtitle line: " + wkRunItem);
+  assert.ok(/<a class="item[^"]*\bhas-age\b/.test(wkRunItem) && wkRunItem.includes('<span class="side-eng">Codex</span>'), "healthy wk-run in mixed-engine fleet shows quiet borderless engine short name: " + wkRunItem);
+  assert.equal((wkRunItem.match(/class="sub(?:\s|")/g) || []).length, 1, "healthy wk-run shows single borderless engine sub line in mixed-engine fleet: " + wkRunItem);
   assert.ok(liveListHtml.includes("查询索引优化 — 重构查询索引并补齐基准测试"), "wk-run hover tooltip combines topic and full task description");
   assert.ok(!liveListHtml.includes('class="item-th-btn"') && !liveListHtml.includes('class="item-close-btn"'), "sidebar rows stay minimal without hover thread or close mini-buttons");
 
@@ -1179,8 +1179,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   // claude-1 (non-worker healthy running row): compact single-line with no .item-sum and no .item-th-btn
   const claude1Item = liveListHtml.match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*w34%3Ap1(?:(?!<\/li>)[\s\S])*<\/li>/)?.[0] || "";
   assert.ok(claude1Item, "claude-1 card rendered");
-  assert.ok(/<a class="item[^"]*\bis-slim\b/.test(claude1Item) && !claude1Item.includes('item-sum'), "healthy non-worker row renders compact single-line without .item-sum");
-  assert.equal((claude1Item.match(/class="sub(?:\s|")/g) || []).length, 0, "healthy non-worker row omits static subtitle line");
+  assert.ok(!claude1Item.includes('item-sum') && claude1Item.includes('<span class="side-eng">Claude</span>'), "healthy non-worker row shows quiet borderless engine short name without .item-sum");
+  assert.equal((claude1Item.match(/class="sub(?:\s|")/g) || []).length, 1, "healthy non-worker row shows single borderless engine sub line in mixed-engine fleet");
   assert.ok(!claude1Item.includes("data-agent-thread"), "unlinked agent must not render topic icon button");
 
   // 11c) openThreadFromAnywhere navigates from terminal view #/p/... to #/collie and opens target drawer

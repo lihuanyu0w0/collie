@@ -278,14 +278,17 @@ function runSuite(label, srcPath) {
     label + ": slot-waiting worker expands calm queue 2nd line: " + queueRow);
   assert.ok(!queueRow.includes("sub-attn") && !rowClasses(queueRow).includes("is-blocked"), label + ": queued row never steals amber blocked alert");
 
-  // Healthy plain running rows: compact single-line (.is-slim, 0 .sub lines, full task preserved in hover title)
+  // Healthy plain running rows: mixed claude/codex fleet shows quiet borderless engine short name on line 2 (no status/progress noise).
   for (const pid of ["p-02:1", "p-04:1", "p-06:1", "p-07:1", "p-08:1"]) {
     const r = rowOf(mainHtml, pid);
-    assert.ok(rowClasses(r).includes("is-slim"), label + ": healthy row " + pid + " carries is-slim");
-    assert.equal(r.includes('class="sub'), false, label + ": healthy row " + pid + " omits static subtitle line");
+    assert.ok(r.includes('class="side-eng"'), label + ": mixed-engine healthy row " + pid + " shows quiet engine short name");
+    assert.equal(r.includes("sub-attn") || r.includes("is-todo") || r.includes("is-queue"), false, label + ": healthy row " + pid + " keeps calm styling");
     assert.ok(r.includes('class="item-age"'), label + ": healthy row " + pid + " keeps monospace elapsed duration");
     assert.ok(r.includes("目标：验证"), label + ": healthy row " + pid + " preserves full task description in hover title");
   }
+  // Single-engine fleet stays compact single-line (.is-slim, 0 .sub lines).
+  const singleSpec = T.itemSpec(agents[2], new Map(), [], { engMode: { show: false, showE: false, showM: false } });
+  assert.ok(singleSpec.patch.itemCls.includes("is-slim") && !singleSpec.patch.hasSub, label + ": single-engine healthy row stays is-slim");
 
   // Shells list stays untouched (still renders cwd subtitle, not is-slim)
   assert.ok(getEl("#shells").innerHTML.includes('class="sub"') && !getEl("#shells").innerHTML.includes("is-slim"),

@@ -300,6 +300,7 @@ const expose = "  toast = (msg, tone) => { globalThis.__toasts.push({ msg, tone 
   "  globalThis.__tk = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, renderCollieThreadsMenu, openSuperSearchForTopics, openTopicFromSearch, getSearchFlat: () => searchFlat, getSearchIdx: () => searchIdx, getSearchScope: () => searchScopeMode, getActiveThreadRoot: () => activeThreadRoot, closeThreadDrawer, getInactiveOpen: () => inactiveThreadsOpen, getNotesExpanded: () => notesExpanded, setNotesExpanded };\n})();";
 ctx.__toasts = toasts;
 vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
+vm.runInNewContext(bundle.readWebAppPanelsJS(), ctx, { filename: "web/app-panels.js" });
 const T = ctx.__tk;
 
 async function flush180() {
