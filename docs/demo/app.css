@@ -23474,7 +23474,9 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   white-space: nowrap;
   word-break: keep-all;
   overflow-wrap: normal;
-  vertical-align: .04em;
+  vertical-align: middle;
+  position: relative;
+  top: -.09em;
   background: var(--st-bg);
   color: var(--st-fg);
 }

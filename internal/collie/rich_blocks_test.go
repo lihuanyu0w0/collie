@@ -63,6 +63,11 @@ const demoCssSrc = fs.readFileSync(path.join(root, "docs/demo/app.css"), "utf8")
   assert.ok(richCss.includes(".md-metric[data-tone]::before") && richCss.includes('.md-metric[data-tone="ok"]') && richCss.includes('.md-metric[data-tone="warn"]') && richCss.includes('.md-metric[data-tone="danger"]'), "metrics must style 2px semantic left bar and muted delta color");
   assert.ok(richCss.includes(".md-step.is-done .md-step-node {\n  background: var(--sem-ok-bg);") && richCss.includes(".md-step.is-active .md-step-node {\n  background: var(--sem-step-active-bg);"), "steps must use sage done node and amber active frontier pulse");
   assert.ok(richCss.includes(".md-status.is-ok") && richCss.includes(".md-status.is-warn") && richCss.includes(".md-status.is-danger") && richCss.includes(".md-status.is-info"), "CSS must style all 4 semantic status micro-badge tiers");
+  const statusRuleStart = richCss.indexOf(":is(.msg, .mem-body, .fv-md, .rv-md) .md-status {");
+  assert.ok(statusRuleStart >= 0, "CSS must define .md-status base rule");
+  const statusRuleBody = richCss.slice(statusRuleStart, richCss.indexOf("}", statusRuleStart) + 1);
+  assert.ok(statusRuleBody.includes("vertical-align: middle;") && statusRuleBody.includes("position: relative;") && statusRuleBody.includes("top: -.09em;"), ".md-status must use vertical-align: middle with optical lift instead of baseline alignment hijacked by ::before dot");
+  assert.ok(demoCssSrc.includes(statusRuleBody), "docs/demo/app.css must sync .md-status alignment fix");
   assert.ok(cssSrc.includes(".md-table-card.has-status-stack { container-type: inline-size; }") && cssSrc.includes("@container (max-width: 430px)"), "status-bearing tables must stack cleanly on narrow viewports/containers without horizontal overflow");
   assert.ok(richCss.includes("kbd.md-kbd") && richCss.includes("mark.md-mark"), "CSS must style kbd.md-kbd and mark.md-mark");
   assert.ok(richCss.includes(':root[data-theme="dark"] :is(.msg, .mem-body, .fv-md, .rv-md) kbd.md-kbd'), "kbd must support explicit dark theme");
