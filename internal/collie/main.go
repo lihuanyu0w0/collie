@@ -126,14 +126,16 @@ func serve() {
 	}
 	flag.Parse()
 
-	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
+	sockFlagExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "socket" {
-			sockExplicit = true
+			sockFlagExplicit = true
 		}
 	})
-	if *isolated && !sockExplicit {
-		*sock = filepath.Join(dir, "herdr.sock")
+	*sock = resolveIsolatedSocket(dir, *isolated, sockFlagExplicit, *sock)
+	if *isolated {
+		_ = os.Setenv("HERDR_SOCKET_PATH", *sock)
+		applyIsolatedTmuxEnv(dir)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {

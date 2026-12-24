@@ -71,14 +71,16 @@ func runNode(args []string) {
 	}
 	fs.Parse(args)
 	dir := collieDir()
-	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
+	sockFlagExplicit := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "socket" {
-			sockExplicit = true
+			sockFlagExplicit = true
 		}
 	})
-	if *isolated && !sockExplicit {
-		*sock = filepath.Join(dir, "herdr.sock")
+	*sock = resolveIsolatedSocket(dir, *isolated, sockFlagExplicit, *sock)
+	if *isolated {
+		_ = os.Setenv("HERDR_SOCKET_PATH", *sock)
+		applyIsolatedTmuxEnv(dir)
 	}
 	os.MkdirAll(dir, 0o700)
 	ensureDarwinDaemonWorkdir(home, dir, "com.collie.node", *isolated)

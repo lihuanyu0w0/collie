@@ -42,8 +42,11 @@ var cliCommands = map[string]func([]string) error{
 }
 
 func collieDir() string {
-	if d := os.Getenv("COLLIE_HOME"); d != "" {
-		return d
+	if d := strings.TrimSpace(os.Getenv("COLLIE_HOME")); d != "" {
+		if abs, err := filepath.Abs(d); err == nil {
+			return abs
+		}
+		return filepath.Clean(d)
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".collie")
@@ -981,11 +984,38 @@ func cliQueue(args []string) error {
 	return err
 }
 
+var reportProbePlaceholders = map[string]bool{
+	"test":      true,
+	"testing":   true,
+	"ping":      true,
+	"pong":      true,
+	"hello":     true,
+	"hi":        true,
+	"ok":        true,
+	"okay":      true,
+	"check":     true,
+	"probe":     true,
+	"heartbeat": true,
+}
+
+func isReportProbePlaceholder(text string) bool {
+	cleaned := strings.TrimSpace(text)
+	if cleaned == "" {
+		return false
+	}
+	cleaned = strings.TrimSpace(strings.TrimRight(cleaned, "!.。！？?"))
+	if cleaned == "" {
+		return false
+	}
+	return reportProbePlaceholders[strings.ToLower(cleaned)]
+}
+
 func parseReport(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	fs := newCLIFlagSet("report", os.Stdout, os.Stderr, "")
 	worker := fs.String("worker", "", "worker name (default: detected from the herdr pane)")
 	done := fs.Bool("done", false, "signal completion and auto-hibernate losslessly after a brief grace window")
-	reordered := reorderKnownFlagsFirst(args, map[string]bool{"worker": true}, map[string]bool{"done": true, "h": true, "help": true})
+	force := fs.Bool("force", false, "allow sending short probe-like placeholder text")
+	reordered := reorderKnownFlagsFirst(args, map[string]bool{"worker": true}, map[string]bool{"done": true, "force": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
 	}
@@ -999,6 +1029,9 @@ func parseReport(args []string, in io.Reader, tty bool) (map[string]any, error) 
 	}
 	if strings.TrimSpace(t) == "" {
 		return nil, fmt.Errorf("text is required")
+	}
+	if !*force && isReportProbePlaceholder(t) {
+		return nil, fmt.Errorf("refusing to send probe placeholder %q via `collie report`: do not use `collie report` for connectivity checks; pass --force if you really meant to send this message", strings.TrimSpace(t))
 	}
 	body := map[string]any{"worker": *worker, "pane": os.Getenv("HERDR_PANE_ID"), "text": t}
 	if *done {
@@ -1734,6 +1767,31 @@ func parseTimerAdd(args []string) (map[string]any, error) {
 	return parseTimerAddWithOutputs(args, os.Stdout, os.Stderr)
 }
 
+func flagParseConsumedTerminator(reordered []string, takesVal, boolFlags map[string]bool) bool {
+	for i := 0; i < len(reordered); i++ {
+		arg := reordered[i]
+		if arg == "--" {
+			return true
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return false
+		}
+		name := strings.TrimLeft(arg, "-")
+		if strings.IndexByte(name, '=') >= 0 {
+			continue
+		}
+		if boolFlags[name] {
+			continue
+		}
+		if takesVal[name] {
+			i++
+			continue
+		}
+		return false
+	}
+	return false
+}
+
 func parseTimerAddWithOutputs(args []string, helpOut, errOut io.Writer) (map[string]any, error) {
 	const usage = `usage: collie timer add [--thread T] [--to worker] [--topic "title"] [--check-cmd "cmd"] [--in 30m | --every 2h | "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>"] <text>`
 	fs := newCLIFlagSet("timer add", helpOut, errOut, usage)
@@ -1743,10 +1801,10 @@ func parseTimerAddWithOutputs(args []string, helpOut, errOut io.Writer) (map[str
 	checkCmd := fs.String("check-cmd", "", "optional local shell pre-check (15s timeout): exit 0 with empty stdout records a silent run without waking router")
 	inSpec := fs.String("in", "", "one-shot relative delay alias (e.g. --in 30m => spec \"in 30m\")")
 	everySpec := fs.String("every", "", "recurring interval alias (e.g. --every 2h => spec \"every 2h\")")
-	reordered := reorderKnownFlagsFirst(args,
-		map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true, "in": true, "every": true},
-		map[string]bool{"h": true, "help": true},
-	)
+	takesVal := map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true, "in": true, "every": true}
+	boolFlags := map[string]bool{"h": true, "help": true}
+	reordered := reorderKnownFlagsFirst(args, takesVal, boolFlags)
+	consumedTerminator := flagParseConsumedTerminator(reordered, takesVal, boolFlags)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
 	}
@@ -1768,11 +1826,16 @@ func parseTimerAddWithOutputs(args []string, helpOut, errOut io.Writer) (map[str
 		spec = normalizeTimerSpecAlias("every", everyVal)
 		text = strings.Join(fs.Args(), " ")
 	default:
-		if fs.NArg() < 2 {
+		pos := fs.Args()
+		if len(pos) < 2 {
 			return nil, errors.New(usage)
 		}
-		spec = fs.Arg(0)
-		text = strings.Join(fs.Args()[1:], " ")
+		spec = pos[0]
+		rest := pos[1:]
+		if !consumedTerminator && len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		text = strings.Join(rest, " ")
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New(usage)

@@ -532,10 +532,75 @@ func (t *herdrGuardTracker) Close() error {
 	return nil
 }
 
+func normalizeIsolatedDir(raw string) string {
+	dir := strings.TrimSpace(raw)
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return filepath.Clean(dir)
+}
+
+func isolatedTmuxDir(collieHome string) string {
+	dir := normalizeIsolatedDir(collieHome)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "tmux")
+}
+
+// resolveIsolatedSocket returns the socket path to use for a serve/node
+// process. In isolated mode, unless the caller explicitly passed -socket, it
+// always binds to <collieHome>/herdr.sock and never falls back to a host
+// default socket or inherited HERDR_SOCKET_PATH.
+func resolveIsolatedSocket(collieHome string, isolated, sockFlagExplicit bool, currentSock string) string {
+	if isolated && !sockFlagExplicit {
+		dir := normalizeIsolatedDir(collieHome)
+		if dir == "" {
+			dir = collieDir()
+		}
+		return filepath.Join(dir, "herdr.sock")
+	}
+	return currentSock
+}
+
+// applyIsolatedTmuxEnv strips inherited host tmux variables and points
+// TMUX_TMPDIR at a private directory inside collieHome so isolated runs
+// cannot leak into or read from the host tmux server.
+func applyIsolatedTmuxEnv(collieHome string) string {
+	_ = os.Unsetenv("TMUX")
+	_ = os.Unsetenv("TMUX_PANE")
+	tmuxDir := isolatedTmuxDir(collieHome)
+	if tmuxDir != "" {
+		_ = os.MkdirAll(tmuxDir, 0o700)
+		_ = os.Setenv("TMUX_TMPDIR", tmuxDir)
+	} else {
+		_ = os.Unsetenv("TMUX_TMPDIR")
+	}
+	return tmuxDir
+}
+
 func buildIsolatedHerdrChildEnv(home, socket, configPath string) []string {
-	overrides := map[string]string{}
+	overrides := map[string]string{
+		"TMUX":      "",
+		"TMUX_PANE": "",
+	}
 	if strings.TrimSpace(socket) != "" {
 		overrides["HERDR_SOCKET_PATH"] = socket
+		var tmuxDir string
+		if ch := normalizeIsolatedDir(os.Getenv("COLLIE_HOME")); ch != "" {
+			tmuxDir = filepath.Join(ch, "tmux")
+		} else if existing := normalizeIsolatedDir(os.Getenv("TMUX_TMPDIR")); existing != "" {
+			tmuxDir = existing
+		} else {
+			tmuxDir = isolatedTmuxDir(collieDir())
+		}
+		if tmuxDir != "" {
+			_ = os.MkdirAll(tmuxDir, 0o700)
+			overrides["TMUX_TMPDIR"] = tmuxDir
+		}
 	}
 	if strings.TrimSpace(configPath) != "" && strings.TrimSpace(os.Getenv("HERDR_CONFIG_PATH")) == "" {
 		overrides["HERDR_CONFIG_PATH"] = configPath
