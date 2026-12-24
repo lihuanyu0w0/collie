@@ -66,11 +66,12 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 		label, src := pair[0], pair[1]
 		for _, marker := range []string{
 			`id="topic-crumb"`,
+			`id="tsb-mob-back"`,
 			`id="tsb-title"`,
+			`id="tsb-pin-btn"`,
 			`id="tsb-more-btn"`,
 			`id="tsb-more-menu"`,
 			`popover="auto"`,
-			`id="tsb-exit-btn"`,
 		} {
 			if !strings.Contains(src, marker) {
 				t.Fatalf("%s missing expected topic-crumb marker %q", label, marker)

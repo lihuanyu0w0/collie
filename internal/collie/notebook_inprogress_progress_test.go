@@ -626,7 +626,7 @@ async function runSuite(label, appSrc) {
   };
   const mainBtnOf = (taskId) => {
     const card = cardHtmlOf(taskId);
-    const m = card.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/);
+    const m = card.match(/<div class="th-row-wrap[\s\S]*$/);
     return m ? m[0] : "";
   };
 

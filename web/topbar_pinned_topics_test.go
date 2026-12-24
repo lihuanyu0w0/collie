@@ -44,24 +44,29 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 		t.Fatalf("read docs/demo/app.js: %v", err)
 	}
 
-	// 1. Static HTML & i18n contracts (single DOM inside #topic-crumb, no "All" button)
+	// 1. Static HTML & i18n contracts (single DOM, unified far-left < back, direct capsule pin, slim 2-item menu, no x, no "All")
 	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
+			`id="tsb-mob-back"`,
 			`<span class="tc-active" id="tc-active" hidden>`,
+			`id="tsb-pin-btn"`,
 			`id="tc-ctx-menu"`,
 			`id="tc-ctx-pin"`,
+			`id="tc-ctx-rename"`,
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing required topbar pinned-topic markup %q", label, want)
 			}
 		}
-		// Ensure single DOM: only one #topic-crumb and no redundant "全部" quick-switch button.
+		// Ensure single DOM: only one #topic-crumb, no redundant "全部" button, no ambiguous x button, no pin item inside ··· menu.
 		if strings.Count(src, `id="topic-crumb"`) != 1 {
 			t.Fatalf("%s must contain exactly one #topic-crumb (zero duplicate DOM)", label)
 		}
-		if strings.Contains(src, `id="tc-all-btn"`) || strings.Contains(src, `class="tc-all-btn"`) {
-			t.Fatalf("%s must not add a redundant 'All' button in topbar", label)
+		for _, forbidden := range []string{`id="tc-all-btn"`, `class="tc-all-btn"`, `id="tsb-exit-btn"`, `id="tsb-act-pin"`} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s must not contain removed/forbidden markup %q", label, forbidden)
+			}
 		}
 	}
 	for _, want := range []string{`"topic.pinnedStripAria": "已固定话题"`, `"topic.pinnedStripAria": "Pinned topics"`} {
@@ -86,6 +91,9 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-active {",
 			"border: 1px solid var(--line);",
 			"background: var(--st-tint);",
+			".tsb-pin-btn.is-pinned .tc-pin-head {",
+			"html.tc-dragging",
+			".topic-crumb[data-drop]::after",
 			".tc-ctx-pop[popover] {",
 			"@container collie-top (inline-size <= 840px)",
 			".tc-pin-item.is-wide-only { display: none; }",
@@ -201,6 +209,8 @@ function makeEl(id = "", tag = "DIV") {
       if (sel === ":popover-open") return popOpen;
       if (sel === ".is-open") return this.classList.contains("is-open");
       if (sel === ".tc-pin-item") return this.classList.contains("tc-pin-item");
+      if (sel === ".tc-pin-item, #tc-active") return this.classList.contains("tc-pin-item") || this.id === "tc-active";
+      if (sel === ".tc-acts, .tsb-rename-form, .tsb-more-pop") return this.classList.contains("tc-acts") || this.classList.contains("tsb-rename-form") || this.classList.contains("tsb-more-pop");
       if (sel === "#tsb-pill") return this.id === "tsb-pill";
       if (sel === ".tsb-more-item[data-tsb-act]") return this.classList.contains("tsb-more-item") && !!this.dataset.tsbAct;
       if (sel === ".tsb-more-item:not([hidden]):not(:disabled)") return this.classList.contains("tsb-more-item") && !this.hidden && !this.disabled;
@@ -265,7 +275,18 @@ function makeEl(id = "", tag = "DIV") {
       walk(this);
       return out;
     },
-    getBoundingClientRect() { return { top: 0, left: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight }; },
+    getBoundingClientRect() {
+      if (this._rect) return this._rect;
+      if (this.parentNode && this.parentNode.id === "topic-crumb") {
+        const idx = this.parentNode.children.indexOf(this);
+        const left = 500 + Math.max(0, idx) * 110;
+        return { top: 16, left, right: left + 100, bottom: 44, width: 100, height: 28 };
+      }
+      return { top: 0, left: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight };
+    },
+    setPointerCapture() {},
+    releasePointerCapture() {},
+    hasPointerCapture() { return false; },
     getAnimations() { return []; },
     get parentElement() { return this.parentNode || null; },
   };
@@ -288,7 +309,7 @@ const getEl = (id, tag = "DIV") => {
   return byId.get(id);
 };
 
-// Build exact #topic-crumb -> [#tsb-mob-back, #tc-active] + #tc-ctx-menu tree matching web/index.html
+// Build exact #v-collie .d-head -> [#tsb-mob-back, #topic-crumb -> [#tc-active]] + #tc-ctx-menu tree matching web/index.html
 const appEl = getEl("app");
 const vCollie = getEl("v-collie", "SECTION");
 const superBody = makeEl("super-body", "DIV");
@@ -299,9 +320,10 @@ vCollie.appendChild(superBody);
 
 const collieTop = makeEl("collie-top", "DIV");
 collieTop.className = "collie-top";
+const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
+tsbMobBack.hidden = true;
 const topicCrumb = getEl("topic-crumb", "DIV");
 topicCrumb.hidden = true;
-const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
 const tcActive = getEl("tc-active", "SPAN");
 tcActive.className = "tc-active";
 tcActive.hidden = true;
@@ -319,12 +341,10 @@ const tsbRenameErr = getEl("tsb-rename-err", "DIV");
 tsbRenameErr.hidden = true;
 const tcActs = makeEl("", "SPAN");
 tcActs.className = "tc-acts";
+const tsbPinBtn = getEl("tsb-pin-btn", "BUTTON");
 const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
 const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
 const tsbMoreList = getEl("tsb-more-list", "DIV");
-const tsbActPin = getEl("tsb-act-pin", "BUTTON");
-tsbActPin.className = "tsb-more-item";
-tsbActPin.dataset.tsbAct = "pin";
 const tsbActRename = getEl("tsb-act-rename", "BUTTON");
 tsbActRename.className = "tsb-more-item";
 tsbActRename.dataset.tsbAct = "rename";
@@ -332,12 +352,11 @@ const tsbActSep = getEl("tsb-act-sep", "HR");
 const tsbActClose = getEl("tsb-act-close", "BUTTON");
 tsbActClose.className = "tsb-more-item";
 tsbActClose.dataset.tsbAct = "close";
-tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
+tsbMoreList.append(tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
-const tsbExitBtn = getEl("tsb-exit-btn", "BUTTON");
-tcActs.append(tsbMoreBtn, tsbMoreMenu, tsbExitBtn);
+tcActs.append(tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
 tcActive.append(tsbPill, tsbRenameForm, tcActs);
-topicCrumb.append(tsbMobBack, tcActive);
+topicCrumb.append(tcActive);
 
 const tcCtxMenu = getEl("tc-ctx-menu", "DIV");
 tcCtxMenu.className = "tsb-more-pop tc-ctx-pop";
@@ -345,9 +364,11 @@ const tcCtxList = getEl("tc-ctx-list", "DIV");
 tcCtxList.className = "tsb-more-list";
 const tcCtxPin = getEl("tc-ctx-pin", "BUTTON");
 tcCtxPin.className = "tsb-more-item";
-tcCtxList.appendChild(tcCtxPin);
+const tcCtxRename = getEl("tc-ctx-rename", "BUTTON");
+tcCtxRename.className = "tsb-more-item";
+tcCtxList.append(tcCtxPin, tcCtxRename);
 tcCtxMenu.appendChild(tcCtxList);
-collieTop.append(topicCrumb, tcCtxMenu, tsbRenameErr);
+collieTop.append(tsbMobBack, topicCrumb, tcCtxMenu, tsbRenameErr);
 vCollie.appendChild(collieTop);
 
 const superInput = getEl("super-input", "TEXTAREA");
@@ -461,7 +482,12 @@ const sandbox = {
     const body = init.body ? JSON.parse(init.body) : null;
     apiCalls.push({ url: u, method: init.method || (body ? "POST" : "GET"), body });
     if (u === "/api/super/topics/pin") {
-      if (body.pinned) serverPins = [body.topic, ...serverPins.filter((x) => x !== body.topic)];
+      if (Array.isArray(body?.order) && !body.topic) {
+        const next = [];
+        for (const t of body.order) if (serverPins.includes(t) && !next.includes(t)) next.push(t);
+        for (const t of serverPins) if (!next.includes(t)) next.push(t);
+        serverPins = next;
+      } else if (body.pinned) serverPins = [body.topic, ...serverPins.filter((x) => x !== body.topic)];
       else serverPins = serverPins.filter((x) => x !== body.topic);
       return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, pinned_topics: serverPins }) };
     }
@@ -578,24 +604,50 @@ const visibleOrder = () => topicCrumb.children
   assert.equal(tcActive.hidden, true);
   assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理"], "exiting via Esc restores bare pinned strip");
 
-  // 5. Clicking x (#tsb-exit-btn) exits back to main view
+  // 5. Unified far-left < (#tsb-mob-back) & clicking active title (#tsb-title) exit back to main view + direct capsule pin button
   bareBtns()[0].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e10");
+  assert.equal(tsbMobBack.hidden, false, "unified far-left < back button must appear when topic is active");
+  assert.equal(tsbPinBtn.hidden, false, "direct pin button must appear inside active capsule");
+  assert.equal(tsbPinBtn.classList.contains("is-pinned"), true, "pinned active topic must highlight #tsb-pin-btn");
+  assert.equal(tsbPinBtn.getAttribute("aria-pressed"), "true");
   assert.equal(tcActive.dataset.tsbStatus, "running");
   assert.deepEqual(visibleOrder(), ["[ACTIVE:发版规划]", "设计评审", "文档整理"]);
-  tsbExitBtn.dispatchEvent({ type: "click" });
-  assert.equal(T.getState().activeThreadRoot, null);
+  tsbMobBack.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "clicking far-left < back must exit to main view");
+  assert.equal(tsbMobBack.hidden, true, "far-left < back must hide in main view");
   assert.equal(tcActive.hidden, true);
   assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理"]);
 
-  // 6. Unpinned topic selected -> temporary capsule at rightmost end; disappears on exit
+  // Clicking active capsule title also returns to main view
+  bareBtns()[0].dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  tsbTitle.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "clicking active capsule title must return to main view");
+
+  // 6. Unpinned topic selected -> temporary capsule with hollow outline pin at rightmost end; one-click pin promotes & unpin reverts; disappears on exit
   T.enterTopicFilter("e40", "", "e41", { defaultBottom: true, fallbackTopic: "线上排障" });
   assert.equal(T.getState().activeThreadRoot, "e40");
   assert.equal(tcActive.hidden, false);
   assert.equal(tcActive.classList.contains("is-temp"), true, "unpinned active topic must carry .is-temp");
+  assert.equal(tsbPinBtn.classList.contains("is-pinned"), false, "unpinned topic capsule pin must start hollow");
+  assert.equal(tsbPinBtn.getAttribute("aria-pressed"), "false");
   assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理", "[ACTIVE:线上排障]"], "unpinned topic must appear temporarily at rightmost end");
   assert.equal(bareBtns()[2].classList.contains("is-wide-only"), true, "3rd bare item alongside active capsule must be marked .is-wide-only for 1024px iPad landscape");
-  tsbExitBtn.dispatchEvent({ type: "click" });
+  // One-click pin inside active capsule
+  apiCalls.length = 0;
+  tsbPinBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tsbPinBtn.classList.contains("is-pinned"), true, "one-click capsule pin must immediately highlight solid");
+  assert.equal(tsbPinBtn.getAttribute("aria-pressed"), "true");
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "线上排障" && c.body?.pinned === true));
+  // One-click unpin right back
+  tsbPinBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tsbPinBtn.classList.contains("is-pinned"), false, "second click on capsule pin must immediately unpin");
+  tsbMobBack.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null);
   assert.equal(tcActive.hidden, true);
   assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理"], "temporary unpinned capsule must vanish immediately on exit");
@@ -610,9 +662,45 @@ const visibleOrder = () => topicCrumb.children
   // Selecting 5th pinned topic (outside top-4) shows it cleanly at rightmost end without breaking
   T.enterTopicFilter("e60", "", "e60", { defaultBottom: true, fallbackTopic: "安全审计" });
   assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理", "性能压测", "[ACTIVE:安全审计]"]);
-  tsbExitBtn.dispatchEvent({ type: "click" });
+  tsbMobBack.dispatchEvent({ type: "click" });
 
-  // 8. Light desktop right-click unpin (never interferes with x; skipped on touch-only devices)
+  // 7b. Native pointer drag-to-reorder on desktop mouse (persists via POST /api/super/topics/pin {order}, Escape cancels, touch ignored)
+  apiCalls.length = 0;
+  // Touch pointer must NEVER initiate drag
+  const touchTarget = bareBtns()[2];
+  touchTarget.dispatchEvent({ type: "pointerdown", button: 0, pointerType: "touch", pointerId: 9, clientX: 740, clientY: 30 });
+  doc.dispatchEvent({ type: "pointermove", pointerType: "touch", pointerId: 9, clientX: 510, clientY: 30 });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "touch drag must NOT activate desktop topbar drag-to-reorder");
+  // Mouse drag below threshold (<6px) must NOT drag
+  const dragItem = bareBtns()[2]; // "文档整理" at idx 2 (left=720, mid=770)
+  dragItem.dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 1, clientX: 750, clientY: 30 });
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 1, clientX: 753, clientY: 30 });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "sub-threshold pointer move (<6px) must NOT start drag");
+  // Cross threshold -> enters drag & shows drop marker; Escape cancels cleanly
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 1, clientX: 520, clientY: 30 });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), true, "mouse drag >=6px must set tc-dragging on root");
+  assert.equal(topicCrumb.getAttribute("data-drop"), "1", "dragging over earlier slot must show drop marker");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Escape must cancel drag cleanly");
+  assert.equal(topicCrumb.hasAttribute("data-drop"), false, "Escape cancel must remove drop marker");
+  assert.deepEqual(visibleOrder(), ["发版规划", "设计评审", "文档整理", "性能压测"], "cancelled drag must leave order unchanged");
+
+  // Full drag commit: move "文档整理" (idx 2) before "发版规划" (idx 0)
+  bareBtns()[2].dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 2, clientX: 750, clientY: 30 });
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 2, clientX: 510, clientY: 30 });
+  assert.equal(topicCrumb.getAttribute("data-drop"), "1");
+  doc.dispatchEvent({ type: "pointerup", button: 0, pointerType: "mouse", pointerId: 2, clientX: 510, clientY: 30 });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false);
+  assert.deepEqual(visibleOrder(), ["文档整理", "发版规划", "设计评审", "性能压测"], "committed pointer drag must reorder pinned topics");
+  const reorderCall = apiCalls.find((c) => c.url === "/api/super/topics/pin" && Array.isArray(c.body?.order));
+  assert.ok(reorderCall && reorderCall.body.order[0] === "文档整理", "committed pointer drag must persist order via POST /api/super/topics/pin");
+  // Trailing click right after drag must be suppressed (never accidentally enters topic)
+  bareBtns()[0].dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "trailing click immediately after pointer drag must be suppressed");
+
+  // 8. Light desktop right-click menu (unpin + rename; skipped on touch-only devices)
   apiCalls.length = 0;
   mockCoarseTouchOnly = true;
   bareBtns()[0].dispatchEvent({ type: "contextmenu", clientX: 600, clientY: 32 });
@@ -622,6 +710,8 @@ const visibleOrder = () => topicCrumb.children
   bareBtns()[0].dispatchEvent({ type: "contextmenu", clientX: 600, clientY: 32 });
   assert.equal(T.getState().isTcCtxOpen, true, "desktop right-click on bare pinned item opens light context menu");
   assert.equal(tcCtxPin.textContent, "取消置顶话题");
+  assert.equal(tcCtxRename.hidden, false, "desktop right-click menu must expose rename option");
+  assert.equal(tcCtxRename.textContent, "重命名话题");
   // Esc closes context menu first
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(T.getState().isTcCtxOpen, false, "Esc must close right-click menu cleanly");
@@ -630,8 +720,8 @@ const visibleOrder = () => topicCrumb.children
   tcCtxPin.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "发版规划" && c.body?.pinned === false), "context menu unpin must hit /api/super/topics/pin");
-  assert.ok(!visibleOrder().includes("发版规划"), "unpinned topic must leave topbar immediately");
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "文档整理" && c.body?.pinned === false), "context menu unpin must hit /api/super/topics/pin");
+  assert.ok(!visibleOrder().includes("文档整理"), "unpinned topic must leave topbar immediately");
 
   // 9. Closing a pinned topic removes it from topbar strip (single source of truth with Notebook)
   await T.toggleTopicClosed("设计评审", true);

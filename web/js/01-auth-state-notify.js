@@ -2068,6 +2068,33 @@
     if (pinned && rec) next.unshift(rec);
     _pinnedTopicsCommittedFallback = dedupPinnedFallbackList(next).slice(0, 120);
   }
+  function applyPinnedTopicsOrderLocal(orderedTopics) {
+    const desired = Array.isArray(orderedTopics) ? orderedTopics.map((x) => cleanTopicText(x)).filter(Boolean) : [];
+    if (desired.length < 2) return null;
+    const reorderArr = (cur) => {
+      if (!Array.isArray(cur) || cur.length < 2) return Array.isArray(cur) ? cur.slice() : [];
+      const used = new Set(), next = [];
+      for (const topic of desired) {
+        const dk = normalizePinnedTopicKey(topic);
+        if (!dk) continue;
+        for (let i = 0; i < cur.length; i++) {
+          if (used.has(i)) continue;
+          if (extractPinnedTopicKeys(cur[i]).includes(dk)) { used.add(i); next.push(cur[i]); break; }
+        }
+      }
+      for (let i = 0; i < cur.length; i++) if (!used.has(i)) next.push(cur[i]);
+      return next;
+    };
+    if (serverHasPinnedTopics && Array.isArray(sup?.pinned_topics)) {
+      sup.pinned_topics = reorderArr(sup.pinned_topics);
+      syncPinnedTopicsFallbackFromState();
+      return sup.pinned_topics.map((x) => cleanTopicText(extractPinnedTopicDisplay(x))).filter(Boolean);
+    }
+    const reordered = dedupPinnedFallbackList(reorderArr(loadCommittedPinnedTopicsFallback())).slice(0, 120);
+    _pinnedTopicsCommittedFallback = reordered;
+    syncPinnedTopicsFallbackFromState();
+    return reordered.map((x) => cleanTopicText(extractPinnedTopicDisplay(x))).filter(Boolean);
+  }
   function resolveLegacyMigratableTopics(legacyList, supPayload = null) {
     const out = [];
     const seen = new Set();
