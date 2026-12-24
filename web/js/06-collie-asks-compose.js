@@ -1114,18 +1114,6 @@
       return;
     }
     collapseOpenSilentAcks();
-    const citeBtn = ev.target?.closest?.(".cite-act-btn[data-cite]");
-    if (citeBtn) {
-      const threadBox = $("#super-thread");
-      if (threadBox && typeof threadBox.contains === "function" && !threadBox.contains(citeBtn) && !citeBtn.closest?.("#super-thread")) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const targetEntry = findChatEntryById(citeBtn.dataset.cite);
-      if (targetEntry && targetEntry.id && typeof insertEntryCiteIntoSuperInput === "function") {
-        insertEntryCiteIntoSuperInput(targetEntry);
-      }
-      return;
-    }
     const b = ev.target?.closest?.(".re-btn[data-re]");
     if (!b) return;
     const threadBox = $("#super-thread");

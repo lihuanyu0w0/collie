@@ -49,7 +49,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   assert.equal(src.includes("#super-composer:has(.cite-suggest:not([hidden])) .super-jump"), true, name + ": must hide #super-jump while #cite-suggest is open");
 }
 assert.equal(demoJsSrc.includes("initSuperCiteSuggest"), true, "docs/demo/app.js must include initSuperCiteSuggest");
-assert.equal(demoJsSrc.includes("cite-act-btn"), true, "docs/demo/app.js must include .cite-act-btn");
+assert.equal(demoJsSrc.includes("cite-act-btn"), false, "docs/demo/app.js must not include removed .cite-act-btn");
 assert.equal(demoI18nSrc === i18nSrc, true, "docs/demo/i18n.js must stay byte-identical to web/i18n.js");
 
 function createEnv(opts = {}) {
@@ -793,39 +793,13 @@ function createEnv(opts = {}) {
 
   const callsAtStart = E.apiCalls.length;
 
-  // 5a. Message action bar cite button presence (both Collie and user messages, monochrome SVG, bilingual)
-  const citeBtn204 = E.superThread.querySelector('.cite-act-btn[data-cite="e204"]');
-  const citeBtn205 = E.superThread.querySelector('.cite-act-btn[data-cite="e205"]');
-  const citeBtn203 = E.superThread.querySelector('.cite-act-btn[data-cite="e203"]');
-  assert.equal(Boolean(citeBtn204), true, "Collie message renders .cite-act-btn");
-  assert.equal(Boolean(citeBtn203), true, "user message renders .cite-act-btn");
-  assert.equal(citeBtn204.title, "插入 # 引用");
-  assert.equal(citeBtn204.getAttribute("aria-label"), "插入 # 引用");
-  assert.equal(citeBtn203.title, "插入 # 引用");
-  assert.equal(citeBtn203.getAttribute("aria-label"), "插入 # 引用");
-  const citeSvg204 = citeBtn204.querySelector("svg.ic-cite");
-  const citeSvg203 = citeBtn203.querySelector("svg.ic-cite");
-  assert.equal(Boolean(citeSvg204), true, "cite button uses monochrome inline SVG");
-  assert.equal(citeSvg204.querySelector("path")?.getAttribute("d"), "M5 9h14.5M4.5 15H19M10.5 4.5 8 19.5M16 4.5 13.5 19.5", "Collie cite button renders slanted # glyph");
-  assert.equal(citeSvg204.querySelector("rect"), null, "Collie cite button no longer renders old pill rect");
-  assert.equal(citeSvg203?.querySelector("path")?.getAttribute("d"), "M5 9h14.5M4.5 15H19M10.5 4.5 8 19.5M16 4.5 13.5 19.5", "user cite button renders slanted # glyph");
+  // 5a. Message action bar # cite button is removed (both Collie and user messages)
+  assert.equal(E.superThread.querySelector('.cite-act-btn'), null, "no .cite-act-btn rendered in message action bars");
+  assert.equal(E.superThread.querySelector('.cite-act-btn[data-cite="e204"]'), null, "Collie message must not render .cite-act-btn");
+  assert.equal(E.superThread.querySelector('.cite-act-btn[data-cite="e205"]'), null, "pending Collie message must not render .cite-act-btn");
+  assert.equal(E.superThread.querySelector('.cite-act-btn[data-cite="e203"]'), null, "user message must not render .cite-act-btn");
 
-  // 5b. Click message cite buttons with existing draft & mid-text caret + consecutive multi-cite insertion
-  E.superInput.value = "请结合这两条结论看看";
-  E.superInput.setSelectionRange(3, 3); // "请结合|这两条结论看看"
-  E.clickOn(citeBtn204);
-  assert.equal(E.superInput.value, "请结合 [中启发布窗口](#e204) 这两条结论看看", "inserts at exact caret without losing draft");
-  assert.equal(E.superInput.selectionStart, "请结合 [中启发布窗口](#e204) ".length, "caret positioned right after inserted cite + space");
-  assert.equal(E.document.activeElement, E.superInput, "auto-focuses #super-input");
-  assert.equal(E.getFocusCalls() >= 1, true, "focus() invoked");
-  assert.equal(Boolean(E.superInput.style.height), true, "triggers textarea grow height adaptation");
-
-  // Consecutive second cite click inserts immediately after first without double space
-  E.clickOn(citeBtn205);
-  assert.equal(E.superInput.value, "请结合 [中启发布窗口](#e204) [旧参数弃用拍板](#e205) 这两条结论看看", "consecutive cite click inserts second pill cleanly");
-  assert.equal(E.superInput.selectionStart, "请结合 [中启发布窗口](#e204) [旧参数弃用拍板](#e205) ".length);
-
-  // 5c. # autocomplete opens on bare # (capped at <=7, newest-first, zero events, zero network)
+  // 5b. # autocomplete opens on bare # (capped at <=7, newest-first, zero events, zero network)
   E.typeInput("#", 1);
   assert.equal(T.isSuperCiteSuggestOpen(), true, "bare # opens cite suggest");
   assert.equal(E.citeSuggest.hidden, false);
@@ -988,19 +962,14 @@ function createEnv(opts = {}) {
   assert.equal(T.isSuperCiteSuggestOpen(), true);
   assert.equal(T.getPendingOpen(), false, "opening # cite suggest closes expanded #pending-list");
 
-  // Switching to English updates button tooltip/aria-label and listbox aria-label
+  // Switching to English updates listbox aria-label and keeps .cite-act-btn absent
   T.setLang("en");
   E.flushRAF();
-  const citeBtnEn = E.superThread.querySelector('.cite-act-btn[data-cite="e204"]');
-  const citeBtnEnUser = E.superThread.querySelector('.cite-act-btn[data-cite="e203"]');
-  assert.equal(citeBtnEn.title, "Cite with #", "English switch updates .cite-act-btn tooltip in place");
-  assert.equal(citeBtnEn.getAttribute("aria-label"), "Cite with #", "English switch updates .cite-act-btn aria-label in place");
-  assert.equal(citeBtnEnUser.title, "Cite with #", "English switch updates user .cite-act-btn tooltip in place");
-  assert.equal(citeBtnEnUser.getAttribute("aria-label"), "Cite with #", "English switch updates user .cite-act-btn aria-label in place");
+  assert.equal(E.superThread.querySelector('.cite-act-btn'), null, "English switch does not reintroduce .cite-act-btn");
   assert.equal(E.citeSuggest.getAttribute("aria-label"), "Cite earlier message", "English switch updates listbox aria-label");
 
-  // Zero network requests triggered by any cite/autocomplete operation!
-  assert.equal(E.apiCalls.length, callsAtStart, "inline cite button and # autocomplete must fire zero network requests");
+  // Zero network requests triggered by any # autocomplete operation!
+  assert.equal(E.apiCalls.length, callsAtStart, "# autocomplete must fire zero network requests");
 }
 
 console.log("INLINE_CITE_INPUT_TEST_OK");

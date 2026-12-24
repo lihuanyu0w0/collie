@@ -263,7 +263,7 @@
       if (!superInp || document.activeElement !== superInp) return;
       const sel = window.getSelection?.();
       if (sel && !sel.isCollapsed) return;
-      if (ev.target?.closest?.('a, button, input, textarea, select, label, summary, details, [role="button"], [contenteditable], [data-re], [data-cite], [data-toggle-inline], [data-open-file], [data-open-thread], [data-goto], .thumb, .att-video-card, video, audio')) return;
+      if (ev.target?.closest?.('a, button, input, textarea, select, label, summary, details, [role="button"], [contenteditable], [data-re], [data-toggle-inline], [data-open-file], [data-open-thread], [data-goto], .thumb, .att-video-card, video, audio')) return;
       superInp.blur?.();
     });
     let superJumpScrollRAF = 0;

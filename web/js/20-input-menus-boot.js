@@ -5794,21 +5794,6 @@
     } catch {}
   }
 
-  function insertEntryCiteIntoSuperInput(entry, opts = null) {
-    const inp = $("#super-input");
-    if (!inp || !entry || !entry.id) return false;
-    closeSuperCiteSuggest({ clearDismiss: true });
-    const label = opts?.label || buildCiteShortLabel(entry);
-    const val = String(inp.value || "");
-    const hasStart = typeof inp.selectionStart === "number" && Number.isFinite(inp.selectionStart);
-    const hasEnd = typeof inp.selectionEnd === "number" && Number.isFinite(inp.selectionEnd);
-    const start = hasStart ? inp.selectionStart : val.length;
-    const end = hasEnd ? inp.selectionEnd : start;
-    const res = insertCiteTokenIntoValue(val, start, end, label, entry.id, { fromHashTrigger: false });
-    applySuperInputCiteValue(inp, res.value, res.caret);
-    return true;
-  }
-
   function pickSuperCiteSuggestItem(idx) {
     const inp = $("#super-input");
     const item = citeSuggestState.items[idx];

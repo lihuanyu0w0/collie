@@ -21816,14 +21816,6 @@
       }
       const oldShareBtn = oldActs.querySelector?.(".share-btn[data-share]");
       if (oldShareBtn && oldShareBtn.parentNode === oldActs) oldActs.removeChild(oldShareBtn);
-      const citeBtn = oldActs.querySelector?.(".cite-act-btn[data-cite]");
-      if (citeBtn) {
-        const citeLbl = tx("collie.citeInsert", "插入 # 引用");
-        if (citeBtn.getAttribute?.("title") !== citeLbl) {
-          citeBtn.setAttribute?.("title", citeLbl);
-          citeBtn.setAttribute?.("aria-label", citeLbl);
-        }
-      }
       const pinBtn = oldActs.querySelector?.(".pin-btn[data-pin]");
       if (pinBtn) {
         const wantPin = !!item.pinned;
@@ -22065,14 +22057,6 @@
       reBtn.setAttribute?.("aria-label", reLbl);
     }
     if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
-    const citeBtn = actsEl.querySelector?.(".cite-act-btn[data-cite]");
-    if (citeBtn && citeBtn.parentNode === actsEl) {
-      const citeLbl = tx("collie.citeInsert", "插入 # 引用");
-      if (citeBtn.getAttribute?.("title") !== citeLbl) {
-        citeBtn.setAttribute?.("title", citeLbl);
-        citeBtn.setAttribute?.("aria-label", citeLbl);
-      }
-    }
     const shareBtn = actsEl.querySelector?.(".share-btn[data-share]");
     if (shareBtn && shareBtn.parentNode === actsEl) {
       const shareLbl = tx("share.btnTitle", "生成分享图");
@@ -28849,7 +28833,7 @@
       if (!superInp || document.activeElement !== superInp) return;
       const sel = window.getSelection?.();
       if (sel && !sel.isCollapsed) return;
-      if (ev.target?.closest?.('a, button, input, textarea, select, label, summary, details, [role="button"], [contenteditable], [data-re], [data-cite], [data-toggle-inline], [data-open-file], [data-open-thread], [data-goto], .thumb, .att-video-card, video, audio')) return;
+      if (ev.target?.closest?.('a, button, input, textarea, select, label, summary, details, [role="button"], [contenteditable], [data-re], [data-toggle-inline], [data-open-file], [data-open-thread], [data-goto], .thumb, .att-video-card, video, audio')) return;
       superInp.blur?.();
     });
     let superJumpScrollRAF = 0;
@@ -30426,18 +30410,6 @@
       return;
     }
     collapseOpenSilentAcks();
-    const citeBtn = ev.target?.closest?.(".cite-act-btn[data-cite]");
-    if (citeBtn) {
-      const threadBox = $("#super-thread");
-      if (threadBox && typeof threadBox.contains === "function" && !threadBox.contains(citeBtn) && !citeBtn.closest?.("#super-thread")) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const targetEntry = findChatEntryById(citeBtn.dataset.cite);
-      if (targetEntry && targetEntry.id && typeof insertEntryCiteIntoSuperInput === "function") {
-        insertEntryCiteIntoSuperInput(targetEntry);
-      }
-      return;
-    }
     const b = ev.target?.closest?.(".re-btn[data-re]");
     if (!b) return;
     const threadBox = $("#super-thread");
@@ -47707,12 +47679,6 @@
   const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}">${ICON_PIN}</button>`;
   const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle"))}" aria-label="${esc(tx("share.btnTitle"))}">${ICON_SHARE}</button>`;
   const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("collie.focusThread"))}" aria-label="${esc(tx("collie.focusThread"))}">${ICON_TOPIC}</button>` : "";
-  const ICON_CITE_INSERT = `<svg class="ic-cite" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14.5M4.5 15H19M10.5 4.5 8 19.5M16 4.5 13.5 19.5"/></svg>`;
-  const citeActBtn = (id) => {
-    if (!id || !/^e\d+$/.test(String(id))) return "";
-    const lbl = esc(tx("collie.citeInsert"));
-    return `<button type="button" class="cite-act-btn" data-cite="${esc(id)}" title="${lbl}" aria-label="${lbl}">${ICON_CITE_INSERT}</button>`;
-  };
   // A deleted message may still be in an earlier page, a quoted reply or a
   // pending touch-scroll batch. Never spill it back into the new live window.
   // Non-deletion chat_revision bumps (e.g. topic rename / merge) keep the open
@@ -48161,16 +48127,14 @@
       <span class="act-sep" aria-hidden="true"></span>
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
       ${commentActBtn(e.id, cmt)}
-      ${citeActBtn(e.id)}
       ${shareActBtn(e.id)}
       ${focusActBtn(e.id, focusRoot)}
       ${pinActBtn(e.id, pinned)}
       ${deleteChatBtn(e)}
       ${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}</div>` : "";
-  // Under your own message, at its right edge: when you said it, focus-thread, cite, copy, and pin.
+  // Under your own message, at its right edge: when you said it, focus-thread, copy, and pin.
   const mineActs = (e, at, pinned = false, focusRoot = "") => e.id ? `<div class="msg-acts">${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}
       ${focusActBtn(e.id, focusRoot)}
-      ${citeActBtn(e.id)}
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
       ${pinActBtn(e.id, pinned)}
       ${deleteChatBtn(e)}</div>` : "";
@@ -68274,21 +68238,6 @@
         inp.dispatchEvent(new Event("input", { bubbles: true }));
       }
     } catch {}
-  }
-
-  function insertEntryCiteIntoSuperInput(entry, opts = null) {
-    const inp = $("#super-input");
-    if (!inp || !entry || !entry.id) return false;
-    closeSuperCiteSuggest({ clearDismiss: true });
-    const label = opts?.label || buildCiteShortLabel(entry);
-    const val = String(inp.value || "");
-    const hasStart = typeof inp.selectionStart === "number" && Number.isFinite(inp.selectionStart);
-    const hasEnd = typeof inp.selectionEnd === "number" && Number.isFinite(inp.selectionEnd);
-    const start = hasStart ? inp.selectionStart : val.length;
-    const end = hasEnd ? inp.selectionEnd : start;
-    const res = insertCiteTokenIntoValue(val, start, end, label, entry.id, { fromHashTrigger: false });
-    applySuperInputCiteValue(inp, res.value, res.caret);
-    return true;
   }
 
   function pickSuperCiteSuggestItem(idx) {

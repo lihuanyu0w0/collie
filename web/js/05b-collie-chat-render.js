@@ -481,14 +481,6 @@
       }
       const oldShareBtn = oldActs.querySelector?.(".share-btn[data-share]");
       if (oldShareBtn && oldShareBtn.parentNode === oldActs) oldActs.removeChild(oldShareBtn);
-      const citeBtn = oldActs.querySelector?.(".cite-act-btn[data-cite]");
-      if (citeBtn) {
-        const citeLbl = tx("collie.citeInsert", "插入 # 引用");
-        if (citeBtn.getAttribute?.("title") !== citeLbl) {
-          citeBtn.setAttribute?.("title", citeLbl);
-          citeBtn.setAttribute?.("aria-label", citeLbl);
-        }
-      }
       const pinBtn = oldActs.querySelector?.(".pin-btn[data-pin]");
       if (pinBtn) {
         const wantPin = !!item.pinned;
@@ -730,14 +722,6 @@
       reBtn.setAttribute?.("aria-label", reLbl);
     }
     if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
-    const citeBtn = actsEl.querySelector?.(".cite-act-btn[data-cite]");
-    if (citeBtn && citeBtn.parentNode === actsEl) {
-      const citeLbl = tx("collie.citeInsert", "插入 # 引用");
-      if (citeBtn.getAttribute?.("title") !== citeLbl) {
-        citeBtn.setAttribute?.("title", citeLbl);
-        citeBtn.setAttribute?.("aria-label", citeLbl);
-      }
-    }
     const shareBtn = actsEl.querySelector?.(".share-btn[data-share]");
     if (shareBtn && shareBtn.parentNode === actsEl) {
       const shareLbl = tx("share.btnTitle", "生成分享图");
