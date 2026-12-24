@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -426,9 +427,7 @@ func isCollieReportHelpTail(tail string) bool {
 		cleanTok := strings.TrimRight(tok, `"'`)
 		cleanTok = strings.TrimRight(cleanTok, `)`)
 		cleanTok = strings.TrimRight(cleanTok, `"'`)
-		if cleanTok == "-h" || cleanTok == "--help" || cleanTok == "-help" ||
-			cleanTok == "…" || cleanTok == "..." ||
-			(strings.HasPrefix(cleanTok, "-") && (strings.HasSuffix(cleanTok, "…") || strings.HasSuffix(cleanTok, "..."))) {
+		if isCollieReportHelpToken(cleanTok) {
 			return true
 		}
 		if cleanTok == "--worker" || cleanTok == "-worker" {
@@ -442,6 +441,32 @@ func isCollieReportHelpTail(tail string) bool {
 		return false
 	}
 	return false
+}
+
+// isCollieReportHelpToken reports whether a CLI flag token is a help flag
+// (`-h`, `--help`, `-help`) or an ellipsis-truncated flag prefix that could
+// represent one (e.g. `-…`, `--…`, `--h…`, `--he…`, `--hel…`, `-h…`, `-he…`,
+// `-hel…`, and their `...` variants). Bare `…`/`...` or non-help flags like
+// `--done…` / `--worker=…` return false so narrow-screen truncated real reports
+// remain recognized.
+func isCollieReportHelpToken(tok string) bool {
+	switch tok {
+	case "-h", "--help", "-help":
+		return true
+	}
+	var stem string
+	switch {
+	case strings.HasSuffix(tok, "…"):
+		stem = strings.TrimSuffix(tok, "…")
+	case strings.HasSuffix(tok, "..."):
+		stem = strings.TrimSuffix(tok, "...")
+	default:
+		return false
+	}
+	if stem == "" {
+		return false
+	}
+	return strings.HasPrefix("--help", stem) || strings.HasPrefix("-help", stem)
 }
 
 // isStandaloneCollieReportHelpOutput reports whether a tool's output consists
@@ -458,9 +483,10 @@ func isStandaloneCollieReportHelpOutput(out string) bool {
 	if strings.Contains(low, `"ok":true`) || strings.Contains(low, `"ok": true`) {
 		return false
 	}
-	lines := strings.Split(low, "\n")
-	if last := strings.TrimSpace(lines[len(lines)-1]); last == "ok" {
-		return false
+	for _, line := range strings.Split(low, "\n") {
+		if strings.TrimSpace(line) == "ok" {
+			return false
+		}
 	}
 	return true
 }
@@ -506,6 +532,46 @@ func isCollieReportTool(m *Message) bool {
 	return false
 }
 
+func toolDistanceToReportMs(m *Message, reportMs int64) int64 {
+	if m == nil || m.StartedAt <= 0 {
+		return math.MaxInt64
+	}
+	endAt := m.StartedAt
+	if m.DurationMs > 0 {
+		endAt += m.DurationMs
+	}
+	if reportMs < m.StartedAt {
+		return m.StartedAt - reportMs
+	}
+	if reportMs > endAt {
+		return reportMs - endAt
+	}
+	return 0
+}
+
+func isDirectReportNearMs(m *Message, reportMs int64) bool {
+	return m != nil && m.Kind == "tool" && m.StartedAt > 0 &&
+		m.StartedAt <= reportMs+postReportToolSkewMs &&
+		m.StartedAt >= reportMs-postReportReportLookback &&
+		(m.DurationMs == 0 || m.StartedAt+m.DurationMs >= reportMs-postReportToolSkewMs) &&
+		isCollieReportTool(m)
+}
+
+func hasTimestampedReportAnchorBefore(prefix []*Message, reportMs int64) bool {
+	for _, m := range prefix {
+		if m == nil || m.StartedAt <= 0 {
+			continue
+		}
+		if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+			return true
+		}
+		if isDirectReportNearMs(m, reportMs) {
+			return true
+		}
+	}
+	return false
+}
+
 // transcriptHasPostReportWork inspects a worker's parsed transcript messages to
 // determine whether substantive work happened after the latest `collie report`
 // call at reportAt. In every agent loop, a closing `collie report` is followed
@@ -518,12 +584,17 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 	reportMs := reportAt.UnixMilli()
 
 	// Narrow to the active turn containing reportAt so an old `collie report`
-	// from an earlier turn cannot be matched when StartedAt is absent.
+	// from an earlier turn cannot be matched when StartedAt is absent, without
+	// letting a timestamp-less post-report user turn mask earlier report entries.
 	turnStart := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m != nil && m.Kind == "user" {
-			if m.StartedAt == 0 || m.StartedAt <= reportMs+postReportToolSkewMs {
+			if m.StartedAt > 0 && m.StartedAt <= reportMs+postReportToolSkewMs {
+				turnStart = i + 1
+				break
+			}
+			if m.StartedAt == 0 && !hasTimestampedReportAnchorBefore(msgs[:i], reportMs) {
 				turnStart = i + 1
 				break
 			}
@@ -540,27 +611,82 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 	// can misfire on stale `--help` / truncated `--…` probes from earlier in the
 	// turn when the actual closing report ran via a wrapper script or heredoc).
 	hasTimestamps := false
+	hasToolTimestamps := false
 	for _, m := range turnMsgs {
 		if m != nil && m.StartedAt > 0 {
 			switch m.Kind {
-			case "user", "ask", "tool":
+			case "user", "ask":
 				hasTimestamps = true
+			case "tool":
+				hasTimestamps = true
+				hasToolTimestamps = true
 			}
-		}
-		if hasTimestamps {
-			break
 		}
 	}
 
-	if hasTimestamps {
-		sawRecentReportCmd := false
-		for _, m := range turnMsgs {
-			if m == nil || m.StartedAt <= 0 {
+	if hasTimestamps && hasToolTimestamps {
+		// Locate the latest direct `collie report` tool call near reportMs
+		// (tolerating positive clock skew up to postReportToolSkewMs). If that
+		// direct call finished strictly before reportMs and a later non-report
+		// command tool is closer to reportMs (e.g. a rapid phase-1 direct report
+		// followed by an indirect closing script at reportMs), do not anchor on
+		// the earlier phase-1 call.
+		directReportIdx := -1
+		for i := len(turnMsgs) - 1; i >= 0; i-- {
+			if isDirectReportNearMs(turnMsgs[i], reportMs) {
+				directReportIdx = i
+				break
+			}
+		}
+		if directReportIdx >= 0 {
+			rm := turnMsgs[directReportIdx]
+			if rm.DurationMs > 0 && rm.StartedAt+rm.DurationMs < reportMs {
+				rDist := toolDistanceToReportMs(rm, reportMs)
+				for _, later := range turnMsgs[directReportIdx+1:] {
+					if later == nil || later.Kind != "tool" || later.StartedAt <= 0 || !isCommandTool(later) || isCollieReportTool(later) {
+						continue
+					}
+					if later.StartedAt <= reportMs+postReportToolSkewMs && toolDistanceToReportMs(later, reportMs) < rDist {
+						directReportIdx = -1
+						break
+					}
+				}
+			}
+		}
+
+		passedReport := false
+		for i, m := range turnMsgs {
+			if m == nil {
 				continue
 			}
+			if directReportIdx >= 0 && i == directReportIdx {
+				passedReport = true
+				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+					return true
+				}
+				continue
+			}
+			if m.StartedAt <= 0 {
+				if !passedReport {
+					continue
+				}
+				switch m.Kind {
+				case "user", "ask":
+					return true
+				case "tool":
+					if !isPlanToolName(m.Name) && !isCollieReportTool(m) {
+						return true
+					}
+				}
+				continue
+			}
+			if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+				passedReport = true
+			}
+			afterDirectReport := directReportIdx >= 0 && i > directReportIdx && m.StartedAt >= turnMsgs[directReportIdx].StartedAt
 			switch m.Kind {
 			case "user", "ask":
-				if m.StartedAt > reportMs+postReportToolSkewMs {
+				if m.StartedAt > reportMs+postReportToolSkewMs || afterDirectReport {
 					return true
 				}
 			case "tool":
@@ -573,29 +699,37 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				}
 				// Any non-plan tool started at/before reportAt (+ skew) that kept
 				// running past reportAt + postReportLongToolMs (e.g. a compound
-				// `collie report "phase 1" && ./build.sh` or sibling parallel tool).
+				// `collie report "phase 1" && ./build.sh` or sibling parallel tool),
+				// or is still running without a recorded duration.
 				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
 					return true
 				}
-				// Any non-command tool (Edit/Write/Read/...) started strictly after
-				// reportAt, or a follow-up non-report command started strictly after
-				// a recent `collie report` tool at reportAt, is genuine post-report work.
-				if m.StartedAt > reportMs {
-					if !isCommandTool(m) || (sawRecentReportCmd && !isCollieReportTool(m)) {
-						return true
-					}
+				if m.Status == "running" && m.DurationMs == 0 && !isCollieReportTool(m) {
+					return true
 				}
-				if m.StartedAt <= reportMs && m.StartedAt >= reportMs-postReportReportLookback &&
-					(m.DurationMs == 0 || m.StartedAt+m.DurationMs >= reportMs-postReportToolSkewMs) &&
-					isCollieReportTool(m) {
-					sawRecentReportCmd = true
+				// After a confirmed direct `collie report` near reportMs, any
+				// subsequent non-plan, non-report tool is genuine post-report
+				// work even within the +skew tolerance window.
+				if afterDirectReport && !isCollieReportTool(m) {
+					return true
 				}
 			}
 		}
 		return false
 	}
 
-	// Degraded fallback when the transcript lacks timestamps (StartedAt == 0):
+	if hasTimestamps {
+		for _, m := range turnMsgs {
+			if m == nil || m.StartedAt <= 0 {
+				continue
+			}
+			if (m.Kind == "user" || m.Kind == "ask") && m.StartedAt > reportMs+postReportToolSkewMs {
+				return true
+			}
+		}
+	}
+
+	// Degraded fallback when tools lack timestamps (StartedAt == 0):
 	// locate the latest non-help, non-truncated `collie report` tool call in
 	// this turn and check if substantive work follows it.
 	reportIdx := -1
@@ -784,6 +918,54 @@ func (sp *Super) observeWorkerPostReportScreenLocked(name, paneID string, res Re
 		}
 	}
 	sp.workerReportState[name] = rt
+}
+
+// workerReportDoneActiveLocked reports whether w's latest report carried an
+// explicit `--done` completion signal that has not been invalidated by later
+// lifecycle work or a newer non-done report. Works across Hub restarts even
+// when the in-memory workerReportState tracker is empty.
+func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
+	if sp == nil || w == nil || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+		if rt.lifecycleWorked {
+			return false
+		}
+		if rt.oneShotDone {
+			return true
+		}
+	}
+	if !w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt) {
+		if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportDoneAt.Before(turnAt) {
+			return false
+		}
+		return true
+	}
+	if sp.st != nil {
+		for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+			tr := sp.st.Triggers[i]
+			if tr == nil || tr.Source != "worker" || tr.From != w.Name {
+				continue
+			}
+			if tr.Meta[triggerMetaKind] != workerTriggerReport {
+				continue
+			}
+			if wid := strings.TrimSpace(tr.Meta[triggerMetaWorkerID]); wid != "" && w.ID != "" && wid != w.ID {
+				continue
+			}
+			if strings.TrimSpace(tr.Meta[triggerMetaReportDone]) == "1" && !isBlockedWorkerReportTrigger(tr) {
+				if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && tr.At.Before(turnAt) {
+					return false
+				}
+				if tr.At.IsZero() || w.ReportAt.Sub(tr.At).Abs() <= 5*time.Second {
+					return true
+				}
+			}
+			break
+		}
+	}
+	return false
 }
 
 // shouldSuppressSettledByReportLocked reports whether the worker's latest
@@ -1218,10 +1400,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
 	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter)
-	reportOneShotDone := false
-	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
-		reportOneShotDone = rt.oneShotDone
-	}
+	reportOneShotDone := sp.workerReportDoneActiveLocked(w)
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)

@@ -121,7 +121,8 @@ func isManagedWorker(w *Worker) bool {
 // already submitted a normal (non-BLOCKED) report and is therefore eligible
 // for the shorter 2m backstop hibernation threshold during routine GC sweeps.
 func isReportedOneShotWorker(w *Worker) bool {
-	return w != nil && w.OneShot && !w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport)
+	return w != nil && (w.OneShot || (!w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt))) &&
+		!w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport)
 }
 
 func workerMachineID(w *Worker) string {

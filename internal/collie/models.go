@@ -735,21 +735,25 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") != ""
 
 	applyConfiguredDefaultEffort := func(info *ModelInfo) *ModelInfo {
-		if info == nil || s.sup == nil {
+		if info == nil {
 			return info
 		}
 		if plugin != nil && !plugin.supportsEffort() {
-			if info.DefaultEffort == "" {
+			if info.DefaultEffort == "" && len(info.Efforts) == 0 {
 				return info
 			}
 			cp := *info
 			cp.DefaultEffort = ""
+			cp.Efforts = []string{}
 			return &cp
+		}
+		if s.sup == nil {
+			return info
 		}
 		s.sup.mu.Lock()
 		var configured map[string]string
 		if s.sup.st != nil {
-			configured = s.sup.st.Settings.EngineDefaultEfforts
+			configured = cloneStringMap(s.sup.st.Settings.EngineDefaultEfforts)
 		}
 		s.sup.mu.Unlock()
 		if len(configured) == 0 {

@@ -158,6 +158,7 @@ func (f *flushSigHasher) worker(w *Worker) flushSig {
 	f.writeBool(w.NoteClipped)
 	f.writeBool(w.AskSilenced)
 	f.writeTime(w.ReportAt)
+	f.writeTime(w.ReportDoneAt)
 	f.writeBool(w.Ended)
 	f.writeTime(w.EndedAt)
 	f.writeBool(w.Stopped)

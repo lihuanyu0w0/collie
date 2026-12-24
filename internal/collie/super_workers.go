@@ -1464,10 +1464,7 @@ func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error 
 				tr.Meta[triggerMetaOneShotState] = "auto-hibernating"
 			}
 		}
-		if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(now) {
-			rt.oneShotDone = true
-			sp.workerReportState[w.Name] = rt
-		}
+		sp.markWorkerReportDoneLocked(w, now)
 		// Arm immediately only when the worker is already idle/done at explicit
 		// `--done` report time; while still working, defer until workerSettled
 		// confirms suppressSettled==true so closing replies >6s are not raced.
@@ -1558,6 +1555,32 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 		log.Printf("worker %s %s relaunch skipped (kind=%s): %v", name, reason, canon, err)
 		return ref, false
 	}
+	normCanon := strings.ToLower(strings.TrimSpace(canon))
+	_, isBuiltin := kinds[normCanon]
+	var localPlugin *AgentPluginSpec
+	var remotePlugin *AgentPluginView
+	if !isBuiltin && sp.s != nil {
+		if machine == "" {
+			localPlugin = sp.s.localStandalonePlugin(normCanon)
+		} else {
+			pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+			rlist, rerr := sp.s.remoteAgentPlugins(pctx, machine)
+			pcancel()
+			if rerr == nil {
+				for i := range rlist {
+					if !rlist[i].BuiltinOverride && rlist[i].ID == normCanon {
+						cp := rlist[i]
+						remotePlugin = &cp
+						break
+					}
+				}
+			}
+			if remotePlugin == nil || !remotePlugin.Installed {
+				log.Printf("worker %s %s relaunch skipped (kind=%s machine=%s): remote plugin unavailable (err=%v)", name, reason, canon, machine, rerr)
+				return ref, false
+			}
+		}
+	}
 	if wsID == "" {
 		var p Pane
 		if sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": oldPane}, &struct {
@@ -1579,16 +1602,26 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 		return ref, false
 	}
 
-	var localPlugin *AgentPluginSpec
-	if machine == "" && sp.s != nil {
-		localPlugin = sp.s.localStandalonePlugin(canon)
-	}
 	var wargs []string
 	resolvedEffort := wEffort
-	if localPlugin != nil {
+	switch {
+	case localPlugin != nil:
 		resolvedEffort = resolvePluginEffort(canon, wModel, wEffort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, engDefaults)
 		wargs = withBypassPlugin(modelArgsForPlugin(localPlugin, wModel, resolvedEffort), localPlugin, askPerms)
-	} else {
+	case remotePlugin != nil:
+		resolvedEffort = resolvePluginEffort(canon, wModel, wEffort, remotePlugin.supportsEffort(), remotePlugin.DefaultEffort, engDefaults)
+		if remotePlugin.Protocol == "acp" {
+			if m := strings.TrimSpace(wModel); m != "" {
+				wargs = append(wargs, "--model", m)
+			}
+			if e := strings.TrimSpace(resolvedEffort); e != "" {
+				wargs = append(wargs, "--effort", e)
+			}
+			if !askPerms {
+				wargs = append(wargs, "-y")
+			}
+		}
+	default:
 		resolvedEffort = resolveEngineEffort(wKind, wModel, wEffort, engDefaults)
 		wargs = withBypass(modelArgs(wKind, wModel, resolvedEffort), wKind, askPerms)
 	}
@@ -1599,10 +1632,22 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
 	var newPane, newWS string
 	var err error
-	if localPlugin != nil && localPlugin.Protocol == "tui" {
+	switch {
+	case remotePlugin != nil && remotePlugin.Protocol == "acp":
+		newPane, newWS, err = sp.s.startBridgeAgent(lctx, machine, canon, name, cwd, name, args)
+	case remotePlugin != nil && remotePlugin.Protocol == "tui":
+		rargs := resumeArgs(canon, sessionID)
+		if strings.EqualFold(strings.TrimSpace(remotePlugin.DetectAs), "codex") {
+			rargs = withCodexNoUpdateCheck(rargs)
+		}
+		newPane, newWS, err = sp.s.launchRemoteNodeAgent(lctx, machine, canon, name, cwd, name, rargs, wModel, resolvedEffort, !askPerms)
+		if newPane != "" {
+			sp.s.markCustomCommandPane(newPane)
+		}
+	case localPlugin != nil && localPlugin.Protocol == "tui":
 		ov := applyTUIPluginEnv(localPlugin.toLaunchOverride(), localPlugin, wModel, resolvedEffort, !askPerms)
 		newPane, newWS, err = sp.s.startCustomCommandAgentWithPrompt(lctx, "", localPlugin.ID, ov, name, cwd, name, args, "")
-	} else {
+	default:
 		newPane, newWS, err = sp.s.startAgent(lctx, machine, canon, name, cwd, name, args)
 	}
 	lcancel()

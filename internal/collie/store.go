@@ -98,6 +98,7 @@ type Worker struct {
 	NoteClipped       bool      `json:"note_clipped,omitempty"`
 	AskSilenced       bool      `json:"ask_silenced,omitempty"`
 	ReportAt          time.Time `json:"report_at,omitempty"`
+	ReportDoneAt      time.Time `json:"report_done_at,omitempty"`
 	Ended             bool      `json:"ended,omitempty"`
 	EndedAt           time.Time `json:"ended_at,omitzero"`
 	// Stopped records an explicit `collie stop` so herdr pane-recovery polling

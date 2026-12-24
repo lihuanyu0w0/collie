@@ -733,7 +733,7 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 				}
 				ownedByOther := false
 				for _, ag := range agentsByWS[ws.ID] {
-					if ag.Name != nil && *ag.Name != "" && *ag.Name != wName && *ag.Name != herdrAgentName(wName) {
+					if ag.Name != nil && *ag.Name != "" && !herdrNameMatches(*ag.Name, wName) {
 						ownedByOther = true
 						break
 					}

@@ -438,7 +438,7 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 			if cand.WorkspaceID == "" {
 				continue
 			}
-			if owner := wsOwner[cand.WorkspaceID]; owner != "" && owner != wkCopy.Name {
+			if owner := wsOwner[cand.WorkspaceID]; owner != "" && !herdrNameMatches(owner, wkCopy.Name) {
 				continue
 			}
 			closeWS = appendUniqueWorkspace(closeWS, cand.WorkspaceID)
@@ -484,7 +484,7 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 					if otherActiveWS[ws.ID] {
 						continue
 					}
-					if owner := wsOwner[ws.ID]; owner != "" && owner != wkCopy.Name {
+					if owner := wsOwner[ws.ID]; owner != "" && !herdrNameMatches(owner, wkCopy.Name) {
 						continue
 					}
 					ownedByOtherPane := false

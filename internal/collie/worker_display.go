@@ -41,7 +41,7 @@ func workerMatchesLivePane(w *Worker, a liveAgent, at time.Time) bool {
 	return w.PaneID != "" && a.Pane != "" &&
 		w.PaneID == a.Pane &&
 		(at.IsZero() || (!at.Before(w.CreatedAt) && !at.Before(w.bindingAt))) &&
-		(a.Name == "" || a.Name == w.Name) &&
+		(a.Name == "" || herdrNameMatches(a.Name, w.Name)) &&
 		(w.WorkspaceID == "" || a.Workspace == "" || w.WorkspaceID == a.Workspace ||
 			join(w.WorkspaceID, machineOf(a.Pane)) == a.Workspace) &&
 		(w.Session == "" || a.Session == "" || w.Session == a.Session)

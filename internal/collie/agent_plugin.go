@@ -996,16 +996,17 @@ func (s *Server) pluginModels(ctx context.Context, info *ModelInfo, spec *AgentP
 	}
 	info.Kind = spec.ID
 	info.Default = spec.DefaultModel
-	info.DefaultEffort = spec.DefaultEffort
 	info.ContextWindow = spec.ContextWindow
 	info.AutoCompactWindow = spec.AutoCompactWindow
 	if spec.supportsEffort() {
+		info.DefaultEffort = spec.DefaultEffort
 		if len(spec.Efforts) > 0 {
 			info.Efforts = slices.Clone(spec.Efforts)
 		} else {
 			info.Efforts = allEfforts
 		}
 	} else {
+		info.DefaultEffort = ""
 		info.Efforts = []string{}
 	}
 
@@ -1032,16 +1033,26 @@ func (s *Server) pluginModels(ctx context.Context, info *ModelInfo, spec *AgentP
 			if err == nil {
 				models, def, effs, defEff, dynWin := parsePluginModelsJSON(out)
 				if len(models) > 0 {
+					if !spec.supportsEffort() {
+						for i := range models {
+							models[i].Efforts = nil
+						}
+					}
 					info.Models = models
 				}
 				if info.Default == "" && def != "" {
 					info.Default = def
 				}
-				if len(spec.Efforts) == 0 && len(effs) > 0 {
-					info.Efforts = effs
-				}
-				if info.DefaultEffort == "" && defEff != "" {
-					info.DefaultEffort = defEff
+				if spec.supportsEffort() {
+					if len(spec.Efforts) == 0 && len(effs) > 0 {
+						info.Efforts = effs
+					}
+					if info.DefaultEffort == "" && defEff != "" {
+						info.DefaultEffort = defEff
+					}
+				} else {
+					info.Efforts = []string{}
+					info.DefaultEffort = ""
 				}
 				mergedWin := dynWin.mergeFallback(sanitizeContextWindowSpec(info.ContextWindow, info.AutoCompactWindow))
 				info.ContextWindow = mergedWin.ContextWindow
@@ -1062,7 +1073,7 @@ func (s *Server) pluginModels(ctx context.Context, info *ModelInfo, spec *AgentP
 				ContextWindow:     mw.ContextWindow,
 				AutoCompactWindow: mw.AutoCompactWindow,
 			}
-			if m.Efforts != nil {
+			if spec.supportsEffort() && m.Efforts != nil {
 				opt.Efforts = slices.Clone(m.Efforts)
 			}
 			info.Models = append(info.Models, opt)

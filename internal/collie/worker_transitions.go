@@ -262,14 +262,14 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 	}
 	name := w.Name
 	if !sp.workerAcceptsLiveEventLocked(w) {
-		w.LastReport, w.ReportAt = text, now
+		w.LastReport, w.ReportAt, w.ReportDoneAt = text, now, time.Time{}
 		if w.Hibernating {
 			sp.recordWorkerActivityLocked(name, now)
 		}
 		return true
 	}
 	next := *w
-	next.LastReport, next.ReportAt = text, now
+	next.LastReport, next.ReportAt, next.ReportDoneAt = text, now, time.Time{}
 	next.LastError, next.RetryCount = "", 0
 	if next.IdleSince != nil {
 		next.IdleSince = &now
@@ -281,7 +281,7 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 			return false
 		}
 	default:
-		w.LastReport, w.ReportAt = next.LastReport, next.ReportAt
+		w.LastReport, w.ReportAt, w.ReportDoneAt = next.LastReport, next.ReportAt, next.ReportDoneAt
 		w.LastError, w.RetryCount = next.LastError, next.RetryCount
 		w.IdleSince = next.IdleSince
 	}
@@ -292,6 +292,17 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 	sp.initWorkerRetryMapsLocked()
 	sp.workerReportState[name] = workerReportTrack{reportAt: now, turnAt: sp.workerTurnAt[name], paneID: w.PaneID}
 	return true
+}
+
+func (sp *Super) markWorkerReportDoneLocked(w *Worker, reportAt time.Time) {
+	if w == nil || reportAt.IsZero() || !w.ReportAt.Equal(reportAt) {
+		return
+	}
+	w.ReportDoneAt = reportAt
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(reportAt) {
+		rt.oneShotDone = true
+		sp.workerReportState[w.Name] = rt
+	}
 }
 
 func (sp *Super) transitionWorkerAPIErrorLocked(w *Worker, message string, retry bool, wait time.Duration) bool {

@@ -325,7 +325,7 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 	}
 	w.Session, w.stopEpoch = candidate.Session, candidate.stopEpoch
 	w.LastError, w.Note, w.RetryCount = candidate.LastError, candidate.Note, candidate.RetryCount
-	w.LastReport, w.ReportAt = candidate.LastReport, candidate.ReportAt
+	w.LastReport, w.ReportAt, w.ReportDoneAt = candidate.LastReport, candidate.ReportAt, candidate.ReportDoneAt
 	if sp == nil || reason == workerTransitionStopRequested || reason == workerTransitionStopRollback {
 		return true
 	}

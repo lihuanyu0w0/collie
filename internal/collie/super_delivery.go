@@ -1101,10 +1101,9 @@ func (sp *Super) resolveRouterReportOneShotStateLocked(t *Trigger) string {
 	if w.Hibernating || sp.workerOneShotRetireArmedLocked(w.Name) {
 		return "auto-hibernating"
 	}
-	if explicitDone {
-		if rt, ok := sp.workerReportState[w.Name]; ok && rt.oneShotDone && !rt.lifecycleWorked {
-			return "auto-hibernating"
-		}
+	if explicitDone && sp.workerReportDoneActiveLocked(w) &&
+		(t.At.IsZero() || w.ReportAt.IsZero() || w.ReportAt.Sub(t.At).Abs() <= 5*time.Second) {
+		return "auto-hibernating"
 	}
 	return ""
 }

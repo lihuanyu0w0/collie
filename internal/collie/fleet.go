@@ -26,20 +26,47 @@ const (
 
 // herdrAgentName deterministically folds canonical Collie worker names longer
 // than Herdr's 32-character limit into a Herdr-compliant identifier:
-// up to 23 safe prefix chars (trimmed of trailing '-'/'_') + "-" + 8 lowercase
-// SHA-256 hex chars (total length <= 32, matching ^[a-z][a-z0-9_-]{0,31}$).
-// Names of 32 characters or fewer are returned unchanged.
+// up to 23 safe ASCII [a-z0-9_-] prefix chars (trimmed of edge '-'/'_',
+// guaranteed to begin with [a-z]) + "-" + 8 lowercase SHA-256 hex chars
+// (total length <= 32, matching ^[a-z][a-z0-9_-]{0,31}$).
+// Names of 32 bytes or fewer are returned unchanged.
 func herdrAgentName(name string) string {
 	if len(name) <= herdrMaxAgentNameLen {
 		return name
 	}
 	sum := sha256.Sum256([]byte(name))
 	suffix := hex.EncodeToString(sum[:4])
-	prefix := strings.TrimRight(name[:23], "-_")
+	const maxPrefix = herdrMaxAgentNameLen - 1 - 8 // 23
+	var b strings.Builder
+	b.Grow(maxPrefix)
+	for _, r := range name {
+		if b.Len() >= maxPrefix {
+			break
+		}
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteByte(byte(r))
+		}
+	}
+	prefix := strings.Trim(b.String(), "-_")
 	if prefix == "" {
 		prefix = "w"
+	} else if prefix[0] < 'a' || prefix[0] > 'z' {
+		if len(prefix) >= maxPrefix {
+			prefix = strings.TrimRight(prefix[:maxPrefix-1], "-_")
+		}
+		prefix = "w" + prefix
 	}
 	return prefix + "-" + suffix
+}
+
+// herdrNameMatches reports whether got (an agent name reported by Herdr)
+// matches canonical, either verbatim or via its deterministic 32-character
+// folded Herdr alias when h.named is absent or cleared.
+func herdrNameMatches(got, canonical string) bool {
+	return got == canonical || (canonical != "" && got == herdrAgentName(canonical))
 }
 
 type remoteFastListKey struct{}
@@ -627,16 +654,31 @@ func (h *Herdr) forgetName(name, pane string, checkPane bool) {
 	if h == nil || name == "" {
 		return
 	}
+	folded := herdrAgentName(name)
 	h.mu.Lock()
-	if checkPane && h.names[name] != "" && h.names[name] != pane {
-		h.mu.Unlock()
-		return
+	if checkPane {
+		if cur := h.names[name]; cur != "" && cur != pane {
+			h.mu.Unlock()
+			return
+		}
+		if folded != name {
+			if cur := h.names[folded]; cur != "" && cur != pane {
+				h.mu.Unlock()
+				return
+			}
+		}
 	}
 	delete(h.names, name)
+	if folded != name {
+		delete(h.names, folded)
+	}
 	changed := false
-	for pane, n := range h.named {
-		if n == name {
-			delete(h.named, pane)
+	for p, n := range h.named {
+		if herdrNameMatches(n, name) {
+			if checkPane && pane != "" && p != pane {
+				continue
+			}
+			delete(h.named, p)
 			changed = true
 		}
 	}
@@ -915,16 +957,21 @@ func (h *Herdr) call(ctx context.Context, method string, params any) (json.RawMe
 		if !ok || v == "" {
 			continue
 		}
-		if k == "target" && !strings.Contains(v, ":") {
+		id, m := split(v)
+		if k == "target" && !strings.Contains(id, ":") {
 			// An agent name. Older herdr (0.8) only resolves pane ids, and
 			// the name may live on another machine: resolve it here.
-			if pane := h.paneOfName(ctx, v); pane != "" {
-				v = pane
+			if pane := h.paneOfName(ctx, id); pane != "" {
+				pid, pm := split(pane)
+				if m == "" || pm == m {
+					id, m = pid, pm
+				} else {
+					id = herdrAgentName(id)
+				}
 			} else {
-				v = herdrAgentName(v)
+				id = herdrAgentName(id)
 			}
 		}
-		id, m := split(v)
 		if found && m != target {
 			return nil, &HerdrError{Code: "cross_machine", Message: "ids from different machines in one call"}
 		}

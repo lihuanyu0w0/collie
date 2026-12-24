@@ -1071,11 +1071,18 @@ func (sp *Super) tickWorker(parent, ctx context.Context, name string, live, byPa
 }
 
 func workerTickAgent(name, paneID string, live, byPane map[string]liveAgent) (liveAgent, bool) {
-	if a, ok := byPane[paneID]; ok && (a.Name == "" || a.Name == name) {
+	if a, ok := byPane[paneID]; ok && (a.Name == "" || herdrNameMatches(a.Name, name)) {
 		return a, true
 	}
-	a, ok := live[name]
-	return a, ok
+	if a, ok := live[name]; ok {
+		return a, true
+	}
+	if folded := herdrAgentName(name); folded != name {
+		if a, ok := live[folded]; ok {
+			return a, true
+		}
+	}
+	return liveAgent{}, false
 }
 
 func (sp *Super) recordWorkerProbe(start time.Time) {
@@ -1252,6 +1259,11 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 			if !alive {
 				a, alive = live[w.Name]
 			}
+			if !alive {
+				if folded := herdrAgentName(w.Name); folded != w.Name {
+					a, alive = live[folded]
+				}
+			}
 			alive = alive && a.Pane == w.PaneID
 			plan.reconcile = append(plan.reconcile, gcReconcile{ref: sp.workerRefLocked(w), alive: alive})
 		}
@@ -1276,7 +1288,7 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 			if live != nil {
 				live[w.Name] = a
 			}
-			if a.Name == "" {
+			if a.Name != w.Name {
 				plan.rememberPanes = append(plan.rememberPanes, sp.workerRefLocked(w))
 			}
 			if restoredStatus == workerStatusBlocked {
@@ -1290,17 +1302,28 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 		return
 	}
 	a, alive := live[w.Name]
-	rememberPane := false
+	if !alive {
+		if folded := herdrAgentName(w.Name); folded != w.Name {
+			if fa, ok := live[folded]; ok {
+				a, alive = fa, true
+				if live != nil {
+					live[w.Name] = fa
+				}
+			}
+		}
+	}
+	rememberPane := alive && a.Name != w.Name
 	if w.PaneID != "" {
-		if pa, ok := liveByPane[w.PaneID]; ok && (pa.Name == "" || pa.Name == w.Name) {
+		if pa, ok := liveByPane[w.PaneID]; ok && (pa.Name == "" || herdrNameMatches(pa.Name, w.Name)) {
 			a, alive = pa, true
 			if live != nil {
 				live[w.Name] = pa
 			}
-			rememberPane = pa.Name == ""
+			rememberPane = pa.Name != w.Name
 		} else if alive && !workerPaneMatches(w, a, wMachine, plan.herdrRecovered) {
 			delete(live, w.Name)
 			alive = false
+			rememberPane = false
 		}
 	}
 	if !alive {
@@ -1308,7 +1331,7 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 		return
 	}
 	defer func() {
-		if rememberPane {
+		if rememberPane && w.PaneID != "" {
 			plan.rememberPanes = append(plan.rememberPanes, sp.workerRefLocked(w))
 		}
 	}()
