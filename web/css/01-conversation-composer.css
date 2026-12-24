@@ -999,11 +999,11 @@
 .msg-acts button.copy-btn[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); }
 .msg-acts button.copy-btn[data-copied] .ic-copy { display: none; }
 .msg-acts button.copy-btn[data-copied] .ic-ok { display: block; }
-.msg-acts button.pin-btn svg { stroke-width: 1.6; }
+.msg-acts button.pin-btn svg { stroke-width: 1.5; transform-origin: center; }
 .msg-acts button.pin-btn .pin-body { fill: transparent; transition: fill .16s ease; }
 .msg-acts button.pin-btn.on { color: var(--pin); background: var(--st-tint); }
-.msg-acts button.pin-btn.on:hover { color: var(--fg); background: var(--st-tint-strong); }
-.msg-acts button.pin-btn.on .pin-body { fill: currentColor; fill-opacity: .18; }
+.msg-acts button.pin-btn.on:hover { color: var(--pin); background: var(--st-tint-strong); }
+.msg-acts button.pin-btn.on .pin-body { fill: currentColor; }
 .msg-acts button.focus-btn.active { color: var(--fg); background: var(--st-tint-strong); }
 .msg-acts svg { width: 15.5px; height: 15.5px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .msg-acts .t { margin-left: 10px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .82; white-space: nowrap; flex-shrink: 0; }
@@ -1437,6 +1437,9 @@
   .downvote-btn.dv-pop-b .dv-ico {
     animation: dv-pop-b 220ms cubic-bezier(.22, 1, .36, 1);
   }
+  .msg-acts button.pin-btn.pin-pop svg {
+    animation: pin-pop 210ms cubic-bezier(.34, 1.56, .64, 1);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .clap-burst { display: none; }
@@ -1511,6 +1514,12 @@
   35%  { transform: translate3d(0, 1.5px, 0) scale(.9); }
   72%  { transform: translate3d(0, 0, 0) scale(1.06); }
   100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pin-pop {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(.86); }
+  72%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
 @media (pointer: coarse) {
   .msg-acts { gap: 4px; }
@@ -1587,10 +1596,10 @@
 }
 .pin-ind {
   display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px;
-  font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--pin); user-select: none;
+  font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--fg-2); user-select: none;
 }
-.pin-ind svg { width: 13px; height: 13px; stroke-width: 1.6; }
-.pin-ind .pin-body { fill: currentColor; fill-opacity: .18; }
+.pin-ind svg { width: 13px; height: 13px; color: var(--pin); stroke-width: 1.5; }
+.pin-ind .pin-body { fill: currentColor; }
 #v-collie .mine > .pin-ind,
 #v-collie .mine > .pin-eyebrow .pin-ind { align-self: flex-end; margin: 0 2px 4px; }
 .src-badge {
@@ -1775,7 +1784,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .downvote-btn.on { color: Highlight; background: transparent; outline: 1px solid Highlight; }
   .downvote-btn.on .dv-ico .dv-seam { stroke: Canvas; }
   .msg-acts button.copy-btn[data-copied] { color: Highlight; background: transparent; outline: 1px solid Highlight; }
-  .msg-acts button.pin-btn.on, .pin-ind { color: Highlight; }
+  .msg-acts button.pin-btn.on, .pin-ind, .pin-ind svg, .np-bm-ico { color: Highlight; }
   .msg-acts button.pin-btn.on { background: transparent; outline: 1px solid Highlight; }
   .msg-acts button.focus-btn.active { outline: 1px solid Highlight; }
   .msg-acts button.dv-note-btn { color: LinkText; }

@@ -1522,7 +1522,7 @@
   function downvoteNoteBtn(id, show = false) {
     return `<button type="button" class="dv-note-btn" data-dv-note="${esc(id)}" title="${esc(tx("downvote.addNoteTitle"))}"${show ? "" : " hidden"}>${esc(tx("downvote.addNote"))}</button>`;
   }
-  const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}">${ICON_PIN}</button>`;
+  const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(tx("collie.pin"))}">${ICON_PIN}</button>`;
   const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle"))}" aria-label="${esc(tx("share.btnTitle"))}">${ICON_SHARE}</button>`;
   const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("collie.focusThread"))}" aria-label="${esc(tx("collie.focusThread"))}">${ICON_TOPIC}</button>` : "";
   // A deleted message may still be in an earlier page, a quoted reply or a
@@ -2242,7 +2242,17 @@
     const del = ev.target.closest("button[data-delete-chat]");
     if (del) { ev.preventDefault(); confirmChatDelete(del.dataset.deleteChat); return; }
     const pb = ev.target.closest(".pin-btn[data-pin]");
-    if (pb) { ev.preventDefault(); togglePin(pb.dataset.pin); return; }
+    if (pb) {
+      ev.preventDefault();
+      const willOn = !pb.classList.contains("on");
+      togglePin(pb.dataset.pin);
+      if (!prefersReducedMotion()) {
+        pb.classList.toggle("pin-pop", willOn);
+        clearTimeout(pb._pinPopT);
+        if (willOn) pb._pinPopT = setTimeout(() => pb.classList.remove("pin-pop"), 240);
+      }
+      return;
+    }
     const coBtn = ev.target.closest("[data-copy-open]");
     if (coBtn) {
       ev.preventDefault();

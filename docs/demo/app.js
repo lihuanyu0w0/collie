@@ -17599,8 +17599,8 @@
   const dismissedLocal = new Set();
   const pickedReplyOpts = new Map();
   const ICON_X = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
-  const ICON_BOOKMARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pin-body" d="M6 4h9l3 3v13l-6-4-6 4V4z"/><path d="M15 4v3h3"/></svg>`;
-  const ICON_BOOKMARK_SM = `<svg class="np-bm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13l-6-4-6 4V4z"/><path d="M15 4v3h3"/></svg>`;
+  const ICON_BOOKMARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pin-body" d="M12 3.1l2.6 5.7 6.2.7-4.6 4.3 1.3 6.1-5.5-3.1-5.5 3.1 1.3-6.1-4.6-4.3 6.2-.7z"/></svg>`;
+  const ICON_BOOKMARK_SM = ICON_BOOKMARK.replace("<svg", '<svg class="np-bm-ico"');
   const ICON_PIN = ICON_BOOKMARK;
   const ICON_TOPIC_PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 2.5v1.5H7V12l3-2.5L9 4z"/><path d="M12 13.5V20"/></svg>`;
   const ICON_TOPIC_PIN_FILLED = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 2.5v1.5H7V12l3-2.5L9 4z" fill="currentColor" fill-opacity=".85"/><path d="M12 13.5V20"/></svg>`;
@@ -21527,7 +21527,7 @@
   }
   const PIN_EYEBROW_FALLBACK_MS = 260;
   function renderPinEyebrowHtml(open = true) {
-    const lbl = esc(tx("collie.pinned", "书签"));
+    const lbl = esc(tx("collie.pinned", "已收藏"));
     return `<div class="pin-eyebrow${open ? " is-open" : ""}"${open ? "" : ' aria-hidden="true"'}><div class="pin-eyebrow-inner"><div class="pin-ind">${ICON_PIN}<span>${lbl}</span></div></div></div>`;
   }
   function findDirectPinEyebrow(hostEl) {
@@ -21556,7 +21556,7 @@
   function syncPinEyebrowLabel(pinEl) {
     const span = pinEl?.querySelector?.(".pin-ind span");
     if (!span) return;
-    const want = tx("collie.pinned", "书签");
+    const want = tx("collie.pinned", "已收藏");
     if (span.textContent !== want) span.textContent = want;
   }
   function patchPinEyebrowInPlace(hostEl, wantPinned, opts = null) {
@@ -21865,11 +21865,10 @@
         const wantPin = !!item.pinned;
         pinBtn.classList?.toggle?.("on", wantPin);
         pinBtn.setAttribute?.("aria-pressed", String(wantPin));
-        const pinLbl = wantPin ? tx("collie.unpin", "取消书签") : tx("collie.pin", "加入书签");
-        if (pinBtn.getAttribute?.("title") !== pinLbl) {
-          pinBtn.setAttribute?.("title", pinLbl);
-          pinBtn.setAttribute?.("aria-label", pinLbl);
-        }
+        const pinTip = wantPin ? tx("collie.unpin", "取消收藏") : tx("collie.pin", "收藏");
+        const pinAria = tx("collie.pin", "收藏");
+        if (pinBtn.getAttribute?.("title") !== pinTip) pinBtn.setAttribute?.("title", pinTip);
+        if (pinBtn.getAttribute?.("aria-label") !== pinAria) pinBtn.setAttribute?.("aria-label", pinAria);
       }
     } else {
       const footHtml = item.renderFoot ? item.renderFoot() : "";
@@ -22136,11 +22135,10 @@
       oldPinBtn.classList?.toggle?.("on", wantPinned);
       const wantPressed = String(wantPinned);
       if (oldPinBtn.getAttribute?.("aria-pressed") !== wantPressed) oldPinBtn.setAttribute?.("aria-pressed", wantPressed);
-      const pinLbl = wantPinned ? tx("collie.unpin", "取消书签") : tx("collie.pin", "加入书签");
-      if (oldPinBtn.getAttribute?.("title") !== pinLbl) {
-        oldPinBtn.setAttribute?.("title", pinLbl);
-        oldPinBtn.setAttribute?.("aria-label", pinLbl);
-      }
+      const pinTip = wantPinned ? tx("collie.unpin", "取消收藏") : tx("collie.pin", "收藏");
+      const pinAria = tx("collie.pin", "收藏");
+      if (oldPinBtn.getAttribute?.("title") !== pinTip) oldPinBtn.setAttribute?.("title", pinTip);
+      if (oldPinBtn.getAttribute?.("aria-label") !== pinAria) oldPinBtn.setAttribute?.("aria-label", pinAria);
     } else {
       const nextPinBtn = parseSuperNode(pinActBtn(item.entryId, wantPinned));
       if (nextPinBtn) actsEl.insertBefore(nextPinBtn, oldTimeRef || null);
@@ -47725,7 +47723,7 @@
   function downvoteNoteBtn(id, show = false) {
     return `<button type="button" class="dv-note-btn" data-dv-note="${esc(id)}" title="${esc(tx("downvote.addNoteTitle"))}"${show ? "" : " hidden"}>${esc(tx("downvote.addNote"))}</button>`;
   }
-  const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}">${ICON_PIN}</button>`;
+  const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(tx("collie.pin"))}">${ICON_PIN}</button>`;
   const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle"))}" aria-label="${esc(tx("share.btnTitle"))}">${ICON_SHARE}</button>`;
   const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("collie.focusThread"))}" aria-label="${esc(tx("collie.focusThread"))}">${ICON_TOPIC}</button>` : "";
   // A deleted message may still be in an earlier page, a quoted reply or a
@@ -48445,7 +48443,17 @@
     const del = ev.target.closest("button[data-delete-chat]");
     if (del) { ev.preventDefault(); confirmChatDelete(del.dataset.deleteChat); return; }
     const pb = ev.target.closest(".pin-btn[data-pin]");
-    if (pb) { ev.preventDefault(); togglePin(pb.dataset.pin); return; }
+    if (pb) {
+      ev.preventDefault();
+      const willOn = !pb.classList.contains("on");
+      togglePin(pb.dataset.pin);
+      if (!prefersReducedMotion()) {
+        pb.classList.toggle("pin-pop", willOn);
+        clearTimeout(pb._pinPopT);
+        if (willOn) pb._pinPopT = setTimeout(() => pb.classList.remove("pin-pop"), 240);
+      }
+      return;
+    }
     const coBtn = ev.target.closest("[data-copy-open]");
     if (coBtn) {
       ev.preventDefault();

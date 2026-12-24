@@ -176,7 +176,7 @@
 .np-act-btn:hover { background: var(--bg-2); color: var(--fg); }
 .np-act-btn svg { width: 14px; height: 14px; stroke-width: 1.8; }
 
-/* Inline 2-tab slash switcher: 话题 / 书签 */
+/* Inline 2-tab slash switcher: 话题 / 收藏 */
 .np-slash-tabs {
   display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 4px;
   min-width: 0; max-width: 100%; flex: 0 1 auto; white-space: nowrap;
@@ -434,7 +434,7 @@ html.is-idle .np-skel-bar { animation: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* Bookmarks tab inside upper layer (#np-panel-pins): single-line density aligned with 话题 */
+/* Favorites tab inside upper layer (#np-panel-pins): single-line density aligned with 话题 */
 .np-pins-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .np-pin-grp {
   display: flex; align-items: center; justify-content: space-between;
@@ -451,14 +451,14 @@ html.is-idle .np-skel-bar { animation: none; }
   cursor: pointer; transition: background-color .12s ease;
 }
 .np-bm-ico {
-  width: 11px; height: 11px; flex: none;
-  fill: none; stroke: currentColor; stroke-width: 1.7;
+  width: 12px; height: 12px; flex: none;
+  fill: currentColor; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
-  color: var(--fg-3); opacity: .75;
+  color: var(--pin); opacity: .88;
   transition: color .12s ease, opacity .12s ease;
 }
 .np-pin-row:hover .np-bm-ico,
-.np-pin-row.is-cur .np-bm-ico { color: var(--fg-2); opacity: 1; }
+.np-pin-row.is-cur .np-bm-ico { color: var(--pin); opacity: 1; }
 .np-pin-row:hover { background: var(--bg-2); }
 .np-pin-row:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: -1.5px; }
 .np-pin-row.is-cur { background: var(--bg-2); }

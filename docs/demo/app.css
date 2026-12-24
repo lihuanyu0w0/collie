@@ -68,7 +68,7 @@
   --attn-solid: #9e4908;
   --on-attn: #ffffff;
   --on-attn-solid: #ffffff;
-  --pin: #1f1f1d;
+  --pin: #e5a00d;
   --pin-bar-bg: #f7f7f6;
   --pin-bar-bg-hover: #f1f1ef;
   --pin-bar-line: rgba(17, 17, 17, .07);
@@ -266,7 +266,7 @@
     --attn-solid: #9e4908;
     --on-attn: #111113;
     --on-attn-solid: #ffffff;
-    --pin: #e2e2df;
+    --pin: #f0b429;
     --pin-bar-bg: #18181c;
     --pin-bar-bg-hover: #1e1e23;
     --pin-bar-line: rgba(255, 255, 255, .075);
@@ -391,7 +391,7 @@
   --attn-solid: #9e4908;
   --on-attn: #111113;
   --on-attn-solid: #ffffff;
-  --pin: #e2e2df;
+  --pin: #f0b429;
   --pin-bar-bg: #18181c;
   --pin-bar-bg-hover: #1e1e23;
   --pin-bar-line: rgba(255, 255, 255, .075);
@@ -519,7 +519,6 @@
   --code-link-bg-active: rgba(40, 31, 23, .16);
   --code-link-cue: rgba(40, 31, 23, .52);
   --code-link-cue-hover: rgba(40, 31, 23, .88);
-  --pin: #9e441f;
   --pin-bar-bg: #f2e9d8;
   --pin-bar-bg-hover: #eadfcb;
   --pin-bar-line: rgba(40, 31, 23, .08);
@@ -573,7 +572,6 @@
   --code-link-bg-active: rgba(21, 30, 41, .15);
   --code-link-cue: rgba(21, 30, 41, .50);
   --code-link-cue-hover: rgba(21, 30, 41, .88);
-  --pin: #335982;
   --pin-bar-bg: #ebf0f6;
   --pin-bar-bg-hover: #e2e9f2;
   --pin-bar-line: rgba(21, 30, 41, .08);
@@ -627,7 +625,6 @@
   --code-link-bg-active: rgba(21, 32, 31, .15);
   --code-link-cue: rgba(21, 32, 31, .50);
   --code-link-cue-hover: rgba(21, 32, 31, .88);
-  --pin: #31615c;
   --pin-bar-bg: #e9efef;
   --pin-bar-bg-hover: #e0e8e8;
   --pin-bar-line: rgba(21, 32, 31, .08);
@@ -681,7 +678,6 @@
   --code-link-bg-active: rgba(28, 25, 38, .15);
   --code-link-cue: rgba(28, 25, 38, .50);
   --code-link-cue-hover: rgba(28, 25, 38, .88);
-  --pin: #58507d;
   --pin-bar-bg: #efedf5;
   --pin-bar-bg-hover: #e7e4f0;
   --pin-bar-line: rgba(28, 25, 38, .08);
@@ -735,7 +731,6 @@
   --code-link-bg-active: rgba(18, 18, 21, .15);
   --code-link-cue: rgba(18, 18, 21, .50);
   --code-link-cue-hover: rgba(18, 18, 21, .88);
-  --pin: #8f6008;
   --pin-bar-bg: #eeeef0;
   --pin-bar-bg-hover: #e5e5e8;
   --pin-bar-line: rgba(18, 18, 21, .08);
@@ -791,7 +786,6 @@
     --code-link-bg-active: rgba(241, 233, 220, .185);
     --code-link-cue: rgba(241, 233, 220, .52);
     --code-link-cue-hover: rgba(241, 233, 220, .92);
-    --pin: #d88354;
     --pin-bar-bg: #241e19;
     --pin-bar-bg-hover: #2c251f;
     --pin-bar-line: rgba(241, 233, 220, .08);
@@ -846,7 +840,6 @@
     --code-link-bg-active: rgba(234, 240, 247, .185);
     --code-link-cue: rgba(234, 240, 247, .52);
     --code-link-cue-hover: rgba(234, 240, 247, .92);
-    --pin: #7ba6d4;
     --pin-bar-bg: #171e28;
     --pin-bar-bg-hover: #1e2734;
     --pin-bar-line: rgba(234, 240, 247, .08);
@@ -901,7 +894,6 @@
     --code-link-bg-active: rgba(233, 241, 241, .185);
     --code-link-cue: rgba(233, 241, 241, .52);
     --code-link-cue-hover: rgba(233, 241, 241, .92);
-    --pin: #79b0a9;
     --pin-bar-bg: #181f1f;
     --pin-bar-bg-hover: #1f2828;
     --pin-bar-line: rgba(233, 241, 241, .08);
@@ -956,7 +948,6 @@
     --code-link-bg-active: rgba(239, 236, 246, .185);
     --code-link-cue: rgba(239, 236, 246, .52);
     --code-link-cue-hover: rgba(239, 236, 246, .92);
-    --pin: #a399ce;
     --pin-bar-bg: #1c1a25;
     --pin-bar-bg-hover: #242130;
     --pin-bar-line: rgba(239, 236, 246, .08);
@@ -1011,7 +1002,6 @@
     --code-link-bg-active: rgba(243, 243, 241, .185);
     --code-link-cue: rgba(243, 243, 241, .52);
     --code-link-cue-hover: rgba(243, 243, 241, .92);
-    --pin: #dda642;
     --pin-bar-bg: #151518;
     --pin-bar-bg-hover: #1c1c21;
     --pin-bar-line: rgba(243, 243, 241, .08);
@@ -1067,7 +1057,6 @@
   --code-link-bg-active: rgba(241, 233, 220, .185);
   --code-link-cue: rgba(241, 233, 220, .52);
   --code-link-cue-hover: rgba(241, 233, 220, .92);
-  --pin: #d88354;
   --pin-bar-bg: #241e19;
   --pin-bar-bg-hover: #2c251f;
   --pin-bar-line: rgba(241, 233, 220, .08);
@@ -1122,7 +1111,6 @@
   --code-link-bg-active: rgba(234, 240, 247, .185);
   --code-link-cue: rgba(234, 240, 247, .52);
   --code-link-cue-hover: rgba(234, 240, 247, .92);
-  --pin: #7ba6d4;
   --pin-bar-bg: #171e28;
   --pin-bar-bg-hover: #1e2734;
   --pin-bar-line: rgba(234, 240, 247, .08);
@@ -1177,7 +1165,6 @@
   --code-link-bg-active: rgba(233, 241, 241, .185);
   --code-link-cue: rgba(233, 241, 241, .52);
   --code-link-cue-hover: rgba(233, 241, 241, .92);
-  --pin: #79b0a9;
   --pin-bar-bg: #181f1f;
   --pin-bar-bg-hover: #1f2828;
   --pin-bar-line: rgba(233, 241, 241, .08);
@@ -1232,7 +1219,6 @@
   --code-link-bg-active: rgba(239, 236, 246, .185);
   --code-link-cue: rgba(239, 236, 246, .52);
   --code-link-cue-hover: rgba(239, 236, 246, .92);
-  --pin: #a399ce;
   --pin-bar-bg: #1c1a25;
   --pin-bar-bg-hover: #242130;
   --pin-bar-line: rgba(239, 236, 246, .08);
@@ -1287,7 +1273,6 @@
   --code-link-bg-active: rgba(243, 243, 241, .185);
   --code-link-cue: rgba(243, 243, 241, .52);
   --code-link-cue-hover: rgba(243, 243, 241, .92);
-  --pin: #dda642;
   --pin-bar-bg: #151518;
   --pin-bar-bg-hover: #1c1c21;
   --pin-bar-line: rgba(243, 243, 241, .08);
@@ -3153,11 +3138,11 @@ html.is-idle .working-row .wk-t {
 .msg-acts button.copy-btn[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); }
 .msg-acts button.copy-btn[data-copied] .ic-copy { display: none; }
 .msg-acts button.copy-btn[data-copied] .ic-ok { display: block; }
-.msg-acts button.pin-btn svg { stroke-width: 1.6; }
+.msg-acts button.pin-btn svg { stroke-width: 1.5; transform-origin: center; }
 .msg-acts button.pin-btn .pin-body { fill: transparent; transition: fill .16s ease; }
 .msg-acts button.pin-btn.on { color: var(--pin); background: var(--st-tint); }
-.msg-acts button.pin-btn.on:hover { color: var(--fg); background: var(--st-tint-strong); }
-.msg-acts button.pin-btn.on .pin-body { fill: currentColor; fill-opacity: .18; }
+.msg-acts button.pin-btn.on:hover { color: var(--pin); background: var(--st-tint-strong); }
+.msg-acts button.pin-btn.on .pin-body { fill: currentColor; }
 .msg-acts button.focus-btn.active { color: var(--fg); background: var(--st-tint-strong); }
 .msg-acts svg { width: 15.5px; height: 15.5px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .msg-acts .t { margin-left: 10px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .82; white-space: nowrap; flex-shrink: 0; }
@@ -3591,6 +3576,9 @@ html.is-idle .working-row .wk-t {
   .downvote-btn.dv-pop-b .dv-ico {
     animation: dv-pop-b 220ms cubic-bezier(.22, 1, .36, 1);
   }
+  .msg-acts button.pin-btn.pin-pop svg {
+    animation: pin-pop 210ms cubic-bezier(.34, 1.56, .64, 1);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .clap-burst { display: none; }
@@ -3665,6 +3653,12 @@ html.is-idle .working-row .wk-t {
   35%  { transform: translate3d(0, 1.5px, 0) scale(.9); }
   72%  { transform: translate3d(0, 0, 0) scale(1.06); }
   100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pin-pop {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(.86); }
+  72%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
 @media (pointer: coarse) {
   .msg-acts { gap: 4px; }
@@ -3741,10 +3735,10 @@ html.is-idle .working-row .wk-t {
 }
 .pin-ind {
   display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px;
-  font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--pin); user-select: none;
+  font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--fg-2); user-select: none;
 }
-.pin-ind svg { width: 13px; height: 13px; stroke-width: 1.6; }
-.pin-ind .pin-body { fill: currentColor; fill-opacity: .18; }
+.pin-ind svg { width: 13px; height: 13px; color: var(--pin); stroke-width: 1.5; }
+.pin-ind .pin-body { fill: currentColor; }
 #v-collie .mine > .pin-ind,
 #v-collie .mine > .pin-eyebrow .pin-ind { align-self: flex-end; margin: 0 2px 4px; }
 .src-badge {
@@ -3929,7 +3923,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .downvote-btn.on { color: Highlight; background: transparent; outline: 1px solid Highlight; }
   .downvote-btn.on .dv-ico .dv-seam { stroke: Canvas; }
   .msg-acts button.copy-btn[data-copied] { color: Highlight; background: transparent; outline: 1px solid Highlight; }
-  .msg-acts button.pin-btn.on, .pin-ind { color: Highlight; }
+  .msg-acts button.pin-btn.on, .pin-ind, .pin-ind svg, .np-bm-ico { color: Highlight; }
   .msg-acts button.pin-btn.on { background: transparent; outline: 1px solid Highlight; }
   .msg-acts button.focus-btn.active { outline: 1px solid Highlight; }
   .msg-acts button.dv-note-btn { color: LinkText; }
@@ -17780,7 +17774,7 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input { height: 20p
 .np-act-btn:hover { background: var(--bg-2); color: var(--fg); }
 .np-act-btn svg { width: 14px; height: 14px; stroke-width: 1.8; }
 
-/* Inline 2-tab slash switcher: 话题 / 书签 */
+/* Inline 2-tab slash switcher: 话题 / 收藏 */
 .np-slash-tabs {
   display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 4px;
   min-width: 0; max-width: 100%; flex: 0 1 auto; white-space: nowrap;
@@ -18038,7 +18032,7 @@ html.is-idle .np-skel-bar { animation: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* Bookmarks tab inside upper layer (#np-panel-pins): single-line density aligned with 话题 */
+/* Favorites tab inside upper layer (#np-panel-pins): single-line density aligned with 话题 */
 .np-pins-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .np-pin-grp {
   display: flex; align-items: center; justify-content: space-between;
@@ -18055,14 +18049,14 @@ html.is-idle .np-skel-bar { animation: none; }
   cursor: pointer; transition: background-color .12s ease;
 }
 .np-bm-ico {
-  width: 11px; height: 11px; flex: none;
-  fill: none; stroke: currentColor; stroke-width: 1.7;
+  width: 12px; height: 12px; flex: none;
+  fill: currentColor; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
-  color: var(--fg-3); opacity: .75;
+  color: var(--pin); opacity: .88;
   transition: color .12s ease, opacity .12s ease;
 }
 .np-pin-row:hover .np-bm-ico,
-.np-pin-row.is-cur .np-bm-ico { color: var(--fg-2); opacity: 1; }
+.np-pin-row.is-cur .np-bm-ico { color: var(--pin); opacity: 1; }
 .np-pin-row:hover { background: var(--bg-2); }
 .np-pin-row:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: -1.5px; }
 .np-pin-row.is-cur { background: var(--bg-2); }

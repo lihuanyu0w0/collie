@@ -441,19 +441,19 @@ async function runSuite(label, src) {
   await T.toggleTopicPin("h1", "h1", "架构规范", "架构规范");
   assert.ok(getEl("#collie-threads-list").innerHTML.includes("np-th-inactive-fold"), label + ": unpinning >30m topic returns it cleanly to history fold");
 
-  // E) Bookmarks: compact cap = 3, hand-drawn bookmark SVG distinct from topic thumbtack, ZH/EN i18n
+  // E) Favorites: compact cap = 3, rounded 1.5px 5-point star SVG distinct from topic thumbtack, ZH/EN i18n
   T.setSup({ router: { status: "idle", alive: true }, entries, workers: [], pending: [], pinned });
   T.renderNotebookPins({ force: true });
   T.renderSuper({ force: true });
-  assert.equal((getEl("#np-pins-list").innerHTML.match(/class="np-pin-row/g) || []).length, 3, label + ": compact bookmarks shows top 3 rows");
-  assert.equal(getEl("#np-pins-more").textContent, "+1", label + ": 4 bookmarks exposes +1 pill");
-  assert.ok(getEl("#np-pins-list").innerHTML.includes("M6 4h9l3 3v13l-6-4-6 4V4z"), label + ": bookmark rows use dog-eared bookmark SVG");
-  assert.ok(getEl("#super-thread").innerHTML.includes("M6 4h9l3 3v13l-6-4-6 4V4z") && getEl("#super-thread").innerHTML.includes(">书签<"), label + ": main chat uses dog-eared bookmark SVG & 书签 label");
+  assert.equal((getEl("#np-pins-list").innerHTML.match(/class="np-pin-row/g) || []).length, 3, label + ": compact favorites shows top 3 rows");
+  assert.equal(getEl("#np-pins-more").textContent, "+1", label + ": 4 favorites exposes +1 pill");
+  assert.ok(getEl("#np-pins-list").innerHTML.includes("M12 3.1l2.6 5.7 6.2.7"), label + ": favorite rows use rounded five-point star SVG");
+  assert.ok(getEl("#super-thread").innerHTML.includes("M12 3.1l2.6 5.7 6.2.7") && getEl("#super-thread").innerHTML.includes(">已收藏<"), label + ": main chat uses five-point star SVG & 已收藏 label");
   ctx.window.CollieI18n.setLang("en");
-  assert.equal(ctx.window.CollieI18n.t("notes.tabPins"), "Bookmarks", label + ": EN tab label is Bookmarks");
-  assert.equal(ctx.window.CollieI18n.t("collie.pin"), "Bookmark", label + ": EN action label is Bookmark");
+  assert.equal(ctx.window.CollieI18n.t("notes.tabPins"), "Favorites", label + ": EN tab label is Favorites");
+  assert.equal(ctx.window.CollieI18n.t("collie.pin"), "Favorite", label + ": EN action label is Favorite");
   ctx.window.CollieI18n.setLang("zh");
-  assert.equal(ctx.window.CollieI18n.t("notes.tabPins"), "书签", label + ": ZH tab label is 书签");
+  assert.equal(ctx.window.CollieI18n.t("notes.tabPins"), "收藏", label + ": ZH tab label is 收藏");
 
   // F) Wide-desktop blank-area / header click toggles compact <-> expanded without intercepting interactive controls
   assert.equal(T.getNotesExpanded(), false);
