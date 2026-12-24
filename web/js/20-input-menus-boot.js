@@ -2909,7 +2909,8 @@
     if (isN) {
       const winH = (typeof innerHeight === "number" && innerHeight > 0) ? Math.round(innerHeight) : 0;
       const fhNow = resolveNarrowFullHeight(winH, vvH, zoomed) || lastVHNum;
-      const appHeightNum = appEl?.style?.height ? parseFloat(appEl.style.height) : 0;
+      const appHeightRaw = appEl?.style?.height || "";
+      const appHeightNum = appHeightRaw ? parseFloat(appHeightRaw) : NaN;
       const vvGap = (vvH > 0 && fhNow > 0) ? (fhNow - vvH) : 0;
       // Narrow iOS form accessory bar / bottom toolbar (24px < gap <= 100px):
       // respect real visualViewport.height instead of pulling #app back to fh.
@@ -2917,8 +2918,11 @@
       const targetH = narrowAccessoryBar ? vvH : fhNow;
       const targetKbBottom = narrowAccessoryBar ? (vvGap + "px") : "0px";
       const vvStuck = vvGap > 100;
+      const appHeightZero = Number.isFinite(appHeightNum) && appHeightNum <= 0;
       const appStuck = targetH > 0 && (
-        (lastVHNum > 0 && (narrowAccessoryBar ? Math.abs(lastVHNum - targetH) > 2 : Math.abs(lastVHNum - targetH) > 24))
+        appHeightZero
+        || lastVH === "0px"
+        || (lastVHNum > 0 && (narrowAccessoryBar ? Math.abs(lastVHNum - targetH) > 2 : Math.abs(lastVHNum - targetH) > 24))
         || (appHeightNum > 0 && (narrowAccessoryBar ? Math.abs(appHeightNum - targetH) > 2 : Math.abs(appHeightNum - targetH) > 24))
       );
       const vtopStuck = !!(lastVTop && lastVTop !== "0px");
@@ -3238,6 +3242,7 @@
         effVTopNum = 0;
       }
     }
+    if (!(effVHNum > 0)) return;
     let nextBaseH = 0;
     let nextNarrowBaseH = 0;
     let nextSideLockH = "";
@@ -3295,6 +3300,7 @@
     if (isN && !zoomed && !anyEditable && !widthChanged && !modeChg && lastBlurAt > 0 && fh - nextVHNum > 100 && lastVHNum > 0 && visH < lastVHNum) {
       visH = Math.min(fh, lastVHNum);
     }
+    if (!(visH > 0)) return;
     const kbBottomNum = (isN && !zoomed) ? Math.max(0, fh - visH - effVTopNum) : 0;
     const nextKbBottom = kbBottomNum + "px";
     const nextIsKbOpen = !zoomed && (isN
@@ -3583,9 +3589,14 @@
       const zoomed = !!(v && typeof v.scale === "number" && v.scale > 1.02);
       if (zoomed) return;
       const fhNow = resolveNarrowFullHeight(winH, vvH, zoomed);
-      if (fhNow > 0 && lastVHNum > 0 && (
-        (fhNow - lastVHNum > 24 && (!vvH || vvH >= fhNow - 24))
-        || (fhNow - lastVHNum > 100 && (!kbBlurResetTimer || vvH >= fhNow - 100))
+      const appHStr = $("#app")?.style?.height || "";
+      const appHZero = appHStr !== "" && !(parseFloat(appHStr) > 0);
+      if (fhNow > 0 && (
+        appHZero || lastVH === "0px"
+        || (lastVHNum > 0 && (
+          (fhNow - lastVHNum > 24 && (!vvH || vvH >= fhNow - 24))
+          || (fhNow - lastVHNum > 100 && (!kbBlurResetTimer || vvH >= fhNow - 100))
+        ))
       )) {
         forceResetStuckViewport();
         scheduleSetVH();
@@ -3741,6 +3752,16 @@
     if (sc?.classList) sc.classList.remove("is-side-hydrating", "is-side-reveal");
   }
   async function boot() {
+    if (bootInFlight) return bootInFlight;
+    const run = _runBoot().finally(() => {
+      if (bootInFlight === run) bootInFlight = null;
+    });
+    bootInFlight = run;
+    return run;
+  }
+  async function _runBoot() {
+    let paintedFromCache = false;
+    try {
     clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     stripLarkJumpParams();
@@ -3751,7 +3772,6 @@
     const hasAuthParam = !!(t || code);
 
     // SWR instant paint from cached local snapshot.
-    let paintedFromCache = false;
     if (!hasAuthParam && !liveSuperSynced && !sup.entries.length) {
       const snap = readSnapCache();
       if (snap?.sup) {
@@ -3776,6 +3796,7 @@
         route();
         booted = true;
         paintedFromCache = true;
+        cancelBootWatchdog();
       }
     }
 
@@ -3796,17 +3817,7 @@
       if (maybeRedirectToDefaultPlugin(authRedirect)) return;
     }
 
-    try { await api("/api/session", { timeout: 8000 }); } catch (err) {
-      cachePreAuth = false;
-      if (isLoginVisible()) return; // genuine 401/403 already switched to #login
-      offlineBootPending = true;
-      setConnDotState(false);
-      if (!paintedFromCache) {
-        showBootOfflineOverlay(err?.message);
-      }
-      scheduleBootRetry();
-      return;
-    }
+    await api("/api/session", { timeout: 8000 });
     cancelBootRetry();
     cancelSessionAutoRecover();
     cancelLoginSelfHeal();
@@ -3834,14 +3845,14 @@
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
-    const superP = api("/api/super", { etagKey: "super" }).then((r) => (r && !r._notModified ? r : null)).catch(() => null);
+    const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null));
     loadAgentPlugins("").then((rec) => {
       if ((rec?.plugins || []).length) {
         renderSide();
         renderTarget();
       }
     }).catch(() => {});
-    const stateP = api("/api/state", { etagKey: "state" }).then((v) => {
+    const stateP = api("/api/state", { etagKey: "state", timeout: 12000 }).then((v) => {
       stateSettled = true;
       liveSt = (v && !v._notModified) ? v : null;
       return liveSt;
@@ -3926,6 +3937,7 @@
       view = undefined;
       route();
       booted = true;
+      cancelBootWatchdog();
     }
     scheduleAutoWarmup();
     const extBootP = loadExternal();
@@ -3989,6 +4001,26 @@
       const rawInv = pendingPeerInvite;
       pendingPeerInvite = "";
       openPeerModal("add", { sub: "scan", inviteRaw: rawInv, refresh: true });
+    }
+    } catch (err) {
+      cachePreAuth = false;
+      if (isLoginVisible()) return;
+      const isNetOrHttp = Boolean(err?.transient || typeof err?.status === "number");
+      if (!paintedFromCache && hydratedFromCache && !liveSuperSynced && !isNetOrHttp) {
+        try { clearSnapCache(); resetCachedHydration(); } catch {}
+      }
+      offlineBootPending = true;
+      setConnDotState(false);
+      if (!$("#app")?.hidden && (paintedFromCache || booted)) {
+        if (err?.gatewayAuth === true) showGatewayAuthToast(err);
+      } else {
+        if (!booted && $("#app")) $("#app").hidden = true;
+        showBootOfflineOverlay(err?.message, { gatewayAuth: err?.gatewayAuth === true, reload: err?.gatewayAuth === true || !isNetOrHttp });
+        if (isBootRootsHidden() && !(document.getElementById?.("boot-offline") && !document.getElementById("boot-offline").hidden)) {
+          try { window.__collieBootWatchdog?.fire?.(); } catch {}
+        }
+      }
+      if (isNetOrHttp) scheduleBootRetry();
     }
   }
 

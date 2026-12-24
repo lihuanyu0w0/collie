@@ -8,6 +8,7 @@
   let bootRetryTimer = 0;
   let bootRetryAttempt = 0;
   let bootOfflineEl = null;
+  let bootOfflineReloadMode = false;
   let streamRetryTimer = 0;
   let streamRetryAttempt = 0;
   let wdStreamRetryTimer = 0;
@@ -70,15 +71,18 @@
     bootRetryAttempt = 0;
   }
   function hideBootOfflineOverlay() {
+    bootOfflineReloadMode = false;
     if (bootOfflineEl) {
       bootOfflineEl.hidden = true;
       try { bootOfflineEl.remove?.(); } catch {}
       bootOfflineEl = null;
     }
   }
-  function showBootOfflineOverlay(detail = "") {
+  function showBootOfflineOverlay(detail = "", opts = null) {
     if (window.__collieDemo || isLoginVisible() || !$("#app")?.hidden) return;
     if (typeof document.createElement !== "function" || !document.body) return;
+    const useReload = !!(opts?.gatewayAuth || opts?.reload);
+    bootOfflineReloadMode = useReload;
     let box = bootOfflineEl || document.getElementById?.("boot-offline");
     if (!box) {
       box = document.createElement("section");
@@ -100,6 +104,10 @@
       const retryBtn = box.querySelector?.("#boot-offline-retry");
       retryBtn?.addEventListener?.("click", () => {
         cancelBootRetry();
+        if (bootOfflineReloadMode) {
+          reloadForGatewayAuth(true);
+          return;
+        }
         boot();
       });
       const loginBtn = box.querySelector?.("#boot-offline-login");
@@ -116,9 +124,10 @@
     const loginBtn = box.querySelector?.("#boot-offline-login");
     if (titleEl) titleEl.textContent = tx("boot.offlineTitle");
     if (descEl) descEl.textContent = detail || tx("boot.offlineDesc");
-    if (retryBtn) retryBtn.textContent = tx("boot.retryNow");
+    if (retryBtn) retryBtn.textContent = useReload ? tx("common.reloadNow", "立即刷新") : tx("boot.retryNow");
     if (loginBtn) loginBtn.textContent = tx("boot.toLogin");
     box.hidden = false;
+    cancelBootWatchdog();
   }
   function scheduleBootRetry() {
     if (window.__collieDemo || isLoginVisible() || bootRetryTimer) return;
@@ -200,7 +209,7 @@
   async function probeLoginSessionState() {
     const t = timeoutSignal(5000);
     try {
-      const res = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", signal: t.signal });
+      const res = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", redirect: "manual", signal: t.signal });
       const body = await readJSONResp(res);
       if (res.ok) {
         if (body.ok && body.data?.ok === true) {
@@ -268,6 +277,7 @@
   function showLogin(opts = {}) {
     if (opts.pairFailed) loginPairFailed = true;
     loginSeq++;
+    bootInFlight = null;
     offlineBootPending = false;
     cancelSessionAutoRecover();
     cancelBootRetry();
@@ -300,6 +310,7 @@
     try { clearInterval(autoTimer); autoTimer = 0; } catch {}
     $("#app").hidden = true;
     $("#login").hidden = false;
+    cancelBootWatchdog();
     syncLoginTip();
     setTimeout(() => $("#login-token")?.focus(), 50);
   }
@@ -325,6 +336,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
+        redirect: "manual",
         body: JSON.stringify(payload),
         signal: t.signal,
       });
@@ -1277,13 +1289,16 @@
           apiEtags.delete("state");
         }
         const [supRes, stRes] = await Promise.allSettled([
-          api("/api/super", { etagKey: "super" }),
-          api("/api/state", { etagKey: "state" }),
+          api("/api/super", { etagKey: "super", timeout: 12000 }),
+          api("/api/state", { etagKey: "state", timeout: 12000 }),
         ]);
         if (isLoginVisible()) return;
-        if ((supRes.status === "rejected" && supRes.reason?.gatewayAuth === true)
-          || (stRes.status === "rejected" && stRes.reason?.gatewayAuth === true)) {
-          if (tryAutoReloadOnGatewayAuth()) return;
+        const gwErr = (supRes.status === "rejected" && supRes.reason?.gatewayAuth === true)
+          ? supRes.reason
+          : ((stRes.status === "rejected" && stRes.reason?.gatewayAuth === true) ? stRes.reason : null);
+        if (gwErr) {
+          if (tryAutoReloadOnGatewayAuth(gwErr)) return;
+          if (hydratedFromCache && !liveSuperSynced) showGatewayAuthToast(gwErr);
         }
         const rawState = stRes.status === "fulfilled" ? stRes.value : null;
         const nextState = rawState && !rawState._notModified ? rawState : null;
@@ -1541,7 +1556,7 @@
         try {
           await api("/api/session", { timeout: 1500 });
         } catch (err) {
-          if (err?.gatewayAuth === true && tryAutoReloadOnGatewayAuth()) return;
+          if (err?.gatewayAuth === true && tryAutoReloadOnGatewayAuth(err)) return;
         }
       }
       if (isLoginVisible() || liveEv !== ev) return;
@@ -1598,9 +1613,9 @@
     if (!$("#login")?.hidden) return;
     const hiddenMs = lastHiddenAt ? (Date.now() - lastHiddenAt) : 0;
     lastHiddenAt = 0;
-    if (offlineBootPending) {
+    if (offlineBootPending || (!booted && !cachePreAuth && !bootInFlight && $("#app")?.hidden)) {
       cancelBootRetry();
-      silentRevalidateOnResume("offline-retry");
+      boot();
       return;
     }
     if (!booted || cachePreAuth) return;
@@ -1635,7 +1650,7 @@
     if (guard && !guard(ev)) return;
     if (isLoginVisible()) { trySelfHealFromLogin(); return; }
     if (!$("#login")?.hidden) return;
-    if (offlineBootPending) { cancelBootRetry(); boot(); return; }
+    if (offlineBootPending || (!booted && !cachePreAuth && !bootInFlight && $("#app")?.hidden)) { cancelBootRetry(); boot(); return; }
     if (booted && !cachePreAuth) resumeStream(name, { force: true });
   });
   bindResumeEv("pageshow", (ev) => !!ev?.persisted);
@@ -1650,7 +1665,7 @@
       return;
     }
     if (!$("#login")?.hidden) return;
-    if (offlineBootPending) {
+    if (offlineBootPending || (!booted && !cachePreAuth && !bootInFlight && $("#app")?.hidden)) {
       if (now - lastFocusProbeAt < SSE_FOCUS_THROTTLE_MS) return;
       lastFocusProbeAt = now;
       cancelBootRetry();

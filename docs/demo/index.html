@@ -1277,7 +1277,8 @@
 <script>
 (function () {
   "use strict";
-  var TIMEOUT_MS = 3500;
+  var TIMEOUT_MS = 5000;
+  var MOUNT_TIMEOUT_MS = 15000;
   var timer = 0, shown = false;
 
   function watchdogLang() {
@@ -1334,16 +1335,24 @@
   function fireWatchdog() {
     timer = 0;
     if (shown) return;
-    // app.js boots and cancels this timer; reaching here means the bundle never
-    // ran. Re-check the roots in case a later inline path already un-hid them.
-    if (rootVisible("app") || rootVisible("login")) return;
+    if (rootVisible("app") || rootVisible("login") || rootVisible("boot-offline")) return;
     shown = true;
     var box = buildWatchdog();
     box.classList.add("is-show");
   }
 
   window.__collieBootWatchdog = {
-    cancel: function () { if (timer) { clearTimeout(timer); timer = 0; } },
+    cancel: function () {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      var box = document.getElementById("boot-watchdog");
+      if (box && box.parentNode) box.parentNode.removeChild(box);
+      shown = false;
+    },
+    extend: function (ms) {
+      if (shown || !timer) return;
+      clearTimeout(timer);
+      timer = setTimeout(fireWatchdog, ms > 0 ? ms : MOUNT_TIMEOUT_MS);
+    },
     fire: fireWatchdog
   };
   timer = setTimeout(fireWatchdog, TIMEOUT_MS);

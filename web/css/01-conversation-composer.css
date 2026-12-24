@@ -19,6 +19,11 @@
     content-visibility: hidden;
   }
 }
+@supports (-webkit-touch-callout: none) {
+  #super-thread > .is-layout-parked {
+    content-visibility: visible;
+  }
+}
 .chatbg .thread { overflow: visible; min-height: 100%; }
 .chatbg .thread:has(+ .working-row:not([hidden])) { min-height: 0; }
 #v-collie > .viewer.chatbg {

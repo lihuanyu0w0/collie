@@ -1,5 +1,38 @@
 
-  try { window.__collieBootWatchdog?.cancel?.(); } catch {}
+  try { window.__collieBootWatchdog?.extend?.(15000); } catch {}
+  function cancelBootWatchdog() {
+    try { window.__collieBootWatchdog?.cancel?.(); } catch {}
+  }
+  function isBootRootsHidden() {
+    if (typeof document === "undefined") return false;
+    const appEl = document.getElementById?.("app") || document.querySelector?.("#app");
+    const loginEl = document.getElementById?.("login") || document.querySelector?.("#login");
+    return Boolean(appEl && appEl.hidden && loginEl && loginEl.hidden);
+  }
+  function handleBootFatalError(err) {
+    if (window.__collieDemo || !isBootRootsHidden()) return;
+    const offEl = document.getElementById?.("boot-offline");
+    if (offEl && !offEl.hidden) return;
+    const msg = String(err?.message || err || "").trim();
+    try {
+      if (typeof showBootOfflineOverlay === "function") {
+        offlineBootPending = true;
+        showBootOfflineOverlay(msg, { reload: true });
+        const box = document.getElementById?.("boot-offline");
+        if (box && !box.hidden) return;
+      }
+    } catch {}
+    try { window.__collieBootWatchdog?.fire?.(); } catch {}
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("error", (ev) => {
+      if (ev && ev.target && ev.target !== window && ev.error == null) return;
+      handleBootFatalError(ev?.error || ev?.message);
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      handleBootFatalError(ev?.reason);
+    });
+  }
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1280,6 +1313,7 @@
   let collieUserGestureSinceHydrate = false;
   let cachedUnreadFirstId = "";
   let offlineBootPending = false;
+  let bootInFlight = null;
   let lastHiddenAt = 0;
   let lastResumeRevalidateAt = 0;
   let resumeRevalidateInFlight = null;
@@ -1424,6 +1458,7 @@
     try {
       if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(GW_AUTH_RELOAD_AT_KEY);
     } catch {}
+    dismissToastsWhere((el) => el.dataset?.toastKey === "gateway-auth");
   }
   function reloadForGatewayAuth(manual = false) {
     void manual;
@@ -1432,12 +1467,26 @@
     try { location.reload(); } catch {}
     return true;
   }
-  function tryAutoReloadOnGatewayAuth() {
+  function showGatewayAuthToast(err = null) {
+    const e = err?.gatewayAuth ? err : makeGatewayAuthError(null);
+    toast(e.message, "attn", e.toastOpts);
+    return true;
+  }
+  function shouldPromptInsteadOfAutoReload(err = null) {
+    if (!err?.gatewayRedirect) return false;
+    return typeof isStandaloneMode === "function" && isStandaloneMode()
+      && typeof isIOSWebKit === "function" && isIOSWebKit();
+  }
+  function tryAutoReloadOnGatewayAuth(err = null) {
     if (window.__collieDemo) return false;
     if (!liveSuperSynced) return false;
     if (typeof document !== "undefined" && document.hidden) return false;
     if (typeof isLoginVisible === "function" && isLoginVisible()) return false;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    if (shouldPromptInsteadOfAutoReload(err)) {
+      showGatewayAuthToast(err);
+      return false;
+    }
     const now = Date.now();
     const lastAt = readGatewayAuthReloadAt();
     if (lastAt > 0 && now >= lastAt && (now - lastAt) < GW_AUTH_RELOAD_COOLDOWN_MS) {
@@ -1446,10 +1495,13 @@
     markGatewayAuthReloadAt(now);
     return reloadForGatewayAuth(false);
   }
+  function isRedirectGatewayChallenge(res) {
+    return !!res && (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400));
+  }
   function isGatewayAuthChallenge(res, data = null, jsonOk = true) {
     if (!res) return false;
     if (res.status === 401 && !isLocalAuth401(res)) return true;
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400) || (res.ok && !jsonOk)) return true;
+    if (isRedirectGatewayChallenge(res) || (res.ok && !jsonOk)) return true;
     if (res.status === 403 && !isLocalAuth403(res)) {
       const errStr = String(data?.error || "").trim();
       const codeStr = String(data?.code || "").trim();
@@ -1463,9 +1515,11 @@
     err.transient = true;
     err.gateway = true;
     err.gatewayAuth = true;
+    err.gatewayRedirect = isRedirectGatewayChallenge(res);
     err.nonLocalAuth = true;
     err.toastOpts = {
       key: "gateway-auth",
+      persistent: true,
       action: {
         label: tx("common.reloadNow", "立即刷新"),
         onClick: () => reloadForGatewayAuth(true),
@@ -1517,6 +1571,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "same-origin",
+            redirect: "manual",
             body: JSON.stringify({ token: tok }),
             signal: t.signal,
           });
@@ -1538,6 +1593,7 @@
           const res = await fetch("/api/local-ui/restore", {
             method: "POST",
             credentials: "same-origin",
+            redirect: "manual",
             signal: t.signal,
           });
           const body = await readJSONResp(res);
@@ -1568,14 +1624,18 @@
     return (await restoreSessionState()) === "ok";
   }
   async function authFetch(url, init, isRemoteHub = false) {
-    let res = await fetch(url, init);
+    const isSameOriginApi = !isRemoteHub && String(url || "").startsWith("/api/");
+    const reqInit = (isSameOriginApi && !(init && "redirect" in init))
+      ? { ...(init || {}), redirect: "manual" }
+      : init;
+    let res = await fetch(url, reqInit);
     if (!isRemoteHub && res.status === 401) {
       if (!isLocalAuth401(res)) {
         throw makeGatewayAuthError(res);
       }
       const st = await restoreSessionState();
       if (st === "ok") {
-        res = await fetch(url, init);
+        res = await fetch(url, reqInit);
         if (res.status === 401 && !isLocalAuth401(res)) {
           throw makeGatewayAuthError(res);
         }
@@ -1780,6 +1840,7 @@
         method,
         headers, body: r.body,
         credentials: r.hub ? "omit" : "same-origin",
+        ...(!r.hub && String(r.url || "").startsWith("/api/") ? { redirect: "manual" } : {}),
         ...(opts.keepalive ? { keepalive: true } : {}),
         ...(opts.priority ? { priority: opts.priority } : {}),
         signal,
@@ -3163,9 +3224,10 @@
       }
     };
     t._dismiss = dismiss;
+    const persistent = !!opts?.persistent;
     const arm = (ms = ttl) => {
       clearTimeout(timer);
-      if (hovered || focused) return;
+      if (persistent || hovered || focused) return;
       timer = setTimeout(() => dismiss(false), ms);
     };
     closeBtn.addEventListener("click", () => dismiss(true));

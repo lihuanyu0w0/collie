@@ -2167,6 +2167,11 @@ html.is-idle .working-row .wk-t {
     content-visibility: hidden;
   }
 }
+@supports (-webkit-touch-callout: none) {
+  #super-thread > .is-layout-parked {
+    content-visibility: visible;
+  }
+}
 .chatbg .thread { overflow: visible; min-height: 100%; }
 .chatbg .thread:has(+ .working-row:not([hidden])) { min-height: 0; }
 #v-collie > .viewer.chatbg {
@@ -12992,6 +12997,15 @@ mark.mem-hl {
   .mem-done-blist > .mem-task-row,
   .mem-defer-card > .mem-fold:not([open]),
   .tm-ended-list > .tm-row {
+    contain: layout style paint;
+  }
+}
+@supports (-webkit-touch-callout: none) {
+  .mem-done-blist > .mem-fold,
+  .mem-done-blist > .mem-task-row,
+  .mem-defer-card > .mem-fold:not([open]),
+  .tm-ended-list > .tm-row {
+    content-visibility: visible;
     contain: layout style paint;
   }
 }

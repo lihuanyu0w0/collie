@@ -107,9 +107,13 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   // Stale-error guard for launch/retry watcher.
   assert.ok(appSrc.includes("launchErrSig") && appSrc.includes("sig !== onb.launchErrSig"),
     "launch watcher must ignore the pre-launch stale router error signature");
-  // Watchdog cancel hook is the first statement after strict mode.
+  // Watchdog is extended on bundle execution and cancelled once #app/#login/#boot-offline becomes visible.
+  assert.ok(appSrc.includes('try { window.__collieBootWatchdog?.extend?.(15000); } catch {}'),
+    "app.js must extend the boot watchdog on execution instead of cancelling prematurely");
   assert.ok(appSrc.includes('try { window.__collieBootWatchdog?.cancel?.(); } catch {}'),
-    "app.js must cancel the boot watchdog immediately on execution");
+    "app.js must cancel the boot watchdog once a visible root mounts");
+  assert.ok(appSrc.indexOf('__collieBootWatchdog?.extend') < appSrc.indexOf('__collieBootWatchdog?.cancel'),
+    "watchdog extend hook must precede deferred cancel helper");
   // The details toggle event is non-bubbling in Chromium/Firefox; the
   // thread delegate must subscribe in capture phase so onb.diagOpen survives
   // the re-renders that rebuild the details element (copy-diag / launch / alt).
@@ -119,10 +123,11 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   // ─── B. index.html boot watchdog (#t16637) ───────────────────────────
   for (const needle of [
     'box.id = "boot-watchdog"', "boot-watchdog-reload", "__collieBootWatchdog",
-    "TIMEOUT_MS = 3500", 'box.setAttribute("role", "alert")',
+    "TIMEOUT_MS = 5000", "MOUNT_TIMEOUT_MS = 15000", 'box.setAttribute("role", "alert")',
     "页面资源加载失败", "Failed to load Collie",
     "重新加载", "Reload", "location.reload()",
-    'rootVisible("app")', 'rootVisible("login")',
+    'rootVisible("app")', 'rootVisible("login")', 'rootVisible("boot-offline")',
+    "extend: function",
     ':root[data-theme="dark"] #boot-watchdog',
     ':root:not([data-theme="light"]) #boot-watchdog',
     "watchdogLang",

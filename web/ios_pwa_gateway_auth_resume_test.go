@@ -279,7 +279,8 @@ function createHarness(opts = {}) {
     history: { state: null, pushState() {}, replaceState() {}, back() {} },
     navigator: {
       platform: "iPhone",
-      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      userAgent: opts.userAgent || "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      standalone: !!opts.standalone,
       maxTouchPoints: 5,
       language: lang,
       languages: [lang],
@@ -314,7 +315,7 @@ function createHarness(opts = {}) {
       setItem: (k, v) => sessStorage.set(k, String(v)),
       removeItem: (k) => sessStorage.delete(k),
     },
-    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    matchMedia: (q) => ({ matches: !!(opts.standalone && String(q || "").includes("display-mode: standalone")), addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     getSelection: () => ({ isCollapsed: true, toString: () => "" }),
     addEventListener(type, fn) { (winListeners.get(type) || winListeners.set(type, []).get(type)).push(fn); },
@@ -338,7 +339,7 @@ function createHarness(opts = {}) {
   const marker = "  boot();\n})();";
   const expose = [
     "  globalThis.__T = {",
-    "    api, authFetch, boot, connect, showLogin, toast, authBackup,",
+    "    api, authFetch, boot, connect, showLogin, toast, authBackup, restoreSessionState, probeLoginSessionState, postAuthJSON,",
     "    isGatewayAuthChallenge, makeGatewayAuthError, reloadForGatewayAuth, tryAutoReloadOnGatewayAuth, clearGatewayAuthReloadCooldown,",
     "    silentRevalidateOnResume, receiveSuperSnapshot, setMainComposerDraft, flushMainComposerDraft,",
     "    getLiveEv: () => liveEv,",
@@ -362,6 +363,7 @@ function createHarness(opts = {}) {
     toastsEl,
     storage,
     sessStorage,
+    timers,
     events,
     reloadCalls,
     esInstances,
@@ -572,6 +574,131 @@ function createHarness(opts = {}) {
     assert.equal(h.T.tryAutoReloadOnGatewayAuth(), false, "liveSuperSynced=false blocks tryAutoReloadOnGatewayAuth");
     await h.T.silentRevalidateOnResume("visible");
     assert.equal(h.reloadCalls.length, 0, "unsynced silentRevalidateOnResume must NEVER auto-reload");
+  }
+
+  // ── 5. Same-origin /api/* fetch passes redirect:"manual" (excluding remote Hub), opaqueredirect is classified & persistent ──
+  {
+    const h = createHarness();
+    const seen = [];
+    h.setFetch(async (u, init) => {
+      seen.push({ u, redirect: init?.redirect, credentials: init?.credentials });
+      return mkJSON(200, { ok: true });
+    });
+    await h.T.api("/api/session");
+    await h.T.authFetch("/api/super/search?q=x", { credentials: "same-origin" }, false);
+    h.T.authBackup.set("tok-restore");
+    await h.T.restoreSessionState();
+    await h.T.probeLoginSessionState();
+    await h.T.postAuthJSON("/api/login", { token: "tok-restore" });
+
+    assert.equal(seen.length, 5);
+    for (const call of seen) {
+      assert.equal(call.redirect, "manual", "same-origin " + call.u + " must set redirect: manual");
+    }
+
+    // Remote hub calls MUST NOT set redirect: "manual"
+    seen.length = 0;
+    await h.T.api("/api/state", { hub: { key: "r1", name: "Remote", url: "https://remote.example.com", token: "rtok" } });
+    await h.T.authFetch("https://remote.example.com/api/file?path=a", { credentials: "omit" }, true);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].redirect, undefined, "remote hub api() must omit redirect: manual");
+    assert.equal(seen[1].redirect, undefined, "remote hub authFetch() must omit redirect: manual");
+
+    // opaqueredirect produces persistent gatewayAuth + gatewayRedirect error and does not arm auto-dismiss timer
+    h.setFetch(async () => mkRedirect(0, "opaqueredirect"));
+    let redirErr = null;
+    try { await h.T.api("/api/super"); } catch (e) { redirErr = e; }
+    assert.ok(redirErr && redirErr.gatewayAuth === true && redirErr.gatewayRedirect === true, "opaqueredirect sets gatewayAuth & gatewayRedirect");
+    assert.equal(redirErr.toastOpts?.persistent, true, "gateway-auth toast must be persistent");
+    const timersBefore = h.timers.size;
+    h.T.toast(redirErr.message, "attn", redirErr.toastOpts);
+    assert.equal(h.timers.size, timersBefore, "persistent gateway-auth toast must not arm an auto-dismiss timer");
+    assert.equal(h.toastsEl.children.length, 1);
+
+    // Successful /api/session 200 clears any active gateway-auth toast
+    h.setFetch(async () => mkJSON(200, { ok: true }));
+    await h.T.api("/api/session");
+    assert.equal(h.toastsEl.children.length, 0, "/api/session 200 dismisses stale gateway-auth toast");
+  }
+
+  // ── 6. #boot-offline retry button triggers top-level reload on gatewayAuth, and paintedFromCache shows persistent reload toast ──
+  {
+    const h = createHarness();
+    h.setFetch(async (u) => (u === "/api/session" ? mkRedirect(0, "opaqueredirect") : h.defaultAppAPI(u)));
+    await h.T.boot();
+    assert.equal(h.getEl("#boot-offline").hidden, false, "cold-start opaqueredirect shows #boot-offline");
+    assert.equal(h.getEl("#boot-offline-retry").textContent, "立即刷新", "#boot-offline primary button switches to reload label on gatewayAuth");
+    assert.equal(h.reloadCalls.length, 0, "cold-start must not auto-reload");
+    h.getEl("#boot-offline-retry").click();
+    assert.equal(h.reloadCalls.length, 1, "clicking #boot-offline-retry on gatewayAuth triggers top-level location.reload()");
+
+    // Non-gateway outage keeps retry calling boot() instead of location.reload()
+    const hNet = createHarness();
+    let netUp = false;
+    hNet.setFetch(async (u) => {
+      if (u === "/api/session" && !netUp) throw new TypeError("Failed to fetch");
+      return hNet.defaultAppAPI(u);
+    });
+    await hNet.T.boot();
+    assert.equal(hNet.getEl("#boot-offline-retry").textContent, "立即重试", "plain network outage keeps retry label");
+    netUp = true;
+    hNet.getEl("#boot-offline-retry").click();
+    await hNet.flushMicrotasks();
+    assert.equal(hNet.reloadCalls.length, 0, "plain network outage retry calls boot(), not location.reload()");
+    assert.equal(hNet.getEl("#app").hidden, false, "plain network outage retry mounts #app");
+
+    // paintedFromCache hitting gatewayAuth during boot() keeps cached #app visible and shows persistent reload toast
+    const hCache = createHarness();
+    hCache.T.authBackup.set("tok-cache-gw");
+    hCache.ctx.__collieCache.writeNow(
+      { sup: { router: { status: "idle" }, entries: [{ id: "e1", role: "assistant", text: "cached reply" }], workers: [], pending: [], pinned: [] }, state: { ok: true, agents: [], shells: [] } },
+      { origin: "https://hub.example.com", token: "tok-cache-gw" }
+    );
+    hCache.setFetch(async () => mkRedirect(0, "opaqueredirect"));
+    await hCache.T.boot();
+    assert.equal(hCache.getEl("#app").hidden, false, "paintedFromCache keeps #app visible on gatewayAuth");
+    assert.equal(hCache.reloadCalls.length, 0, "paintedFromCache must not silently auto-reload");
+    assert.equal(hCache.toastsEl.children.length, 1, "paintedFromCache pops persistent gateway-auth toast");
+    assert.equal(hCache.toastsEl.children[0].dataset.toastKey, "gateway-auth");
+    hCache.toastsEl.children[0].querySelector(".toast-act").click();
+    assert.equal(hCache.reloadCalls.length, 1, "clicking persistent toast reloads top-level document");
+  }
+
+  // ── 7. iOS Standalone PWA encountering redirect gateway challenge prompts persistent toast instead of silent reload ──
+  {
+    const hIos = createHarness({ standalone: true });
+    hIos.T.authBackup.set("valid-ios-tok");
+    hIos.getEl("#app").hidden = false;
+    hIos.getEl("#login").hidden = true;
+    hIos.T.setBooted(true);
+    hIos.T.setLiveSuperSynced(true);
+    hIos.T.setMainComposerDraft("草稿不丢");
+
+    // 7a. silentRevalidateOnResume hitting opaqueredirect -> NO silent reload; shows persistent clickable toast
+    hIos.setFetch(async () => mkRedirect(0, "opaqueredirect"));
+    await hIos.T.silentRevalidateOnResume("visible");
+    assert.equal(hIos.reloadCalls.length, 0, "iOS Standalone PWA must NOT silently reload on opaqueredirect");
+    assert.equal(hIos.toastsEl.children.length, 1, "iOS Standalone PWA must show explicit persistent reload toast");
+    assert.equal(hIos.toastsEl.children[0].dataset.toastKey, "gateway-auth");
+
+    // 7b. ev.onerror /api/session probe hitting opaqueredirect -> still NO silent reload; toast stays deduplicated to 1
+    hIos.T.connect();
+    await hIos.T.getLiveEv().onerror();
+    assert.equal(hIos.reloadCalls.length, 0, "iOS Standalone ev.onerror opaqueredirect must NOT silently reload");
+    assert.equal(hIos.toastsEl.children.length, 1, "toast stays deduplicated to 1");
+
+    // 7c. User clicking "立即刷新" flushes draft & cache and triggers location.reload()
+    hIos.events.length = 0;
+    hIos.toastsEl.children[0].querySelector(".toast-act").click();
+    assert.equal(hIos.reloadCalls.length, 1, "user click on toast triggers reload");
+    assert.equal(hIos.reloadCalls[0].draftStored, JSON.stringify("草稿不丢"), "draft flushed before user-initiated reload");
+    assert.ok(hIos.events.indexOf("snap-flush") < hIos.events.indexOf("reload"));
+
+    // 7d. Same iOS Standalone PWA hitting non-redirect headerless 401 still supports single auto-reload + 60s cooldown
+    hIos.advanceNow(1500);
+    hIos.setFetch(async () => mkJSON(401, { error: "auth_required" }));
+    await hIos.T.silentRevalidateOnResume("visible");
+    assert.equal(hIos.reloadCalls.length, 2, "non-redirect 401 keeps single auto-reload behavior");
   }
 
   console.log("OK: iOS PWA gateway auth resume tests passed");
