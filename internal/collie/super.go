@@ -94,33 +94,34 @@ type Super struct {
 // turn/retry state, stale-working & idle/cache-TTL tracking, context-window
 // probes, quota fallback, and bypass self-heal flags. Guarded by Super.mu.
 type routerRuntime struct {
-	routerLaunching        bool
-	rereadTrig             *Trigger // the pending "re-read ROUTER.md", if any
-	routerLaunchAt         time.Time
-	routerFresh            bool
-	routerWasAlive         bool                        // router was observed alive; guides immediate recovery after herdr restart
-	routerAskedAt          time.Time                   // last delivery to the router not yet followed by a reply or check
-	routerAskedChat        bool                        // whether the active router turn includes a human chat trigger
-	routerTurnTriggers     []string                    // trigger IDs delivered to the router in the active/latest turn
-	routerTurnDeliverAfter map[string]int64            // trigger ID → max Entry idNum right before prompt delivery (immune to st.Entries head trimming)
-	routerSilentAckSeq     uint64                      // monotonic counter for live silent-ack flashes
-	routerSilentAck        *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
-	routerMissed           map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
-	routerMissedLoaded     bool
-	routerRestoredTurn     *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
-	routerTurnPane         string                      // pane ID of the active router turn (for restart-drop detection)
-	routerTurnSession      string                      // session ID of the active router turn (for restart-drop detection)
-	routerTurnPreUserCnt   int                         // router transcript user message count before active turn delivery
-	routerRetries          int                         // turns in a row that ended on a retryable error
-	routerRetryGen         uint64                      // monotonic token guarding scheduled router retry timers
-	routerRetryTimer       *time.Timer                 // pending automatic retry timer for the router
-	routerRetrying         bool                        // true while waiting on a silent automatic router retry
-	routerRetryWasChat     bool                        // whether the turn being retried was a human chat turn
-	routerRetryNextAt      time.Time                   // scheduled fire time of the active router retry timer
-	routerRetryWaits       []time.Duration             // optional test override for router server-backoff waits
-	routerQuickRetryWaits  []time.Duration             // optional test override for router quick-retry waits
-	routerRegionRetryWaits []time.Duration             // optional test override for router region-restricted retry waits
-	routerLastPrompts      []string                    // recent prompts delivered to router (for auth-wall self-trigger exclusion)
+	routerLaunching         bool
+	rereadTrig              *Trigger // the pending "re-read ROUTER.md", if any
+	routerLaunchAt          time.Time
+	routerFresh             bool
+	routerWasAlive          bool                        // router was observed alive; guides immediate recovery after herdr restart
+	routerAskedAt           time.Time                   // last delivery to the router not yet followed by a reply or check
+	routerAskedChat         bool                        // whether the active router turn includes a human chat trigger
+	routerTurnTriggers      []string                    // trigger IDs delivered to the router in the active/latest turn
+	routerTurnDeliverAfter  map[string]int64            // trigger ID → max Entry idNum right before prompt delivery (immune to st.Entries head trimming)
+	routerInstructionsGuard *instructionsGuardSnapshot  // pre-turn instructions.md snapshot for pure external untrusted turns
+	routerSilentAckSeq      uint64                      // monotonic counter for live silent-ack flashes
+	routerSilentAck         *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
+	routerMissed            map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
+	routerMissedLoaded      bool
+	routerRestoredTurn      *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
+	routerTurnPane          string                      // pane ID of the active router turn (for restart-drop detection)
+	routerTurnSession       string                      // session ID of the active router turn (for restart-drop detection)
+	routerTurnPreUserCnt    int                         // router transcript user message count before active turn delivery
+	routerRetries           int                         // turns in a row that ended on a retryable error
+	routerRetryGen          uint64                      // monotonic token guarding scheduled router retry timers
+	routerRetryTimer        *time.Timer                 // pending automatic retry timer for the router
+	routerRetrying          bool                        // true while waiting on a silent automatic router retry
+	routerRetryWasChat      bool                        // whether the turn being retried was a human chat turn
+	routerRetryNextAt       time.Time                   // scheduled fire time of the active router retry timer
+	routerRetryWaits        []time.Duration             // optional test override for router server-backoff waits
+	routerQuickRetryWaits   []time.Duration             // optional test override for router quick-retry waits
+	routerRegionRetryWaits  []time.Duration             // optional test override for router region-restricted retry waits
+	routerLastPrompts       []string                    // recent prompts delivered to router (for auth-wall self-trigger exclusion)
 
 	// Network-switch recovery overrides/state (<= 2 fields).
 	routerNetworkRetryWaits []time.Duration // optional test override for router network-error retry waits
@@ -383,6 +384,7 @@ type deliveryQueue struct {
 // heavy I/O never contends with Super.mu.
 type searchSync struct {
 	memIOMu             sync.Mutex
+	memSnapshotLookPath func(string) (string, error) // optional test override for git lookup in memory history snapshots
 	memMetaMu           sync.Mutex
 	memMeta             map[string]memMetaEntry
 	memGen              atomic.Uint64

@@ -779,6 +779,9 @@ func (s *Server) superSaveMemory(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if relSlash == "instructions.md" {
+		s.sup.disarmInstructionsGuard()
+	}
 	if strings.HasPrefix(relSlash, "tasks/") && !strings.HasPrefix(relSlash, "tasks/done/") {
 		s.sup.refreshTasksIndex()
 	}

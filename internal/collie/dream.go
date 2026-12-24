@@ -988,6 +988,8 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
+		sp.verifyInstructionsGuard(true)
+		sp.snapshotMemoryHistory(bg, "dream: pre")
 		if err := sp.writeDreamInput(); err != nil {
 			fail(err)
 			return
@@ -1010,7 +1012,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.mu.Lock()
 		askPerms := sp.st.Settings.AskPermissions
 		sp.mu.Unlock()
-		prompt := renderDreamPrompt(journalName(at), sp.cliBin(), upFrontBudget>>10, migrate, askPerms)
+		prompt := sp.buildDreamPrompt(journalName(at), sp.cliBin(), upFrontBudget>>10, migrate, askPerms)
 		paneID, err := sp.launchAndPromptDream(bg, dreamKind, args, prompt)
 		if err != nil {
 			fail(err)
@@ -1303,6 +1305,7 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	sp.closeDreamWorkspaces(ctx)
 	sp.clearActiveDream()
 	sp.refreshTasksIndex()
+	sp.snapshotMemoryHistory(ctx, "dream: post")
 	audit := sp.auditMemoryBudget()
 	statsLine := audit.dreamStatsLine()
 	log.Printf("dream memory audit (ok=%v): %s", ok, statsLine)

@@ -1266,6 +1266,7 @@ func (s *Server) memoryImport(w http.ResponseWriter, r *http.Request) {
 		writeMemoryIOErr(w, err)
 		return
 	}
+	sp.disarmInstructionsGuard()
 	if sp.peers != nil {
 		sp.peers.ReloadAfterImport()
 	}

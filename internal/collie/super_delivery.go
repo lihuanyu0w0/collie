@@ -1543,6 +1543,23 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	bin := sp.binForTarget(target)
 	prompt := formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn, reuseHints)
 
+	var preInstructionsGuard *instructionsGuardSnapshot
+	if target == routerName {
+		// If a previous pure external turn finished faster than routerSettled's
+		// settle grace window and a fresh turn is starting now, verify & restore
+		// instructions.md before capturing the new turn's baseline or sending prompt.
+		var prevGuard *instructionsGuardSnapshot
+		sp.mu.Lock()
+		if (sp.routerAskedAt.IsZero() || (freshRouterTurnBoundary && len(sp.routerPendingAck) == 0)) && sp.routerInstructionsGuard != nil {
+			prevGuard = sp.takeInstructionsGuardLocked()
+		}
+		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(prevGuard)
+		if isPureExternalUntrustedBatch(list) {
+			preInstructionsGuard = sp.captureInstructionsGuardSnapshot(list, sp.now())
+		}
+	}
+
 	routerDelivery := routerDeliveryAttempt{
 		PaneID: strings.TrimSpace(routerPane), Kind: routerKind, Session: strings.TrimSpace(routerSession),
 		PreUserCnt: preRouterUserCnt, Triggers: reservedRouterIDs, DeliverAfter: deliverAfterEntryNum,
@@ -1666,7 +1683,8 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		if fresh {
 			sp.clearRouterFreshLocked()
 		}
-		sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
+		startNewTurn := sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
+		sp.updateInstructionsGuardLocked(list, startNewTurn, preInstructionsGuard)
 		deliveredIDs := routerDelivery.Triggers
 		sp.recordRouterPromptLocked(prompt)
 		sp.routerAckSeq++
@@ -1770,7 +1788,7 @@ func (sp *Super) clearRouterFreshLocked() {
 	sp.resetRouterBaselineLocked(true)
 }
 
-func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) {
+func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) bool {
 	sp.cancelRouterRetryLocked()
 	sp.routerStaleWorking = false
 	sp.routerIdleScreen = screenMark{}
@@ -1814,6 +1832,7 @@ func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDel
 	for _, id := range deliveredIDs {
 		sp.routerTurnDeliverAfter[id] = delivery.DeliverAfter
 	}
+	return startNewTurn
 }
 
 func removeTriggerTarget(t *Trigger, target string) {

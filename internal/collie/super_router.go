@@ -249,6 +249,7 @@ func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerTurnPane = ""
 	sp.routerTurnSession = ""
 	sp.routerTurnPreUserCnt = 0
+	sp.routerInstructionsGuard = nil
 }
 
 // resetRouterTurnStateLocked clears ephemeral per-session turn and stale-working
@@ -763,6 +764,7 @@ func (sp *Super) RestartRouter(ctx context.Context) error {
 }
 
 func (sp *Super) restartRouter(ctx context.Context, silent bool) error {
+	sp.verifyInstructionsGuard(true)
 	var routerPane string
 	if live, _, ok := sp.routerTickSnapshot(ctx); ok {
 		if a, ok := live[routerName]; ok {
@@ -1436,8 +1438,10 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerTurnPreUserCnt = 0
 		sp.clearBlockedTriggersLocked()
 		sp.clearActiveTurnCheckpointLocked()
+		guard := sp.takeInstructionsGuardLocked()
 		sp.notifyPendingUpdateWakeLocked()
 		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(guard)
 		return
 	}
 	if hadAnyReply && len(unansweredIDs) > 0 {
@@ -1465,6 +1469,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 			if restoredTurn != nil {
 				reason = "restart"
 			}
+			var guard *instructionsGuardSnapshot
 			sp.mu.Lock()
 			if sp.routerAskedAt.IsZero() {
 				now := sp.now()
@@ -1474,10 +1479,12 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 				sp.settleRunningTimerTriggersLocked(turnTriggers, timerRunStatusFailed, "", now)
 				sp.routerTurnTriggers = nil
 				sp.routerTurnDeliverAfter = nil
+				guard = sp.takeInstructionsGuardLocked()
 				sp.clearActiveTurnCheckpointLocked()
 				sp.notifyPendingUpdateWakeLocked()
 			}
 			sp.mu.Unlock()
+			sp.enforceInstructionsGuard(guard)
 		}
 		return
 	}
@@ -1490,6 +1497,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		wall, hasWall, msg = sp.inspectRouterScreen(ctx, pane, rr.Text)
 	}
 	if hasWall {
+		sp.verifyInstructionsGuard(true)
 		sp.mu.Lock()
 		curKind := sp.effectiveRouterSettingsLocked().RouterKind
 		sp.mu.Unlock()
@@ -1507,6 +1515,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 			curKind, curModel := sp.activeRouterTargetLocked()
 			sp.mu.Unlock()
 			if sp.confirmRouterQuotaErrorMatchesActivePool(curKind, curModel, msg) {
+				sp.verifyInstructionsGuard(true)
 				sp.handleRouterQuotaExhausted(ctx, pane, msg, reset)
 				return
 			}
@@ -1533,7 +1542,9 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 				log.Printf("router %s error (%d/%d, rebuild=%v), retrying silently in %s: %s", class.logLabel(), sp.routerRetries, len(waits), needsRebuild, wait, msg)
 				retryChat := len(unansweredIDs) > 0 || (wasChat && len(turnTriggers) == 0)
 				sp.scheduleRouterRetryLocked(wait, retryChat)
+				guard := sp.peekInstructionsGuardLocked()
 				sp.mu.Unlock()
+				sp.enforceInstructionsGuard(guard)
 				return
 			}
 		}
@@ -1571,10 +1582,12 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerTurnPane = ""
 		sp.routerTurnSession = ""
 		sp.routerTurnPreUserCnt = 0
+		guard := sp.takeInstructionsGuardLocked()
 		sp.clearActiveTurnCheckpointLocked()
 		text := formatRouterErrorNotice(msg, class, attempts)
 		sp.recordRouterErrorNoticeLocked(text, classifiedErr)
 		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(guard)
 		return
 	}
 	restoredDropped := false
@@ -1601,7 +1614,9 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.routerNeedsNetRebuild = false
 	sp.routerIdleSince = now
 	sp.clearBlockedTriggersLocked()
+	var guard *instructionsGuardSnapshot
 	if sp.routerAskedAt.IsZero() {
+		guard = sp.takeInstructionsGuardLocked()
 		sp.routerTurnTriggers = nil
 		sp.routerTurnDeliverAfter = nil
 		sp.routerTurnPane = ""
@@ -1637,6 +1652,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	}
 	sp.notifyPendingUpdateWakeLocked()
 	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(guard)
 }
 
 type routerErrorClass int
