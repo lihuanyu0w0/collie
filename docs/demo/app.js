@@ -7204,7 +7204,7 @@
     } else if (!added) return false;
     if (!opts.skipRender) {
       if (thPopList) renderCollieThreadsMenu(info, allEntries);
-      if (view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
+      if (!opts.skipSuperRender && view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
     }
     return true;
   }
@@ -10311,6 +10311,7 @@
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       clearSuperEnterMarks($("#super-thread"));
+      if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
       if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
       gmIn(col, "");
@@ -24217,8 +24218,11 @@
   let morningNudgeChecking = false;
 
   function isMobileViewportForNudge() {
-    if (typeof innerWidth === "number" && innerWidth <= 760) return true;
-    if (typeof matchMedia === "function") {
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof innerWidth === "number" ? innerWidth : 0);
+    if (vw > 0 && vw <= 760) return true;
+    if (typeof narrow === "function") {
+      if (narrow()) return true;
+    } else if (typeof matchMedia === "function") {
       try { if (matchMedia("(max-width: 760px)").matches) return true; } catch {}
     }
     const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
@@ -25521,7 +25525,7 @@
   }
 
   function resolveSuperLiveVisibility(collieEl, scroller, {
-    atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
+    atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor, preCh = 0, skipLayoutRead = false,
   }) {
     const liveVisibleMain = view === "collie"
       && !cachePreAuth
@@ -25530,13 +25534,14 @@
       && document.visibilityState !== "hidden"
       && !collieEl?.classList?.contains?.("is-parked")
       && !isMainOverlayBlocked();
+    const hasVisibleHeight = preCh > 0 || (!skipLayoutRead && !!(scroller && scroller.clientHeight > 0));
     const liveVisibleAtBottom = !!(
       liveVisibleMain
       && atBottom
       && !suppressAutoBottom
       && !holdRestore
       && !activeJumping
-      && scroller && scroller.clientHeight > 0
+      && hasVisibleHeight
       && !shouldApplyUnreadAnchor
       && !updateReloadPassiveReadPaused
       && !skippedUnreadReturn
@@ -27354,6 +27359,38 @@
     return items;
   }
 
+  let _superRichLayoutRAF = 0;
+  let _superRichLayoutPendingFull = false;
+  function cancelSuperRichLayoutSync() {
+    if (_superRichLayoutRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_superRichLayoutRAF);
+      _superRichLayoutRAF = 0;
+    }
+    _superRichLayoutPendingFull = false;
+  }
+  function scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTail, onlyNodes) {
+    const keepFull = _superRichLayoutPendingFull && Array.isArray(onlyNodes);
+    const targetNodes = keepFull ? null : onlyNodes;
+    cancelSuperRichLayoutSync();
+    if (typeof syncVisibleRichLayoutInSuperThread !== "function") return;
+    if (typeof requestAnimationFrame !== "function") {
+      syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+      return;
+    }
+    _superRichLayoutPendingFull = !Array.isArray(targetNodes);
+    const gen = superDomGen;
+    const rootAtSchedule = activeThreadRoot;
+    let ranSync = false;
+    const id = requestAnimationFrame(() => {
+      ranSync = true;
+      _superRichLayoutRAF = 0;
+      _superRichLayoutPendingFull = false;
+      if (view !== "collie" || superDomGen !== gen || activeThreadRoot !== rootAtSchedule || !box?.isConnected) return;
+      syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+    });
+    if (!ranSync) _superRichLayoutRAF = id;
+  }
+
   function applySuperThreadDomPatch(box, scroller, items, ctx) {
     let domMutated = false;
     let domLayoutChanged = false;
@@ -27440,12 +27477,25 @@
         }
       }
       if (typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
-      if (typeof syncVisibleRichLayoutInSuperThread === "function") {
-        syncVisibleRichLayoutInSuperThread(box, scroller, !!(ctx.forceBottom || ctx.atBottom), hydratedNodes);
+      const preferTailRich = !!(ctx.forceBottom || ctx.atBottom);
+      const deferRich = !!(ctx.opts?.deferMenu || ctx.opts?.deferRichLayout);
+      if (typeof syncVisibleRichLayoutInSuperThread === "function" && !deferRich) {
+        const runNodes = _superRichLayoutPendingFull ? null : hydratedNodes;
+        cancelSuperRichLayoutSync();
+        syncVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, runNodes);
       }
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
+        if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
+          scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, hydratedNodes);
+        }
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
+      }
+      if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
+        return {
+          newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: false,
+          deferredRichSync: { preferTail: preferTailRich, onlyNodes: hydratedNodes },
+        };
       }
     } else {
       renderPendingBar({ skipJump: true, entries: ctx.knownEntries, threadInfo: ctx.knownThreadInfo });
@@ -27902,6 +27952,7 @@
     const firstNewExternalId = extArrivals.firstId;
     const { liveVisibleMain, liveVisibleAtBottom } = resolveSuperLiveVisibility(collieEl, scroller, {
       atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
+      preCh: pre.ch, skipLayoutRead: !!(force && forceBottom),
     });
     const { curThreadInfo, knownThreadInfo } = syncSuperUnreadAndThreads(allEntries, knownEntries, isEmptyChat, {
       shouldApplyUnreadAnchor, atBottom, liveVisibleMain, liveVisibleAtBottom, newExternalArrivals, scroller, box,
@@ -27940,12 +27991,7 @@
 
     const prevInRenderSuper = _inRenderSuper;
     _inRenderSuper = true;
-    let newTailCollieEl = null;
-    let firstNewTailEl = null;
-    let pendingOptFlips = null;
-    let wkEnterSkipped = false;
-    let patchAddedCount = 0;
-    let patchWasFullRebuild = false;
+    let patched = null, wkEnterSkipped = false;
     const preReadingTail = (!forceBottom && atBottom && !suppressAutoBottom && !shouldApplyUnreadAnchor && !holdRestore && !scrollLock && newExternalArrivals > 0)
       ? capturePreReadingTail(scroller, box)
       : null;
@@ -27968,33 +28014,29 @@
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();
-        const patched = applySuperThreadDomPatch(box, scroller, items, {
+        patched = applySuperThreadDomPatch(box, scroller, items, {
           opts, force, wantUnreadAnchor, restore, suppressAutoBottom, shouldApplyUnreadAnchor,
           drawerFreezeMain, atBottom, ensureLiveAnchor, busyChanged, topBarChanged,
           holdRestore, forceBottom, knownEntries, knownThreadInfo, openFilePathNow,
           scrollLock, newExternalArrivals,
         });
-        newTailCollieEl = patched.newTailCollieEl;
-        firstNewTailEl = patched.firstNewTailEl;
-        pendingOptFlips = patched.pendingOptFlips;
-        patchAddedCount = patched.added || 0;
-        patchWasFullRebuild = !!patched.patchFullRebuild;
         if (patched.patchFullRebuild || patched.added > 0) wkEnterSkipped = true;
         if (patched.earlyReturn) return;
       }
       reconcileSuperScroll(scroller, box, {
         opts, allEntries, forceBottom, holdRestore, atBottom, suppressAutoBottom,
         shouldApplyUnreadAnchor, activeJumping, topBarChanged, scrolling,
-        liveAnchor, prevScrollTop, newTailCollieEl, firstNewTailEl,
+        liveAnchor, prevScrollTop, newTailCollieEl: patched?.newTailCollieEl || null, firstNewTailEl: patched?.firstNewTailEl || null,
         scrollLock, preReadingTail, newExternalArrivals, firstNewExternalId,
       });
+      if (patched?.deferredRichSync) scheduleVisibleRichLayoutInSuperThread(box, scroller, patched.deferredRichSync.preferTail, patched.deferredRichSync.onlyNodes);
     } finally {
-      if (pendingOptFlips && pendingOptFlips.length) {
-        playOptCollapseFlips(box, scroller, pendingOptFlips, { wk, wkMountedNow });
+      if (patched?.pendingOptFlips?.length) {
+        playOptCollapseFlips(box, scroller, patched.pendingOptFlips, { wk, wkMountedNow });
       } else if (wkEnterSnap && wkMountedNow && !wkEnterSkipped && !topBarChanged) {
         playWorkingEnterFlip(box, scroller, wk, wkEnterSnap);
-      } else if (wkExitSnap && wkHiddenNow && !patchWasFullRebuild && !topBarChanged) {
-        playWorkingExitFlip(box, scroller, wkExitSnap, { added: patchAddedCount });
+      } else if (wkExitSnap && wkHiddenNow && !patched?.patchFullRebuild && !topBarChanged) {
+        playWorkingExitFlip(box, scroller, wkExitSnap, { added: patched?.added || 0 });
       }
       _inRenderSuper = prevInRenderSuper;
       if (!prevInRenderSuper) {
@@ -28011,6 +28053,7 @@
       }
     }
   }
+  var flushSuperJumpAfterThemeOrUnpark = null;
   $("#super-thread")._loadMore = () => canLoadOlder() && loadOlder();
   {
     const box = $("#super-thread");
@@ -28281,6 +28324,31 @@
     });
     let superJumpScrollRAF = 0;
     let superJumpScrollSawUser = false;
+    let superJumpDeferredSettle = false;
+    const isThemeOrUnparkBusy = () => !!(
+      document.documentElement?.classList?.contains?.("is-theme-switching")
+      || (typeof isUnparkingSuperRows === "function" && isUnparkingSuperRows())
+    );
+    const scheduleSuperJumpSettle = () => {
+      if (!superJumpDeferredSettle || view !== "collie" || !sc || isThemeOrUnparkBusy()) return;
+      if (superJumpScrollRAF) return;
+      const settle = () => {
+        superJumpScrollRAF = 0;
+        if (view !== "collie" || !sc) { superJumpDeferredSettle = false; return; }
+        if (isThemeOrUnparkBusy()) return;
+        superJumpDeferredSettle = false;
+        const st = sc.scrollTop;
+        const ch = sc.clientHeight;
+        const sh = sc.scrollHeight;
+        updateSuperJump({ dist: sh - st - ch });
+      };
+      if (typeof requestAnimationFrame === "function") {
+        let ranSync = false;
+        const id = requestAnimationFrame(() => { ranSync = true; settle(); });
+        if (!ranSync) superJumpScrollRAF = id;
+      } else settle();
+    };
+    flushSuperJumpAfterThemeOrUnpark = scheduleSuperJumpSettle;
     const prefetchEdgePx = (maxRange) => Math.min(
       Math.max(480, Math.round(sc.clientHeight * 1.1)),
       Math.max(40, Math.floor(maxRange * 0.45)),
@@ -28338,6 +28406,10 @@
     };
     sc?.addEventListener("scroll", () => {
       if (view !== "collie") return;
+      if (isThemeOrUnparkBusy()) {
+        superJumpDeferredSettle = true;
+        return;
+      }
       const isProg = ScrollController.consumeProgrammatic(sc);
       const lockActive = isCollieAutoScrollLocked(box);
       const curST = sc.scrollTop;
@@ -28371,11 +28443,17 @@
         else collieResizeAnchorTimer = setTimeout(rememberUserPosition, 60);
       }
       if (superJumpScrollRAF) return;
-      if (now < collieResizeGraceUntil && collieStickBottom && $("#super-jump")?.hidden) return;
+      if ((isProg || now < collieResizeGraceUntil) && collieStickBottom && $("#super-jump")?.hidden && !superJumpScrollSawUser) return;
       const run = () => {
         const sawUser = superJumpScrollSawUser;
         superJumpScrollSawUser = false;
         superJumpScrollRAF = 0;
+        if (isThemeOrUnparkBusy()) {
+          if (sawUser) superJumpScrollSawUser = true;
+          superJumpDeferredSettle = true;
+          return;
+        }
+        superJumpDeferredSettle = false;
         // Single read phase for this rAF frame before any DOM writes (updateSuperJump etc.).
         const st = sc.scrollTop;
         const ch = sc.clientHeight;
@@ -35657,6 +35735,7 @@
           themeParkedSc = null;
           _themeSwitchUnparkFn(sc);
         }
+        if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       };
       if (typeof requestAnimationFrame === "function") themeRAF = requestAnimationFrame(() => { themeRAF = requestAnimationFrame(done); });
       else done();
@@ -46432,7 +46511,8 @@
     }
   }
   function thumbRequestWidth() {
-    if (typeof window !== "undefined" && (window.devicePixelRatio || 1) >= 1.5 && (window.innerWidth || 0) > 760) {
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    if (typeof window !== "undefined" && (window.devicePixelRatio || 1) >= 1.5 && vw > 760) {
       return 720;
     }
     return 640;
@@ -46578,7 +46658,8 @@
     return { ar, raw, clamped: ar !== raw, known: true };
   }
   function estimateGalleryWidth(kind = "file") {
-    const vw = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 1440;
+    const rawW = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    const vw = rawW > 0 ? rawW : 1440;
     if (kind === "mine") return vw <= 760 ? Math.max(220, Math.min(340, Math.round(vw * 0.86))) : Math.min(560, Math.max(360, Math.round(vw * 0.42)));
     if (cachedCollieGalleryW >= 200 && cachedCollieGalleryW <= 740 && cachedCollieGalleryVW === vw) return cachedCollieGalleryW;
     if (vw <= 760) return Math.max(240, vw - 32);
@@ -46730,7 +46811,8 @@
       if (!(w > 120) || info.tiles.length < 2) continue;
       if (!info.isMine && gal.closest?.("#super-thread") && w >= 200 && w <= 740) {
         cachedCollieGalleryW = Math.round(w);
-        cachedCollieGalleryVW = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 0;
+        const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+        cachedCollieGalleryVW = vw > 0 ? vw : 0;
       }
       const prevW = Number(gal.dataset?.galW || 0);
       if (prevW > 0 && Math.abs(w - prevW) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending"))) continue;
@@ -48815,30 +48897,38 @@
   function syncCodeHeightFolds(blocks, opts = null) {
     if (!blocks || !blocks.length) return;
     // Strict 2-phase read-then-write prevents O(N) forced reflow across code blocks.
-    const measured = [];
-    for (const block of blocks) {
-      if (!block || block.isConnected === false) continue;
-      if (block.hasAttribute?.("data-stream-open-fence")) continue;
-      const body = block.querySelector?.(".md-code-body");
-      if (!body) continue;
-      const bodyH = body.scrollHeight || 0;
-      const cw = body.clientWidth || 0;
-      if (cw > 0) body._hroLastW = Math.round(cw);
-      measured.push({ block, bodyH });
+    const measured = Array.isArray(opts?.preMeasured) ? opts.preMeasured : [];
+    if (!opts?.preMeasured) {
+      for (const block of blocks) {
+        if (!block || block.isConnected === false) continue;
+        if (block.hasAttribute?.("data-stream-open-fence")) continue;
+        const body = block.querySelector?.(".md-code-body");
+        if (!body) continue;
+        const bodyH = body.scrollHeight || 0;
+        const cw = body.clientWidth || 0;
+        measured.push({ block, body, bodyH, cw });
+      }
     }
     if (!measured.length) return;
-    let changed = false;
+    // Pre-snapshot fold flags before mutating classes/attributes/buttons.
+    const plan = [];
     for (const m of measured) {
-      const { block, bodyH } = m;
+      const { block, body, bodyH, cw } = m;
       const isHeightOnly = block.getAttribute?.("data-height-fold") === "1" || block.dataset?.heightFold === "1";
       const isLineFolded = !isHeightOnly && block.hasAttribute?.("data-foldable");
       const overHeight = bodyH > CODE_FOLD_HEIGHT_THRESHOLD;
+      const hadHeightFold = !!block.classList?.contains("is-height-fold");
+      plan.push({ block, body, cw, isHeightOnly, isLineFolded, overHeight, hadHeightFold });
+    }
+    let changed = false;
+    for (const p of plan) {
+      const { block, body, cw, isHeightOnly, isLineFolded, overHeight, hadHeightFold } = p;
+      if (body && cw > 0) body._hroLastW = Math.round(cw);
       if (isLineFolded) {
-        const had = !!block.classList?.contains("is-height-fold");
-        if (overHeight && !had) {
+        if (overHeight && !hadHeightFold) {
           block.classList?.add("is-height-fold");
           changed = true;
-        } else if (!overHeight && had) {
+        } else if (!overHeight && hadHeightFold) {
           block.classList?.remove("is-height-fold");
           changed = true;
         }
@@ -48894,8 +48984,17 @@
     }
     if (!cbs.length && !gals.length) return;
     if (!(scroller.clientHeight > 0)) return;
-    if (cbs.length) syncCodeHeightFolds(cbs, { skipScrollPin: true });
-    const vw = typeof window !== "undefined" ? (window.innerWidth || 0) : 0;
+    // Single read pass across both code blocks and galleries before any DOM writes.
+    const measuredCodes = [];
+    for (const block of cbs) {
+      if (!block || block.isConnected === false) continue;
+      if (block.hasAttribute?.("data-stream-open-fence")) continue;
+      const body = block.querySelector?.(".md-code-body");
+      if (!body) continue;
+      measuredCodes.push({ block, body, bodyH: body.scrollHeight || 0, cw: body.clientWidth || 0 });
+    }
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    const galPlans = [];
     for (const g of gals) {
       if (!g.isConnected || g.hidden || g.closest?.(".is-layout-parked")) continue;
       const info = galleryHostAndTiles(g), w = info.host?.clientWidth || 0;
@@ -48903,8 +49002,12 @@
       if (!info.isMine && w >= 200 && w <= 740) { cachedCollieGalleryW = Math.round(w); cachedCollieGalleryVW = vw; }
       const pw = Number(g.dataset?.galW || 0);
       if (pw > 0 && Math.abs(w - pw) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending") && thumbDims.has(t.dataset?.img || t.dataset?.imgUrl || ""))) continue;
-      relayoutJustifiedGallery(g, w);
-      pendingGalleryRelayout.delete(g);
+      galPlans.push({ g, w });
+    }
+    if (measuredCodes.length) syncCodeHeightFolds(cbs, { skipScrollPin: true, preMeasured: measuredCodes });
+    for (const p of galPlans) {
+      relayoutJustifiedGallery(p.g, p.w);
+      pendingGalleryRelayout.delete(p.g);
     }
   }
   function scheduleCodeHeightSync(blocks) {
@@ -49666,6 +49769,7 @@
     _parkedSuperOnScroll = null;
   }
   let _inUnparkSuperRows = false;
+  function isUnparkingSuperRows() { return _inUnparkSuperRows; }
   function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
@@ -49780,6 +49884,7 @@
     if (near.length) unparkSuperRowBatch(sc, near);
     if (!_parkedSuperRows.length) {
       _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll();
+      if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
     } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
       scheduleUnparkSuperRows(sc);
     }
@@ -49802,6 +49907,7 @@
     }
     if (rows.length) unparkSuperRowBatch(sc, rows, !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust));
     _parkedThemeDirty = false;
+    if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
   }
   function parkOffscreenSuperRows(sc, opts = null) {
     const colEl = $("#v-collie");
@@ -49817,7 +49923,8 @@
     const belowOnly = !!opts?.belowOnly;
     const keepDuringScroll = !!opts?.keepDuringScroll;
     if (!keepDuringScroll) _parkedScrollKeep = false;
-    const buf = Math.max(600, Math.round(sr.height * 1.35));
+    const tightBuf = !!opts?.tightBuf;
+    const buf = tightBuf ? Math.max(160, Math.round(sr.height * 0.35)) : Math.max(600, Math.round(sr.height * 1.35));
     const topLim = sr.top - buf;
     const botLim = sr.bottom + buf;
     // Binary-search first child intersecting [topLim, botLim] (clean read before any DOM writes).
@@ -49835,8 +49942,9 @@
       visEnd = i;
       if (r && r.top > botLim) break;
     }
-    visStart = belowOnly ? 0 : Math.max(0, visStart - 4);
-    visEnd = Math.min(kids.length - 1, visEnd + 4);
+    const padRows = tightBuf ? 1 : 4;
+    visStart = belowOnly ? 0 : Math.max(0, visStart - padRows);
+    visEnd = Math.min(kids.length - 1, visEnd + padRows);
     if (visStart === 0 && visEnd >= kids.length - 1) return false;
 
     const realDom = typeof Document === "function" && document instanceof Document;
@@ -49928,7 +50036,7 @@
         return;
       }
       // Unpark one small bounded batch per idle frame to avoid long-task collisions.
-      const chunk = _parkedSuperRows.splice(0, 6);
+      const chunk = _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
         queueNext();
@@ -49936,6 +50044,7 @@
         _parkedScrollKeep = false;
         _parkedThemeDirty = false;
         unbindParkedSuperScroll();
+        if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       }
     };
     const queueNext = () => {
@@ -49976,7 +50085,7 @@
       _parkedThemeDirty = false;
       unbindParkedSuperScroll();
     }
-    if (!parkOffscreenSuperRows(sc, { minRows: 12 })) return null;
+    if (!parkOffscreenSuperRows(sc, { minRows: 12, tightBuf: true })) return null;
     _parkedThemeDirty = true;
     return sc;
   };
@@ -56796,6 +56905,7 @@
     const departingRoot = activeThreadRoot;
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
     clearStageTransient();
+    if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 180 : 220;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
@@ -56811,7 +56921,7 @@
     _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash(canonRoot);
     else _topicFilterHashSynced = location.hash.includes("topic=");
-    if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info });
+    if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info, skipSuperRender: true });
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (view === "collie") {
@@ -56897,6 +57007,7 @@
     tsLRUSaveActive();
     tdOpenSeq++;
     clearStageTransient();
+    if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     _resetTopicScroll(true);
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
     activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";

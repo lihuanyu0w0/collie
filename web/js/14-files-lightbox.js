@@ -820,7 +820,8 @@
     }
   }
   function thumbRequestWidth() {
-    if (typeof window !== "undefined" && (window.devicePixelRatio || 1) >= 1.5 && (window.innerWidth || 0) > 760) {
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    if (typeof window !== "undefined" && (window.devicePixelRatio || 1) >= 1.5 && vw > 760) {
       return 720;
     }
     return 640;
@@ -966,7 +967,8 @@
     return { ar, raw, clamped: ar !== raw, known: true };
   }
   function estimateGalleryWidth(kind = "file") {
-    const vw = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 1440;
+    const rawW = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    const vw = rawW > 0 ? rawW : 1440;
     if (kind === "mine") return vw <= 760 ? Math.max(220, Math.min(340, Math.round(vw * 0.86))) : Math.min(560, Math.max(360, Math.round(vw * 0.42)));
     if (cachedCollieGalleryW >= 200 && cachedCollieGalleryW <= 740 && cachedCollieGalleryVW === vw) return cachedCollieGalleryW;
     if (vw <= 760) return Math.max(240, vw - 32);
@@ -1118,7 +1120,8 @@
       if (!(w > 120) || info.tiles.length < 2) continue;
       if (!info.isMine && gal.closest?.("#super-thread") && w >= 200 && w <= 740) {
         cachedCollieGalleryW = Math.round(w);
-        cachedCollieGalleryVW = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 0;
+        const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+        cachedCollieGalleryVW = vw > 0 ? vw : 0;
       }
       const prevW = Number(gal.dataset?.galW || 0);
       if (prevW > 0 && Math.abs(w - prevW) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending"))) continue;
@@ -3203,30 +3206,38 @@
   function syncCodeHeightFolds(blocks, opts = null) {
     if (!blocks || !blocks.length) return;
     // Strict 2-phase read-then-write prevents O(N) forced reflow across code blocks.
-    const measured = [];
-    for (const block of blocks) {
-      if (!block || block.isConnected === false) continue;
-      if (block.hasAttribute?.("data-stream-open-fence")) continue;
-      const body = block.querySelector?.(".md-code-body");
-      if (!body) continue;
-      const bodyH = body.scrollHeight || 0;
-      const cw = body.clientWidth || 0;
-      if (cw > 0) body._hroLastW = Math.round(cw);
-      measured.push({ block, bodyH });
+    const measured = Array.isArray(opts?.preMeasured) ? opts.preMeasured : [];
+    if (!opts?.preMeasured) {
+      for (const block of blocks) {
+        if (!block || block.isConnected === false) continue;
+        if (block.hasAttribute?.("data-stream-open-fence")) continue;
+        const body = block.querySelector?.(".md-code-body");
+        if (!body) continue;
+        const bodyH = body.scrollHeight || 0;
+        const cw = body.clientWidth || 0;
+        measured.push({ block, body, bodyH, cw });
+      }
     }
     if (!measured.length) return;
-    let changed = false;
+    // Pre-snapshot fold flags before mutating classes/attributes/buttons.
+    const plan = [];
     for (const m of measured) {
-      const { block, bodyH } = m;
+      const { block, body, bodyH, cw } = m;
       const isHeightOnly = block.getAttribute?.("data-height-fold") === "1" || block.dataset?.heightFold === "1";
       const isLineFolded = !isHeightOnly && block.hasAttribute?.("data-foldable");
       const overHeight = bodyH > CODE_FOLD_HEIGHT_THRESHOLD;
+      const hadHeightFold = !!block.classList?.contains("is-height-fold");
+      plan.push({ block, body, cw, isHeightOnly, isLineFolded, overHeight, hadHeightFold });
+    }
+    let changed = false;
+    for (const p of plan) {
+      const { block, body, cw, isHeightOnly, isLineFolded, overHeight, hadHeightFold } = p;
+      if (body && cw > 0) body._hroLastW = Math.round(cw);
       if (isLineFolded) {
-        const had = !!block.classList?.contains("is-height-fold");
-        if (overHeight && !had) {
+        if (overHeight && !hadHeightFold) {
           block.classList?.add("is-height-fold");
           changed = true;
-        } else if (!overHeight && had) {
+        } else if (!overHeight && hadHeightFold) {
           block.classList?.remove("is-height-fold");
           changed = true;
         }
@@ -3282,8 +3293,17 @@
     }
     if (!cbs.length && !gals.length) return;
     if (!(scroller.clientHeight > 0)) return;
-    if (cbs.length) syncCodeHeightFolds(cbs, { skipScrollPin: true });
-    const vw = typeof window !== "undefined" ? (window.innerWidth || 0) : 0;
+    // Single read pass across both code blocks and galleries before any DOM writes.
+    const measuredCodes = [];
+    for (const block of cbs) {
+      if (!block || block.isConnected === false) continue;
+      if (block.hasAttribute?.("data-stream-open-fence")) continue;
+      const body = block.querySelector?.(".md-code-body");
+      if (!body) continue;
+      measuredCodes.push({ block, body, bodyH: body.scrollHeight || 0, cw: body.clientWidth || 0 });
+    }
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+    const galPlans = [];
     for (const g of gals) {
       if (!g.isConnected || g.hidden || g.closest?.(".is-layout-parked")) continue;
       const info = galleryHostAndTiles(g), w = info.host?.clientWidth || 0;
@@ -3291,8 +3311,12 @@
       if (!info.isMine && w >= 200 && w <= 740) { cachedCollieGalleryW = Math.round(w); cachedCollieGalleryVW = vw; }
       const pw = Number(g.dataset?.galW || 0);
       if (pw > 0 && Math.abs(w - pw) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending") && thumbDims.has(t.dataset?.img || t.dataset?.imgUrl || ""))) continue;
-      relayoutJustifiedGallery(g, w);
-      pendingGalleryRelayout.delete(g);
+      galPlans.push({ g, w });
+    }
+    if (measuredCodes.length) syncCodeHeightFolds(cbs, { skipScrollPin: true, preMeasured: measuredCodes });
+    for (const p of galPlans) {
+      relayoutJustifiedGallery(p.g, p.w);
+      pendingGalleryRelayout.delete(p.g);
     }
   }
   function scheduleCodeHeightSync(blocks) {

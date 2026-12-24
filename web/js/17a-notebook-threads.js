@@ -1644,6 +1644,7 @@
     const departingRoot = activeThreadRoot;
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
     clearStageTransient();
+    if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 180 : 220;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
@@ -1659,7 +1660,7 @@
     _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash(canonRoot);
     else _topicFilterHashSynced = location.hash.includes("topic=");
-    if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info });
+    if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info, skipSuperRender: true });
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (view === "collie") {
@@ -1745,6 +1746,7 @@
     tsLRUSaveActive();
     tdOpenSeq++;
     clearStageTransient();
+    if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     _resetTopicScroll(true);
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
     activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";

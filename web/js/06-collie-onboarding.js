@@ -154,8 +154,11 @@
   let morningNudgeChecking = false;
 
   function isMobileViewportForNudge() {
-    if (typeof innerWidth === "number" && innerWidth <= 760) return true;
-    if (typeof matchMedia === "function") {
+    const vw = typeof vpWidth === "function" ? vpWidth() : (typeof innerWidth === "number" ? innerWidth : 0);
+    if (vw > 0 && vw <= 760) return true;
+    if (typeof narrow === "function") {
+      if (narrow()) return true;
+    } else if (typeof matchMedia === "function") {
       try { if (matchMedia("(max-width: 760px)").matches) return true; } catch {}
     }
     const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";

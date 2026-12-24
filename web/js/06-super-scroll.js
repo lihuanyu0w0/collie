@@ -1,3 +1,4 @@
+  var flushSuperJumpAfterThemeOrUnpark = null;
   $("#super-thread")._loadMore = () => canLoadOlder() && loadOlder();
   {
     const box = $("#super-thread");
@@ -268,6 +269,31 @@
     });
     let superJumpScrollRAF = 0;
     let superJumpScrollSawUser = false;
+    let superJumpDeferredSettle = false;
+    const isThemeOrUnparkBusy = () => !!(
+      document.documentElement?.classList?.contains?.("is-theme-switching")
+      || (typeof isUnparkingSuperRows === "function" && isUnparkingSuperRows())
+    );
+    const scheduleSuperJumpSettle = () => {
+      if (!superJumpDeferredSettle || view !== "collie" || !sc || isThemeOrUnparkBusy()) return;
+      if (superJumpScrollRAF) return;
+      const settle = () => {
+        superJumpScrollRAF = 0;
+        if (view !== "collie" || !sc) { superJumpDeferredSettle = false; return; }
+        if (isThemeOrUnparkBusy()) return;
+        superJumpDeferredSettle = false;
+        const st = sc.scrollTop;
+        const ch = sc.clientHeight;
+        const sh = sc.scrollHeight;
+        updateSuperJump({ dist: sh - st - ch });
+      };
+      if (typeof requestAnimationFrame === "function") {
+        let ranSync = false;
+        const id = requestAnimationFrame(() => { ranSync = true; settle(); });
+        if (!ranSync) superJumpScrollRAF = id;
+      } else settle();
+    };
+    flushSuperJumpAfterThemeOrUnpark = scheduleSuperJumpSettle;
     const prefetchEdgePx = (maxRange) => Math.min(
       Math.max(480, Math.round(sc.clientHeight * 1.1)),
       Math.max(40, Math.floor(maxRange * 0.45)),
@@ -325,6 +351,10 @@
     };
     sc?.addEventListener("scroll", () => {
       if (view !== "collie") return;
+      if (isThemeOrUnparkBusy()) {
+        superJumpDeferredSettle = true;
+        return;
+      }
       const isProg = ScrollController.consumeProgrammatic(sc);
       const lockActive = isCollieAutoScrollLocked(box);
       const curST = sc.scrollTop;
@@ -358,11 +388,17 @@
         else collieResizeAnchorTimer = setTimeout(rememberUserPosition, 60);
       }
       if (superJumpScrollRAF) return;
-      if (now < collieResizeGraceUntil && collieStickBottom && $("#super-jump")?.hidden) return;
+      if ((isProg || now < collieResizeGraceUntil) && collieStickBottom && $("#super-jump")?.hidden && !superJumpScrollSawUser) return;
       const run = () => {
         const sawUser = superJumpScrollSawUser;
         superJumpScrollSawUser = false;
         superJumpScrollRAF = 0;
+        if (isThemeOrUnparkBusy()) {
+          if (sawUser) superJumpScrollSawUser = true;
+          superJumpDeferredSettle = true;
+          return;
+        }
+        superJumpDeferredSettle = false;
         // Single read phase for this rAF frame before any DOM writes (updateSuperJump etc.).
         const st = sc.scrollTop;
         const ch = sc.clientHeight;

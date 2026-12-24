@@ -177,6 +177,7 @@
     _parkedSuperOnScroll = null;
   }
   let _inUnparkSuperRows = false;
+  function isUnparkingSuperRows() { return _inUnparkSuperRows; }
   function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
@@ -291,6 +292,7 @@
     if (near.length) unparkSuperRowBatch(sc, near);
     if (!_parkedSuperRows.length) {
       _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll();
+      if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
     } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
       scheduleUnparkSuperRows(sc);
     }
@@ -313,6 +315,7 @@
     }
     if (rows.length) unparkSuperRowBatch(sc, rows, !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust));
     _parkedThemeDirty = false;
+    if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
   }
   function parkOffscreenSuperRows(sc, opts = null) {
     const colEl = $("#v-collie");
@@ -328,7 +331,8 @@
     const belowOnly = !!opts?.belowOnly;
     const keepDuringScroll = !!opts?.keepDuringScroll;
     if (!keepDuringScroll) _parkedScrollKeep = false;
-    const buf = Math.max(600, Math.round(sr.height * 1.35));
+    const tightBuf = !!opts?.tightBuf;
+    const buf = tightBuf ? Math.max(160, Math.round(sr.height * 0.35)) : Math.max(600, Math.round(sr.height * 1.35));
     const topLim = sr.top - buf;
     const botLim = sr.bottom + buf;
     // Binary-search first child intersecting [topLim, botLim] (clean read before any DOM writes).
@@ -346,8 +350,9 @@
       visEnd = i;
       if (r && r.top > botLim) break;
     }
-    visStart = belowOnly ? 0 : Math.max(0, visStart - 4);
-    visEnd = Math.min(kids.length - 1, visEnd + 4);
+    const padRows = tightBuf ? 1 : 4;
+    visStart = belowOnly ? 0 : Math.max(0, visStart - padRows);
+    visEnd = Math.min(kids.length - 1, visEnd + padRows);
     if (visStart === 0 && visEnd >= kids.length - 1) return false;
 
     const realDom = typeof Document === "function" && document instanceof Document;
@@ -439,7 +444,7 @@
         return;
       }
       // Unpark one small bounded batch per idle frame to avoid long-task collisions.
-      const chunk = _parkedSuperRows.splice(0, 6);
+      const chunk = _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
         queueNext();
@@ -447,6 +452,7 @@
         _parkedScrollKeep = false;
         _parkedThemeDirty = false;
         unbindParkedSuperScroll();
+        if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       }
     };
     const queueNext = () => {
@@ -487,7 +493,7 @@
       _parkedThemeDirty = false;
       unbindParkedSuperScroll();
     }
-    if (!parkOffscreenSuperRows(sc, { minRows: 12 })) return null;
+    if (!parkOffscreenSuperRows(sc, { minRows: 12, tightBuf: true })) return null;
     _parkedThemeDirty = true;
     return sc;
   };

@@ -266,7 +266,10 @@
     transition: opacity 210ms var(--np-ease-fade) var(--stagger, 36ms);
   }
   @starting-style {
-    .np-more-pill:not([hidden]) {
+    .np-more-pill:not([hidden]),
+    :is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open, .np-other-topics-sec.is-other-open) .np-fold > .np-fold-inner,
+    .np-adhoc-row.is-open > .np-adhoc-body > .np-adhoc-body-inner,
+    .np-th-sec-inactive.is-open .np-th-inactive-body-inner {
       opacity: 0;
     }
   }
@@ -819,6 +822,49 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .notepane.has-scroll-bottom:not(.is-hidden) > .np-inner::after {
     opacity: 1;
+  }
+  /* Desktop #notes-pane foldable regions: skip style/layout work when collapsed or off-screen */
+  @supports (content-visibility: auto) and (not (-webkit-touch-callout: none)) {
+    .notepane .np-fold,
+    .notepane .np-adhoc-body,
+    .notepane .np-th-inactive-body {
+      content-visibility: hidden;
+    }
+    .notepane.is-expanded .np-sec-primary .np-fold,
+    .notepane .np-wb-sec.is-wb-open .np-fold,
+    .notepane .np-ref-sec.is-ref-open .np-fold,
+    .notepane .np-other-topics-sec.is-other-open .np-fold {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 20px;
+    }
+    .notepane.is-expanded .np-sec-primary .np-fold.np-fold-more,
+    .notepane .np-wb-sec.is-wb-open .np-fold.np-fold-more,
+    .notepane .np-ref-sec.is-ref-open .np-fold.np-fold-more,
+    .notepane .np-other-topics-sec.is-other-open .np-fold.np-fold-more,
+    .notepane .np-adhoc-row.is-open > .np-adhoc-body,
+    .notepane .np-th-sec-inactive.is-open .np-th-inactive-body {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 120px;
+    }
+    .notepane.is-expanded .np-fold-more .th-card,
+    .notepane .np-other-topics-sec.is-other-open .np-fold-more .th-card,
+    .notepane .np-th-sec-inactive.is-open .th-card,
+    .notepane .np-ref-sec.is-ref-open .np-fold-more > .np-fold-inner > .np-list > li {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 30px;
+    }
+    .notepane .np-ref-sec:not(.is-folded) > .np-sec-body {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 96px;
+    }
+  }
+  @supports not (content-visibility: auto) {
+    .notepane .np-fold,
+    .notepane .np-adhoc-body,
+    .notepane .np-th-inactive-body,
+    .notepane .np-ref-sec:not(.is-folded) > .np-sec-body {
+      contain: layout style paint;
+    }
   }
 }
 @keyframes np-slot-exit-right {

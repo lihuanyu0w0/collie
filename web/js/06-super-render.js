@@ -285,7 +285,7 @@
   }
 
   function resolveSuperLiveVisibility(collieEl, scroller, {
-    atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
+    atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor, preCh = 0, skipLayoutRead = false,
   }) {
     const liveVisibleMain = view === "collie"
       && !cachePreAuth
@@ -294,13 +294,14 @@
       && document.visibilityState !== "hidden"
       && !collieEl?.classList?.contains?.("is-parked")
       && !isMainOverlayBlocked();
+    const hasVisibleHeight = preCh > 0 || (!skipLayoutRead && !!(scroller && scroller.clientHeight > 0));
     const liveVisibleAtBottom = !!(
       liveVisibleMain
       && atBottom
       && !suppressAutoBottom
       && !holdRestore
       && !activeJumping
-      && scroller && scroller.clientHeight > 0
+      && hasVisibleHeight
       && !shouldApplyUnreadAnchor
       && !updateReloadPassiveReadPaused
       && !skippedUnreadReturn
@@ -2118,6 +2119,38 @@
     return items;
   }
 
+  let _superRichLayoutRAF = 0;
+  let _superRichLayoutPendingFull = false;
+  function cancelSuperRichLayoutSync() {
+    if (_superRichLayoutRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_superRichLayoutRAF);
+      _superRichLayoutRAF = 0;
+    }
+    _superRichLayoutPendingFull = false;
+  }
+  function scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTail, onlyNodes) {
+    const keepFull = _superRichLayoutPendingFull && Array.isArray(onlyNodes);
+    const targetNodes = keepFull ? null : onlyNodes;
+    cancelSuperRichLayoutSync();
+    if (typeof syncVisibleRichLayoutInSuperThread !== "function") return;
+    if (typeof requestAnimationFrame !== "function") {
+      syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+      return;
+    }
+    _superRichLayoutPendingFull = !Array.isArray(targetNodes);
+    const gen = superDomGen;
+    const rootAtSchedule = activeThreadRoot;
+    let ranSync = false;
+    const id = requestAnimationFrame(() => {
+      ranSync = true;
+      _superRichLayoutRAF = 0;
+      _superRichLayoutPendingFull = false;
+      if (view !== "collie" || superDomGen !== gen || activeThreadRoot !== rootAtSchedule || !box?.isConnected) return;
+      syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+    });
+    if (!ranSync) _superRichLayoutRAF = id;
+  }
+
   function applySuperThreadDomPatch(box, scroller, items, ctx) {
     let domMutated = false;
     let domLayoutChanged = false;
@@ -2204,12 +2237,25 @@
         }
       }
       if (typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
-      if (typeof syncVisibleRichLayoutInSuperThread === "function") {
-        syncVisibleRichLayoutInSuperThread(box, scroller, !!(ctx.forceBottom || ctx.atBottom), hydratedNodes);
+      const preferTailRich = !!(ctx.forceBottom || ctx.atBottom);
+      const deferRich = !!(ctx.opts?.deferMenu || ctx.opts?.deferRichLayout);
+      if (typeof syncVisibleRichLayoutInSuperThread === "function" && !deferRich) {
+        const runNodes = _superRichLayoutPendingFull ? null : hydratedNodes;
+        cancelSuperRichLayoutSync();
+        syncVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, runNodes);
       }
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
+        if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
+          scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, hydratedNodes);
+        }
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
+      }
+      if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
+        return {
+          newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: false,
+          deferredRichSync: { preferTail: preferTailRich, onlyNodes: hydratedNodes },
+        };
       }
     } else {
       renderPendingBar({ skipJump: true, entries: ctx.knownEntries, threadInfo: ctx.knownThreadInfo });
@@ -2666,6 +2712,7 @@
     const firstNewExternalId = extArrivals.firstId;
     const { liveVisibleMain, liveVisibleAtBottom } = resolveSuperLiveVisibility(collieEl, scroller, {
       atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
+      preCh: pre.ch, skipLayoutRead: !!(force && forceBottom),
     });
     const { curThreadInfo, knownThreadInfo } = syncSuperUnreadAndThreads(allEntries, knownEntries, isEmptyChat, {
       shouldApplyUnreadAnchor, atBottom, liveVisibleMain, liveVisibleAtBottom, newExternalArrivals, scroller, box,
@@ -2704,12 +2751,7 @@
 
     const prevInRenderSuper = _inRenderSuper;
     _inRenderSuper = true;
-    let newTailCollieEl = null;
-    let firstNewTailEl = null;
-    let pendingOptFlips = null;
-    let wkEnterSkipped = false;
-    let patchAddedCount = 0;
-    let patchWasFullRebuild = false;
+    let patched = null, wkEnterSkipped = false;
     const preReadingTail = (!forceBottom && atBottom && !suppressAutoBottom && !shouldApplyUnreadAnchor && !holdRestore && !scrollLock && newExternalArrivals > 0)
       ? capturePreReadingTail(scroller, box)
       : null;
@@ -2732,33 +2774,29 @@
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();
-        const patched = applySuperThreadDomPatch(box, scroller, items, {
+        patched = applySuperThreadDomPatch(box, scroller, items, {
           opts, force, wantUnreadAnchor, restore, suppressAutoBottom, shouldApplyUnreadAnchor,
           drawerFreezeMain, atBottom, ensureLiveAnchor, busyChanged, topBarChanged,
           holdRestore, forceBottom, knownEntries, knownThreadInfo, openFilePathNow,
           scrollLock, newExternalArrivals,
         });
-        newTailCollieEl = patched.newTailCollieEl;
-        firstNewTailEl = patched.firstNewTailEl;
-        pendingOptFlips = patched.pendingOptFlips;
-        patchAddedCount = patched.added || 0;
-        patchWasFullRebuild = !!patched.patchFullRebuild;
         if (patched.patchFullRebuild || patched.added > 0) wkEnterSkipped = true;
         if (patched.earlyReturn) return;
       }
       reconcileSuperScroll(scroller, box, {
         opts, allEntries, forceBottom, holdRestore, atBottom, suppressAutoBottom,
         shouldApplyUnreadAnchor, activeJumping, topBarChanged, scrolling,
-        liveAnchor, prevScrollTop, newTailCollieEl, firstNewTailEl,
+        liveAnchor, prevScrollTop, newTailCollieEl: patched?.newTailCollieEl || null, firstNewTailEl: patched?.firstNewTailEl || null,
         scrollLock, preReadingTail, newExternalArrivals, firstNewExternalId,
       });
+      if (patched?.deferredRichSync) scheduleVisibleRichLayoutInSuperThread(box, scroller, patched.deferredRichSync.preferTail, patched.deferredRichSync.onlyNodes);
     } finally {
-      if (pendingOptFlips && pendingOptFlips.length) {
-        playOptCollapseFlips(box, scroller, pendingOptFlips, { wk, wkMountedNow });
+      if (patched?.pendingOptFlips?.length) {
+        playOptCollapseFlips(box, scroller, patched.pendingOptFlips, { wk, wkMountedNow });
       } else if (wkEnterSnap && wkMountedNow && !wkEnterSkipped && !topBarChanged) {
         playWorkingEnterFlip(box, scroller, wk, wkEnterSnap);
-      } else if (wkExitSnap && wkHiddenNow && !patchWasFullRebuild && !topBarChanged) {
-        playWorkingExitFlip(box, scroller, wkExitSnap, { added: patchAddedCount });
+      } else if (wkExitSnap && wkHiddenNow && !patched?.patchFullRebuild && !topBarChanged) {
+        playWorkingExitFlip(box, scroller, wkExitSnap, { added: patched?.added || 0 });
       }
       _inRenderSuper = prevInRenderSuper;
       if (!prevInRenderSuper) {

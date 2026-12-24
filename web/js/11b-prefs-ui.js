@@ -122,6 +122,7 @@
           themeParkedSc = null;
           _themeSwitchUnparkFn(sc);
         }
+        if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       };
       if (typeof requestAnimationFrame === "function") themeRAF = requestAnimationFrame(() => { themeRAF = requestAnimationFrame(done); });
       else done();

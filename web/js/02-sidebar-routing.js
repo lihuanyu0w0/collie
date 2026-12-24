@@ -2113,6 +2113,7 @@
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       clearSuperEnterMarks($("#super-thread"));
+      if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
       if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
       gmIn(col, "");

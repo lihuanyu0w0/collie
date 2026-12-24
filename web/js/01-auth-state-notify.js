@@ -3409,7 +3409,7 @@
     } else if (!added) return false;
     if (!opts.skipRender) {
       if (thPopList) renderCollieThreadsMenu(info, allEntries);
-      if (view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
+      if (!opts.skipSuperRender && view === "collie" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
     }
     return true;
   }
