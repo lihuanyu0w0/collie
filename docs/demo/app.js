@@ -27697,8 +27697,9 @@
 
   function resolveSuperEntriesForRender() {
     const rawEntries = chatEntries();
-    const knownEntries = allKnownEntries();
     const topicFiltered = !!activeThreadRoot;
+    if (topicFiltered && typeof syncThreadTopicTail === "function") syncThreadTopicTail();
+    const knownEntries = allKnownEntries();
     const topicSlice = topicFiltered && typeof resolveFilteredSuperEntries === "function"
       ? resolveFilteredSuperEntries(knownEntries, computeReplyThreads(knownEntries))
       : null;
@@ -56178,8 +56179,9 @@
   }
   function resolveFilteredSuperEntries(knownEntries, knownThreadInfo, opts = null) {
     if (!activeThreadRoot) return null;
-    syncThreadTopicTail();
-    const info = knownThreadInfo || computeReplyThreads(knownEntries || allKnownEntries());
+    const tailSynced = syncThreadTopicTail();
+    const effKnown = tailSynced ? allKnownEntries() : (knownEntries || allKnownEntries());
+    const info = (!tailSynced && knownThreadInfo) ? knownThreadInfo : computeReplyThreads(effKnown);
     const th = resolveActiveTopicThread(info), picked = new Map(), order = [];
     const push = (e) => { if (!e || (e.id && isPendingChatDelete(e.id))) return; const k = entryKey(e); if (k && !picked.has(k)) { picked.set(k, e); order.push(e); } };
     for (const e of (th?.list || [])) push(e);
@@ -56198,7 +56200,7 @@
       }
     }
     const wks = new Set(th?.workers || []), wBy = getWorkerLookup().byName, minN = entryIdNum(order[0]?.id), maxN = entryIdNum(order.at(-1)?.id);
-    for (const e of (knownEntries || [])) {
+    for (const e of (effKnown || [])) {
       if (!e || e.role !== "event" || e.tone !== "spawn") continue;
       const ref = String(e.ref || "").trim(), w = ref ? wBy.get(ref) : null, en = entryIdNum(e.id);
       if (!((ref && wks.has(ref)) || (w?.origin_entry && ids.has(w.origin_entry)) || (tk && normalizeTopicKey(e.topic || w?.topic || "") === tk))) continue;
@@ -56249,23 +56251,36 @@
   }
   function syncThreadTopicTail() {
     const topic = activeThreadTopic();
-    if (topic?.has_newer == null) return;
+    if (topic?.has_newer == null) return false;
     const key = normalizeTopicKey(topic.topic), last = entryIdNum(topic.latest_id);
     const match = (t) => key && t.topic ? normalizeTopicKey(t.topic) === key : (t.root_id === topic.root_id || t.entry_ids?.includes(topic.latest_id));
     const live = sup.topics?.find(match) || sup.threads?.find(match);
-    if (!live || entryIdNum(live.latest_id) <= last) return;
+    if (!live || entryIdNum(live.latest_id) <= last) return false;
     const next = { ...topic, latest_id: live.latest_id, latest_at: live.latest_at, latest_role: live.latest_role, ...(live.preview ? { preview: live.preview } : {}), has_newer: true };
     const byId = new Map((sup.entries || []).map((e) => [e.id, e]));
-    if (topic.totalUnknown || !(live.entry_ids?.includes(topic.latest_id) && live.entry_ids.includes(live.latest_id) && (!sup.earlier || byId.has(topic.latest_id)))) {
-      _threadTopicDetail.topic = { ...next, totalUnknown: true }; return;
+    const liveIds = Array.isArray(live.entry_ids) ? live.entry_ids : [];
+    const lastIdx = liveIds.indexOf(topic.latest_id);
+    const ids = liveIds.includes(live.latest_id)
+      ? [...new Set(liveIds)].filter((id) => entryIdNum(id) > last).sort((a, b) => entryIdNum(a) - entryIdNum(b))
+      : [];
+    const allInSup = ids.length > 0 && ids.every((id) => byId.has(id));
+    const canBridgeTail = !topic.has_newer && allInSup && (
+      (lastIdx >= 0 && (ids.length === 1 || lastIdx >= 2))
+      || (typeof promotedPendingKeys !== "undefined" && ids.every((id) => promotedPendingKeys.has(id)))
+    );
+    const contiguous = !topic.totalUnknown && ids.length > 0 && (
+      (lastIdx >= 0 && (!sup.earlier || byId.has(topic.latest_id))) || canBridgeTail
+    );
+    if (!contiguous) {
+      _threadTopicDetail.topic = { ...next, totalUnknown: true }; return true;
     }
-    const ids = [...new Set(live.entry_ids)].filter((id) => entryIdNum(id) > last).sort((a, b) => entryIdNum(a) - entryIdNum(b));
     next.total_count += ids.length; next.reply_count = next.total_count - 1;
-    if (!topic.has_newer && ids.every((id) => byId.has(id))) {
-      Object.assign(next, { has_newer: false, entry_ids: topic.entry_ids.concat(ids), parent_ids: { ...topic.parent_ids, ...live.parent_ids }, worker_reports: { ...topic.worker_reports, ...live.worker_reports } });
+    if (!topic.has_newer && allInSup) {
+      Object.assign(next, { has_newer: false, entry_ids: (topic.entry_ids || []).concat(ids), parent_ids: { ...topic.parent_ids, ...live.parent_ids }, worker_reports: { ...topic.worker_reports, ...live.worker_reports } });
       mergeTdEntries(ids.map((id) => byId.get(id)), next.entry_ids);
     }
     _threadTopicDetail.topic = next;
+    return true;
   }
   function applyFetchedTopicResult(fetched) {
     if (!fetched?.topic?.root_id) return null;

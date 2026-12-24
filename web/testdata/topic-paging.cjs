@@ -33,6 +33,18 @@ function runInPlaceTopicPagingTests() {
     view: "collie",
     older: [],
     pendingSays: [],
+    promotedPendingKeys: new Map(),
+    getWorkerLookup: () => ({ byName: new Map() }),
+    isHiddenSuperEntry: () => false,
+    toValidTs: () => 0,
+    resolveThread: (info, rootId, anchorId = "") => {
+      if (!info || !rootId) return null;
+      const map = info.allThreads || info.threads;
+      return map?.get(rootId)
+        || (anchorId ? map?.get((info.allMsgToRoot || info.msgToRoot)?.get(anchorId) || "") : null)
+        || map?.get((info.allMsgToRoot || info.msgToRoot)?.get(rootId) || "")
+        || null;
+    },
     activeThreadRoot: "e1",
     activeThreadAnchor: "e10",
     activeWorkerKey: "",
@@ -166,6 +178,65 @@ function runInPlaceTopicPagingTests() {
     assert.deepEqual(loaded(), ["e1", "e9", "e10", "e20", "e30", "e40", "e41"]);
     assert.ok(renderCount > 0, "paging triggers in-place #super-thread rerenders");
 
+    // 6b. Stale precomputed knownThreadInfo passed to resolveFilteredSuperEntries must NOT drop just-promoted send
+    const reqsBefore6b = requests.length;
+    ctx.sup.topics = [page(["e40", "e41", "e42"], false, false, "e42", 7).topic];
+    ctx.sup.entries = messages(["e40", "e41", "e42"]);
+    const knownBefore6b = ctx.allKnownEntries();
+    const staleInfo6b = ctx.computeReplyThreads(knownBefore6b);
+    const slice6b = ctx.resolveFilteredSuperEntries(knownBefore6b, staleInfo6b);
+    assert.deepEqual(Array.from(slice6b.entries, e => e.id), ["e1", "e9", "e10", "e20", "e30", "e40", "e41", "e42"],
+      "just-sent entry must stay visible on the exact SSE render without disappearing for a frame");
+    assert.equal(slice6b.th.hasNewer, false);
+    assert.equal(requests.length, reqsBefore6b, "no redundant /api/super/topics/view fetch");
+
+    // 6c. Cold topic whose previous latest_id (e42) is outside sup.entries (earlier=true) bridges single send seamlessly
+    const reqsBefore6c = requests.length;
+    ctx.sup.earlier = true;
+    ctx.sup.topics = [page(["e1", "e42", "e200"], false, false, "e200", 8).topic];
+    ctx.sup.entries = messages(["e180", "e200"]);
+    const knownBefore6c = ctx.allKnownEntries();
+    const staleInfo6c = ctx.computeReplyThreads(knownBefore6c);
+    const slice6c = ctx.resolveFilteredSuperEntries(knownBefore6c, staleInfo6c);
+    assert.deepEqual(Array.from(slice6c.entries, e => e.id), ["e1", "e9", "e10", "e20", "e30", "e40", "e41", "e42", "e200"],
+      "cold topic send outside sup.entries tail window must append in-place without bounce or refetch");
+    assert.equal(slice6c.th.hasNewer, false);
+    assert.equal(slice6c.th.totalUnknown, false);
+    assert.equal(requests.length, reqsBefore6c, "cold single send must not trigger refetch");
+
+    // 6d. Cold topic with >=2 prior IDs before previous latest_id bridges multi-entry tail (user send + reply)
+    const reqsBefore6d = requests.length;
+    ctx.sup.earlier = true;
+    ctx.sup.topics = [page(["e1", "e42", "e200", "e201", "e202"], false, false, "e202", 10).topic];
+    ctx.sup.entries = messages(["e201", "e202"]);
+    const slice6d = ctx.resolveFilteredSuperEntries(ctx.allKnownEntries(), ctx.computeReplyThreads(ctx.allKnownEntries()));
+    assert.deepEqual(Array.from(slice6d.entries, e => e.id), ["e1", "e9", "e10", "e20", "e30", "e40", "e41", "e42", "e200", "e201", "e202"]);
+    assert.equal(slice6d.th.hasNewer, false);
+    assert.equal(requests.length, reqsBefore6d);
+
+    // 6e. Deep-cold rapid double-send coalesced into 1 SSE tick (previous latest evicted from LIMIT-2 tailIDs) bridges via promotedPendingKeys
+    const reqsBefore6e = requests.length;
+    ctx.promotedPendingKeys.set("e700", "_p10");
+    ctx.promotedPendingKeys.set("e701", "_p11");
+    ctx.sup.earlier = true;
+    ctx.sup.topics = [page(["e1", "e700", "e701"], false, false, "e701", 12).topic];
+    ctx.sup.entries = messages(["e700", "e701"]);
+    const slice6e = ctx.resolveFilteredSuperEntries(ctx.allKnownEntries(), ctx.computeReplyThreads(ctx.allKnownEntries()));
+    assert.deepEqual(Array.from(slice6e.entries, e => e.id).slice(-3), ["e202", "e700", "e701"]);
+    assert.equal(slice6e.th.hasNewer, false);
+    assert.equal(requests.length, reqsBefore6e);
+
+    // 6f. Gap safety guard: non-local multi-entry jump from root-only cold topic still marks totalUnknown/hasNewer
+    reply = () => page(["e1"], false, false, "e1", 1);
+    await ctx.fetchThreadTopic("entry", "e1", () => true);
+    ctx.promotedPendingKeys.clear();
+    ctx.sup.earlier = true;
+    ctx.sup.topics = [page(["e1", "e800", "e801"], false, false, "e801", 5).topic];
+    ctx.sup.entries = messages(["e800", "e801"]);
+    assert.equal(ctx.syncThreadTopicTail(), true);
+    assert.equal(thread().hasNewer, true, "unproven multi-entry gap from root must fall back to server paging");
+    assert.equal(thread().totalUnknown, true);
+
     // 7. Auto-paging cooldown & scroll-edge trigger
     reply = () => page(["e2", "e3"], true, false, "e41", 10);
     await ctx.fetchThreadTopic("entry", "e3", () => true);
@@ -178,11 +249,17 @@ function runInPlaceTopicPagingTests() {
 function runStaticGuardTests() {
   const rootDir = path.join(__dirname, "..", "..");
   const topicJs = fs.readFileSync(path.join(rootDir, "web/js/17a-notebook-threads.js"), "utf8");
+  const renderJs = fs.readFileSync(path.join(rootDir, "web/js/06-super-render.js"), "utf8");
   const convCss = fs.readFileSync(path.join(rootDir, "web/css/01-conversation-composer.css"), "utf8");
   const drawerCss = fs.readFileSync(path.join(rootDir, "web/css/02-drawers-files-lightbox.css"), "utf8");
   const i18nJs = fs.readFileSync(path.join(rootDir, "web/i18n.js"), "utf8");
   const demoCss = fs.readFileSync(path.join(rootDir, "docs/demo/app.css"), "utf8");
   const demoJs = fs.readFileSync(path.join(rootDir, "docs/demo/app.js"), "utf8");
+
+  const syncTailIdx = renderJs.indexOf('if (topicFiltered && typeof syncThreadTopicTail === "function") syncThreadTopicTail();');
+  const knownIdx = renderJs.indexOf("const knownEntries = allKnownEntries();", renderJs.indexOf("function resolveSuperEntriesForRender()"));
+  assert.ok(syncTailIdx > 0 && knownIdx > syncTailIdx, "resolveSuperEntriesForRender must sync topic tail before allKnownEntries/computeReplyThreads");
+  assert.ok(demoJs.includes('if (topicFiltered && typeof syncThreadTopicTail === "function") syncThreadTopicTail();'), "docs/demo/app.js must include topic tail sync fix");
 
   assert.equal(fs.existsSync(path.join(rootDir, "web/js/17-thread-drawer.js")), false, "17-thread-drawer.js must be deleted");
   assert.equal(fs.existsSync(path.join(rootDir, "docs/demo/app-thread.js")), false, "docs/demo/app-thread.js must be deleted");

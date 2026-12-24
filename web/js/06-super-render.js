@@ -2538,8 +2538,9 @@
 
   function resolveSuperEntriesForRender() {
     const rawEntries = chatEntries();
-    const knownEntries = allKnownEntries();
     const topicFiltered = !!activeThreadRoot;
+    if (topicFiltered && typeof syncThreadTopicTail === "function") syncThreadTopicTail();
+    const knownEntries = allKnownEntries();
     const topicSlice = topicFiltered && typeof resolveFilteredSuperEntries === "function"
       ? resolveFilteredSuperEntries(knownEntries, computeReplyThreads(knownEntries))
       : null;
