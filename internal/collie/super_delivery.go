@@ -1067,6 +1067,13 @@ func formatTriggerOneShotTag(t *Trigger) string {
 	}
 }
 
+func (sp *Super) workerOneShotRetireArmedLocked(name string) bool {
+	if sp == nil || name == "" {
+		return false
+	}
+	return sp.workerOneShotTimers[name] != nil || sp.workerOneShotCancels[name] != nil
+}
+
 func (sp *Super) resolveRouterReportOneShotStateLocked(t *Trigger) string {
 	if sp == nil || t == nil || t.Source != "worker" || isBlockedWorkerReportTrigger(t) {
 		return ""
@@ -1077,7 +1084,8 @@ func (sp *Super) resolveRouterReportOneShotStateLocked(t *Trigger) string {
 	}
 	w := sp.workerForTriggerLocked(t)
 	cur := strings.TrimSpace(t.Meta[triggerMetaOneShotState])
-	isOneShot := cur != "" || (w != nil && w.OneShot && !w.Keep)
+	explicitDone := strings.TrimSpace(t.Meta[triggerMetaReportDone]) == "1"
+	isOneShot := explicitDone || cur != "" || (w != nil && w.OneShot && !w.Keep)
 	if !isOneShot {
 		return ""
 	}
@@ -1090,7 +1098,15 @@ func (sp *Super) resolveRouterReportOneShotStateLocked(t *Trigger) string {
 	if w.Ended && !w.Hibernating {
 		return "hibernated"
 	}
-	return "auto-hibernating"
+	if w.Hibernating || sp.workerOneShotRetireArmedLocked(w.Name) {
+		return "auto-hibernating"
+	}
+	if explicitDone {
+		if rt, ok := sp.workerReportState[w.Name]; ok && rt.oneShotDone && !rt.lifecycleWorked {
+			return "auto-hibernating"
+		}
+	}
+	return ""
 }
 
 // isWorkerInitialBrief reports whether a worker-directed trigger is the

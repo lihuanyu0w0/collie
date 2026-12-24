@@ -42,8 +42,9 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 	eff := sp.effectiveRouterSettingsLocked()
 	kind := eff.RouterKind
 	args := sp.routerArgsLocked()
-	sp.setRouterRun([2]string{eff.RouterModel, resolveEngineEffort(kind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)})
-	sp.setRouterLaunch(routerLaunchOf(eff))
+	routerEffort := sp.resolveEffortForEngine(kind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
+	sp.setRouterRun([2]string{eff.RouterModel, routerEffort})
+	sp.setRouterLaunch(sp.routerLaunchConfigFor(eff))
 	sp.changedLocked()
 	sp.mu.Unlock()
 
@@ -61,7 +62,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		if rkind == "" {
 			rkind = kind
 		}
-		paneID, _, err := sp.s.startAgent(lctx, "", rkind, routerName, sp.routerDir(), routerLabel, args)
+		paneID, _, err := sp.startRouterProcess(lctx, rkind, eff, routerEffort, args)
 		var authErr *CLIAuthRequiredError
 		var he *HerdrError
 		if errors.As(err, &authErr) {
@@ -982,7 +983,7 @@ func (sp *Super) writeRouterFiles() error {
 	if m := strings.TrimSpace(st.WorkerModel); m != "" {
 		defaultsParts = append(defaultsParts, "model "+m)
 	}
-	if e := resolveEngineEffort(st.WorkerKind, st.WorkerModel, st.WorkerEffort, st.EngineDefaultEfforts); e != "" {
+	if e := sp.resolveEffortForEngine(st.WorkerKind, st.WorkerModel, st.WorkerEffort, st.EngineDefaultEfforts); e != "" {
 		defaultsParts = append(defaultsParts, "effort "+e)
 	}
 	defaultsParts = append(defaultsParts, "permissions "+permsMode)
@@ -2071,16 +2072,65 @@ func collieAllow(bin string, extra ...string) []string {
 	return append(rules, extra...)
 }
 
+// localStandalonePluginFor resolves a local standalone engine plugin manifest
+// for kind when kind is not a built-in engine.
+func (sp *Super) localStandalonePluginFor(kind string) *AgentPluginSpec {
+	if sp == nil || strings.TrimSpace(kind) == "" {
+		return nil
+	}
+	norm := normalizeKindToken(kind)
+	if norm == "" {
+		return nil
+	}
+	if _, isBuiltin := kinds[norm]; isBuiltin {
+		return nil
+	}
+	if sp.s != nil {
+		return sp.s.localStandalonePlugin(norm)
+	}
+	if sp.dir != "" {
+		for _, p := range DiscoverAgentPlugins(sp.dir).Plugins {
+			if !p.BuiltinOverride && p.ID == norm {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+// resolveEffortForEngine resolves the effective thinking effort across both
+// built-in engines and local standalone plugins using:
+// explicitEffort > Settings.EngineDefaultEfforts[kind] > manifest default,
+// strictly returning "" when a plugin declares supports_effort=false.
+func (sp *Super) resolveEffortForEngine(kind, model, explicitEffort string, configured map[string]string) string {
+	if p := sp.localStandalonePluginFor(kind); p != nil {
+		return resolvePluginEffort(kind, model, explicitEffort, p.supportsEffort(), p.DefaultEffort, configured)
+	}
+	return resolveEngineEffort(kind, model, explicitEffort, configured)
+}
+
+func (sp *Super) startRouterProcess(ctx context.Context, rkind string, eff Settings, resolvedEffort string, args []string) (paneID, wsID string, err error) {
+	if sp.s != nil {
+		if p := sp.s.localStandalonePlugin(rkind); p != nil && p.Protocol == "tui" {
+			if err := sp.s.agentMissing("", p.ID); err != nil {
+				return "", "", err
+			}
+			ov := applyTUIPluginEnv(p.toLaunchOverride(), p, eff.RouterModel, resolvedEffort, !eff.AskPermissions)
+			return sp.s.startCustomCommandAgentWithPrompt(ctx, "", p.ID, ov, routerName, sp.routerDir(), routerLabel, args, "")
+		}
+	}
+	return sp.s.startAgent(ctx, "", rkind, routerName, sp.routerDir(), routerLabel, args)
+}
+
 // routerArgsLocked: the extra launch flags plus the chosen model, effort, and
 // bypass flag. All router engines share the same clean launch model without
 // engine-layer tool/directory hard-locks.
 func (sp *Super) routerArgsLocked() []string {
 	st := sp.effectiveRouterSettingsLocked()
-	if sp.s != nil {
-		if p := sp.s.localStandalonePlugin(st.RouterKind); p != nil {
-			args := append(append([]string{}, st.RouterArgs...), modelArgsForPlugin(p, st.RouterModel, st.RouterEffort)...)
-			return withBypassPlugin(args, p, st.AskPermissions)
-		}
+	if p := sp.localStandalonePluginFor(st.RouterKind); p != nil {
+		effort := resolvePluginEffort(st.RouterKind, st.RouterModel, st.RouterEffort, p.supportsEffort(), p.DefaultEffort, st.EngineDefaultEfforts)
+		args := append(append([]string{}, st.RouterArgs...), modelArgsForPlugin(p, st.RouterModel, effort)...)
+		return withBypassPlugin(args, p, st.AskPermissions)
 	}
 	args := append(append([]string{}, st.RouterArgs...), modelArgsWithDefaults(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)...)
 	return withBypass(args, st.RouterKind, st.AskPermissions)
@@ -2155,8 +2205,9 @@ func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind,
 		sp.routerBypassSession = ""
 	}
 	routerArgs := sp.routerArgsLocked()
-	launchCfg := routerLaunchOf(eff)
-	runCfg := [2]string{eff.RouterModel, resolveEngineEffort(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)}
+	routerEffort := sp.resolveEffortForEngine(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
+	launchCfg := sp.routerLaunchConfigFor(eff)
+	runCfg := [2]string{eff.RouterModel, routerEffort}
 	sp.mu.Unlock()
 
 	defer sp.finishRouterLaunch()
@@ -2239,7 +2290,7 @@ func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind,
 
 	args := append(resumeArgs(rkind, sessionID), routerArgs...)
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
-	paneID, wsID, err := sp.s.startAgent(lctx, "", rkind, routerName, sp.routerDir(), routerLabel, args)
+	paneID, wsID, err := sp.startRouterProcess(lctx, rkind, eff, routerEffort, args)
 	lcancel()
 
 	var he *HerdrError
@@ -2396,6 +2447,14 @@ func routerLaunchOf(st Settings) routerLaunchConfig {
 	}
 }
 
+func (sp *Super) routerLaunchConfigFor(st Settings) routerLaunchConfig {
+	cfg := routerLaunchOf(st)
+	if sp != nil {
+		cfg.Effort = sp.resolveEffortForEngine(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)
+	}
+	return cfg
+}
+
 func routerLaunchEqual(a, b routerLaunchConfig) bool {
 	if a.Kind != b.Kind || a.Model != b.Model || a.Effort != b.Effort || a.AskPermissions != b.AskPermissions || a.OverrideCmd != b.OverrideCmd {
 		return false
@@ -2476,7 +2535,7 @@ func (sp *Super) routerExpectedLiveKindLocked(wantKind string, st Settings) stri
 }
 
 func (sp *Super) routerPendingLocked(liveKind string, st Settings) bool {
-	want := routerLaunchOf(st)
+	want := sp.routerLaunchConfigFor(st)
 	if launch := sp.routerLaunchLocked(); launch != nil {
 		if !routerLaunchEqual(*launch, want) {
 			return true

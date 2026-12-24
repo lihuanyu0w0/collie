@@ -668,8 +668,8 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	}
 	// Keep the launch-snapshot bookkeeping in sync with superSaveSettings so
 	// router.pending is accurate for a pre-upgrade running router.
-	if sp.routerLaunchLocked() == nil && !routerLaunchEqual(routerLaunchOf(effPrev), routerLaunchOf(ns)) {
-		prevLaunch := routerLaunchOf(effPrev)
+	if sp.routerLaunchLocked() == nil && !routerLaunchEqual(sp.routerLaunchConfigFor(effPrev), sp.routerLaunchConfigFor(ns)) {
+		prevLaunch := sp.routerLaunchConfigFor(effPrev)
 		if run := sp.routerRunLocked(); run != nil {
 			prevLaunch.Model, prevLaunch.Effort = run[0], run[1]
 		}

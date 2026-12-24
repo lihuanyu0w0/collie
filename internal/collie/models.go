@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -193,6 +195,21 @@ func resolveEngineEffort(kind, model, explicitEffort string, configured map[stri
 		return e
 	}
 	return defaultEngineEffort(kind, model, configured)
+}
+
+// resolvePluginEffort resolves the effective thinking effort for a standalone
+// engine plugin using the unified precedence:
+// explicitEffort > Settings.EngineDefaultEfforts[kind] > manifestDefault.
+// When supportsEffort is false, it always returns "" so unsupported CLIs never
+// receive effort flags or environment variables.
+func resolvePluginEffort(kind, model, explicitEffort string, supportsEffort bool, manifestDefault string, configured map[string]string) string {
+	if !supportsEffort {
+		return ""
+	}
+	if e := resolveEngineEffort(kind, model, explicitEffort, configured); e != "" {
+		return e
+	}
+	return effectiveEffort(kind, model, manifestDefault)
 }
 
 // splitAgyModelEffort splits an agy model ID that bakes the thinking effort
@@ -721,6 +738,14 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		if info == nil || s.sup == nil {
 			return info
 		}
+		if plugin != nil && !plugin.supportsEffort() {
+			if info.DefaultEffort == "" {
+				return info
+			}
+			cp := *info
+			cp.DefaultEffort = ""
+			return &cp
+		}
 		s.sup.mu.Lock()
 		var configured map[string]string
 		if s.sup.st != nil {
@@ -730,7 +755,13 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		if len(configured) == 0 {
 			return info
 		}
-		if def := defaultEngineEffort(kind, info.Default, configured); def != "" {
+		def := ""
+		if plugin != nil {
+			def = resolvePluginEffort(kind, info.Default, "", plugin.supportsEffort(), info.DefaultEffort, configured)
+		} else {
+			def = defaultEngineEffort(kind, info.Default, configured)
+		}
+		if def != "" {
 			cp := *info
 			cp.DefaultEffort = def
 			return &cp
@@ -1481,6 +1512,54 @@ func (s *Server) cursorModels(ctx context.Context, info *ModelInfo) {
 	info.Default = defID
 }
 
+// parseContextWindowSize parses compact token-count strings emitted by CLI
+// model tables (e.g. "200K", "1M", "1.5M", "1048576", "200,000") into a
+// validated token count, returning 0 for empty, placeholder, or invalid values.
+func parseContextWindowSize(raw string) int {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "-" {
+		return 0
+	}
+	s = strings.ReplaceAll(s, ",", "")
+	s = strings.ReplaceAll(s, "_", "")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	mult := 1.0
+	switch s[len(s)-1] {
+	case 'k', 'K':
+		mult = 1_000
+		s = strings.TrimSpace(s[:len(s)-1])
+	case 'm', 'M':
+		mult = 1_000_000
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	if s == "" {
+		return 0
+	}
+	if mult == 1.0 {
+		n, err := strconv.Atoi(s)
+		if err != nil || !validContextWindowTokens(n) {
+			return 0
+		}
+		return n
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return 0
+	}
+	val := f * mult
+	if val < float64(minContextWindowTokens) || val > float64(maxContextWindowTokens) {
+		return 0
+	}
+	n := int(math.Round(val))
+	if !validContextWindowTokens(n) {
+		return 0
+	}
+	return n
+}
+
 // parsePiModels parses `pi --list-models --offline` table output:
 // `provider  model  context  max-out  thinking  images`
 func parsePiModels(raw string) []ModelOpt {
@@ -1519,10 +1598,11 @@ func parsePiModels(raw string) []ModelOpt {
 			effs = append([]string(nil), piEfforts...)
 		}
 		out = append(out, ModelOpt{
-			ID:      id,
-			Label:   model,
-			Note:    note,
-			Efforts: effs,
+			ID:            id,
+			Label:         model,
+			Note:          note,
+			Efforts:       effs,
+			ContextWindow: parseContextWindowSize(ctxCol),
 		})
 	}
 	return out
@@ -1588,6 +1668,9 @@ func (s *Server) piModels(ctx context.Context, info *ModelInfo) {
 		for _, m := range models {
 			if m.ID == info.Default {
 				info.Efforts = append([]string{}, m.Efforts...)
+				if info.ContextWindow == 0 && m.ContextWindow > 0 {
+					info.ContextWindow = m.ContextWindow
+				}
 				break
 			}
 		}

@@ -52,6 +52,7 @@ const (
 	triggerMetaQuoteWho     = "quote_who"
 	triggerMetaQuoteText    = "quote_text"
 	triggerMetaOneShotState = "oneshot_state"
+	triggerMetaReportDone   = "report_done"
 )
 
 type Thread struct {

@@ -733,7 +733,7 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 				}
 				ownedByOther := false
 				for _, ag := range agentsByWS[ws.ID] {
-					if ag.Name != nil && *ag.Name != "" && *ag.Name != wName {
+					if ag.Name != nil && *ag.Name != "" && *ag.Name != wName && *ag.Name != herdrAgentName(wName) {
 						ownedByOther = true
 						break
 					}
@@ -778,9 +778,16 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 			}
 		}
 
-		// 4. Fallback live agent lookup by name + machine.
+		// 4. Fallback live agent lookup by name + machine (matching both
+		// canonical 64-char names and folded 32-char Herdr aliases).
 		if foundPane == "" {
-			if ag, ok := agentByNameMachine[wName+"\x00"+wMachine]; ok && ag.PaneID != "" {
+			ag, ok := agentByNameMachine[wName+"\x00"+wMachine]
+			if !ok {
+				if folded := herdrAgentName(wName); folded != wName {
+					ag, ok = agentByNameMachine[folded+"\x00"+wMachine]
+				}
+			}
+			if ok && ag.PaneID != "" {
 				if (claimedPane[ag.PaneID] == "" || claimedPane[ag.PaneID] == wName) &&
 					(ag.WorkspaceID == "" || claimedWS[ag.WorkspaceID] == "" || claimedWS[ag.WorkspaceID] == wName) {
 					acp := ag
@@ -841,7 +848,7 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 		if !sp.workerObservationCurrent(obs) {
 			continue
 		}
-		_ = sp.s.herdr.Call(qctx, "agent.rename", map[string]any{"target": foundPane, "name": wName}, nil)
+		_ = sp.s.herdr.Call(qctx, "agent.rename", map[string]any{"target": foundPane, "name": herdrAgentName(wName)}, nil)
 		sp.rememberActiveWorkerPane(obs.workerRef)
 
 		rr, rerr := sp.s.herdr.Read(qctx, foundPane, "detection", "text", 0)

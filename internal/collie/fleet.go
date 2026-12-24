@@ -2,6 +2,8 @@ package collie
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +21,26 @@ const (
 	defaultRemoteListTimeout     = 450 * time.Millisecond
 	defaultRemoteSlowCooldown    = 3 * time.Second
 	defaultRemoteRecoveryTimeout = 2 * time.Second
+	herdrMaxAgentNameLen         = 32
 )
+
+// herdrAgentName deterministically folds canonical Collie worker names longer
+// than Herdr's 32-character limit into a Herdr-compliant identifier:
+// up to 23 safe prefix chars (trimmed of trailing '-'/'_') + "-" + 8 lowercase
+// SHA-256 hex chars (total length <= 32, matching ^[a-z][a-z0-9_-]{0,31}$).
+// Names of 32 characters or fewer are returned unchanged.
+func herdrAgentName(name string) string {
+	if len(name) <= herdrMaxAgentNameLen {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	suffix := hex.EncodeToString(sum[:4])
+	prefix := strings.TrimRight(name[:23], "-_")
+	if prefix == "" {
+		prefix = "w"
+	}
+	return prefix + "-" + suffix
+}
 
 type remoteFastListKey struct{}
 
@@ -899,6 +920,8 @@ func (h *Herdr) call(ctx context.Context, method string, params any) (json.RawMe
 			// the name may live on another machine: resolve it here.
 			if pane := h.paneOfName(ctx, v); pane != "" {
 				v = pane
+			} else {
+				v = herdrAgentName(v)
 			}
 		}
 		id, m := split(v)
@@ -934,8 +957,13 @@ func (h *Herdr) call(ctx context.Context, method string, params any) (json.RawMe
 			var item map[string]any
 			if json.Unmarshal(body[key], &item) == nil && item != nil {
 				changed := h.fixStatus(ctx, item)
-				if pane, _ := item["pane_id"].(string); item["name"] == nil && h.namedFor(pane) != "" {
-					item["name"], changed = h.namedFor(pane), true
+				if pane, _ := item["pane_id"].(string); pane != "" {
+					if remembered := h.namedFor(pane); remembered != "" {
+						curName, _ := item["name"].(string)
+						if curName == "" || curName == herdrAgentName(remembered) {
+							item["name"], changed = remembered, true
+						}
+					}
 				}
 				if changed {
 					if b, err := json.Marshal(item); err == nil {
@@ -956,8 +984,12 @@ func (h *Herdr) namedFor(pane string) string {
 }
 
 func (h *Herdr) paneOfName(ctx context.Context, name string) string {
+	folded := herdrAgentName(name)
 	h.mu.RLock()
 	p, ok := h.names[name]
+	if !ok && folded != name {
+		p, ok = h.names[folded]
+	}
 	h.mu.RUnlock()
 	if ok {
 		return p
@@ -965,7 +997,13 @@ func (h *Herdr) paneOfName(ctx context.Context, name string) string {
 	h.Agents(ctx) // refreshes the name index
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.names[name]
+	if p, ok := h.names[name]; ok {
+		return p
+	}
+	if folded != name {
+		return h.names[folded]
+	}
+	return ""
 }
 
 // fanOut runs a list call on every online machine and merges the results.
@@ -1119,8 +1157,8 @@ func (h *Herdr) listWithStatus(ctx context.Context, method string, localOnly, pr
 			}
 			pane, _ := a["pane_id"].(string)
 			name, _ := a["name"].(string)
-			if name == "" && h.named[pane] != "" {
-				name = h.named[pane]
+			if remembered := h.named[pane]; remembered != "" && (name == "" || name == herdrAgentName(remembered)) {
+				name = remembered
 				a["name"] = name
 				merged[i], _ = json.Marshal(a)
 			}

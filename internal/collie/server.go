@@ -1313,11 +1313,17 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	var paneID, wsID string
 	var err error
 	initialPrompt := strings.TrimSpace(body.Prompt)
-	if plugin != nil {
-		if plugin.supportsEffort() {
-			effort = strings.TrimSpace(body.Effort)
+	var engDefaults map[string]string
+	if s.sup != nil {
+		s.sup.mu.Lock()
+		if s.sup.st != nil {
+			engDefaults = cloneStringMap(s.sup.st.Settings.EngineDefaultEfforts)
 		}
-		if !(plugin.Protocol == "acp" && body.Model == "" && effort == "" && contains(body.Args, "--resume")) {
+		s.sup.mu.Unlock()
+	}
+	if plugin != nil {
+		effort = resolvePluginEffort(kind, body.Model, body.Effort, plugin.supportsEffort(), plugin.DefaultEffort, engDefaults)
+		if !(plugin.Protocol == "acp" && body.Model == "" && body.Effort == "" && effort == "" && contains(body.Args, "--resume")) {
 			mArgs = modelArgsForPlugin(plugin, body.Model, effort)
 		}
 		mArgs = withBypassPlugin(mArgs, plugin, !body.Bypass)
@@ -1331,14 +1337,6 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 			paneID, wsID, err = s.startAgentWithPrompt(ctx, "", kind, body.Name, cwd, label, args, initialPrompt)
 		}
 	} else {
-		var engDefaults map[string]string
-		if s.sup != nil {
-			s.sup.mu.Lock()
-			if s.sup.st != nil {
-				engDefaults = s.sup.st.Settings.EngineDefaultEfforts
-			}
-			s.sup.mu.Unlock()
-		}
 		effort = resolveEngineEffort(body.Kind, body.Model, body.Effort, engDefaults)
 		if !(isBridgeKind(kind) && body.Model == "" && body.Effort == "" && effort == "" && contains(body.Args, "--resume")) {
 			mArgs = modelArgs(body.Kind, body.Model, effort)
@@ -1528,8 +1526,9 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 	}
 	explicitSess := s.preparePaneLaunch(ctx, machine, herdrKind, paneID, name, cwd, initialPrompt, launchArgs)
 	// A brand-new shell needs a moment to reach its prompt; retry until herdr
-	// accepts the pane or we run out of patience.
-	params := map[string]any{"name": name, "kind": herdrKind, "pane_id": paneID, "timeout_ms": 60000}
+	// accepts the pane or we run out of patience. Fold names >32 chars at the
+	// Collie -> Herdr boundary while keeping the canonical name in Remember().
+	params := map[string]any{"name": herdrAgentName(name), "kind": herdrKind, "pane_id": paneID, "timeout_ms": 60000}
 	if len(launchArgs) > 0 {
 		params["args"] = launchArgs
 	}
@@ -1618,8 +1617,8 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		for {
 			callErr = s.herdr.Call(loopCtx, "agent.start", params, nil)
 			var he *HerdrError
-			if callErr == nil || !errors.As(callErr, &he) || he.Code == "agent_not_ready" ||
-				he.Code == "agent_name_taken" || time.Now().After(deadline) || loopCtx.Err() != nil {
+			if callErr == nil || !errors.As(callErr, &he) || isNonRetryableAgentStartErrCode(he.Code) ||
+				time.Now().After(deadline) || loopCtx.Err() != nil {
 				return callErr
 			}
 			select {
@@ -1705,6 +1704,19 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		}
 	}
 	return paneID, wsID, false, err
+}
+
+// isNonRetryableAgentStartErrCode reports whether a HerdrError code from
+// `agent.start` is terminal (state handoff or deterministic argument/config
+// error) and must fail fast instead of burning the 10s readiness retry loop.
+func isNonRetryableAgentStartErrCode(code string) bool {
+	switch code {
+	case "agent_not_ready", "agent_name_taken",
+		"invalid_agent_name", "unsupported_agent_kind", "invalid_agent_argument":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) collieBinFor(machine string) string {
@@ -1798,7 +1810,7 @@ func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine,
 
 	expectDetect := !strings.EqualFold(detectKind, "none")
 	finish := func(blocked bool) (string, string, error) {
-		_ = s.herdr.Call(ctx, "agent.rename", map[string]any{"target": paneID, "name": name}, nil)
+		_ = s.herdr.Call(ctx, "agent.rename", map[string]any{"target": paneID, "name": herdrAgentName(name)}, nil)
 		if machine == "" && explicitSess != "" {
 			if p, _ := s.findTranscriptByExplicitID(trustKind, explicitSess); p != "" {
 				claimTranscript(p, paneID)
@@ -1993,7 +2005,7 @@ func (s *Server) startBridgeAgent(ctx context.Context, machine, kind, name, cwd,
 		}
 		if callErr := s.herdr.Call(ctx, "agent.get", map[string]any{"target": paneID}, &info); callErr == nil &&
 			info.Agent.Agent != nil && *info.Agent.Agent == kind {
-			_ = s.herdr.Call(ctx, "agent.rename", map[string]any{"target": paneID, "name": name}, nil)
+			_ = s.herdr.Call(ctx, "agent.rename", map[string]any{"target": paneID, "name": herdrAgentName(name)}, nil)
 			s.herdr.Remember(paneID, name)
 			if machine == "" && name != "" && !isHubSystemName(name) {
 				s.raiseWorkerPaneOOMScoreAdj(ctx, paneID, name)

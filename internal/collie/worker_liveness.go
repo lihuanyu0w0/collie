@@ -449,11 +449,12 @@ func (s *Server) resolveAgentNameTaken(ctx context.Context, machine, herdrKind, 
 	candidates := parseNameTakenCandidates(he.Message, machine)
 	agents, _ := s.herdr.Agents(ctx)
 	agentByPane := make(map[string]Agent, len(agents))
+	foldedName := herdrAgentName(name)
 	for _, a := range agents {
 		if a.PaneID != "" {
 			agentByPane[a.PaneID] = a
 		}
-		if len(candidates) == 0 && a.Name != nil && *a.Name == name && machineOf(a.PaneID) == machine {
+		if len(candidates) == 0 && a.Name != nil && (*a.Name == name || *a.Name == foldedName) && machineOf(a.PaneID) == machine {
 			if a.PaneID == newPaneID || a.WorkspaceID == newWSID {
 				continue
 			}

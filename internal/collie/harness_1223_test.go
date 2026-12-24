@@ -725,7 +725,9 @@ func TestHarness1223OneShotReportGuardAndGCFallback(t *testing.T) {
 	t.Run("unmatched heredoc report surrounding reportAt does not trigger txPostReportWorked while later tools do", func(t *testing.T) {
 		t.Parallel()
 		t0 := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
-		// Simulates ACP/Claude truncated heredoc command that started before reportAt and finished 12s after reportAt.
+		// Simulates ACP/Claude truncated heredoc command that wrote output for 14s
+		// before invoking `collie report --done` at t0 and exited 1s later (within
+		// postReportLongToolMs).
 		msgs := []*Message{
 			{Kind: "user", Text: "run audit and report", StartedAt: t0.Add(-30 * time.Second).UnixMilli()},
 			{
@@ -733,10 +735,10 @@ func TestHarness1223OneShotReportGuardAndGCFallback(t *testing.T) {
 				Name:       "Bash",
 				Category:   "command",
 				Input:      "cat > /tmp/out.md <<'EOF' ...", // truncated before `collie report --done`
-				StartedAt:  t0.Add(-3 * time.Second).UnixMilli(),
-				DurationMs: (15 * time.Second).Milliseconds(), // finishes 12s after reportAt
+				StartedAt:  t0.Add(-14 * time.Second).UnixMilli(),
+				DurationMs: (15 * time.Second).Milliseconds(), // finishes 1s after reportAt
 			},
-			{Kind: "assistant", Text: "Reported completion.", StartedAt: t0.Add(13 * time.Second).UnixMilli()},
+			{Kind: "assistant", Text: "Reported completion.", StartedAt: t0.Add(2 * time.Second).UnixMilli()},
 		}
 		if transcriptHasPostReportWork(msgs, t0, t0.Add(-30*time.Second)) {
 			t.Fatalf("heredoc command surrounding reportAt must NOT trigger txPostReportWorked")

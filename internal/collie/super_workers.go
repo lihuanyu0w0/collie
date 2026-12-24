@@ -860,13 +860,9 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		}
 	}
 	if localPlugin != nil {
-		if !localPlugin.supportsEffort() {
-			effort = ""
-		}
+		effort = resolvePluginEffort(kind, model, effort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, sp.st.Settings.EngineDefaultEfforts)
 	} else if remotePlugin != nil {
-		if !remotePlugin.supportsEffort() {
-			effort = ""
-		}
+		effort = resolvePluginEffort(kind, model, effort, remotePlugin.supportsEffort(), remotePlugin.DefaultEffort, sp.st.Settings.EngineDefaultEfforts)
 	} else {
 		effort = resolveEngineEffort(kind, model, effort, sp.st.Settings.EngineDefaultEfforts)
 	}
@@ -1458,26 +1454,33 @@ func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error 
 		text, name+" 回报："+clip(text, 160), "done")
 	if isBlockedWorkerReport(text) {
 		sp.cancelWorkerOneShotRetireLocked(w.Name)
-	} else if w.OneShot || done {
-		if tr != nil && !w.Keep {
+	} else if done {
+		if tr != nil {
 			if tr.Meta == nil {
 				tr.Meta = map[string]string{}
 			}
-			tr.Meta[triggerMetaOneShotState] = "auto-hibernating"
-		}
-		if done {
-			if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(now) {
-				rt.oneShotDone = true
-				sp.workerReportState[w.Name] = rt
+			tr.Meta[triggerMetaReportDone] = "1"
+			if !w.Keep {
+				tr.Meta[triggerMetaOneShotState] = "auto-hibernating"
 			}
 		}
-		// Arm immediately only when the worker is already idle/done at report
-		// time; while still working, defer until workerSettled confirms
-		// suppressSettled==true so closing replies >6s are not raced or vetoed.
+		if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(now) {
+			rt.oneShotDone = true
+			sp.workerReportState[w.Name] = rt
+		}
+		// Arm immediately only when the worker is already idle/done at explicit
+		// `--done` report time; while still working, defer until workerSettled
+		// confirms suppressSettled==true so closing replies >6s are not raced.
 		if w.Status == workerStatusIdle || w.Status == workerStatusDone {
 			sp.scheduleWorkerOneShotRetireLocked(w, now)
 		}
+	} else {
+		sp.cancelWorkerOneShotRetireLocked(w.Name)
 	}
+	// When w.OneShot && !done, do not pre-tag `oneshot(auto-hibernating)` or
+	// arm hibernation here: intermediate progress reports may be followed by
+	// further work, while models that finish without `--done` still auto-hibernate
+	// once workerSettled confirms the turn truly settled with no post-report work.
 	return nil
 }
 
@@ -1576,18 +1579,32 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 		return ref, false
 	}
 
-	wargs := withBypass(modelArgsWithDefaults(wKind, wModel, wEffort, engDefaults), wKind, askPerms)
+	var localPlugin *AgentPluginSpec
 	if machine == "" && sp.s != nil {
-		if p := sp.s.localStandalonePlugin(canon); p != nil {
-			wargs = withBypassPlugin(modelArgsForPlugin(p, wModel, wEffort), p, askPerms)
-		}
+		localPlugin = sp.s.localStandalonePlugin(canon)
+	}
+	var wargs []string
+	resolvedEffort := wEffort
+	if localPlugin != nil {
+		resolvedEffort = resolvePluginEffort(canon, wModel, wEffort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, engDefaults)
+		wargs = withBypassPlugin(modelArgsForPlugin(localPlugin, wModel, resolvedEffort), localPlugin, askPerms)
+	} else {
+		resolvedEffort = resolveEngineEffort(wKind, wModel, wEffort, engDefaults)
+		wargs = withBypass(modelArgs(wKind, wModel, resolvedEffort), wKind, askPerms)
 	}
 	args := append(resumeArgs(canon, sessionID), wargs...)
 	if canon == "claude" {
 		args = append(args, "--allowedTools", strings.Join(collieAllow(bin), ","))
 	}
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
-	newPane, newWS, err := sp.s.startAgent(lctx, machine, canon, name, cwd, name, args)
+	var newPane, newWS string
+	var err error
+	if localPlugin != nil && localPlugin.Protocol == "tui" {
+		ov := applyTUIPluginEnv(localPlugin.toLaunchOverride(), localPlugin, wModel, resolvedEffort, !askPerms)
+		newPane, newWS, err = sp.s.startCustomCommandAgentWithPrompt(lctx, "", localPlugin.ID, ov, name, cwd, name, args, "")
+	} else {
+		newPane, newWS, err = sp.s.startAgent(lctx, machine, canon, name, cwd, name, args)
+	}
 	lcancel()
 
 	var he *HerdrError
@@ -1615,8 +1632,12 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 	}
 
 	var newRef workerRef
+	if newPane != "" {
+		sp.s.herdr.RememberRun(newPane, wModel, resolvedEffort)
+	}
 	sp.mu.Lock()
 	if cur := sp.observedWorkerLocked(obs); cur != nil {
+		cur.Run = &[2]string{wModel, resolvedEffort}
 		sp.bindWorkerLocked(cur, newPane, newWS, sessionID)
 		if sp.workerReadyAt == nil {
 			sp.workerReadyAt = map[string]time.Time{}

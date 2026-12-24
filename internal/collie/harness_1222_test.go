@@ -273,15 +273,31 @@ func TestHarness1222OneShotCeremonyAndHibernationContinuity(t *testing.T) {
 		sp.installWorkerGenerationLocked(wkNormal)
 		sp.mu.Unlock()
 
-		// 1) Normal report from --oneshot worker while active -> oneshot(auto-hibernating).
+		// 1) Normal mid-turn report (done=false) from --oneshot worker while working
+		// must NOT prematurely tag oneshot(auto-hibernating) until --done or settle.
 		if err := sp.reportWorkerWithOpts("wk-oneshot", "", "patch verified", false); err != nil {
 			t.Fatalf("report oneshot: %v", err)
+		}
+		sp.mu.Lock()
+		trOSMid := sp.st.Triggers[len(sp.st.Triggers)-1]
+		if got := sp.resolveRouterReportOneShotStateLocked(trOSMid); got != "" {
+			sp.mu.Unlock()
+			t.Fatalf("working oneshot mid-turn report state = %q, want empty", got)
+		}
+		sp.mu.Unlock()
+		if strings.Contains(formatDeliverPrompt(routerName, false, "", 0, "collie", []*Trigger{trOSMid}), "oneshot(") {
+			t.Fatalf("working oneshot mid-turn report must not pre-tag oneshot(auto-hibernating)")
+		}
+
+		// 1b) Explicit --done report from --oneshot worker while active -> oneshot(auto-hibernating).
+		if err := sp.reportWorkerWithOpts("wk-oneshot", "", "patch verified", true); err != nil {
+			t.Fatalf("report oneshot --done: %v", err)
 		}
 		sp.mu.Lock()
 		trOS := sp.st.Triggers[len(sp.st.Triggers)-1]
 		if got := sp.resolveRouterReportOneShotStateLocked(trOS); got != "auto-hibernating" {
 			sp.mu.Unlock()
-			t.Fatalf("active oneshot report state = %q, want auto-hibernating", got)
+			t.Fatalf("active oneshot --done report state = %q, want auto-hibernating", got)
 		}
 		sp.mu.Unlock()
 		promptAuto := formatDeliverPrompt(routerName, false, "", 0, "collie", []*Trigger{trOS})

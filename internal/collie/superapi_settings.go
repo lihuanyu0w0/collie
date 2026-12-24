@@ -316,11 +316,11 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		// router_args or ask_permissions also surface router.pending accurately.
 		sp.st.Settings = ns
 		effNext := sp.effectiveRouterSettingsLocked()
-		if !routerLaunchEqual(routerLaunchOf(effPrev), routerLaunchOf(effNext)) {
+		if !routerLaunchEqual(sp.routerLaunchConfigFor(effPrev), sp.routerLaunchConfigFor(effNext)) {
 			sp.pendingHandoverRetryAfter = time.Time{}
 			wakeRouter = true
 			if sp.routerLaunchLocked() == nil {
-				prevLaunch := routerLaunchOf(effPrev)
+				prevLaunch := sp.routerLaunchConfigFor(effPrev)
 				if run := sp.routerRunLocked(); run != nil {
 					prevLaunch.Model, prevLaunch.Effort = run[0], run[1]
 				}

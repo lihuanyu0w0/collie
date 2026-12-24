@@ -573,7 +573,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		}
 	}
 	v.Router.Dreaming = sp.dream != nil
-	routerEff := effectiveEffort(eff.RouterKind, eff.RouterModel, eff.RouterEffort)
+	routerEff := sp.resolveEffortForEngine(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
 	v.Router.Model, v.Router.Effort = eff.RouterModel, routerEff
 	v.Router.Error = sp.routerErr
 	if fb := sp.routerFallbackLocked(); fb != nil && fb.Active {
