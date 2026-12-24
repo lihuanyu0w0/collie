@@ -1132,6 +1132,7 @@ func (m *LocalPluginManager) buildPreviewManifest(st *stagedPreviewItem, existin
 		Repository:       st.manifest.Repository,
 		WebURL:           st.manifest.WebURL,
 		Sidebar:          cloneLocalPluginSidebar(st.manifest.Sidebar),
+		UISlots:          clonePluginUISlots(st.manifest.UISlots),
 		Requires:         st.manifest.Requires,
 		Permissions:      st.manifest.Permissions,
 		Compat:           &compat,

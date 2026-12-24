@@ -1854,6 +1854,13 @@ window.__collieRegisterWorker = function(__H) {
       if (wdCwdEl.hidden !== !cwdDisp.label) wdCwdEl.hidden = !cwdDisp.label;
     }
     renderWdModel(liveAgent, supW, past);
+    if (typeof uiSlots !== "undefined" && uiSlots.hasEntityActions("worker_header")) {
+      uiSlots.renderEntityActions("worker_header", $(".wd-head-acts"), {
+        kind: "worker",
+        id: supW?.name || name || activePane?.pane_id || "",
+        meta: supW?.meta || liveAgent?.meta || {},
+      });
+    }
     const popHref = isLive
       ? `#/p/${encodeURIComponent(activePane.pane_id)}`
       : (!__S.wdArchiveOnly && past) ? `#/h/${encodeURIComponent(past.id)}` : "";

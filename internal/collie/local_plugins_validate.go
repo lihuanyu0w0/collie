@@ -249,6 +249,17 @@ func validatePluginSidebar(sb *LocalPluginSidebar) error {
 			return fmt.Errorf("sidebar.title is too long (max %d characters)", localPluginMaxSidebarTitleRunes)
 		}
 	}
+	sb.TitleZH = strings.TrimSpace(sb.TitleZH)
+	if sb.TitleZH != "" {
+		for _, r := range sb.TitleZH {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+				return errors.New("invalid sidebar.title_zh (must be single-line without control characters)")
+			}
+		}
+		if utf8.RuneCountInString(sb.TitleZH) > localPluginMaxSidebarTitleRunes {
+			return fmt.Errorf("sidebar.title_zh is too long (max %d characters)", localPluginMaxSidebarTitleRunes)
+		}
+	}
 	cleanPath, err := validatePluginSidebarURL("sidebar.path", sb.Path)
 	if err != nil {
 		return err
@@ -266,6 +277,34 @@ func validatePluginSidebar(sb *LocalPluginSidebar) error {
 	if sb.Icon != "" && !localPluginIcons[sb.Icon] {
 		sb.Icon = ""
 	}
+	sb.Display = strings.ToLower(strings.TrimSpace(sb.Display))
+	if !localPluginSidebarDisplays[sb.Display] {
+		return fmt.Errorf("invalid sidebar.display %q (must be tab or embed)", sb.Display)
+	}
+	if sb.Display == "embed" {
+		target := sidebarManifestTarget(sb)
+		if target != "" && !strings.HasPrefix(target, "/") {
+			return errors.New("sidebar.display=embed only allows safe root-relative paths over the plugin loopback proxy")
+		}
+	}
+	sb.BadgePath = strings.TrimSpace(sb.BadgePath)
+	if err := validatePluginSlotProxyPath("sidebar.badge_path", sb.BadgePath, false); err != nil {
+		return err
+	}
+	if sb.BadgeCount != nil && *sb.BadgeCount < 0 {
+		return errors.New("invalid sidebar.badge_count (must be non-negative)")
+	}
+	sb.BadgeSubtitle = strings.TrimSpace(sb.BadgeSubtitle)
+	if sb.BadgeSubtitle != "" {
+		for _, r := range sb.BadgeSubtitle {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+				return errors.New("invalid sidebar.badge_subtitle (must be single-line without control characters)")
+			}
+		}
+		if utf8.RuneCountInString(sb.BadgeSubtitle) > localPluginMaxBadgeSubtitleRune {
+			return fmt.Errorf("sidebar.badge_subtitle is too long (max %d characters)", localPluginMaxBadgeSubtitleRune)
+		}
+	}
 	return nil
 }
 
@@ -277,6 +316,10 @@ func cloneLocalPluginSidebar(sb *LocalPluginSidebar) *LocalPluginSidebar {
 	if sb.Enabled != nil {
 		b := *sb.Enabled
 		cp.Enabled = &b
+	}
+	if sb.BadgeCount != nil {
+		n := *sb.BadgeCount
+		cp.BadgeCount = &n
 	}
 	return &cp
 }
@@ -363,6 +406,9 @@ func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) err
 		return err
 	}
 	if err := validatePluginMessageActions(mf.MessageActions); err != nil {
+		return err
+	}
+	if err := validatePluginUISlots(mf.UISlots); err != nil {
 		return err
 	}
 	if len(mf.Keywords) > 0 {

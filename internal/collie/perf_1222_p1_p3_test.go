@@ -125,7 +125,7 @@ func TestPerf1222P1FirstScreenBudgetConditionalCustomCSSAndVendorImmutable(t *te
 	for _, n := range wireBytes {
 		totalWire += n
 	}
-	const maxWireBytes = 840 * 1024
+	const maxWireBytes = 855 * 1024
 	t.Logf("P1 live HTTP first-5 wire: total=%.2f KiB (index=%.2f app.css=%.2f app.js=%.2f icon=%.2f manifest=%.2f)",
 		float64(totalWire)/1024,
 		float64(wireBytes["index.html"])/1024,
@@ -135,7 +135,7 @@ func TestPerf1222P1FirstScreenBudgetConditionalCustomCSSAndVendorImmutable(t *te
 		float64(wireBytes["manifest.webmanifest"])/1024,
 	)
 	if totalWire > maxWireBytes {
-		t.Fatalf("live HTTP first-5 wire %.2f KiB exceeds 840.00 KiB budget", float64(totalWire)/1024)
+		t.Fatalf("live HTTP first-5 wire %.2f KiB exceeds 855.00 KiB budget", float64(totalWire)/1024)
 	}
 
 	// 2) Conditional SSR /custom.css injection & ETag invalidation.

@@ -287,6 +287,13 @@
     syncNavAct($("#rail-auto"), view === "auto");
     syncNavAct($("#rail-devices"), view === "devices");
     syncNavAct($("#rail-prefs"), view === "prefs");
+    const activeEmbedId = view === "plugin" && current ? String(current).split("/", 1)[0].toLowerCase() : "";
+    for (const box of [$("#side-plugins"), $("#rail-plugins")]) {
+      if (!box || typeof box.querySelectorAll !== "function") continue;
+      box.querySelectorAll(".nav-plugin-link.is-embed, .sr-plugin-link.is-embed").forEach((el) => {
+        syncNavAct(el, !!(activeEmbedId && el.dataset?.sidePluginId === activeEmbedId));
+      });
+    }
     const wantHref = view === "pane" && current
       ? "#/p/" + encodeURIComponent(current)
       : view === "ext" && extCur
@@ -2135,6 +2142,7 @@
     else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
     else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
+    else if (h.startsWith("#/plugin/")) { next = "plugin"; id = decodeURIComponent(h.slice(9)); }
     else if (h === "#/collie") next = "collie";
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
@@ -2195,6 +2203,7 @@
     if (view === "auto" && next !== "auto") { clearInterval(autoTimer); clearMemoryHighlights(); disconnectInboxObserver(); }
     if (view === "devices" && next !== "devices") { clearInterval(devTimer); devTimer = 0; disconnectDevAgentsObserver(); }
     if (view === "prefs" && next !== "prefs") { stopPhrasePreview(); }
+    if (view === "plugin" && next !== "plugin") { if (typeof closePluginEmbed === "function") closePluginEmbed(); }
     if (prevView === "collie" && next !== "collie") {
       if (replyTo?.mode === "supplement" && isSuperComposerEmpty()) setReply(null);
       if (activeThreadRoot) {
@@ -2266,6 +2275,8 @@
     $("#v-ext").hidden = next !== "ext";
     $("#detail").hidden = next !== "pane";
     $("#v-file").hidden = next !== "file";
+    const pluginViewEl = $("#v-plugin");
+    if (pluginViewEl) pluginViewEl.hidden = next !== "plugin";
     resetWideKeyboardInsetsOnRoute();
     if (prevView === "collie" && next !== "collie") syncNotebookVisibility({ immediate: true });
     if (!sideRenderedOnce || !syncSideActive()) {
@@ -2364,6 +2375,7 @@
       if (next === "devices") openDevices(saved);
       if (next === "prefs") (typeof openPrefs === "function" ? openPrefs(saved) : renderPrefs(saved));
       if (next === "file") openWideFile(id, saved);
+      if (next === "plugin" && typeof openPluginEmbed === "function") openPluginEmbed(id);
       if (next === "ext") openExt(id, saved);
       if (next === "pane") {
         $("#gone").hidden = true;

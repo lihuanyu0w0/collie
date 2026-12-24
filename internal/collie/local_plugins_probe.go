@@ -1171,6 +1171,7 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		WebProxyURL:      webProxyURL,
 		Sidebar:          sidebarView,
 		MessageActions:   m.effectiveMessageActions(it, probe, webProxyURL),
+		UISlots:          m.effectiveUISlots(it, probe, webProxyURL),
 		Keywords:         slices.Clone(it.manifest.Keywords),
 		Requires:         it.manifest.Requires,
 		Permissions:      it.manifest.Permissions,

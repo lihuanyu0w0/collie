@@ -165,11 +165,16 @@ type LocalPluginPermissions struct {
 // using their manifest name and proxy/web URL. Background plugins with neither
 // sidebar.path/url nor web_url are never shown in the sidebar.
 type LocalPluginSidebar struct {
-	Enabled *bool  `json:"enabled,omitempty"` // nil = default true when a safe target URL exists; explicit false hides plugin from sidebar
-	Title   string `json:"title,omitempty"`   // optional short sidebar label (single-line, <= 32 runes); defaults to manifest name
-	Path    string `json:"path,omitempty"`    // optional safe root-relative path ("/...") or http(s):// URL
-	URL     string `json:"url,omitempty"`     // optional alias for path (safe root-relative path or http(s):// URL)
-	Icon    string `json:"icon,omitempty"`    // optional monochrome icon token from localPluginIcons
+	Enabled       *bool  `json:"enabled,omitempty"`        // nil = default true when a safe target URL exists; explicit false hides plugin from sidebar
+	Title         string `json:"title,omitempty"`          // optional short sidebar label (single-line, <= 32 runes); defaults to manifest name
+	TitleZH       string `json:"title_zh,omitempty"`       // optional Chinese sidebar label (single-line, <= 32 runes); falls back to title
+	Path          string `json:"path,omitempty"`           // optional safe root-relative path ("/...") or http(s):// URL
+	URL           string `json:"url,omitempty"`            // optional alias for path (safe root-relative path or http(s):// URL)
+	Icon          string `json:"icon,omitempty"`           // optional monochrome icon token from localPluginIcons
+	Display       string `json:"display,omitempty"`        // "tab" (default, new tab) | "embed" (sandboxed same-origin iframe)
+	BadgePath     string `json:"badge_path,omitempty"`     // optional safe proxy path polled for sidebar badge count/subtitle
+	BadgeCount    *int   `json:"badge_count,omitempty"`    // optional dynamic status_cmd badge count
+	BadgeSubtitle string `json:"badge_subtitle,omitempty"` // optional dynamic status_cmd subtitle
 }
 
 // LocalPluginSidebarView is the sanitized sidebar page entry returned by
@@ -177,10 +182,15 @@ type LocalPluginSidebar struct {
 // when a plugin with a web_url explicitly opts out via sidebar.enabled=false,
 // Enabled is false and Title/URL/Icon are omitted.
 type LocalPluginSidebarView struct {
-	Enabled bool   `json:"enabled"`
-	Title   string `json:"title,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Icon    string `json:"icon,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	Title         string `json:"title,omitempty"`
+	TitleZH       string `json:"title_zh,omitempty"`
+	URL           string `json:"url,omitempty"`
+	Icon          string `json:"icon,omitempty"`
+	Display       string `json:"display,omitempty"`
+	BadgePath     string `json:"badge_path,omitempty"`
+	BadgeCount    *int   `json:"badge_count,omitempty"`
+	BadgeSubtitle string `json:"badge_subtitle,omitempty"`
 }
 
 // LocalPluginMessageAction declares a read-only panel in a topic or message menu.
@@ -212,6 +222,7 @@ type LocalPluginManifest struct {
 	WebURL            string                                  `json:"web_url,omitempty"`
 	Sidebar           *LocalPluginSidebar                     `json:"sidebar,omitempty"`
 	MessageActions    []LocalPluginMessageAction              `json:"message_actions,omitempty"`
+	UISlots           *LocalPluginUISlots                     `json:"ui_slots,omitempty"`
 	Keywords          []string                                `json:"keywords,omitempty"`
 	Requires          *LocalPluginRequires                    `json:"requires,omitempty"`
 	Permissions       *LocalPluginPermissions                 `json:"permissions,omitempty"`
@@ -323,6 +334,7 @@ type LocalPluginView struct {
 	UpdateCheckError string                  `json:"update_check_error,omitempty"`
 
 	MessageActions []LocalPluginMessageAction `json:"message_actions,omitempty"`
+	UISlots        *LocalPluginUISlots        `json:"ui_slots,omitempty"`
 }
 
 type LocalPluginLoadError struct {
@@ -447,6 +459,7 @@ type LocalPluginPreviewManifest struct {
 	Repository       string                  `json:"repository,omitempty"`
 	WebURL           string                  `json:"web_url,omitempty"`
 	Sidebar          *LocalPluginSidebar     `json:"sidebar,omitempty"`
+	UISlots          *LocalPluginUISlots     `json:"ui_slots,omitempty"`
 	Requires         *LocalPluginRequires    `json:"requires,omitempty"`
 	Permissions      *LocalPluginPermissions `json:"permissions,omitempty"`
 	Compat           *LocalPluginCompatCheck `json:"compat,omitempty"`

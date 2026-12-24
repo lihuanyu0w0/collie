@@ -81,10 +81,37 @@
       href = pluginOpenWebHref(p);
     }
     if (!href) return null;
-    const name = String(sb?.title || p.name || p.id || "").trim();
+    const lang = window.CollieI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
+    const rawTitle = (lang === "zh" && typeof sb?.title_zh === "string" && sb.title_zh.trim())
+      ? sb.title_zh
+      : (sb?.title || p.name || p.id || "");
+    const name = String(rawTitle).trim();
     if (!name) return null;
     const icon = String(sb?.icon || p.icon || "").trim();
-    return { id: String(p.id || name), name, href, icon, kind: p.kind || "service", p };
+    const proxyBase = parseSafePluginProxyUrl(p.web_proxy_url);
+    const canEmbed = !!(sb && sb.display === "embed" && proxyBase && proxyBase === "/plugins/" + p.id + "/" && href.startsWith(proxyBase));
+    const display = canEmbed ? "embed" : "tab";
+    const rawBadgePath = typeof sb?.badge_path === "string" ? sb.badge_path.trim() : "";
+    const badgePath = (proxyBase && proxyBase === "/plugins/" + p.id + "/" && /^(\/[A-Za-z0-9_-]+)+$/.test(rawBadgePath))
+      ? rawBadgePath
+      : "";
+    const badgeCount = (typeof sb?.badge_count === "number" && Number.isFinite(sb.badge_count) && sb.badge_count >= 0)
+      ? Math.floor(sb.badge_count)
+      : null;
+    const badgeSubtitle = typeof sb?.badge_subtitle === "string" ? sb.badge_subtitle.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 48) : "";
+    return {
+      id: String(p.id || name),
+      name,
+      href,
+      icon,
+      kind: p.kind || "service",
+      display,
+      proxyBase,
+      badgePath,
+      badgeCount,
+      badgeSubtitle,
+      p,
+    };
   }
   function sidePluginsGlyphSVG() {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="6.5" rx="1.5"/></svg>`;
@@ -126,9 +153,14 @@
         enabled: p.enabled !== false,
         sidebar: {
           enabled: true,
-          title: it.name,
+          title: p.sidebar?.title || it.name,
+          title_zh: p.sidebar?.title_zh || "",
           url: it.href,
           icon: it.icon || "",
+          display: it.display === "embed" ? "embed" : "",
+          badge_path: it.badgePath || "",
+          badge_count: it.badgeCount,
+          badge_subtitle: it.badgeSubtitle || "",
         },
       };
       if (p.readonly) out.readonly = true;
@@ -204,8 +236,14 @@
     if (!pop) return;
     const extSvg = sidePluginExtSVG();
     const rows = items.map((it) => {
-      const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-      return `<li><a class="spp-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span><span class="spp-ext" aria-hidden="true">${extSvg}</span></a></li>`;
+      const isEmbed = it.display === "embed";
+      const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+      const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+      const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+      const badge = sidePluginBadgeState(it);
+      const badgeHtml = badge.count > 0 ? `<span class="count-pill attn nav-plugin-badge" data-plugin-badge="${esc(it.id)}">${esc(badge.count > 99 ? "99+" : String(badge.count))}</span>` : "";
+      const extHtml = isEmbed ? "" : `<span class="spp-ext" aria-hidden="true">${extSvg}</span>`;
+      return `<li><a class="spp-item${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span>${badgeHtml}${extHtml}</a></li>`;
     }).join("");
     pop.innerHTML = `<ul class="spp-list" role="list">${rows}</ul><div class="spp-foot"><a class="spp-manage" id="spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div>`;
   }
@@ -448,8 +486,210 @@
       });
     }
   }
+  var _sidePluginBadges = new Map(); // pluginId -> { count, subtitle, unchanged, failed }
+  var _sidePluginBadgeTimer = 0;
+  var _activeEmbedFrame = null;
+  var _activeEmbedPluginId = "";
+  var _activeEmbedSrc = "";
+  var _pluginEmbedBridgeWired = false;
+
+  function sidePluginBadgeState(it) {
+    const polled = _sidePluginBadges.get(it.id);
+    if (polled) return { count: polled.count || 0, subtitle: polled.subtitle || "" };
+    return { count: it.badgeCount || 0, subtitle: it.badgeSubtitle || "" };
+  }
+
+  function applySidePluginBadgeDOM(pluginId, count, subtitle) {
+    const badgeText = count > 0 ? (count > 99 ? "99+" : String(count)) : "";
+    for (const el of (document.querySelectorAll?.(`[data-plugin-badge="${CSS.escape(pluginId)}"]`) || [])) {
+      el.textContent = badgeText;
+      el.hidden = !badgeText;
+    }
+    for (const el of (document.querySelectorAll?.(`[data-plugin-sub="${CSS.escape(pluginId)}"]`) || [])) {
+      el.textContent = subtitle || "";
+      el.hidden = !subtitle;
+    }
+  }
+
+  function scheduleSidePluginBadgePoll(items) {
+    if (_sidePluginBadgeTimer) {
+      clearTimeout(_sidePluginBadgeTimer);
+      _sidePluginBadgeTimer = 0;
+    }
+    const pollable = (items || []).filter((it) => it && it.badgePath && it.proxyBase);
+    if (!pollable.length) return;
+    let slow = true;
+    for (const it of pollable) {
+      const st = _sidePluginBadges.get(it.id);
+      if (!st || (!st.unchanged && !st.failed)) { slow = false; break; }
+    }
+    const delay = slow ? 45000 : 15000;
+    _sidePluginBadgeTimer = setTimeout(() => {
+      _sidePluginBadgeTimer = 0;
+      if (document.hidden) {
+        scheduleSidePluginBadgePoll(sidebarWebPlugins());
+        return;
+      }
+      pollSidePluginBadges(sidebarWebPlugins());
+    }, delay);
+  }
+
+  async function pollSidePluginBadges(items) {
+    const pollable = (items || []).filter((it) => it && it.badgePath && it.proxyBase);
+    if (!pollable.length) return;
+    const lang = typeof curLang === "function" ? curLang() : "en";
+    const fetcher = typeof uiSlots !== "undefined" ? uiSlots.fetchPluginJSON : null;
+    if (!fetcher) return;
+    await Promise.all(pollable.map(async (it) => {
+      const url = it.proxyBase + it.badgePath.slice(1) + "?lang=" + encodeURIComponent(lang);
+      const data = await fetcher(url, { headers: { "X-Collie-UI-Slot": "sidebar-badge" } });
+      const prev = _sidePluginBadges.get(it.id);
+      if (!data || typeof data !== "object") {
+        // Clear stale badge on failure.
+        _sidePluginBadges.set(it.id, { count: 0, subtitle: "", unchanged: false, failed: true });
+        applySidePluginBadgeDOM(it.id, 0, "");
+        return;
+      }
+      const rawCnt = typeof data.count === "number" ? data.count : (typeof data.badge_count === "number" ? data.badge_count : 0);
+      const count = Number.isFinite(rawCnt) && rawCnt > 0 ? Math.floor(rawCnt) : 0;
+      const rawSub = typeof data.subtitle === "string" ? data.subtitle : (typeof data.badge_subtitle === "string" ? data.badge_subtitle : "");
+      const subtitle = rawSub.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 48);
+      const unchanged = !!(prev && !prev.failed && prev.count === count && prev.subtitle === subtitle);
+      _sidePluginBadges.set(it.id, { count, subtitle, unchanged, failed: false });
+      applySidePluginBadgeDOM(it.id, count, subtitle);
+    }));
+    scheduleSidePluginBadgePoll(sidebarWebPlugins());
+  }
+
+  function parsePluginEmbedRoute(rawId) {
+    const raw = String(rawId || "").trim();
+    if (!raw) return null;
+    const slash = raw.indexOf("/");
+    const id = (slash >= 0 ? raw.slice(0, slash) : raw).toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) return null;
+    let subpath = slash >= 0 ? raw.slice(slash + 1) : "";
+    if (subpath) {
+      if (subpath.length > 1024 || /[\u0000-\u0020\u007f\\]/.test(subpath)) return null;
+      const pathPart = subpath.split(/[?#]/, 1)[0];
+      if (/%5c/i.test(pathPart) || pathPart.split("/").includes("..")) return null;
+      let decoded = pathPart;
+      try { decoded = decodeURIComponent(pathPart); } catch { return null; }
+      if (/[\u0000-\u0020\u007f\\]/.test(decoded) || decoded.split("/").includes("..")) return null;
+    }
+    return { id, subpath };
+  }
+
+  function currentThemeName() {
+    return document.documentElement?.getAttribute?.("data-theme") || document.documentElement?.dataset?.theme || "light";
+  }
+
+  function postThemeToEmbedFrame() {
+    if (!_activeEmbedFrame || !_activeEmbedFrame.contentWindow) return;
+    try {
+      _activeEmbedFrame.contentWindow.postMessage({
+        type: "collie:theme",
+        theme: currentThemeName(),
+        lang: typeof curLang === "function" ? curLang() : "en",
+      }, window.location.origin);
+    } catch {}
+  }
+
+  function handlePluginEmbedMessage(ev) {
+    if (!ev || ev.origin !== window.location.origin) return;
+    if (!_activeEmbedFrame || !ev.source || ev.source !== _activeEmbedFrame.contentWindow) return;
+    if (view !== "plugin") return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+    if (msg.type === "collie:theme") {
+      postThemeToEmbedFrame();
+      return;
+    }
+    if (msg.type === "collie:toast") {
+      const text = typeof msg.message === "string" ? msg.message.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 160) : "";
+      if (text && typeof toast === "function") toast(text);
+      return;
+    }
+    if (msg.type === "collie:navigate") {
+      if (typeof msg.entry_id === "string" && /^e[0-9]{1,20}$/.test(msg.entry_id)) {
+        pendingJumpEntry = msg.entry_id;
+        location.hash = "#/collie";
+        return;
+      }
+      if (typeof msg.pane_id === "string" && msg.pane_id.trim() && msg.pane_id.length <= 128 && !/[\u0000-\u0020\u007f/\\]/.test(msg.pane_id)) {
+        location.hash = "#/p/" + encodeURIComponent(msg.pane_id.trim());
+        return;
+      }
+      if (typeof msg.worker === "string" && msg.worker.trim() && msg.worker.length <= 128 && !/[\u0000-\u0020\u007f]/.test(msg.worker)) {
+        pendingOpenWorker = { worker: msg.worker.trim(), paneId: typeof paneOf === "function" ? (paneOf(msg.worker.trim()) || "") : "" };
+        location.hash = "#/collie";
+      }
+    }
+  }
+
+  function wirePluginEmbedBridge() {
+    if (_pluginEmbedBridgeWired) return;
+    _pluginEmbedBridgeWired = true;
+    window.addEventListener("message", handlePluginEmbedMessage);
+    window.addEventListener("collie:lang", postThemeToEmbedFrame);
+    window.addEventListener("collie:theme", postThemeToEmbedFrame);
+  }
+
+  function openPluginEmbed(routeId) {
+    wirePluginEmbedBridge();
+    const wrap = $("#plg-embed-wrap");
+    const titleEl = $("#plg-embed-title");
+    const extEl = $("#plg-embed-ext");
+    if (!wrap) return;
+    const parsed = parsePluginEmbedRoute(routeId);
+    const items = sidebarWebPlugins();
+    const entry = parsed ? items.find((it) => it.id === parsed.id && it.display === "embed" && it.proxyBase) : null;
+    if (!entry) {
+      closePluginEmbed();
+      if (titleEl) titleEl.textContent = parsed?.id || tx("side.pluginPages", "插件页面");
+      if (extEl) extEl.hidden = true;
+      const msg = document.createElement("div");
+      msg.className = "plugin-embed-empty";
+      msg.textContent = tx("plg.embedUnavailable", "插件页面不可用或未启用内嵌模式。");
+      wrap.replaceChildren(msg);
+      return;
+    }
+    const targetSrc = parsed.subpath ? (entry.proxyBase + parsed.subpath) : entry.href;
+    if (titleEl) titleEl.textContent = entry.name;
+    if (extEl) {
+      extEl.href = targetSrc;
+      extEl.hidden = false;
+    }
+    if (_activeEmbedFrame && _activeEmbedPluginId === entry.id && _activeEmbedSrc === targetSrc && wrap.contains(_activeEmbedFrame)) {
+      postThemeToEmbedFrame();
+      return;
+    }
+    const iframe = document.createElement("iframe");
+    iframe.className = "plugin-embed-frame";
+    iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    iframe.setAttribute("referrerpolicy", "same-origin");
+    iframe.title = entry.name;
+    iframe.src = targetSrc;
+    iframe.addEventListener("load", postThemeToEmbedFrame);
+    _activeEmbedFrame = iframe;
+    _activeEmbedPluginId = entry.id;
+    _activeEmbedSrc = targetSrc;
+    wrap.replaceChildren(iframe);
+  }
+
+  function closePluginEmbed() {
+    const wrap = $("#plg-embed-wrap");
+    if (_activeEmbedFrame) {
+      _activeEmbedFrame.remove?.();
+      _activeEmbedFrame = null;
+    }
+    _activeEmbedPluginId = "";
+    _activeEmbedSrc = "";
+    if (wrap && typeof wrap.replaceChildren === "function") wrap.replaceChildren();
+  }
+
   function renderSidePluginPages() {
     if (typeof messageActions !== "undefined") messageActions.configure(pluginsPayload);
+    if (typeof uiSlots !== "undefined") uiSlots.configure(pluginsPayload);
     const sideBox = $("#side-plugins");
     const railBox = $("#rail-plugins");
     if (!sideBox && !railBox) return;
@@ -457,10 +697,11 @@
     const items = sidebarWebPlugins();
     const lang = window.CollieI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
     const mode = items.length === 0 ? "empty" : items.length <= 2 ? "inline" : "popover";
-    const sig = `${lang}|${mode}|${items.map((x) => `${x.id}\0${x.name}\0${x.href}\0${x.icon}\0${x.kind}`).join("\x1f")}`;
+    const sig = `${lang}|${mode}|${items.map((x) => `${x.id}\0${x.name}\0${x.href}\0${x.icon}\0${x.kind}\0${x.display}\0${x.badgePath}\0${x.badgeCount ?? ""}\0${x.badgeSubtitle}`).join("\x1f")}`;
     if (sig === _sidePluginsSig) return;
     _sidePluginsSig = sig;
     if (mode === "empty") {
+      if (_sidePluginBadgeTimer) { clearTimeout(_sidePluginBadgeTimer); _sidePluginBadgeTimer = 0; }
       if (sideBox) {
         if (!sideBox.hidden) sideBox.hidden = true;
         if (sideBox.innerHTML) sideBox.innerHTML = "";
@@ -481,18 +722,30 @@
         sideBox.hidden = false;
         if (sideBox.dataset) sideBox.dataset.mode = "inline";
         sideBox.innerHTML = items.map((it) => {
-          const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="nav-item nav-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="body"><span class="name">${esc(it.name)}</span></span><span class="nav-plugin-ext" aria-hidden="true">${extSvg}</span></a>`;
+          const isEmbed = it.display === "embed";
+          const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+          const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+          const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+          const badge = sidePluginBadgeState(it);
+          const badgeText = badge.count > 0 ? (badge.count > 99 ? "99+" : String(badge.count)) : "";
+          const badgeHtml = `<span class="count-pill attn nav-plugin-badge" data-plugin-badge="${esc(it.id)}"${badgeText ? "" : " hidden"}>${esc(badgeText)}</span>`;
+          const subHtml = `<span class="sub nav-plugin-sub" data-plugin-sub="${esc(it.id)}"${badge.subtitle ? "" : " hidden"}>${esc(badge.subtitle)}</span>`;
+          const extHtml = isEmbed ? "" : `<span class="nav-plugin-ext" aria-hidden="true">${extSvg}</span>`;
+          return `<a class="nav-item nav-plugin-link${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="body"><span class="name">${esc(it.name)}</span>${subHtml}</span>${badgeHtml}${extHtml}</a>`;
         }).join("");
       }
       if (railBox) {
         railBox.hidden = false;
         if (railBox.dataset) railBox.dataset.mode = "inline";
         railBox.innerHTML = items.map((it) => {
-          const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="sr-btn sr-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p, it.icon)}</a>`;
+          const isEmbed = it.display === "embed";
+          const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+          const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+          const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+          return `<a class="sr-btn sr-plugin-link${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p, it.icon)}</a>`;
         }).join("");
       }
+      if (items.some((it) => it.badgePath)) pollSidePluginBadges(items);
       return;
     }
     const wasPopOpen = isSidePluginsPopOpen();

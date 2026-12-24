@@ -605,6 +605,9 @@
           return `<div class="pending-item is-${meta.kind}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
         });
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
+        if (typeof uiSlots !== "undefined" && uiSlots.hasPendingSlots()) {
+          uiSlots.decoratePendingList(listEl, pend);
+        }
         syncPendingMorePopoverEvents();
       }
       listEl.hidden = false;

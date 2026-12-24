@@ -489,7 +489,7 @@ func (m *LocalPluginManager) computePluginManifestDiff(oldMF, newMF *LocalPlugin
 		}
 	}
 
-	// 4. Compare sidebar page target (path/url).
+	// 4. Compare sidebar page target (path/url), display mode, and badge_path.
 	oldSidebarURL := sidebarManifestTarget(oldMF.Sidebar)
 	newSidebarURL := sidebarManifestTarget(newMF.Sidebar)
 	if oldSidebarURL != newSidebarURL {
@@ -521,6 +521,78 @@ func (m *LocalPluginManager) computePluginManifestDiff(oldMF, newMF *LocalPlugin
 				Summary:  fmt.Sprintf("modified sidebar page target: %s -> %s", oldSidebarURL, newSidebarURL),
 				Before:   []string{oldSidebarURL},
 				After:    []string{newSidebarURL},
+			})
+		}
+	}
+
+	oldSidebarDisplay := ""
+	newSidebarDisplay := ""
+	if oldMF.Sidebar != nil {
+		oldSidebarDisplay = strings.ToLower(strings.TrimSpace(oldMF.Sidebar.Display))
+	}
+	if newMF.Sidebar != nil {
+		newSidebarDisplay = strings.ToLower(strings.TrimSpace(newMF.Sidebar.Display))
+	}
+	if oldSidebarDisplay == "" {
+		oldSidebarDisplay = "tab"
+	}
+	if newSidebarDisplay == "" {
+		newSidebarDisplay = "tab"
+	}
+	if oldSidebarDisplay != newSidebarDisplay {
+		diff.HasChanges = true
+		change := LocalPluginUpdateDiffChange{
+			Category: "sidebar_display_changed",
+			Field:    "sidebar.display",
+			Severity: "info",
+			Summary:  fmt.Sprintf("modified sidebar display mode: %s -> %s", oldSidebarDisplay, newSidebarDisplay),
+			Before:   []string{oldSidebarDisplay},
+			After:    []string{newSidebarDisplay},
+		}
+		if newSidebarDisplay == "embed" {
+			diff.RequiresConfirmation = true
+			change.Severity = "medium"
+		}
+		diff.Changes = append(diff.Changes, change)
+	}
+
+	oldBadgePath := ""
+	newBadgePath := ""
+	if oldMF.Sidebar != nil {
+		oldBadgePath = strings.TrimSpace(oldMF.Sidebar.BadgePath)
+	}
+	if newMF.Sidebar != nil {
+		newBadgePath = strings.TrimSpace(newMF.Sidebar.BadgePath)
+	}
+	if oldBadgePath != newBadgePath {
+		diff.HasChanges = true
+		switch {
+		case oldBadgePath == "":
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_badge_added",
+				Field:    "sidebar.badge_path",
+				Severity: "medium",
+				Summary:  fmt.Sprintf("added sidebar badge path: %s", newBadgePath),
+				After:    []string{newBadgePath},
+			})
+		case newBadgePath == "":
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_badge_removed",
+				Field:    "sidebar.badge_path",
+				Severity: "info",
+				Summary:  fmt.Sprintf("removed sidebar badge path: %s", oldBadgePath),
+				Before:   []string{oldBadgePath},
+			})
+		default:
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "sidebar_badge_changed",
+				Field:    "sidebar.badge_path",
+				Severity: "medium",
+				Summary:  fmt.Sprintf("modified sidebar badge path: %s -> %s", oldBadgePath, newBadgePath),
+				Before:   []string{oldBadgePath},
+				After:    []string{newBadgePath},
 			})
 		}
 	}
@@ -572,6 +644,95 @@ func (m *LocalPluginManager) computePluginManifestDiff(oldMF, newMF *LocalPlugin
 			Summary:  fmt.Sprintf("removed message action %s: %s %s", action.ID, action.Scope, action.Path),
 			Before:   describeAction(action),
 		})
+	}
+
+	// 6. Compare declarative UI slots (card_badges, sidebar_groupers, entity_actions).
+	var oldSlots, newSlots LocalPluginUISlots
+	if oldMF.UISlots != nil {
+		oldSlots = *oldMF.UISlots
+	}
+	if newMF.UISlots != nil {
+		newSlots = *newMF.UISlots
+	}
+	describeJSON := func(v any) []string {
+		raw, _ := json.Marshal(v)
+		return []string{string(raw)}
+	}
+	diffSlotGroup := func(groupName string, oldItems, newItems map[string]string, oldOrder, newOrder []string) {
+		for _, id := range newOrder {
+			newJSON := newItems[id]
+			oldJSON, existed := oldItems[id]
+			if existed && oldJSON == newJSON {
+				continue
+			}
+			diff.HasChanges = true
+			diff.RequiresConfirmation = true
+			ch := LocalPluginUpdateDiffChange{
+				Category: "ui_slot_added",
+				Field:    fmt.Sprintf("ui_slots.%s[%s]", groupName, id),
+				Severity: "medium",
+				Summary:  fmt.Sprintf("added ui_slots.%s %s", groupName, id),
+				After:    []string{newJSON},
+			}
+			if existed {
+				ch.Category = "ui_slot_changed"
+				ch.Summary = fmt.Sprintf("modified ui_slots.%s %s", groupName, id)
+				ch.Before = []string{oldJSON}
+			}
+			diff.Changes = append(diff.Changes, ch)
+		}
+		for _, id := range oldOrder {
+			if _, stillPresent := newItems[id]; stillPresent {
+				continue
+			}
+			diff.HasChanges = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "ui_slot_removed",
+				Field:    fmt.Sprintf("ui_slots.%s[%s]", groupName, id),
+				Severity: "info",
+				Summary:  fmt.Sprintf("removed ui_slots.%s %s", groupName, id),
+				Before:   []string{oldItems[id]},
+			})
+		}
+	}
+	{
+		oldMap, newMap := map[string]string{}, map[string]string{}
+		var oldOrder, newOrder []string
+		for _, b := range oldSlots.CardBadges {
+			oldMap[b.ID] = describeJSON(b)[0]
+			oldOrder = append(oldOrder, b.ID)
+		}
+		for _, b := range newSlots.CardBadges {
+			newMap[b.ID] = describeJSON(b)[0]
+			newOrder = append(newOrder, b.ID)
+		}
+		diffSlotGroup("card_badges", oldMap, newMap, oldOrder, newOrder)
+	}
+	{
+		oldMap, newMap := map[string]string{}, map[string]string{}
+		var oldOrder, newOrder []string
+		for _, g := range oldSlots.SidebarGroupers {
+			oldMap[g.ID] = describeJSON(g)[0]
+			oldOrder = append(oldOrder, g.ID)
+		}
+		for _, g := range newSlots.SidebarGroupers {
+			newMap[g.ID] = describeJSON(g)[0]
+			newOrder = append(newOrder, g.ID)
+		}
+		diffSlotGroup("sidebar_groupers", oldMap, newMap, oldOrder, newOrder)
+	}
+	{
+		oldMap, newMap := map[string]string{}, map[string]string{}
+		var oldOrder, newOrder []string
+		for _, a := range oldSlots.EntityActions {
+			oldMap[a.ID] = describeJSON(a)[0]
+			oldOrder = append(oldOrder, a.ID)
+		}
+		for _, a := range newSlots.EntityActions {
+			newMap[a.ID] = describeJSON(a)[0]
+			newOrder = append(newOrder, a.ID)
+		}
+		diffSlotGroup("entity_actions", oldMap, newMap, oldOrder, newOrder)
 	}
 
 	return diff
@@ -900,6 +1061,40 @@ func validateOnePluginDir(dir, collieDir, home string, strict bool) LocalPluginV
 				}
 			}
 		}
+	}
+	var rawSidebar map[string]json.RawMessage
+	if raw := rawMap["sidebar"]; len(raw) > 0 && json.Unmarshal(raw, &rawSidebar) == nil {
+		knownSidebarKeys := knownLocalPluginJSONKeys(reflect.TypeOf(LocalPluginSidebar{}))
+		for k := range rawSidebar {
+			if !knownSidebarKeys[k] {
+				unknownKeys = append(unknownKeys, "sidebar."+k)
+			}
+		}
+	}
+	var rawUISlots map[string]json.RawMessage
+	if raw := rawMap["ui_slots"]; len(raw) > 0 && json.Unmarshal(raw, &rawUISlots) == nil {
+		knownSlotKeys := knownLocalPluginJSONKeys(reflect.TypeOf(LocalPluginUISlots{}))
+		for k := range rawUISlots {
+			if !knownSlotKeys[k] {
+				unknownKeys = append(unknownKeys, "ui_slots."+k)
+			}
+		}
+		checkSlotSlice := func(field string, t reflect.Type) {
+			var items []map[string]json.RawMessage
+			if sub := rawUISlots[field]; len(sub) > 0 && json.Unmarshal(sub, &items) == nil {
+				knownSub := knownLocalPluginJSONKeys(t)
+				for i, item := range items {
+					for k := range item {
+						if !knownSub[k] {
+							unknownKeys = append(unknownKeys, fmt.Sprintf("ui_slots.%s[%d].%s", field, i, k))
+						}
+					}
+				}
+			}
+		}
+		checkSlotSlice("card_badges", reflect.TypeOf(LocalPluginCardBadge{}))
+		checkSlotSlice("sidebar_groupers", reflect.TypeOf(LocalPluginSidebarGrouper{}))
+		checkSlotSlice("entity_actions", reflect.TypeOf(LocalPluginEntityAction{}))
 	}
 	sort.Strings(unknownKeys)
 	if len(unknownKeys) > 0 {

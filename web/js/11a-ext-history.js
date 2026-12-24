@@ -1136,7 +1136,23 @@
     // Blocked & unread terminal-error rows stay pinned in full above the 8-row cap.
     const blockedItems = blockedPanes.map((a) => itemSpec(a, wtMap, entries));
     const activeErrItems = activeErrPanes.map((a) => itemSpec(a, wtMap, entries));
-    const liveItems = [...blockedItems, ...activeErrItems, ...streamItems];
+    let liveItems = [...blockedItems, ...activeErrItems, ...streamItems];
+    const hasLiveUISlots = typeof uiSlots !== "undefined" && uiSlots.hasLiveSlots();
+    let liveMetaByKey = null;
+    if (hasLiveUISlots) {
+      liveMetaByKey = new Map();
+      const allLivePanes = [...blockedPanes, ...activeErrPanes, ...liveShown.filter((s) => !!s.pane_id)];
+      for (const a of allLivePanes) {
+        const w = findWorkerForAgent(a);
+        const meta = w?.meta || a?.meta || null;
+        liveMetaByKey.set("p:" + a.pane_id, { target: "worker_row", meta, entryId: "" });
+      }
+      for (const s of liveShown) {
+        if (!s.pane_id && s.id) {
+          liveMetaByKey.set("x:" + s.id, { target: "session_row", meta: s.meta || null, entryId: "" });
+        }
+      }
+    }
     const liveRest = Math.max(0, live.length - liveShown.length);
     if (live.length > LIVE_N) {
       const moreHtml = `<li><button type="button" class="more-row" data-act="live-more" aria-expanded="${liveAll}">${esc(liveAll ? tx("common.collapse", "收起") : tx("side.liveMore", "展开其余 {n} 个", { n: liveRest }))}</button></li>`;
@@ -1145,6 +1161,10 @@
     if (!liveItems.length) {
       const emptyHtml = `<li class="empty-hint">${esc(tx("side.liveEmpty", "目前没有运行中的任务，直接和 Collie 说就好。"))}</li>`;
       liveItems.push({ key: "__live_empty__", sig: emptyHtml, html: emptyHtml });
+    }
+    if (hasLiveUISlots) {
+      uiSlots.renderLiveGrouperControl();
+      liveItems = uiSlots.groupLiveItems(liveItems, liveMetaByKey);
     }
 
     // Recent sessions newest first (excluding Collie's own): sort lightweight
@@ -1322,6 +1342,9 @@
     } else if (liveBox) {
       liveBox._kF = 0;
       if (state.ok) liveBox._kR = 1;
+    }
+    if (hasLiveUISlots && liveBox && liveMetaByKey) {
+      uiSlots.decorateSidebarRows(liveBox, liveMetaByKey);
     }
     setText($("#live-count"), liveCountText);
     // Active pane settles straight into read-done on completion.
@@ -1523,6 +1546,13 @@
       $("#x-note").textContent = e.read_only + (e.session && e.can_take_over
         ? tx("ext.takeoverSuffix", "。接管会先结束那边的进程（相当于按 Ctrl-C），再在 herdr 里接着同一个会话继续。")
         : "");
+    }
+    if (typeof uiSlots !== "undefined" && uiSlots.hasEntityActions("session_header")) {
+      uiSlots.renderEntityActions("session_header", $("#v-ext .d-head-acts"), {
+        kind: "thread",
+        id: e.id || "",
+        meta: e.meta || {},
+      });
     }
   }
   $("#x-handoff")?.addEventListener("click", () => {

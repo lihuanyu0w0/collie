@@ -26646,6 +26646,31 @@ img.av-bitmap { object-fit: cover; }
 .cqa-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: currentColor; opacity: .84; }
 .cqa-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dispatch-quota { flex: none; padding: 0 5px; color: var(--fg-3); }
+
+/* ── Declarative UI slots & embedded plugin view ── */
+.plugin-embed-view { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.plugin-embed-view[hidden] { display: none; }
+.plugin-embed-frame-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.plugin-embed-frame { flex: 1 1 auto; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.plugin-embed-empty { padding: 32px 20px; text-align: center; color: var(--fg-3); font-size: 13px; }
+
+.nav-plugin-badge { flex: none; margin-left: auto; }
+.nav-plugin-sub { display: block; font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ui-slot-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: 6px; vertical-align: middle; }
+.ui-slot-badge { display: inline-flex; align-items: center; max-width: 140px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--fg-2); font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.ui-slot-badge { cursor: pointer; font-family: inherit; }
+button.ui-slot-badge:hover { background: var(--st-tint); color: var(--fg); }
+.ui-slot-badge.is-accent { border-color: var(--accent, var(--line-2)); color: var(--fg); background: var(--st-tint); }
+.ui-slot-badge.is-warn { border-color: var(--warn, var(--line-2)); color: var(--warn, var(--fg)); }
+
+.ui-slot-grouper-select { margin-left: auto; max-width: 112px; height: 22px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--bg-2); color: var(--fg-2); font: 500 11px/1 var(--sans); }
+.side-slot-group-head { display: flex; align-items: center; justify-content: space-between; }
+.side-slot-group-link { color: inherit; text-decoration: none; }
+.side-slot-group-link:hover { text-decoration: underline; }
+
+.ui-slot-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ui-slot-select { height: 26px; max-width: 148px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-2); color: var(--fg); font: 500 12px/1 var(--sans); }
 /* ─── Worker Execution Timeline & CoT (3-layer conversation flow) ─── */
 .thread,
 .wd-thread {

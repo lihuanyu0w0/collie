@@ -54,6 +54,7 @@ var AppJSFiles = []string{
 	"js/06a-pending-queue.js",
 	"js/07a-automation.js",
 	"js/07c-local-plugins.js",
+	"js/07d-ui-slots.js",
 	"js/11a-ext-history.js",
 	"js/11b-prefs-ui.js",
 	"js/11c-devices-updates.js",

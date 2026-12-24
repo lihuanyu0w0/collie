@@ -222,6 +222,19 @@ func sanitizeDynamicPluginSidebar(raw *LocalPluginSidebar) *LocalPluginSidebar {
 			hasAny = true
 		}
 	}
+	if titleZH := strings.TrimSpace(raw.TitleZH); titleZH != "" && utf8.RuneCountInString(titleZH) <= localPluginMaxSidebarTitleRunes {
+		validTitle := true
+		for _, r := range titleZH {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+				validTitle = false
+				break
+			}
+		}
+		if validTitle {
+			out.TitleZH = titleZH
+			hasAny = true
+		}
+	}
 	if cleanPath, err := validatePluginSidebarURL("sidebar.path", raw.Path); err == nil && cleanPath != "" {
 		out.Path = cleanPath
 		hasAny = true
@@ -233,6 +246,32 @@ func sanitizeDynamicPluginSidebar(raw *LocalPluginSidebar) *LocalPluginSidebar {
 	if icon := strings.ToLower(strings.TrimSpace(raw.Icon)); icon != "" && localPluginIcons[icon] {
 		out.Icon = icon
 		hasAny = true
+	}
+	if disp := strings.ToLower(strings.TrimSpace(raw.Display)); disp == "tab" || disp == "embed" {
+		out.Display = disp
+		hasAny = true
+	}
+	if bp := strings.TrimSpace(raw.BadgePath); bp != "" && validatePluginSlotProxyPath("sidebar.badge_path", bp, false) == nil {
+		out.BadgePath = bp
+		hasAny = true
+	}
+	if raw.BadgeCount != nil && *raw.BadgeCount >= 0 {
+		n := *raw.BadgeCount
+		out.BadgeCount = &n
+		hasAny = true
+	}
+	if sub := strings.TrimSpace(raw.BadgeSubtitle); sub != "" && utf8.RuneCountInString(sub) <= localPluginMaxBadgeSubtitleRune {
+		validSub := true
+		for _, r := range sub {
+			if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+				validSub = false
+				break
+			}
+		}
+		if validSub {
+			out.BadgeSubtitle = sub
+			hasAny = true
+		}
 	}
 	if !hasAny {
 		return nil
@@ -308,6 +347,13 @@ func (m *LocalPluginManager) effectiveSidebarView(it *discoveredLocalPlugin, pro
 		title = it.id
 	}
 
+	titleZH := ""
+	if probe.sidebar != nil && probe.sidebar.TitleZH != "" {
+		titleZH = probe.sidebar.TitleZH
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.TitleZH != "" {
+		titleZH = it.manifest.Sidebar.TitleZH
+	}
+
 	icon := ""
 	if probe.sidebar != nil && localPluginIcons[probe.sidebar.Icon] {
 		icon = probe.sidebar.Icon
@@ -317,11 +363,60 @@ func (m *LocalPluginManager) effectiveSidebarView(it *discoveredLocalPlugin, pro
 		icon = orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind))
 	}
 
+	display := ""
+	if probe.sidebar != nil && probe.sidebar.Display != "" {
+		display = probe.sidebar.Display
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.Display != "" {
+		display = it.manifest.Sidebar.Display
+	}
+	if display == "embed" {
+		if webProxyURL != "" && strings.HasPrefix(target, "/") {
+			if !strings.HasPrefix(target, webProxyURL) {
+				target = webProxyURL + strings.TrimPrefix(target, "/")
+			}
+		} else {
+			// Embed mode strictly requires a validated loopback proxy target.
+			display = ""
+		}
+	} else {
+		display = ""
+	}
+
+	badgePath := ""
+	if webProxyURL != "" {
+		if probe.sidebar != nil && probe.sidebar.BadgePath != "" {
+			badgePath = probe.sidebar.BadgePath
+		} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.BadgePath != "" {
+			badgePath = it.manifest.Sidebar.BadgePath
+		}
+	}
+
+	var badgeCount *int
+	if probe.sidebar != nil && probe.sidebar.BadgeCount != nil && *probe.sidebar.BadgeCount >= 0 {
+		n := *probe.sidebar.BadgeCount
+		badgeCount = &n
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.BadgeCount != nil && *it.manifest.Sidebar.BadgeCount >= 0 {
+		n := *it.manifest.Sidebar.BadgeCount
+		badgeCount = &n
+	}
+
+	badgeSubtitle := ""
+	if probe.sidebar != nil && probe.sidebar.BadgeSubtitle != "" {
+		badgeSubtitle = probe.sidebar.BadgeSubtitle
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.BadgeSubtitle != "" {
+		badgeSubtitle = it.manifest.Sidebar.BadgeSubtitle
+	}
+
 	return &LocalPluginSidebarView{
-		Enabled: true,
-		Title:   title,
-		URL:     target,
-		Icon:    icon,
+		Enabled:       true,
+		Title:         title,
+		TitleZH:       titleZH,
+		URL:           target,
+		Icon:          icon,
+		Display:       display,
+		BadgePath:     badgePath,
+		BadgeCount:    badgeCount,
+		BadgeSubtitle: badgeSubtitle,
 	}
 }
 

@@ -595,6 +595,20 @@
       </form>
     </section>
 
+    <!-- ── embedded local plugin view (sandboxed same-origin loopback proxy) ── -->
+    <section class="view plugin-embed-view" id="v-plugin" hidden>
+      <header class="d-head plugin-embed-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title">
+          <div class="d-name"><span id="plg-embed-title"></span></div>
+        </div>
+        <div class="d-head-acts">
+          <a class="icon-btn" id="plg-embed-ext" target="_blank" rel="noopener noreferrer" data-i18n-aria="side.pluginOpenNewTab" data-i18n-title="side.pluginOpenNewTab" aria-label="在新标签页打开" title="在新标签页打开" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 13v6H5V5h6"/></svg></a>
+        </div>
+      </header>
+      <div class="plugin-embed-frame-wrap" id="plg-embed-wrap"></div>
+    </section>
+
     <!-- ── standalone wide-screen file reader (#/file?path=...) ── -->
     <section class="view reader-view" id="v-file" hidden>
       <header class="rv-head">

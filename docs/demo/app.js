@@ -8711,6 +8711,13 @@
     syncNavAct($("#rail-auto"), view === "auto");
     syncNavAct($("#rail-devices"), view === "devices");
     syncNavAct($("#rail-prefs"), view === "prefs");
+    const activeEmbedId = view === "plugin" && current ? String(current).split("/", 1)[0].toLowerCase() : "";
+    for (const box of [$("#side-plugins"), $("#rail-plugins")]) {
+      if (!box || typeof box.querySelectorAll !== "function") continue;
+      box.querySelectorAll(".nav-plugin-link.is-embed, .sr-plugin-link.is-embed").forEach((el) => {
+        syncNavAct(el, !!(activeEmbedId && el.dataset?.sidePluginId === activeEmbedId));
+      });
+    }
     const wantHref = view === "pane" && current
       ? "#/p/" + encodeURIComponent(current)
       : view === "ext" && extCur
@@ -10559,6 +10566,7 @@
     else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
     else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
+    else if (h.startsWith("#/plugin/")) { next = "plugin"; id = decodeURIComponent(h.slice(9)); }
     else if (h === "#/collie") next = "collie";
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
@@ -10619,6 +10627,7 @@
     if (view === "auto" && next !== "auto") { clearInterval(autoTimer); clearMemoryHighlights(); disconnectInboxObserver(); }
     if (view === "devices" && next !== "devices") { clearInterval(devTimer); devTimer = 0; disconnectDevAgentsObserver(); }
     if (view === "prefs" && next !== "prefs") { stopPhrasePreview(); }
+    if (view === "plugin" && next !== "plugin") { if (typeof closePluginEmbed === "function") closePluginEmbed(); }
     if (prevView === "collie" && next !== "collie") {
       if (replyTo?.mode === "supplement" && isSuperComposerEmpty()) setReply(null);
       if (activeThreadRoot) {
@@ -10690,6 +10699,8 @@
     $("#v-ext").hidden = next !== "ext";
     $("#detail").hidden = next !== "pane";
     $("#v-file").hidden = next !== "file";
+    const pluginViewEl = $("#v-plugin");
+    if (pluginViewEl) pluginViewEl.hidden = next !== "plugin";
     resetWideKeyboardInsetsOnRoute();
     if (prevView === "collie" && next !== "collie") syncNotebookVisibility({ immediate: true });
     if (!sideRenderedOnce || !syncSideActive()) {
@@ -10788,6 +10799,7 @@
       if (next === "devices") openDevices(saved);
       if (next === "prefs") (typeof openPrefs === "function" ? openPrefs(saved) : renderPrefs(saved));
       if (next === "file") openWideFile(id, saved);
+      if (next === "plugin" && typeof openPluginEmbed === "function") openPluginEmbed(id);
       if (next === "ext") openExt(id, saved);
       if (next === "pane") {
         $("#gone").hidden = true;
@@ -32729,6 +32741,9 @@
           return `<div class="pending-item is-${meta.kind}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
         });
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
+        if (typeof uiSlots !== "undefined" && uiSlots.hasPendingSlots()) {
+          uiSlots.decoratePendingList(listEl, pend);
+        }
         syncPendingMorePopoverEvents();
       }
       listEl.hidden = false;
@@ -34079,10 +34094,37 @@
       href = pluginOpenWebHref(p);
     }
     if (!href) return null;
-    const name = String(sb?.title || p.name || p.id || "").trim();
+    const lang = window.CollieI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
+    const rawTitle = (lang === "zh" && typeof sb?.title_zh === "string" && sb.title_zh.trim())
+      ? sb.title_zh
+      : (sb?.title || p.name || p.id || "");
+    const name = String(rawTitle).trim();
     if (!name) return null;
     const icon = String(sb?.icon || p.icon || "").trim();
-    return { id: String(p.id || name), name, href, icon, kind: p.kind || "service", p };
+    const proxyBase = parseSafePluginProxyUrl(p.web_proxy_url);
+    const canEmbed = !!(sb && sb.display === "embed" && proxyBase && proxyBase === "/plugins/" + p.id + "/" && href.startsWith(proxyBase));
+    const display = canEmbed ? "embed" : "tab";
+    const rawBadgePath = typeof sb?.badge_path === "string" ? sb.badge_path.trim() : "";
+    const badgePath = (proxyBase && proxyBase === "/plugins/" + p.id + "/" && /^(\/[A-Za-z0-9_-]+)+$/.test(rawBadgePath))
+      ? rawBadgePath
+      : "";
+    const badgeCount = (typeof sb?.badge_count === "number" && Number.isFinite(sb.badge_count) && sb.badge_count >= 0)
+      ? Math.floor(sb.badge_count)
+      : null;
+    const badgeSubtitle = typeof sb?.badge_subtitle === "string" ? sb.badge_subtitle.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 48) : "";
+    return {
+      id: String(p.id || name),
+      name,
+      href,
+      icon,
+      kind: p.kind || "service",
+      display,
+      proxyBase,
+      badgePath,
+      badgeCount,
+      badgeSubtitle,
+      p,
+    };
   }
   function sidePluginsGlyphSVG() {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="4.5" width="7.5" height="6.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="6.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="6.5" rx="1.5"/></svg>`;
@@ -34124,9 +34166,14 @@
         enabled: p.enabled !== false,
         sidebar: {
           enabled: true,
-          title: it.name,
+          title: p.sidebar?.title || it.name,
+          title_zh: p.sidebar?.title_zh || "",
           url: it.href,
           icon: it.icon || "",
+          display: it.display === "embed" ? "embed" : "",
+          badge_path: it.badgePath || "",
+          badge_count: it.badgeCount,
+          badge_subtitle: it.badgeSubtitle || "",
         },
       };
       if (p.readonly) out.readonly = true;
@@ -34202,8 +34249,14 @@
     if (!pop) return;
     const extSvg = sidePluginExtSVG();
     const rows = items.map((it) => {
-      const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-      return `<li><a class="spp-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span><span class="spp-ext" aria-hidden="true">${extSvg}</span></a></li>`;
+      const isEmbed = it.display === "embed";
+      const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+      const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+      const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+      const badge = sidePluginBadgeState(it);
+      const badgeHtml = badge.count > 0 ? `<span class="count-pill attn nav-plugin-badge" data-plugin-badge="${esc(it.id)}">${esc(badge.count > 99 ? "99+" : String(badge.count))}</span>` : "";
+      const extHtml = isEmbed ? "" : `<span class="spp-ext" aria-hidden="true">${extSvg}</span>`;
+      return `<li><a class="spp-item${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span>${badgeHtml}${extHtml}</a></li>`;
     }).join("");
     pop.innerHTML = `<ul class="spp-list" role="list">${rows}</ul><div class="spp-foot"><a class="spp-manage" id="spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div>`;
   }
@@ -34446,8 +34499,210 @@
       });
     }
   }
+  var _sidePluginBadges = new Map(); // pluginId -> { count, subtitle, unchanged, failed }
+  var _sidePluginBadgeTimer = 0;
+  var _activeEmbedFrame = null;
+  var _activeEmbedPluginId = "";
+  var _activeEmbedSrc = "";
+  var _pluginEmbedBridgeWired = false;
+
+  function sidePluginBadgeState(it) {
+    const polled = _sidePluginBadges.get(it.id);
+    if (polled) return { count: polled.count || 0, subtitle: polled.subtitle || "" };
+    return { count: it.badgeCount || 0, subtitle: it.badgeSubtitle || "" };
+  }
+
+  function applySidePluginBadgeDOM(pluginId, count, subtitle) {
+    const badgeText = count > 0 ? (count > 99 ? "99+" : String(count)) : "";
+    for (const el of (document.querySelectorAll?.(`[data-plugin-badge="${CSS.escape(pluginId)}"]`) || [])) {
+      el.textContent = badgeText;
+      el.hidden = !badgeText;
+    }
+    for (const el of (document.querySelectorAll?.(`[data-plugin-sub="${CSS.escape(pluginId)}"]`) || [])) {
+      el.textContent = subtitle || "";
+      el.hidden = !subtitle;
+    }
+  }
+
+  function scheduleSidePluginBadgePoll(items) {
+    if (_sidePluginBadgeTimer) {
+      clearTimeout(_sidePluginBadgeTimer);
+      _sidePluginBadgeTimer = 0;
+    }
+    const pollable = (items || []).filter((it) => it && it.badgePath && it.proxyBase);
+    if (!pollable.length) return;
+    let slow = true;
+    for (const it of pollable) {
+      const st = _sidePluginBadges.get(it.id);
+      if (!st || (!st.unchanged && !st.failed)) { slow = false; break; }
+    }
+    const delay = slow ? 45000 : 15000;
+    _sidePluginBadgeTimer = setTimeout(() => {
+      _sidePluginBadgeTimer = 0;
+      if (document.hidden) {
+        scheduleSidePluginBadgePoll(sidebarWebPlugins());
+        return;
+      }
+      pollSidePluginBadges(sidebarWebPlugins());
+    }, delay);
+  }
+
+  async function pollSidePluginBadges(items) {
+    const pollable = (items || []).filter((it) => it && it.badgePath && it.proxyBase);
+    if (!pollable.length) return;
+    const lang = typeof curLang === "function" ? curLang() : "en";
+    const fetcher = typeof uiSlots !== "undefined" ? uiSlots.fetchPluginJSON : null;
+    if (!fetcher) return;
+    await Promise.all(pollable.map(async (it) => {
+      const url = it.proxyBase + it.badgePath.slice(1) + "?lang=" + encodeURIComponent(lang);
+      const data = await fetcher(url, { headers: { "X-Collie-UI-Slot": "sidebar-badge" } });
+      const prev = _sidePluginBadges.get(it.id);
+      if (!data || typeof data !== "object") {
+        // Clear stale badge on failure.
+        _sidePluginBadges.set(it.id, { count: 0, subtitle: "", unchanged: false, failed: true });
+        applySidePluginBadgeDOM(it.id, 0, "");
+        return;
+      }
+      const rawCnt = typeof data.count === "number" ? data.count : (typeof data.badge_count === "number" ? data.badge_count : 0);
+      const count = Number.isFinite(rawCnt) && rawCnt > 0 ? Math.floor(rawCnt) : 0;
+      const rawSub = typeof data.subtitle === "string" ? data.subtitle : (typeof data.badge_subtitle === "string" ? data.badge_subtitle : "");
+      const subtitle = rawSub.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 48);
+      const unchanged = !!(prev && !prev.failed && prev.count === count && prev.subtitle === subtitle);
+      _sidePluginBadges.set(it.id, { count, subtitle, unchanged, failed: false });
+      applySidePluginBadgeDOM(it.id, count, subtitle);
+    }));
+    scheduleSidePluginBadgePoll(sidebarWebPlugins());
+  }
+
+  function parsePluginEmbedRoute(rawId) {
+    const raw = String(rawId || "").trim();
+    if (!raw) return null;
+    const slash = raw.indexOf("/");
+    const id = (slash >= 0 ? raw.slice(0, slash) : raw).toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) return null;
+    let subpath = slash >= 0 ? raw.slice(slash + 1) : "";
+    if (subpath) {
+      if (subpath.length > 1024 || /[\u0000-\u0020\u007f\\]/.test(subpath)) return null;
+      const pathPart = subpath.split(/[?#]/, 1)[0];
+      if (/%5c/i.test(pathPart) || pathPart.split("/").includes("..")) return null;
+      let decoded = pathPart;
+      try { decoded = decodeURIComponent(pathPart); } catch { return null; }
+      if (/[\u0000-\u0020\u007f\\]/.test(decoded) || decoded.split("/").includes("..")) return null;
+    }
+    return { id, subpath };
+  }
+
+  function currentThemeName() {
+    return document.documentElement?.getAttribute?.("data-theme") || document.documentElement?.dataset?.theme || "light";
+  }
+
+  function postThemeToEmbedFrame() {
+    if (!_activeEmbedFrame || !_activeEmbedFrame.contentWindow) return;
+    try {
+      _activeEmbedFrame.contentWindow.postMessage({
+        type: "collie:theme",
+        theme: currentThemeName(),
+        lang: typeof curLang === "function" ? curLang() : "en",
+      }, window.location.origin);
+    } catch {}
+  }
+
+  function handlePluginEmbedMessage(ev) {
+    if (!ev || ev.origin !== window.location.origin) return;
+    if (!_activeEmbedFrame || !ev.source || ev.source !== _activeEmbedFrame.contentWindow) return;
+    if (view !== "plugin") return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+    if (msg.type === "collie:theme") {
+      postThemeToEmbedFrame();
+      return;
+    }
+    if (msg.type === "collie:toast") {
+      const text = typeof msg.message === "string" ? msg.message.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 160) : "";
+      if (text && typeof toast === "function") toast(text);
+      return;
+    }
+    if (msg.type === "collie:navigate") {
+      if (typeof msg.entry_id === "string" && /^e[0-9]{1,20}$/.test(msg.entry_id)) {
+        pendingJumpEntry = msg.entry_id;
+        location.hash = "#/collie";
+        return;
+      }
+      if (typeof msg.pane_id === "string" && msg.pane_id.trim() && msg.pane_id.length <= 128 && !/[\u0000-\u0020\u007f/\\]/.test(msg.pane_id)) {
+        location.hash = "#/p/" + encodeURIComponent(msg.pane_id.trim());
+        return;
+      }
+      if (typeof msg.worker === "string" && msg.worker.trim() && msg.worker.length <= 128 && !/[\u0000-\u0020\u007f]/.test(msg.worker)) {
+        pendingOpenWorker = { worker: msg.worker.trim(), paneId: typeof paneOf === "function" ? (paneOf(msg.worker.trim()) || "") : "" };
+        location.hash = "#/collie";
+      }
+    }
+  }
+
+  function wirePluginEmbedBridge() {
+    if (_pluginEmbedBridgeWired) return;
+    _pluginEmbedBridgeWired = true;
+    window.addEventListener("message", handlePluginEmbedMessage);
+    window.addEventListener("collie:lang", postThemeToEmbedFrame);
+    window.addEventListener("collie:theme", postThemeToEmbedFrame);
+  }
+
+  function openPluginEmbed(routeId) {
+    wirePluginEmbedBridge();
+    const wrap = $("#plg-embed-wrap");
+    const titleEl = $("#plg-embed-title");
+    const extEl = $("#plg-embed-ext");
+    if (!wrap) return;
+    const parsed = parsePluginEmbedRoute(routeId);
+    const items = sidebarWebPlugins();
+    const entry = parsed ? items.find((it) => it.id === parsed.id && it.display === "embed" && it.proxyBase) : null;
+    if (!entry) {
+      closePluginEmbed();
+      if (titleEl) titleEl.textContent = parsed?.id || tx("side.pluginPages", "插件页面");
+      if (extEl) extEl.hidden = true;
+      const msg = document.createElement("div");
+      msg.className = "plugin-embed-empty";
+      msg.textContent = tx("plg.embedUnavailable", "插件页面不可用或未启用内嵌模式。");
+      wrap.replaceChildren(msg);
+      return;
+    }
+    const targetSrc = parsed.subpath ? (entry.proxyBase + parsed.subpath) : entry.href;
+    if (titleEl) titleEl.textContent = entry.name;
+    if (extEl) {
+      extEl.href = targetSrc;
+      extEl.hidden = false;
+    }
+    if (_activeEmbedFrame && _activeEmbedPluginId === entry.id && _activeEmbedSrc === targetSrc && wrap.contains(_activeEmbedFrame)) {
+      postThemeToEmbedFrame();
+      return;
+    }
+    const iframe = document.createElement("iframe");
+    iframe.className = "plugin-embed-frame";
+    iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    iframe.setAttribute("referrerpolicy", "same-origin");
+    iframe.title = entry.name;
+    iframe.src = targetSrc;
+    iframe.addEventListener("load", postThemeToEmbedFrame);
+    _activeEmbedFrame = iframe;
+    _activeEmbedPluginId = entry.id;
+    _activeEmbedSrc = targetSrc;
+    wrap.replaceChildren(iframe);
+  }
+
+  function closePluginEmbed() {
+    const wrap = $("#plg-embed-wrap");
+    if (_activeEmbedFrame) {
+      _activeEmbedFrame.remove?.();
+      _activeEmbedFrame = null;
+    }
+    _activeEmbedPluginId = "";
+    _activeEmbedSrc = "";
+    if (wrap && typeof wrap.replaceChildren === "function") wrap.replaceChildren();
+  }
+
   function renderSidePluginPages() {
     if (typeof messageActions !== "undefined") messageActions.configure(pluginsPayload);
+    if (typeof uiSlots !== "undefined") uiSlots.configure(pluginsPayload);
     const sideBox = $("#side-plugins");
     const railBox = $("#rail-plugins");
     if (!sideBox && !railBox) return;
@@ -34455,10 +34710,11 @@
     const items = sidebarWebPlugins();
     const lang = window.CollieI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
     const mode = items.length === 0 ? "empty" : items.length <= 2 ? "inline" : "popover";
-    const sig = `${lang}|${mode}|${items.map((x) => `${x.id}\0${x.name}\0${x.href}\0${x.icon}\0${x.kind}`).join("\x1f")}`;
+    const sig = `${lang}|${mode}|${items.map((x) => `${x.id}\0${x.name}\0${x.href}\0${x.icon}\0${x.kind}\0${x.display}\0${x.badgePath}\0${x.badgeCount ?? ""}\0${x.badgeSubtitle}`).join("\x1f")}`;
     if (sig === _sidePluginsSig) return;
     _sidePluginsSig = sig;
     if (mode === "empty") {
+      if (_sidePluginBadgeTimer) { clearTimeout(_sidePluginBadgeTimer); _sidePluginBadgeTimer = 0; }
       if (sideBox) {
         if (!sideBox.hidden) sideBox.hidden = true;
         if (sideBox.innerHTML) sideBox.innerHTML = "";
@@ -34479,18 +34735,30 @@
         sideBox.hidden = false;
         if (sideBox.dataset) sideBox.dataset.mode = "inline";
         sideBox.innerHTML = items.map((it) => {
-          const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="nav-item nav-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="body"><span class="name">${esc(it.name)}</span></span><span class="nav-plugin-ext" aria-hidden="true">${extSvg}</span></a>`;
+          const isEmbed = it.display === "embed";
+          const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+          const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+          const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+          const badge = sidePluginBadgeState(it);
+          const badgeText = badge.count > 0 ? (badge.count > 99 ? "99+" : String(badge.count)) : "";
+          const badgeHtml = `<span class="count-pill attn nav-plugin-badge" data-plugin-badge="${esc(it.id)}"${badgeText ? "" : " hidden"}>${esc(badgeText)}</span>`;
+          const subHtml = `<span class="sub nav-plugin-sub" data-plugin-sub="${esc(it.id)}"${badge.subtitle ? "" : " hidden"}>${esc(badge.subtitle)}</span>`;
+          const extHtml = isEmbed ? "" : `<span class="nav-plugin-ext" aria-hidden="true">${extSvg}</span>`;
+          return `<a class="nav-item nav-plugin-link${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="nav-ico-lite" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="body"><span class="name">${esc(it.name)}</span>${subHtml}</span>${badgeHtml}${extHtml}</a>`;
         }).join("");
       }
       if (railBox) {
         railBox.hidden = false;
         if (railBox.dataset) railBox.dataset.mode = "inline";
         railBox.innerHTML = items.map((it) => {
-          const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
-          return `<a class="sr-btn sr-plugin-link" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p, it.icon)}</a>`;
+          const isEmbed = it.display === "embed";
+          const linkHref = isEmbed ? `#/plugin/${encodeURIComponent(it.id)}` : it.href;
+          const tip = isEmbed ? it.name : tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+          const targetAttr = isEmbed ? "" : ` target="_blank" rel="noopener noreferrer"`;
+          return `<a class="sr-btn sr-plugin-link${isEmbed ? " is-embed" : ""}" href="${esc(linkHref)}"${targetAttr} data-side-plugin-id="${esc(it.id)}" data-side-plugin-display="${esc(it.display)}" title="${esc(tip)}" aria-label="${esc(tip)}">${pluginIconSVG(it.p, it.icon)}</a>`;
         }).join("");
       }
+      if (items.some((it) => it.badgePath)) pollSidePluginBadges(items);
       return;
     }
     const wasPopOpen = isSidePluginsPopOpen();
@@ -34515,6 +34783,744 @@
       syncSidePluginsTriggerAria(true);
     }
   }
+  // ───────────────────────────── declarative UI slots (zero plugin JS)
+  // Plugins supply JSON data over their validated loopback proxy only.
+  // Collie owns every DOM node, style, event listener, and security boundary.
+  var uiSlots = (() => {
+    const MAX_BYTES = 256 * 1024;
+    const FETCH_TIMEOUT_MS = 10000;
+    const RESOLVE_DEBOUNCE_MS = 150;
+    const CACHE_TTL_MS = 10000;
+    const MAX_BATCH_VALUES = 64;
+
+    const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+    const PATH_RE = /^(\/[A-Za-z0-9_-]+)+$/;
+    const META_KEY_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+    const ENTRY_ID_RE = /^e[0-9]{1,20}$/;
+    const BADGE_TARGETS = new Set(["pending_item", "worker_row", "session_row"]);
+    const BADGE_CLICKS = new Set(["", "none", "open_sidebar", "goto_entry"]);
+    const BADGE_TONES = new Set(["accent", "warn", "muted"]);
+    const ACTION_TARGETS = new Set(["worker_header", "session_header", "pending_item"]);
+    const BUTTON_ACTIONS = new Set(["", "submit", "goto_entry", "open_sidebar"]);
+
+    let cardBadges = [];
+    let sidebarGroupers = [];
+    let entityActions = [];
+    let configSig = "";
+    let activeGrouperKey = "";
+    let grouperPrefLoaded = false;
+
+    const badgeCache = new Map(); // slotKey -> { at, map: Map<val, badge> }
+    const badgePending = new Map(); // slotKey -> { slot, values: Set, timer, callbacks: Set }
+    const groupCache = new Map(); // grouperKey -> { at, data, inflight }
+
+    function cleanText(raw, max = 160) {
+      if (typeof raw !== "string") return "";
+      return raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max);
+    }
+
+    function langCode() {
+      return typeof curLang === "function" ? curLang() : (window.CollieI18n?.getLang?.() || "en");
+    }
+
+    function localized(en, zh, max = 48) {
+      if (langCode() === "zh") {
+        const z = cleanText(zh, max);
+        if (z) return z;
+      }
+      return cleanText(en, max);
+    }
+
+    function safeSlotHref(raw, pluginId) {
+      const s = typeof raw === "string" ? raw.trim() : "";
+      if (!s || s.length > 2048) return "";
+      if (/[\u0000-\u0020\u007f\\]/.test(s)) return "";
+      const prefix = "#/plugin/" + pluginId;
+      if (s === prefix) return s;
+      if (!s.startsWith(prefix + "/")) return "";
+      const rest = s.slice(prefix.length + 1);
+      if (!rest || rest.startsWith("/")) return "";
+      const pathPart = rest.split(/[?#]/, 1)[0];
+      if (/%5c/i.test(pathPart) || pathPart.split("/").includes("..")) return "";
+      let decoded = pathPart;
+      try { decoded = decodeURIComponent(pathPart); } catch { return ""; }
+      if (/[\u0000-\u0020\u007f\\]/.test(decoded) || decoded.split("/").includes("..")) return "";
+      return s;
+    }
+
+    async function fetchPluginJSON(url, opts = {}) {
+      if (typeof url !== "string" || !url.startsWith("/plugins/")) return null;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), opts.timeoutMs || FETCH_TIMEOUT_MS);
+      const signal = controller.signal;
+      const method = opts.method === "POST" ? "POST" : "GET";
+      const headers = Object.assign({}, opts.headers || {});
+      let body;
+      if (method === "POST") {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(opts.body || {});
+      }
+      try {
+        const resp = await fetch(url, {
+          method,
+          headers,
+          body,
+          credentials: "same-origin",
+          mode: "same-origin",
+          redirect: "error",
+          referrerPolicy: "origin",
+          cache: "no-store",
+          signal,
+        });
+        if (!resp.ok || !/^application\/json\s*(;|$)/i.test(resp.headers.get("Content-Type") || "")) {
+          controller.abort();
+          return null;
+        }
+        if (resp.body && typeof resp.body.getReader === "function") {
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let raw = "";
+          let size = 0;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.length;
+            if (size > MAX_BYTES) {
+              controller.abort();
+              return null;
+            }
+            raw += decoder.decode(value, { stream: true });
+          }
+          return JSON.parse(raw + decoder.decode());
+        }
+        const txt = await resp.text();
+        if (txt.length > MAX_BYTES) return null;
+        return JSON.parse(txt);
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function configure(payload) {
+      const nextBadges = [];
+      const nextGroupers = [];
+      const nextActions = [];
+      for (const p of (payload?.plugins || [])) {
+        if (!p || !p.enabled || p.state !== "connected" || !p.ui_slots || typeof p.ui_slots !== "object") continue;
+        const base = typeof parseSafePluginProxyUrl === "function" ? parseSafePluginProxyUrl(p.web_proxy_url) : "";
+        if (!base || base !== "/plugins/" + p.id + "/") continue;
+        const slots = p.ui_slots;
+
+        if (Array.isArray(slots.card_badges)) {
+          for (const b of slots.card_badges.slice(0, 4)) {
+            if (!b || !ID_RE.test(String(b.id || "")) || !META_KEY_RE.test(String(b.meta_key || ""))) continue;
+            const targets = Array.isArray(b.targets) ? b.targets.filter((t) => BADGE_TARGETS.has(t)) : [];
+            if (!targets.length) continue;
+            const resolvePath = typeof b.resolve_path === "string" && PATH_RE.test(b.resolve_path) ? b.resolve_path : "";
+            if (b.resolve_path && !resolvePath) continue;
+            const clickAction = BADGE_CLICKS.has(String(b.click_action || "")) ? String(b.click_action || "") : "";
+            nextBadges.push({
+              key: `${p.id}:${b.id}`,
+              pluginId: p.id,
+              id: b.id,
+              targets,
+              metaKey: b.meta_key,
+              resolveUrl: resolvePath ? base + resolvePath.slice(1) : "",
+              clickAction,
+            });
+          }
+        }
+
+        if (Array.isArray(slots.sidebar_groupers)) {
+          for (const g of slots.sidebar_groupers.slice(0, 2)) {
+            if (!g || !ID_RE.test(String(g.id || "")) || !META_KEY_RE.test(String(g.meta_key || ""))) continue;
+            if (!cleanText(g.label, 48)) continue;
+            if (typeof g.groups_path !== "string" || !PATH_RE.test(g.groups_path)) continue;
+            nextGroupers.push({
+              key: `${p.id}:${g.id}`,
+              pluginId: p.id,
+              id: g.id,
+              label: cleanText(g.label, 48),
+              labelZH: cleanText(g.label_zh, 48),
+              metaKey: g.meta_key,
+              groupsUrl: base + g.groups_path.slice(1),
+              defaultEnabled: g.default_enabled === true,
+            });
+          }
+        }
+
+        if (Array.isArray(slots.entity_actions)) {
+          for (const a of slots.entity_actions.slice(0, 4)) {
+            if (!a || !ID_RE.test(String(a.id || ""))) continue;
+            const targets = Array.isArray(a.targets) ? a.targets.filter((t) => ACTION_TARGETS.has(t)) : [];
+            if (!targets.length) continue;
+            const kind = a.kind === "select" ? "select" : a.kind === "button" ? "button" : "";
+            if (!kind || !cleanText(a.label, 48)) continue;
+            const metaKey = a.meta_key ? (META_KEY_RE.test(String(a.meta_key)) ? String(a.meta_key) : "") : "";
+            if (a.meta_key && !metaKey) continue;
+            const optionsPath = a.options_path && PATH_RE.test(String(a.options_path)) ? String(a.options_path) : "";
+            const submitPath = a.submit_path && PATH_RE.test(String(a.submit_path)) ? String(a.submit_path) : "";
+            const action = BUTTON_ACTIONS.has(String(a.action || "")) ? String(a.action || "") : "";
+            if (kind === "select" && (!optionsPath || (!submitPath && !metaKey))) continue;
+            if (kind === "button" && (action === "" || action === "submit") && !submitPath) continue;
+            nextActions.push({
+              key: `${p.id}:${a.id}`,
+              pluginId: p.id,
+              id: a.id,
+              targets,
+              kind,
+              label: cleanText(a.label, 48),
+              labelZH: cleanText(a.label_zh, 48),
+              metaKey,
+              optionsUrl: optionsPath ? base + optionsPath.slice(1) : "",
+              submitUrl: submitPath ? base + submitPath.slice(1) : "",
+              action,
+            });
+          }
+        }
+      }
+
+      const nextSig = JSON.stringify({ b: nextBadges, g: nextGroupers, a: nextActions });
+      if (nextSig === configSig) return;
+      configSig = nextSig;
+      cardBadges = nextBadges;
+      sidebarGroupers = nextGroupers;
+      entityActions = nextActions;
+
+      // Drop stale caches for removed slots.
+      const validBadges = new Set(cardBadges.map((s) => s.key));
+      for (const k of badgeCache.keys()) {
+        if (!validBadges.has(k)) badgeCache.delete(k);
+      }
+      const validGroupers = new Set(sidebarGroupers.map((g) => g.key));
+      for (const k of groupCache.keys()) {
+        if (!validGroupers.has(k)) groupCache.delete(k);
+      }
+      if (!grouperPrefLoaded) {
+        grouperPrefLoaded = true;
+        try {
+          const saved = typeof store !== "undefined" ? store.get("sideGrouper", "") : "";
+          if (typeof saved === "string") activeGrouperKey = saved;
+        } catch {}
+      }
+      if (activeGrouperKey && !validGroupers.has(activeGrouperKey)) {
+        activeGrouperKey = "";
+      }
+      if (!activeGrouperKey) {
+        const def = sidebarGroupers.find((g) => g.defaultEnabled);
+        if (def) activeGrouperKey = def.key;
+      }
+      renderLiveGrouperControl();
+    }
+
+    function hasPendingSlots() {
+      return cardBadges.some((b) => b.targets.includes("pending_item"))
+        || entityActions.some((a) => a.targets.includes("pending_item"));
+    }
+
+    function hasLiveSlots() {
+      return sidebarGroupers.length > 0
+        || cardBadges.some((b) => b.targets.includes("worker_row") || b.targets.includes("session_row"));
+    }
+
+    function hasEntityActions(target) {
+      return entityActions.some((a) => a.targets.includes(target));
+    }
+
+    function navigateSlotTarget(href, entryId) {
+      if (href && href.startsWith("#/plugin/")) {
+        if (location.hash !== href) location.hash = href;
+        else if (typeof route === "function") route();
+        return;
+      }
+      if (entryId && ENTRY_ID_RE.test(entryId)) {
+        if (typeof pendingJumpEntry !== "undefined") pendingJumpEntry = entryId;
+        if (location.hash !== "#/collie") {
+          location.hash = "#/collie";
+        } else if (typeof jumpToEntry === "function") {
+          jumpToEntry(entryId);
+        }
+      }
+    }
+
+    function queueBadgeResolve(slot, values, onResolved) {
+      if (!slot.resolveUrl || !values.length) return;
+      let entry = badgePending.get(slot.key);
+      if (!entry) {
+        entry = { slot, values: new Set(), timer: 0, callbacks: new Set() };
+        badgePending.set(slot.key, entry);
+      }
+      for (const v of values) {
+        if (entry.values.size < MAX_BATCH_VALUES) entry.values.add(v);
+      }
+      if (typeof onResolved === "function") entry.callbacks.add(onResolved);
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = setTimeout(async () => {
+        badgePending.delete(slot.key);
+        const batch = [...entry.values].slice(0, MAX_BATCH_VALUES);
+        if (!batch.length) return;
+        const params = new URLSearchParams({ values: batch.join(","), lang: langCode() });
+        const data = await fetchPluginJSON(slot.resolveUrl + "?" + params.toString(), {
+          headers: { "X-Collie-UI-Slot": slot.id },
+        });
+        if (!data || typeof data !== "object" || !data.badges || typeof data.badges !== "object") {
+          // Clear stale resolved badges on failure.
+          badgeCache.delete(slot.key);
+          for (const cb of entry.callbacks) { try { cb(); } catch {} }
+          return;
+        }
+        let cached = badgeCache.get(slot.key);
+        if (!cached) {
+          cached = { at: Date.now(), map: new Map() };
+          badgeCache.set(slot.key, cached);
+        }
+        cached.at = Date.now();
+        for (const val of batch) {
+          const item = data.badges[val];
+          if (item && typeof item === "object" && cleanText(item.label, 64)) {
+            cached.map.set(val, {
+              label: cleanText(item.label, 64),
+              tone: BADGE_TONES.has(item.tone) ? item.tone : "muted",
+              href: safeSlotHref(item.href, slot.pluginId),
+              entryId: ENTRY_ID_RE.test(String(item.entry_id || "")) ? String(item.entry_id) : "",
+            });
+          } else {
+            cached.map.delete(val);
+          }
+        }
+        for (const cb of entry.callbacks) { try { cb(); } catch {} }
+      }, RESOLVE_DEBOUNCE_MS);
+    }
+
+    function buildBadgeNode(slot, rawVal, resolved, fallbackEntryId) {
+      const label = resolved ? resolved.label : cleanText(rawVal, 48);
+      if (!label) return null;
+      const tone = resolved ? resolved.tone : "muted";
+      const href = resolved?.href || (slot.clickAction === "open_sidebar" ? "#/plugin/" + slot.pluginId : "");
+      const entryId = resolved?.entryId || (slot.clickAction === "goto_entry" && ENTRY_ID_RE.test(String(fallbackEntryId || "")) ? String(fallbackEntryId) : "");
+      const clickable = (slot.clickAction === "open_sidebar" && !!href)
+        || (slot.clickAction === "goto_entry" && !!entryId);
+
+      const el = document.createElement(clickable ? "button" : "span");
+      if (clickable) el.type = "button";
+      el.className = `ui-slot-badge is-${tone}`;
+      el.dataset.slotPlugin = slot.pluginId;
+      el.dataset.slotId = slot.id;
+      el.textContent = label;
+      el.title = label;
+      if (clickable) {
+        el.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          navigateSlotTarget(slot.clickAction === "open_sidebar" ? href : "", slot.clickAction === "goto_entry" ? entryId : "");
+        });
+      }
+      return el;
+    }
+
+    function renderBadgesIntoHost(hostEl, target, meta, entryId, rerenderCb) {
+      if (!hostEl) return;
+      const matching = cardBadges.filter((b) => b.targets.includes(target));
+      if (!matching.length) return;
+      let tray = hostEl.querySelector?.(":scope > .ui-slot-badges") || null;
+      if (!meta || typeof meta !== "object") {
+        tray?.remove?.();
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      let count = 0;
+      const now = Date.now();
+      for (const slot of matching) {
+        const rawVal = typeof meta[slot.metaKey] === "string" ? meta[slot.metaKey].trim() : "";
+        if (!rawVal) continue;
+        let resolved = null;
+        if (slot.resolveUrl) {
+          const cached = badgeCache.get(slot.key);
+          if (cached && now - cached.at < CACHE_TTL_MS && cached.map.has(rawVal)) {
+            resolved = cached.map.get(rawVal);
+          } else {
+            queueBadgeResolve(slot, [rawVal], rerenderCb);
+            if (cached && cached.map.has(rawVal)) resolved = cached.map.get(rawVal);
+          }
+        }
+        const node = buildBadgeNode(slot, rawVal, resolved, entryId);
+        if (node) {
+          frag.appendChild(node);
+          count++;
+        }
+      }
+      if (!count) {
+        tray?.remove?.();
+        return;
+      }
+      if (!tray) {
+        tray = document.createElement("span");
+        tray.className = "ui-slot-badges";
+        hostEl.appendChild(tray);
+      }
+      tray.replaceChildren(frag);
+    }
+
+    function decoratePendingList(listEl, items) {
+      if (!listEl || !Array.isArray(items) || !items.length) return;
+      if (!hasPendingSlots()) return;
+      const byId = new Map();
+      for (const item of items) {
+        if (item && item.id) byId.set(String(item.id), item);
+      }
+      const rows = listEl.querySelectorAll?.(".pending-item[data-pq-id]") || [];
+      const rerender = () => decoratePendingList(listEl, items);
+      for (const row of rows) {
+        const id = row.getAttribute?.("data-pq-id") || row.dataset?.pqId || "";
+        const item = byId.get(id);
+        if (!item) continue;
+        const head = row.querySelector?.(".pq-row-head") || row;
+        renderBadgesIntoHost(head, "pending_item", item.meta, item.id, rerender);
+        if (hasEntityActions("pending_item")) {
+          renderEntityActions("pending_item", head, {
+            kind: "entry",
+            id: item.id,
+            meta: item.meta || {},
+            entryId: item.id,
+          });
+        }
+      }
+    }
+
+    function decorateSidebarRows(listEl, rowsByKey) {
+      if (!listEl || typeof rowsByKey?.get !== "function" || !rowsByKey.size) return;
+      const hasRowBadges = cardBadges.some((b) => b.targets.includes("worker_row") || b.targets.includes("session_row"));
+      if (!hasRowBadges) return;
+      const rerender = () => decorateSidebarRows(listEl, rowsByKey);
+      const children = listEl.children || [];
+      for (const li of children) {
+        const key = li._kKey || li.dataset?.slotKey || "";
+        const info = rowsByKey.get(key);
+        if (!info) continue;
+        const host = li.querySelector?.(".body .sub") || li.querySelector?.(".body") || li;
+        renderBadgesIntoHost(host, info.target, info.meta, info.entryId || "", rerender);
+      }
+    }
+
+    function activeGrouper() {
+      if (!activeGrouperKey) return null;
+      return sidebarGroupers.find((g) => g.key === activeGrouperKey) || null;
+    }
+
+    function ensureGrouperData(grouper) {
+      if (!grouper) return null;
+      const now = Date.now();
+      const cached = groupCache.get(grouper.key);
+      if (cached && cached.data && now - cached.at < CACHE_TTL_MS) {
+        return cached.data;
+      }
+      if (!cached || !cached.inflight) {
+        const entry = { at: cached?.at || 0, data: cached?.data || null, inflight: true };
+        groupCache.set(grouper.key, entry);
+        const params = new URLSearchParams({ lang: langCode() });
+        fetchPluginJSON(grouper.groupsUrl + "?" + params.toString(), {
+          headers: { "X-Collie-UI-Slot": grouper.id },
+        }).then((data) => {
+          entry.inflight = false;
+          if (data && typeof data === "object" && Array.isArray(data.groups)) {
+            entry.at = Date.now();
+            entry.data = {
+              groups: data.groups.slice(0, 64).map((g) => ({
+                key: cleanText(g?.key, 128),
+                title: cleanText(g?.title, 64),
+                order: typeof g?.order === "number" && Number.isFinite(g.order) ? g.order : 0,
+                href: safeSlotHref(g?.href, grouper.pluginId),
+              })).filter((g) => g.key && g.title),
+              ungroupedTitle: cleanText(data.ungrouped_title, 48),
+            };
+          } else {
+            entry.data = null;
+          }
+          if (typeof renderSessions === "function") renderSessions();
+        });
+      }
+      return cached?.data || null;
+    }
+
+    function renderLiveGrouperControl() {
+      const summary = $("#live-group > summary");
+      if (!summary) return;
+      let sel = summary.querySelector?.(".ui-slot-grouper-select") || null;
+      if (!sidebarGroupers.length) {
+        sel?.remove?.();
+        return;
+      }
+      if (!sel) {
+        sel = document.createElement("select");
+        sel.className = "ui-slot-grouper-select";
+        sel.setAttribute("aria-label", langCode() === "zh" ? "侧边栏分组方式" : "Sidebar grouping");
+        sel.addEventListener("click", (ev) => ev.stopPropagation());
+        sel.addEventListener("change", (ev) => {
+          ev.stopPropagation();
+          activeGrouperKey = sel.value || "";
+          try { if (typeof store !== "undefined") store.set("sideGrouper", activeGrouperKey); } catch {}
+          const g = activeGrouper();
+          if (g) ensureGrouperData(g);
+          if (typeof renderSessions === "function") renderSessions();
+        });
+        summary.appendChild(sel);
+      }
+      const frag = document.createDocumentFragment();
+      const flatOpt = document.createElement("option");
+      flatOpt.value = "";
+      flatOpt.textContent = langCode() === "zh" ? "默认平铺" : "Flat";
+      frag.appendChild(flatOpt);
+      for (const g of sidebarGroupers) {
+        const opt = document.createElement("option");
+        opt.value = g.key;
+        opt.textContent = localized(g.label, g.labelZH, 48);
+        frag.appendChild(opt);
+      }
+      sel.replaceChildren(frag);
+      sel.value = activeGrouperKey;
+    }
+
+    function groupLiveItems(specs, rowsByKey) {
+      const grouper = activeGrouper();
+      if (!grouper || !Array.isArray(specs) || !specs.length) return specs;
+      const data = ensureGrouperData(grouper);
+      const groupDefs = data?.groups || [];
+      const groupByKey = new Map();
+      for (const gd of groupDefs) groupByKey.set(gd.key, gd);
+
+      const buckets = new Map();
+      const ungrouped = [];
+      const trailing = [];
+
+      for (const sp of specs) {
+        if (!sp || sp.key === "__live_more__" || sp.key === "__live_empty__") {
+          trailing.push(sp);
+          continue;
+        }
+        const info = typeof rowsByKey?.get === "function" ? rowsByKey.get(sp.key) : null;
+        const val = typeof info?.meta?.[grouper.metaKey] === "string" ? info.meta[grouper.metaKey].trim() : "";
+        if (!val) {
+          ungrouped.push(sp);
+          continue;
+        }
+        if (!buckets.has(val)) buckets.set(val, []);
+        buckets.get(val).push(sp);
+      }
+
+      if (!buckets.size) return specs;
+
+      const orderedKeys = [...buckets.keys()].sort((a, b) => {
+        const ga = groupByKey.get(a);
+        const gb = groupByKey.get(b);
+        const oa = ga ? ga.order : 999999;
+        const ob = gb ? gb.order : 999999;
+        if (oa !== ob) return oa - ob;
+        const ta = ga ? ga.title : a;
+        const tb = gb ? gb.title : b;
+        return ta.localeCompare(tb);
+      });
+
+      const out = [];
+      for (const key of orderedKeys) {
+        const gd = groupByKey.get(key);
+        const title = gd ? gd.title : cleanText(key, 48);
+        const safeHref = gd?.href || "";
+        const labelHtml = safeHref
+          ? `<a class="side-slot-group-link" href="${esc(safeHref)}">${esc(title)}</a>`
+          : `<span>${esc(title)}</span>`;
+        const headHtml = `<li class="side-day-head side-slot-group-head" role="presentation" data-slot-group="${esc(key)}">${labelHtml}</li>`;
+        out.push({ key: `__slot_grp:${grouper.key}:${key}`, sig: headHtml, html: headHtml });
+        out.push(...buckets.get(key));
+      }
+      if (ungrouped.length) {
+        const ugTitle = data?.ungroupedTitle || (langCode() === "zh" ? "未分组" : "Ungrouped");
+        const ugHtml = `<li class="side-day-head side-slot-group-head is-ungrouped" role="presentation"><span>${esc(ugTitle)}</span></li>`;
+        out.push({ key: `__slot_grp:${grouper.key}:__ungrouped`, sig: ugHtml, html: ugHtml });
+        out.push(...ungrouped);
+      }
+      out.push(...trailing);
+      return out;
+    }
+
+    async function submitEntityAction(slot, entity, value) {
+      if (slot.submitUrl) {
+        const res = await fetchPluginJSON(slot.submitUrl, {
+          method: "POST",
+          headers: { "X-Collie-UI-Slot": slot.id },
+          body: {
+            entity_kind: entity.kind || "",
+            entity_id: entity.id || "",
+            meta_key: slot.metaKey || "",
+            value: value ?? "",
+          },
+        });
+        if (!res && typeof toast === "function") {
+          toast(langCode() === "zh" ? "操作失败" : "Action failed");
+        }
+        return !!res;
+      }
+      if (slot.metaKey && entity.kind && entity.id) {
+        try {
+          const payload = value
+            ? { set: { [slot.metaKey]: String(value) } }
+            : { unset: [slot.metaKey] };
+          const resp = await fetch(`/api/super/entities/${encodeURIComponent(entity.kind)}/${encodeURIComponent(entity.id)}/meta`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            mode: "same-origin",
+            body: JSON.stringify(payload),
+          });
+          return resp.ok;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    function renderEntityActions(target, hostEl, entity) {
+      if (!hostEl) return;
+      const matching = entityActions.filter((a) => a.targets.includes(target));
+      let box = hostEl.querySelector?.(":scope > .ui-slot-actions") || null;
+      if (!matching.length || !entity || !entity.id) {
+        box?.remove?.();
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const slot of matching) {
+        const lbl = localized(slot.label, slot.labelZH, 48);
+        if (slot.kind === "select") {
+          const sel = document.createElement("select");
+          sel.className = "ui-slot-select";
+          sel.dataset.slotPlugin = slot.pluginId;
+          sel.dataset.slotId = slot.id;
+          sel.setAttribute("aria-label", lbl);
+          sel.title = lbl;
+
+          const curVal = slot.metaKey && typeof entity.meta?.[slot.metaKey] === "string"
+            ? entity.meta[slot.metaKey].trim()
+            : "";
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = lbl;
+          sel.appendChild(placeholder);
+          if (curVal) {
+            const curOpt = document.createElement("option");
+            curOpt.value = curVal;
+            curOpt.textContent = curVal;
+            sel.appendChild(curOpt);
+            sel.value = curVal;
+          }
+
+          let loaded = false;
+          const loadOptions = async () => {
+            if (loaded) return;
+            loaded = true;
+            const params = new URLSearchParams({
+              entity_kind: entity.kind || "",
+              entity_id: entity.id || "",
+              lang: langCode(),
+            });
+            const data = await fetchPluginJSON(slot.optionsUrl + "?" + params.toString(), {
+              headers: { "X-Collie-UI-Slot": slot.id },
+            });
+            if (!data || !Array.isArray(data.options)) {
+              loaded = false;
+              return;
+            }
+            const nextFrag = document.createDocumentFragment();
+            const ph = document.createElement("option");
+            ph.value = "";
+            ph.textContent = lbl;
+            nextFrag.appendChild(ph);
+            for (const o of data.options.slice(0, 64)) {
+              const v = cleanText(o?.value, 128);
+              const t = cleanText(o?.label, 64) || v;
+              if (!v) continue;
+              const opt = document.createElement("option");
+              opt.value = v;
+              opt.textContent = t;
+              nextFrag.appendChild(opt);
+            }
+            sel.replaceChildren(nextFrag);
+            if (curVal) sel.value = curVal;
+          };
+          sel.addEventListener("pointerdown", loadOptions);
+          sel.addEventListener("focus", loadOptions);
+          sel.addEventListener("change", () => {
+            submitEntityAction(slot, entity, sel.value);
+          });
+          frag.appendChild(sel);
+        } else {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn ghost small ui-slot-btn";
+          btn.dataset.slotPlugin = slot.pluginId;
+          btn.dataset.slotId = slot.id;
+          btn.textContent = lbl;
+          btn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (slot.action === "open_sidebar") {
+              navigateSlotTarget("#/plugin/" + slot.pluginId, "");
+            } else if (slot.action === "goto_entry") {
+              navigateSlotTarget("", entity.entryId || "");
+            } else {
+              submitEntityAction(slot, entity, "");
+            }
+          });
+          frag.appendChild(btn);
+        }
+      }
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "ui-slot-actions";
+        hostEl.appendChild(box);
+      }
+      box.replaceChildren(frag);
+    }
+
+    function reset() {
+      cardBadges = [];
+      sidebarGroupers = [];
+      entityActions = [];
+      configSig = "";
+      activeGrouperKey = "";
+      badgeCache.clear();
+      groupCache.clear();
+      for (const entry of badgePending.values()) {
+        if (entry.timer) clearTimeout(entry.timer);
+      }
+      badgePending.clear();
+    }
+
+    return {
+      configure,
+      hasPendingSlots,
+      hasLiveSlots,
+      hasEntityActions,
+      decoratePendingList,
+      decorateSidebarRows,
+      renderLiveGrouperControl,
+      groupLiveItems,
+      renderEntityActions,
+      safeSlotHref,
+      fetchPluginJSON,
+      setActiveGrouper(key) { activeGrouperKey = String(key || ""); },
+      getState() {
+        return {
+          cardBadges: cardBadges.slice(),
+          sidebarGroupers: sidebarGroupers.slice(),
+          entityActions: entityActions.slice(),
+          activeGrouperKey,
+        };
+      },
+      reset,
+    };
+  })();
   // ───────────────────────────── agents in other terminals (outside herdr)
   let ext = [], _localExt = [], extTimer, extStream = null, extCur = null, _lastExtSig = "", _lastExtRenderAt = 0;
   function sessionListSig(list) {
@@ -35653,7 +36659,23 @@
     // Blocked & unread terminal-error rows stay pinned in full above the 8-row cap.
     const blockedItems = blockedPanes.map((a) => itemSpec(a, wtMap, entries));
     const activeErrItems = activeErrPanes.map((a) => itemSpec(a, wtMap, entries));
-    const liveItems = [...blockedItems, ...activeErrItems, ...streamItems];
+    let liveItems = [...blockedItems, ...activeErrItems, ...streamItems];
+    const hasLiveUISlots = typeof uiSlots !== "undefined" && uiSlots.hasLiveSlots();
+    let liveMetaByKey = null;
+    if (hasLiveUISlots) {
+      liveMetaByKey = new Map();
+      const allLivePanes = [...blockedPanes, ...activeErrPanes, ...liveShown.filter((s) => !!s.pane_id)];
+      for (const a of allLivePanes) {
+        const w = findWorkerForAgent(a);
+        const meta = w?.meta || a?.meta || null;
+        liveMetaByKey.set("p:" + a.pane_id, { target: "worker_row", meta, entryId: "" });
+      }
+      for (const s of liveShown) {
+        if (!s.pane_id && s.id) {
+          liveMetaByKey.set("x:" + s.id, { target: "session_row", meta: s.meta || null, entryId: "" });
+        }
+      }
+    }
     const liveRest = Math.max(0, live.length - liveShown.length);
     if (live.length > LIVE_N) {
       const moreHtml = `<li><button type="button" class="more-row" data-act="live-more" aria-expanded="${liveAll}">${esc(liveAll ? tx("common.collapse", "收起") : tx("side.liveMore", "展开其余 {n} 个", { n: liveRest }))}</button></li>`;
@@ -35662,6 +36684,10 @@
     if (!liveItems.length) {
       const emptyHtml = `<li class="empty-hint">${esc(tx("side.liveEmpty", "目前没有运行中的任务，直接和 Collie 说就好。"))}</li>`;
       liveItems.push({ key: "__live_empty__", sig: emptyHtml, html: emptyHtml });
+    }
+    if (hasLiveUISlots) {
+      uiSlots.renderLiveGrouperControl();
+      liveItems = uiSlots.groupLiveItems(liveItems, liveMetaByKey);
     }
 
     // Recent sessions newest first (excluding Collie's own): sort lightweight
@@ -35839,6 +36865,9 @@
     } else if (liveBox) {
       liveBox._kF = 0;
       if (state.ok) liveBox._kR = 1;
+    }
+    if (hasLiveUISlots && liveBox && liveMetaByKey) {
+      uiSlots.decorateSidebarRows(liveBox, liveMetaByKey);
     }
     setText($("#live-count"), liveCountText);
     // Active pane settles straight into read-done on completion.
@@ -36040,6 +37069,13 @@
       $("#x-note").textContent = e.read_only + (e.session && e.can_take_over
         ? tx("ext.takeoverSuffix", "。接管会先结束那边的进程（相当于按 Ctrl-C），再在 herdr 里接着同一个会话继续。")
         : "");
+    }
+    if (typeof uiSlots !== "undefined" && uiSlots.hasEntityActions("session_header")) {
+      uiSlots.renderEntityActions("session_header", $("#v-ext .d-head-acts"), {
+        kind: "thread",
+        id: e.id || "",
+        meta: e.meta || {},
+      });
     }
   }
   $("#x-handoff")?.addEventListener("click", () => {
@@ -37478,6 +38514,13 @@
     if (view === "pane" && $("#viewer").dataset.mode && $("#viewer").dataset.mode !== curMode()) { closeStream(); resetChat(); resetScreen(); openStream(); }
     if (view === "pane" && curMode() === "chat") syncStartupTask($("#thread"), curW?.task);
     $("#input").placeholder = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Collie 的终端里输入…") : isKnown ? tx("detail.inputKindPh", "给 {kind} 发消息…", { kind: KIND_LABEL[dispKind] || dispKind }) : tx("detail.inputShellPh", "输入命令…");
+    if (typeof uiSlots !== "undefined" && uiSlots.hasEntityActions("worker_header")) {
+      uiSlots.renderEntityActions("worker_header", $("#detail .d-head"), {
+        kind: "worker",
+        id: curW?.name || v.name || v.pane_id || "",
+        meta: curW?.meta || v.meta || {},
+      });
+    }
     syncQuotaContext();
   }
   $("#d-handoff")?.addEventListener("click", () => {

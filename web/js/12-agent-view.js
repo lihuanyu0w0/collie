@@ -70,6 +70,13 @@
     if (view === "pane" && $("#viewer").dataset.mode && $("#viewer").dataset.mode !== curMode()) { closeStream(); resetChat(); resetScreen(); openStream(); }
     if (view === "pane" && curMode() === "chat") syncStartupTask($("#thread"), curW?.task);
     $("#input").placeholder = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Collie 的终端里输入…") : isKnown ? tx("detail.inputKindPh", "给 {kind} 发消息…", { kind: KIND_LABEL[dispKind] || dispKind }) : tx("detail.inputShellPh", "输入命令…");
+    if (typeof uiSlots !== "undefined" && uiSlots.hasEntityActions("worker_header")) {
+      uiSlots.renderEntityActions("worker_header", $("#detail .d-head"), {
+        kind: "worker",
+        id: curW?.name || v.name || v.pane_id || "",
+        meta: curW?.meta || v.meta || {},
+      });
+    }
     syncQuotaContext();
   }
   $("#d-handoff")?.addEventListener("click", () => {
