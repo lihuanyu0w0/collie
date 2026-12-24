@@ -236,6 +236,13 @@ func collectAllManifestCommands(mf *LocalPluginManifest) map[string][]string {
 			add("provider.comment_cmd", mf.Provider.CommentCmd.Cmd)
 		}
 	}
+	if mf.Hooks != nil {
+		for _, entry := range hookManifestEntries(mf.Hooks) {
+			if entry.spec != nil && len(entry.spec.Cmd) > 0 {
+				add("hooks."+entry.name+".cmd", entry.spec.Cmd)
+			}
+		}
+	}
 	for plat, ov := range mf.Platforms {
 		if ov == nil {
 			continue
@@ -574,6 +581,52 @@ func (m *LocalPluginManager) computePluginManifestDiff(oldMF, newMF *LocalPlugin
 		})
 	}
 
+	// 6. Compare context/lifecycle hooks. Any addition or modification requires
+	// explicit confirmation to prevent silent prompt or lifecycle injection.
+	describeHook := func(spec *LocalPluginHookSpec) []string {
+		if spec == nil {
+			return nil
+		}
+		raw, _ := json.Marshal(spec)
+		return []string{string(raw)}
+	}
+	for _, name := range localPluginHookNames {
+		oldSpec := hookSpecByName(oldMF.Hooks, name)
+		newSpec := hookSpecByName(newMF.Hooks, name)
+		switch {
+		case oldSpec == nil && newSpec != nil:
+			diff.HasChanges = true
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "hook_added",
+				Field:    "hooks." + name,
+				Severity: "high",
+				Summary:  fmt.Sprintf("added hook %s", name),
+				After:    describeHook(newSpec),
+			})
+		case oldSpec != nil && newSpec != nil && !reflect.DeepEqual(oldSpec, newSpec):
+			diff.HasChanges = true
+			diff.RequiresConfirmation = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "hook_changed",
+				Field:    "hooks." + name,
+				Severity: "high",
+				Summary:  fmt.Sprintf("modified hook %s", name),
+				Before:   describeHook(oldSpec),
+				After:    describeHook(newSpec),
+			})
+		case oldSpec != nil && newSpec == nil:
+			diff.HasChanges = true
+			diff.Changes = append(diff.Changes, LocalPluginUpdateDiffChange{
+				Category: "hook_removed",
+				Field:    "hooks." + name,
+				Severity: "info",
+				Summary:  fmt.Sprintf("removed hook %s", name),
+				Before:   describeHook(oldSpec),
+			})
+		}
+	}
+
 	return diff
 }
 
@@ -747,7 +800,29 @@ func (m *LocalPluginManager) doctorOne(ctx context.Context, it *discoveredLocalP
 		}
 	}
 
-	// 8. Legacy duplicate warning
+	// 8. Hook circuit-breaker status
+	if !it.readOnly && it.manifest.Hooks != nil {
+		for _, hs := range m.hookStatusesForPlugin(it.id, it.manifest.Hooks) {
+			switch hs.State {
+			case "open":
+				msg := fmt.Sprintf("circuit open until %s after %d consecutive failure(s)", hs.OpenUntil, hs.ConsecutiveFailures)
+				if hs.LastError != "" {
+					msg += ": " + hs.LastError
+				}
+				add(LocalPluginCheckItem{Name: "hook:" + hs.Hook, Status: "warn", Message: msg})
+			case "degraded":
+				msg := fmt.Sprintf("%d consecutive failure(s)", hs.ConsecutiveFailures)
+				if hs.LastError != "" {
+					msg += ": " + hs.LastError
+				}
+				add(LocalPluginCheckItem{Name: "hook:" + hs.Hook, Status: "warn", Message: msg})
+			default:
+				add(LocalPluginCheckItem{Name: "hook:" + hs.Hook, Status: "ok", Message: "ready"})
+			}
+		}
+	}
+
+	// 9. Legacy duplicate warning
 	if it.duplicateWarning != "" {
 		add(LocalPluginCheckItem{Name: "duplicate", Status: "warn", Message: it.duplicateWarning})
 	}
@@ -897,6 +972,25 @@ func validateOnePluginDir(dir, collieDir, home string, strict bool) LocalPluginV
 			for k := range action {
 				if !knownActionKeys[k] {
 					unknownKeys = append(unknownKeys, fmt.Sprintf("message_actions[%d].%s", i, k))
+				}
+			}
+		}
+	}
+	var rawHooks map[string]json.RawMessage
+	if raw := rawMap["hooks"]; len(raw) > 0 && json.Unmarshal(raw, &rawHooks) == nil {
+		knownHooksKeys := knownLocalPluginJSONKeys(reflect.TypeOf(LocalPluginHooks{}))
+		knownSpecKeys := knownLocalPluginJSONKeys(reflect.TypeOf(LocalPluginHookSpec{}))
+		for hk, hv := range rawHooks {
+			if !knownHooksKeys[hk] {
+				unknownKeys = append(unknownKeys, "hooks."+hk)
+				continue
+			}
+			var rawSpec map[string]json.RawMessage
+			if len(hv) > 0 && json.Unmarshal(hv, &rawSpec) == nil {
+				for sk := range rawSpec {
+					if !knownSpecKeys[sk] {
+						unknownKeys = append(unknownKeys, fmt.Sprintf("hooks.%s.%s", hk, sk))
+					}
 				}
 			}
 		}

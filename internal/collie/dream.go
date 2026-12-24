@@ -988,7 +988,8 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
-		if err := sp.writeDreamInput(); err != nil {
+		dreamPre, err := sp.writeDreamInputWithHooks(bg, at)
+		if err != nil {
 			fail(err)
 			return
 		}
@@ -1011,6 +1012,9 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		askPerms := sp.st.Settings.AskPermissions
 		sp.mu.Unlock()
 		prompt := renderDreamPrompt(journalName(at), sp.cliBin(), upFrontBudget>>10, migrate, askPerms)
+		if dreamPre != nil {
+			prompt = appendDreamPromptAppendix(prompt, dreamPre.PromptAppendix)
+		}
 		paneID, err := sp.launchAndPromptDream(bg, dreamKind, args, prompt)
 		if err != nil {
 			fail(err)
@@ -1337,6 +1341,19 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 		}
 		appendDreamVolumeStats(journalPath, statsLine)
 		sp.recordDreamRun(doneAt, "ok", summary)
+		if sp.localPlugins() != nil {
+			var journalText string
+			if journalPath != "" {
+				if raw, err := os.ReadFile(journalPath); err == nil {
+					journalText = string(raw)
+				}
+			}
+			dreamDate := doneAt.Format("2006-01-02")
+			if !at.IsZero() {
+				dreamDate = at.Format("2006-01-02")
+			}
+			go sp.runDreamPostHooks(dreamDate, journalPath, journalText)
+		}
 	}
 
 	retryableFail := !ok && !isDreamNonRetryableError(paneErrMsg, paneAuthWall)
@@ -1797,6 +1814,11 @@ func formatDreamSessionMessages(msgs []*Message) string {
 
 // writeDreamInput condenses what happened since the last dream into dream/input.md.
 func (sp *Super) writeDreamInput() error {
+	_, err := sp.writeDreamInputWithHooks(context.Background(), sp.now())
+	return err
+}
+
+func (sp *Super) writeDreamInputWithHooks(ctx context.Context, at time.Time) (*DreamPreHookResult, error) {
 	since := sp.lastDream()
 	var b strings.Builder
 	fmt.Fprintf(&b, "# What happened since the last dream (%s)\n\n", func() string {
@@ -1978,9 +2000,91 @@ func (sp *Super) writeDreamInput() error {
 	if len(parts) == 0 {
 		b.WriteString("\n(no session logs found)\n")
 	}
+	var preRes *DreamPreHookResult
+	if pm := sp.localPlugins(); pm != nil {
+		date := at.Format("2006-01-02")
+		extRoot := filepath.Join(sp.routerDir(), "dream", "ext")
+		res := pm.CollectDreamPre(ctx, date, since, extRoot)
+		if res.InputMarkdown != "" || res.PromptAppendix != "" {
+			preRes = &res
+		}
+		if res.InputMarkdown != "" {
+			b.WriteString("\n\n## Plugin extensions\n\n")
+			b.WriteString(res.InputMarkdown)
+			b.WriteString("\n")
+		}
+	}
 	dir := filepath.Join(sp.routerDir(), "dream")
 	os.MkdirAll(dir, 0o700)
-	return os.WriteFile(filepath.Join(dir, "input.md"), []byte(b.String()), 0o600)
+	return preRes, os.WriteFile(filepath.Join(dir, "input.md"), []byte(b.String()), 0o600)
+}
+
+func appendDreamPromptAppendix(prompt, appendix string) string {
+	appendix = strings.TrimSpace(appendix)
+	if appendix == "" {
+		return prompt
+	}
+	return strings.TrimRight(prompt, "\n") +
+		"\n\n## Plugin dream extensions (bounded, silent)\n" +
+		"Follow these plugin-supplied maintenance instructions strictly within this offline dream session. Never send messages to the human, never spawn workers, and only write inside memory/, dreams/, or the plugin's authorized dream/ext/ directory.\n\n" +
+		appendix
+}
+
+func (sp *Super) runDreamPostHooks(date, journalPath, journalText string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(hookDreamPostTimeoutMS)*time.Millisecond+2*time.Second)
+	defer cancel()
+	sp.runDreamPostHooksSync(ctx, date, journalPath, journalText)
+}
+
+func (sp *Super) runDreamPostHooksSync(ctx context.Context, date, journalPath, journalText string) int {
+	pm := sp.localPlugins()
+	if pm == nil {
+		return 0
+	}
+	res := pm.CollectDreamPost(ctx, date, true, journalPath, journalText)
+	if len(res.Proposals) == 0 {
+		return 0
+	}
+	sp.mu.Lock()
+	created := 0
+	for _, prop := range res.Proposals {
+		if created >= hookDreamPostMaxProposalsGlobal {
+			break
+		}
+		text := strings.TrimSpace(prop.Text)
+		if text == "" {
+			continue
+		}
+		opts := cleanOptions(prop.Options)
+		if len(opts) == 0 {
+			opts = []string{"Approve", "Dismiss"}
+		}
+		ref := ""
+		if prop.PluginID != "" {
+			ref = "plugin:" + prop.PluginID
+		}
+		// Record as a silent pending confirmation card in the local timeline
+		// without queuing external push notifications.
+		e := &Entry{
+			ID:      sp.st.nextID("e"),
+			Role:    "collie",
+			Thread:  mainThread,
+			Text:    text,
+			At:      sp.now(),
+			Ref:     ref,
+			Tone:    "info",
+			Options: opts,
+		}
+		sp.st.Entries = append(sp.st.Entries, e)
+		sp.trackPendingLocked(e.ID)
+		sp.changedLocked()
+		created++
+	}
+	sp.mu.Unlock()
+	if created > 0 {
+		sp.flush()
+	}
+	return created
 }
 
 type dreamSessionPart struct {

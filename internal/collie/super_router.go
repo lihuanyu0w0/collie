@@ -990,6 +990,11 @@ func (sp *Super) writeRouterFiles() error {
 		"{{PERMS}}", permsMode,
 		"{{BUDGET}}", fmt.Sprint(upFrontBudget>>10),
 	).Replace(routerDoc)
+	if pm := sp.localPlugins(); pm != nil {
+		if ext := pm.CollectRouterContext(context.Background(), ""); strings.TrimSpace(ext) != "" {
+			doc = strings.TrimRight(doc, "\n") + "\n\n## Extensions\n\n" + ext + "\n"
+		}
+	}
 	docBytes := []byte(doc)
 	if err := writeRouterMasterFile(dir, docBytes); err != nil {
 		return err

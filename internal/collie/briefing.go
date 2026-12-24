@@ -642,6 +642,14 @@ func dedupStrings(in []string) []string {
 	return out
 }
 
+func (sp *Super) collectRoutineHookSignals(routine string, now, since time.Time) RoutineSignalsHookResult {
+	pm := sp.localPlugins()
+	if pm == nil {
+		return RoutineSignalsHookResult{}
+	}
+	return pm.CollectRoutineSignals(context.Background(), routine, now, since)
+}
+
 // evalMorningBriefGate checks near-24h signals purely in Go (0 tokens):
 // open/done tasks, 24h worker activity, explicit dream Attention: markers, and
 // multi-turn chat depth (>= morningBriefPureChatMinUserMsgs).
@@ -680,8 +688,15 @@ func (sp *Super) evalMorningBriefGate(now, prevTriggeredAt time.Time) routineSig
 	if (len(summary) > 0 && (act.userMsgs > 0 || act.collieMsgs > 0)) || (len(summary) == 0 && act.userMsgs >= morningBriefPureChatMinUserMsgs) {
 		summary = append(summary, fmt.Sprintf("近 24h 主会话活跃（用户 %d 条、Collie %d 条）", act.userMsgs, act.collieMsgs))
 	}
+	hookSig := sp.collectRoutineHookSignals(routineMorningBrief, now, since)
+	if hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
+	}
 	if len(summary) == 0 {
 		return routineSignal{}
+	}
+	if !hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
 	}
 	if line := formatPendingSignalLine(sp.pendingWithin7Days(now)); line != "" {
 		summary = append(summary, line)
@@ -694,15 +709,23 @@ func (sp *Super) evalMorningBriefGate(now, prevTriggeredAt time.Time) routineSig
 
 // evalWeeklyReviewGate checks 7d completed tasks and >=3d stale open tasks purely in Go.
 func (sp *Super) evalWeeklyReviewGate(now time.Time) routineSignal {
+	since := now.Add(-7 * 24 * time.Hour)
 	var summary []string
-	if done := filterRecentDoneFiles(listNonEmptyMarkdown(filepath.Join(sp.memDir(), "tasks", "done")), now.Add(-7*24*time.Hour), false); len(done) > 0 {
+	if done := filterRecentDoneFiles(listNonEmptyMarkdown(filepath.Join(sp.memDir(), "tasks", "done")), since, false); len(done) > 0 {
 		summary = append(summary, fmt.Sprintf("近 7 天完工归档（%d 项）：%s", len(done), joinClipNames(datedFileNames(done), 8)))
 	}
 	if hanging := filterStaleOpenFiles(listOpenTaskMarkdown(filepath.Join(sp.memDir(), "tasks")), now.Add(-3*24*time.Hour)); len(hanging) > 0 {
 		summary = append(summary, fmt.Sprintf("挂起超 3 天任务（%d 项）：%s", len(hanging), joinClipNames(formatStaleFileParts(hanging, now), 6)))
 	}
+	hookSig := sp.collectRoutineHookSignals(routineWeeklyReview, now, since)
+	if hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
+	}
 	if len(summary) == 0 {
 		return routineSignal{}
+	}
+	if !hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
 	}
 	if line := formatPendingSignalLine(sp.pendingWithin7Days(now)); line != "" {
 		summary = append(summary, line)
@@ -714,6 +737,7 @@ func (sp *Super) evalWeeklyReviewGate(now time.Time) routineSignal {
 // recent named topics (24h..14d without active workers/timers), and >=48h stale
 // open tasks purely in Go (zero tokens when empty).
 func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
+	since := now.Add(-48 * time.Hour)
 	var summary, standingKeys []string
 
 	allTopics, _, _, _ := sp.recallSnapshot(context.Background(), now)
@@ -775,7 +799,6 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 	if staleCount > 0 {
 		summary = append(summary, fmt.Sprintf("超 24h 待拍板/待确认（%d 项）", staleCount))
 	}
-
 	type silentTopicCand struct {
 		g   SuperTopicView
 		age time.Duration
@@ -831,12 +854,16 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 	}
 
 	openTasks := listOpenTaskMarkdown(filepath.Join(sp.memDir(), "tasks"))
-	staleTasks := filterStaleOpenFiles(openTasks, now.Add(-48*time.Hour))
+	staleTasks := filterStaleOpenFiles(openTasks, since)
 	if len(staleTasks) > 0 {
 		for _, f := range staleTasks {
 			standingKeys = append(standingKeys, "task:stale:"+f.Name)
 		}
 		summary = append(summary, fmt.Sprintf("超 48h 未推进任务（%d 项）：%s", len(staleTasks), joinClipNames(formatStaleFileParts(staleTasks, now), 6)))
+	}
+	hookSig := sp.collectRoutineHookSignals(routineStaleFollow, now, since)
+	if hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
 	}
 	if len(summary) == 0 {
 		return routineSignal{}
@@ -855,6 +882,9 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 		if len(otherNames) > 0 {
 			summary = append(summary, fmt.Sprintf("其他未关任务（%d 项）：%s", len(otherNames), joinClipNames(otherNames, 6)))
 		}
+	}
+	if !hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
 	}
 	if line := formatPendingSignalLine(pending); line != "" {
 		summary = append(summary, line)
@@ -979,6 +1009,10 @@ func (sp *Super) evalProactiveCheckinGate(now time.Time, cfg *RoutineConfig, pre
 	if act.collabTriggers > 0 {
 		deltaSummary = append(deltaSummary, fmt.Sprintf("近期有 %d 条外部协作/仓库动态", act.collabTriggers))
 	}
+	hookSig := sp.collectRoutineHookSignals(routineProactiveCheckin, now, since)
+	if hookSig.Fired && len(hookSig.Signals) > 0 {
+		deltaSummary = append(deltaSummary, hookSig.Signals...)
+	}
 
 	slices.Sort(standingKeys)
 	standingKeys = slices.Compact(standingKeys)
@@ -989,6 +1023,9 @@ func (sp *Super) evalProactiveCheckinGate(now time.Time, cfg *RoutineConfig, pre
 	summary := make([]string, 0, len(standingSummary)+len(deltaSummary)+4)
 	summary = append(summary, standingSummary...)
 	summary = append(summary, deltaSummary...)
+	if !hookSig.Fired && len(hookSig.Signals) > 0 {
+		summary = append(summary, hookSig.Signals...)
+	}
 	if act.userMsgs > 0 {
 		summary = append(summary, fmt.Sprintf("近期主会话有 %d 条新讨论上下文", act.userMsgs))
 	}

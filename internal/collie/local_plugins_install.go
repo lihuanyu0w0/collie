@@ -881,6 +881,13 @@ func (m *LocalPluginManager) collectPreviewCommands(mf *LocalPluginManifest) map
 	if len(mf.DoctorCmd) > 0 {
 		cmds["doctor_cmd"] = slices.Clone(mf.DoctorCmd)
 	}
+	if mf.Hooks != nil {
+		for _, entry := range hookManifestEntries(mf.Hooks) {
+			if entry.spec != nil && len(entry.spec.Cmd) > 0 {
+				cmds["hooks."+entry.name+".cmd"] = slices.Clone(entry.spec.Cmd)
+			}
+		}
+	}
 	return cmds
 }
 

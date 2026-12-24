@@ -195,6 +195,36 @@ type LocalPluginMessageAction struct {
 	Summary bool   `json:"summary,omitempty"`
 }
 
+// LocalPluginHookSpec declares one bounded context or lifecycle hook.
+// Exactly one transport must be set: File (plugin-relative Markdown file),
+// Path (loopback HTTP path served by the plugin's web_url), or Cmd (argv).
+type LocalPluginHookSpec struct {
+	File      string   `json:"file,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Cmd       []string `json:"cmd,omitempty"`
+	TimeoutMS int      `json:"timeout_ms,omitempty"`
+	MaxBytes  int      `json:"max_bytes,omitempty"`
+	Events    []string `json:"events,omitempty"`
+}
+
+// LocalPluginHooks declares optional bounded context and lifecycle hooks (Manifest v2).
+type LocalPluginHooks struct {
+	RouterContext  *LocalPluginHookSpec `json:"router_context,omitempty"`
+	RoutineSignals *LocalPluginHookSpec `json:"routine_signals,omitempty"`
+	DreamPre       *LocalPluginHookSpec `json:"dream_pre,omitempty"`
+	DreamPost      *LocalPluginHookSpec `json:"dream_post,omitempty"`
+}
+
+// LocalPluginHookStatus reports the runtime circuit-breaker state for one
+// declared plugin hook in plugin info and doctor views.
+type LocalPluginHookStatus struct {
+	Hook                string `json:"hook"`
+	State               string `json:"state"` // "ok" | "degraded" | "open"
+	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
+	OpenUntil           string `json:"open_until,omitempty"`
+	LastError           string `json:"last_error,omitempty"`
+}
+
 // LocalPluginManifest is the declarative schema loaded from ~/.collie/plugins/<id>/plugin.json.
 type LocalPluginManifest struct {
 	SchemaVersion     int                                     `json:"schema_version,omitempty"` // 0/1 = v1 (default), 2 = v2
@@ -212,6 +242,7 @@ type LocalPluginManifest struct {
 	WebURL            string                                  `json:"web_url,omitempty"`
 	Sidebar           *LocalPluginSidebar                     `json:"sidebar,omitempty"`
 	MessageActions    []LocalPluginMessageAction              `json:"message_actions,omitempty"`
+	Hooks             *LocalPluginHooks                       `json:"hooks,omitempty"`
 	Keywords          []string                                `json:"keywords,omitempty"`
 	Requires          *LocalPluginRequires                    `json:"requires,omitempty"`
 	Permissions       *LocalPluginPermissions                 `json:"permissions,omitempty"`
@@ -323,6 +354,7 @@ type LocalPluginView struct {
 	UpdateCheckError string                  `json:"update_check_error,omitempty"`
 
 	MessageActions []LocalPluginMessageAction `json:"message_actions,omitempty"`
+	HookStates     []LocalPluginHookStatus    `json:"hook_states,omitempty"`
 }
 
 type LocalPluginLoadError struct {
@@ -687,6 +719,7 @@ type LocalPluginManager struct {
 	bgWG                sync.WaitGroup
 	previews            map[string]*pendingPluginPreview
 	batchPreviews       map[string]*pendingBatchUpdatePreview
+	hookBreakers        map[string]*pluginHookBreaker
 	lastSummary         LocalPluginsSummary
 	hasSummary          bool
 
@@ -746,6 +779,7 @@ func newLocalPluginManager(collieDir, home string, secrets *SecretStore, integra
 		selfHealJitter: 0.25,
 		previews:       map[string]*pendingPluginPreview{},
 		batchPreviews:  map[string]*pendingBatchUpdatePreview{},
+		hookBreakers:   map[string]*pluginHookBreaker{},
 		updateCache:    map[string]cachedPluginUpdate{},
 	}
 }

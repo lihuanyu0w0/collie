@@ -374,6 +374,21 @@ func (r *pluginCLIRunner) cmdInfo(args []string) error {
 	}
 	r.writePermissionsSection(found.Permissions)
 	r.writeCommandsSection(found.Commands)
+	if len(found.HookStates) > 0 {
+		fmt.Fprintf(r.out, "Hooks (%d):\n", len(found.HookStates))
+		for _, hs := range found.HookStates {
+			detail := hs.State
+			if hs.State == "open" && hs.OpenUntil != "" {
+				detail = fmt.Sprintf("open until %s (%d failures)", hs.OpenUntil, hs.ConsecutiveFailures)
+			} else if hs.ConsecutiveFailures > 0 {
+				detail = fmt.Sprintf("%s (%d failures)", hs.State, hs.ConsecutiveFailures)
+			}
+			if hs.LastError != "" {
+				detail += " - " + hs.LastError
+			}
+			fmt.Fprintf(r.out, "  - %s: %s\n", hs.Hook, detail)
+		}
+	}
 	if len(found.ConfigSchema) > 0 {
 		fmt.Fprintf(r.out, "Config fields (%d):\n", len(found.ConfigSchema))
 		for _, f := range found.ConfigSchema {
