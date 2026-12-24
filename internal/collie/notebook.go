@@ -73,6 +73,8 @@ type notebookTimer struct {
 	Text    string    `json:"text"`
 	NextRun time.Time `json:"next_run"`
 	Target  string    `json:"target,omitempty"`
+	Topic   string    `json:"topic,omitempty"`
+	RootID  string    `json:"root_id,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
 }
 
@@ -1103,6 +1105,7 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 	const maxNotebookArtifacts = 20
 	entryRootByID := make(map[string]string, len(entries))
 	rootByTopicKey := make(map[string]string, 32)
+	topicKeyByRoot := make(map[string]string, 32)
 	titleByRoot := make(map[string]string, 32)
 	if s.sup != nil {
 		s.sup.topicsMu.Lock()
@@ -1112,6 +1115,7 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 			}
 			if tk := normalizeTopicKey(g.Topic); tk != "" {
 				rootByTopicKey[tk] = g.RootID
+				topicKeyByRoot[g.RootID] = tk
 			}
 			if g.Topic != "" {
 				titleByRoot[g.RootID] = g.Topic
@@ -1127,11 +1131,21 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		}
 		s.sup.topicsMu.Unlock()
 	}
-	resolveChainRoot := func(e *Entry) string {
+	rootCompatible := func(rootID, wantTopicKey string) bool {
+		if rootID == "" {
+			return false
+		}
+		rtk := topicKeyByRoot[rootID]
+		if wantTopicKey != "" {
+			return rtk == "" || rtk == wantTopicKey
+		}
+		return rtk == ""
+	}
+	resolveChainRoot := func(e *Entry, wantTopicKey string) string {
 		if e == nil || e.ID == "" {
 			return ""
 		}
-		if r := entryRootByID[e.ID]; r != "" {
+		if r := entryRootByID[e.ID]; rootCompatible(r, wantTopicKey) {
 			return r
 		}
 		cur := e
@@ -1143,14 +1157,28 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			seen[pid] = true
+			parent := history.entry(pid)
+			if parent != nil {
+				ptk := normalizeTopicKey(history.topic(parent))
+				if wantTopicKey != "" && ptk != "" && ptk != wantTopicKey {
+					break
+				}
+				if wantTopicKey == "" && ptk != "" {
+					break
+				}
+			}
 			if r := entryRootByID[pid]; r != "" {
-				rootID = r
+				if rootCompatible(r, wantTopicKey) {
+					rootID = r
+				}
 				break
 			}
 			rootID = pid
-			cur = history.entry(pid)
+			cur = parent
 		}
-		entryRootByID[e.ID] = rootID
+		if wantTopicKey == "" || rootCompatible(rootID, wantTopicKey) {
+			entryRootByID[e.ID] = rootID
+		}
 		return rootID
 	}
 	entryTopicByID := make(map[string]string, len(entries))
@@ -1163,13 +1191,24 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 			entryTopicByID[e.ID] = tp
 			tk := normalizeTopicKey(tp)
 			if tk != "" {
-				if _, ok := rootByTopicKey[tk]; !ok {
-					rootByTopicKey[tk] = resolveChainRoot(e)
+				r := rootByTopicKey[tk]
+				if r == "" {
+					cand := resolveChainRoot(e, tk)
+					if rootCompatible(cand, tk) {
+						r = cand
+					} else {
+						r = e.ID
+					}
+					rootByTopicKey[tk] = r
+					topicKeyByRoot[r] = tk
+					if titleByRoot[r] == "" {
+						titleByRoot[r] = tp
+					}
 				}
-				entryRootByID[e.ID] = rootByTopicKey[tk]
+				entryRootByID[e.ID] = r
 			}
 		} else {
-			resolveChainRoot(e)
+			resolveChainRoot(e, "")
 		}
 	}
 	resolveEntryTopicAndRoot := func(e *Entry) (string, string) {
@@ -1180,16 +1219,25 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		if tp == "" {
 			tp = history.topic(e)
 		}
-		rootID := entryRootByID[e.ID]
 		if tp != "" {
-			if r := rootByTopicKey[normalizeTopicKey(tp)]; r != "" {
-				rootID = r
+			tk := normalizeTopicKey(tp)
+			rootID := rootByTopicKey[tk]
+			if rootID == "" {
+				if r := entryRootByID[e.ID]; rootCompatible(r, tk) {
+					rootID = r
+				} else if cand := resolveChainRoot(e, tk); rootCompatible(cand, tk) {
+					rootID = cand
+				} else {
+					rootID = e.ID
+				}
 			}
+			return tp, rootID
 		}
+		rootID := entryRootByID[e.ID]
 		if rootID == "" {
-			rootID = resolveChainRoot(e)
+			rootID = resolveChainRoot(e, "")
 		}
-		if tp == "" && rootID != "" {
+		if rootID != "" {
 			tp = titleByRoot[rootID]
 		}
 		return tp, rootID
@@ -1273,12 +1321,20 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		}
 		tk := taskItems[i]
 		tp := tk.Topic
+		tkKey := normalizeTopicKey(tp)
 		rootID := ""
-		if tp != "" {
-			rootID = rootByTopicKey[normalizeTopicKey(tp)]
-		}
-		if rootID == "" && tk.EntryID != "" {
+		if tkKey != "" {
+			rootID = rootByTopicKey[tkKey]
+			if rootID == "" && tk.EntryID != "" {
+				if r := entryRootByID[tk.EntryID]; rootCompatible(r, tkKey) {
+					rootID = r
+				}
+			}
+		} else if tk.EntryID != "" {
 			rootID = entryRootByID[tk.EntryID]
+			if rootID != "" && topicKeyByRoot[rootID] != "" {
+				tp = titleByRoot[rootID]
+			}
 		}
 		artCol.collectMarkdownText(s, rf.text, "", tp, rootID, tk.EntryID, rf.mod, true)
 	}
@@ -1291,12 +1347,19 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() {
 			continue
 		}
+		tmTopic := cleanTopic(tm.Topic)
+		tmRoot := ""
+		if tmTopic != "" {
+			tmRoot = rootByTopicKey[normalizeTopicKey(tmTopic)]
+		}
 		timerItems = append(timerItems, notebookTimer{
 			ID:      tm.ID,
 			Spec:    tm.Spec,
 			Text:    clip(oneLine(tm.Text), 96),
 			NextRun: tm.NextRun,
 			Target:  tm.Target,
+			Topic:   tmTopic,
+			RootID:  tmRoot,
 			Owner:   tm.Owner,
 		})
 		if len(timerItems) >= maxNotebookTimers {

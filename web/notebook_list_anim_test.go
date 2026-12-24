@@ -565,12 +565,21 @@ function makeMiniDOM() {
   const npSecTasks = getEl("np-sec-tasks", "SECTION");
   const npPanelThreads = getEl("np-panel-threads", "DIV");
   const thPopList = getEl("collie-threads-list", "DIV"); thPopList.className = "np-th-list th-pop-list";
+  const npWbFiles = getEl("np-wb-files", "SECTION"); npWbFiles.hidden = true;
+  const npWbFilesList = getEl("np-wb-files-list", "UL");
+  npWbFiles.appendChild(npWbFilesList);
+  const npWbTimers = getEl("np-wb-timers", "SECTION"); npWbTimers.hidden = true;
+  const npWbTimersList = getEl("np-wb-timers-list", "UL");
+  npWbTimers.appendChild(npWbTimersList);
   const npPanelPins = getEl("np-panel-pins", "DIV"); npPanelPins.hidden = true;
   const npPinsList = getEl("np-pins-list", "DIV");
-  npPanelThreads.appendChild(thPopList);
+  npPanelThreads.append(thPopList, npWbFiles, npWbTimers);
   npPanelPins.appendChild(npPinsList);
   npSecTasks.append(npPanelThreads, npPanelPins);
   const npRef = getEl("np-ref", "DIV");
+  const npSecOtherTopics = getEl("np-sec-other-topics", "SECTION"); npSecOtherTopics.hidden = true;
+  const npOtherTopicsList = getEl("np-other-topics-list", "DIV"); npOtherTopicsList.className = "np-th-list th-pop-list is-other-topics";
+  npSecOtherTopics.appendChild(npOtherTopicsList);
   const npSecPlans = getEl("np-sec-plans", "SECTION");
   const npSecFiles = getEl("np-sec-files", "SECTION");
   const npSecTimers = getEl("np-sec-timers", "SECTION");
@@ -584,7 +593,7 @@ function makeMiniDOM() {
   npSecPlans.append(npPlansList, npPlansTree);
   npSecFiles.append(npFilesList);
   npSecTimers.append(npTimersList);
-  npRef.append(npSecPlans, npSecFiles, npSecTimers);
+  npRef.append(npSecOtherTopics, npSecPlans, npSecFiles, npSecTimers);
   npBody.append(npSecTasks, npRef);
   notesPane.append(npHead, npBody);
   vCollie.append(collieTop, superBody, notesPane);
@@ -596,6 +605,8 @@ function makeMiniDOM() {
     "super-jump", "super-search", "super-search-in", "super-search-list", "toasts", "open-notes-btn",
     "open-notes-dot", "collie-threads-dot", "np-threads-cnt", "np-threads-more", "np-pins-cnt", "np-pins-more",
     "np-plans-count", "np-plans-more", "np-files-count", "np-files-more", "np-timers-count", "np-timers-more",
+    "np-wb-files-count", "np-wb-files-more", "np-wb-timers-count", "np-wb-timers-more",
+    "np-other-topics-count", "np-other-topics-more",
     "np-exp-btn", "np-date", "np-tabs", "np-tab-threads", "np-tab-pins",
     "topic-crumb", "tsb-mob-back", "tsb-pill", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err",
     "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep",
@@ -606,7 +617,7 @@ function makeMiniDOM() {
   }
 
   return {
-    doc, byId, getEl, notesPane, npBody, npRef, npSecPlans, npSecFiles, npSecTimers, thPopList,
+    doc, byId, getEl, notesPane, npBody, npRef, npSecOtherTopics, npOtherTopicsList, npSecPlans, npSecFiles, npSecTimers, thPopList,
     setRWLog: (arr) => { rwLog = arr; },
     clearAnims: () => { animLog.length = 0; },
     getAnims: () => animLog,
@@ -914,12 +925,12 @@ async function runSuite(label, appSrc) {
   assert.equal(dom.thPopList._nbAnims, null, label + ": P0-1 emptying list clears _nbAnims despite canAnim=false");
   assert.equal(animsBeforeEmpty.every((a) => a.cancelled), true, label + ": P0-1 emptying list cancels prevAnims");
 
-  // ── 5. P1-4 & P2-2 Key Uniqueness: soloSearchHtml ("fold-search") & two .np-th-calm-sep ("sep:focus" / "sep:calm") ──
+  // ── 5. P1-4 & P2-2 Key Uniqueness + main-view active/inactive FLIP & zero double-FLIP ──
   const soloFold = dom.thPopList.querySelector(".np-fold-more");
   assert.ok(soloFold, label + ": soloSearchHtml rendered when list empty & sup.earlier=true");
   assert.equal(T.nbKey(soloFold), "fold-search", label + ": P1-4 soloSearchHtml gets distinct key fold-search");
 
-  // Create active + inactive (expanded + open) with both focus sep and calm sep, plus active<->inactive move + double-FLIP check!
+  // Main-view active + inactive (expanded + open): calm sep, fold-more, fold-inact, .np-th-sec-inactive FLIP + zero double-FLIP + cross active<->inactive reuse
   T.setInactiveOpen(true);
   T.pushSup(mkSup([
     mkTopic("e1", "Focused Active", { active_workers: ["wk-1", "wk-2"], workers: ["wk-1", "wk-2"], mins: 2 }),
@@ -934,55 +945,74 @@ async function runSuite(label, appSrc) {
       { name: "wk-2", label: "W2", status: "working", topic: "Focused Active", created_at: ago(1) },
     ],
   }));
-  T.enterTopic("e1", "e11");
-  const seps = dom.thPopList.querySelectorAll(".np-th-calm-sep");
-  assert.equal(seps.length, 2, label + ": both focus and calm separators rendered");
-  assert.equal(seps[0].getAttribute("data-sep"), "focus", label + ": P2-2 first separator has data-sep=focus");
-  assert.equal(seps[1].getAttribute("data-sep"), "calm", label + ": P2-2 second separator has data-sep=calm");
-  assert.equal(T.nbKey(seps[0]), "sep:focus", label + ": P2-2 unique key sep:focus");
-  assert.equal(T.nbKey(seps[1]), "sep:calm", label + ": P2-2 unique key sep:calm");
+  const mainSeps = dom.thPopList.querySelectorAll(".np-th-calm-sep");
+  assert.equal(mainSeps.length, 1, label + ": main view renders calm separator");
+  assert.equal(mainSeps[0].getAttribute("data-sep"), "calm", label + ": P2-2 calm separator has data-sep=calm");
+  assert.equal(T.nbKey(mainSeps[0]), "sep:calm", label + ": P2-2 unique key sep:calm");
   const extraFold = dom.thPopList.querySelector(".np-fold-more:not(.np-th-inactive-fold)");
   const inactFold = dom.thPopList.querySelector(".np-th-inactive-fold");
   assert.equal(T.nbKey(extraFold), "fold-more", label + ": P1-4 extraActive fold key is fold-more");
   assert.equal(T.nbKey(inactFold), "fold-inact", label + ": P1-4 inactive fold key is fold-inact");
-
-  // ── 6. P1-2 Focused .th-wk-list > li FLIP & .th-wk-dot preservation + P1-3 zero double-FLIP on open inactive cards ──
-  const wkList = dom.thPopList.querySelector(".th-wk-list");
-  const wkLi1 = wkList.children[0], wkLi2 = wkList.children[1];
-  const wkDot1 = wkLi1.querySelector(".th-wk-dot");
-  let wkDotDetaches = 0;
-  wkDot1._onDotDetach = () => { wkDotDetaches++; };
   const secInact = dom.thPopList.querySelector(".np-th-sec-inactive");
   const histCard1 = secInact.querySelectorAll(".th-card")[0];
   const histCard2 = secInact.querySelectorAll(".th-card")[1];
+  const origHistCard = histCard1;
+  const origHistDot = origHistCard.querySelector(".th-pop-dot");
   dom.clearAnims();
-
-  // Add a blocked worker wk-0 -> sorts to index 0, shifting wkLi1 & wkLi2 down + shifting secInact down!
+  // Add a new active topic -> shifts .np-th-sec-inactive down without double-FLIP on its children
   T.pushSup(mkSup([
-    mkTopic("e1", "Focused Active", { active_workers: ["wk-1", "wk-2", "wk-0"], workers: ["wk-1", "wk-2", "wk-0"], mins: 2 }),
+    mkTopic("e1", "Focused Active", { active_workers: ["wk-1", "wk-2"], workers: ["wk-1", "wk-2"], mins: 2 }),
     mkTopic("e2", "Urgent Row", { unread: true, latest_role: "collie", mins: 3 }),
+    mkTopic("e2b", "Second Urgent", { unread: true, latest_role: "collie", mins: 2 }),
     mkTopic("e3", "Calm Row", { mins: 4 }),
     mkTopic("e4", "Extra Calm", { mins: 5 }),
     mkTopic("e9", "Hist One", { closed: true, mins: 80 }),
     mkTopic("e10", "Hist Two", { closed: true, mins: 90 }),
   ], {
     workers: [
-      { name: "wk-0", label: "W0 Blocked", status: "blocked", topic: "Focused Active", created_at: ago(1) },
       { name: "wk-1", label: "W1", status: "working", topic: "Focused Active", created_at: ago(2) },
       { name: "wk-2", label: "W2", status: "working", topic: "Focused Active", created_at: ago(1) },
     ],
   }));
-  const wkAnims = [...dom.getAnims()];
-  assert.equal(wkDotDetaches, 0, label + ": focused .th-wk-dot preserved without detaching");
-  assert.ok(wkAnims.some((a) => a.el === wkLi1 && a.keyframes[0].transform), label + ": P1-2 focused .th-wk-list > li sibling receives FLIP");
-  assert.ok(wkAnims.some((a) => a.el === wkLi2 && a.keyframes[0].transform), label + ": P1-2 second focused worker li receives FLIP");
-  assert.ok(wkAnims.some((a) => a.el === secInact && a.keyframes[0].transform), label + ": open .np-th-sec-inactive receives FLIP");
-  assert.equal(wkAnims.some((a) => a.el === histCard1 || a.el === histCard2), false, label + ": P1-3 child .th-card inside open .np-th-sec-inactive gets ZERO double FLIP");
+  const inactAnims = [...dom.getAnims()];
+  assert.ok(inactAnims.some((a) => a.el === secInact && a.keyframes[0].transform), label + ": open .np-th-sec-inactive receives FLIP");
+  assert.equal(inactAnims.some((a) => a.el === histCard1 || a.el === histCard2), false, label + ": P1-3 child .th-card inside open .np-th-sec-inactive gets ZERO double FLIP");
 
   // ── 7. P1-3 Cross active <-> inactive card pool reuse ──
   T.stopTrans();
-  const origHistCard = histCard1;
-  const origHistDot = origHistCard.querySelector(".th-pop-dot");
+  T.pushSup(mkSup([
+    mkTopic("e1", "Focused Active", { active_workers: ["wk-1", "wk-2"], workers: ["wk-1", "wk-2"], mins: 2 }),
+    mkTopic("e9", "Hist One Revived", { unread: true, latest_role: "collie", mins: 0 }),
+    mkTopic("e2", "Urgent Row", { unread: true, latest_role: "collie", mins: 3 }),
+    mkTopic("e3", "Calm Row", { mins: 4 }),
+    mkTopic("e4", "Extra Calm", { mins: 5 }),
+    mkTopic("e10", "Hist Two", { closed: true, mins: 90 }),
+  ], {
+    workers: [
+      { name: "wk-1", label: "W1", status: "working", topic: "Focused Active", created_at: ago(2) },
+      { name: "wk-2", label: "W2", status: "working", topic: "Focused Active", created_at: ago(1) },
+    ],
+  }));
+  const revivedCard = [...dom.thPopList.children].find((c) => c.classList.contains("th-card") && c.querySelector("[data-th-pick]")?.getAttribute("data-th-pick") === "e9");
+  assert.equal(revivedCard, origHistCard, label + ": P1-3 inactive card e9 reused into active list");
+  assert.equal(revivedCard.querySelector(".th-pop-dot"), origHistDot, label + ": P1-3 .th-pop-dot preserved across inactive -> active move");
+
+  // ── 6. P1-2 Topic-mode two-zone split + Focused .th-wk-list > li FLIP & .th-wk-dot preservation ──
+  T.stopTrans();
+  T.enterTopic("e1", "e11");
+  assert.equal(dom.thPopList.querySelectorAll(".th-card").length, 1, label + ": topic mode keeps ONLY focused topic card in upper thPopList");
+  assert.ok(dom.npOtherTopicsList.querySelectorAll(".th-card").length >= 4, label + ": topic mode moves remaining active & history topics into lower npOtherTopicsList");
+  const otherSeps = dom.npOtherTopicsList.querySelectorAll(".np-th-calm-sep");
+  assert.equal(otherSeps.length, 1, label + ": lower other-topics list keeps calm separator");
+  assert.equal(otherSeps[0].getAttribute("data-sep"), "calm", label + ": lower calm separator has data-sep=calm");
+  const wkList = dom.thPopList.querySelector(".th-wk-list");
+  const wkLi1 = wkList.children[0], wkLi2 = wkList.children[1];
+  const wkDot1 = wkLi1.querySelector(".th-wk-dot");
+  let wkDotDetaches = 0;
+  wkDot1._onDotDetach = () => { wkDotDetaches++; };
+  dom.clearAnims();
+
+  // Add a blocked worker wk-0 -> sorts to index 0, shifting wkLi1 & wkLi2 down!
   T.pushSup(mkSup([
     mkTopic("e1", "Focused Active", { active_workers: ["wk-1", "wk-2", "wk-0"], workers: ["wk-1", "wk-2", "wk-0"], mins: 2 }),
     mkTopic("e9", "Hist One Revived", { unread: true, latest_role: "collie", mins: 0 }),
@@ -997,9 +1027,10 @@ async function runSuite(label, appSrc) {
       { name: "wk-2", label: "W2", status: "working", topic: "Focused Active", created_at: ago(1) },
     ],
   }));
-  const revivedCard = [...dom.thPopList.children].find((c) => c.classList.contains("th-card") && c.querySelector("[data-th-pick]")?.getAttribute("data-th-pick") === "e9");
-  assert.equal(revivedCard, origHistCard, label + ": P1-3 inactive card e9 reused into active list");
-  assert.equal(revivedCard.querySelector(".th-pop-dot"), origHistDot, label + ": P1-3 .th-pop-dot preserved across inactive -> active move");
+  const wkAnims = [...dom.getAnims()];
+  assert.equal(wkDotDetaches, 0, label + ": focused .th-wk-dot preserved without detaching");
+  assert.ok(wkAnims.some((a) => a.el === wkLi1 && a.keyframes[0].transform), label + ": P1-2 focused .th-wk-list > li sibling receives FLIP");
+  assert.ok(wkAnims.some((a) => a.el === wkLi2 && a.keyframes[0].transform), label + ": P1-2 second focused worker li receives FLIP");
 
   // ── 8. P2-1 layoutSig precision: collapsed 7->8 normal workers must NOT false-trigger FLIP; toggle li FLIPs on worker change ──
   T.stopTrans();

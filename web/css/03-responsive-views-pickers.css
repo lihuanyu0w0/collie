@@ -3479,10 +3479,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   width: 2px; border-radius: 2px; background: var(--fg); opacity: .78;
   pointer-events: none;
 }
-.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title {
+.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title,
+.np-th-list.is-other-topics .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title {
   color: var(--fg-2);
 }
-.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-row-wrap:hover .th-pop-title {
+.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-row-wrap:hover .th-pop-title,
+.np-th-list.is-other-topics .th-row-wrap:hover .th-pop-title {
   color: var(--fg);
 }
 @media (hover: hover) {
@@ -3794,14 +3796,20 @@ html.is-idle .th-pop-dot.is-worker::after {
 }
 .th-wk-sub.is-exp.has-hint { grid-template-columns: 10px minmax(0, 1fr) auto; }
 .th-wk-sub.is-exp:hover, .th-wk-sub.is-exp.is-stuck { color: var(--fg); }
+.th-wk-sub.is-exp.is-done { color: var(--fg-3); }
+.th-wk-sub.is-exp.is-done:hover { color: var(--fg-2); }
 .th-wk-dot {
   width: 5px; height: 5px; border-radius: 50%; justify-self: center;
   background: var(--fg-2); opacity: .78; pointer-events: none;
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 8%, transparent);
 }
+.th-wk-dot.is-done {
+  background: transparent; opacity: .78;
+  box-shadow: inset 0 0 0 1.25px var(--fg-3);
+}
 .th-wk-dot.is-stuck { width: 5.5px; height: 5.5px; opacity: 1; background: var(--danger); box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent); }
-@media (prefers-reduced-motion: no-preference) { .th-wk-dot:not(.is-stuck) { animation: auto-queue-breathe 2.4s ease-in-out infinite; } }
-html:is(.is-bg, .is-idle) .th-wk-dot:not(.is-stuck) { animation: none; }
+@media (prefers-reduced-motion: no-preference) { .th-wk-dot:not(.is-stuck):not(.is-done) { animation: auto-queue-breathe 2.4s ease-in-out infinite; } }
+html:is(.is-bg, .is-idle) .th-wk-dot:not(.is-stuck):not(.is-done) { animation: none; }
 .th-wk-hint {
   flex: none; justify-self: end; white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis;
   font: 450 10px/1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--fg-3); pointer-events: none;
@@ -3878,7 +3886,7 @@ html:is(.is-bg, .is-idle) .th-wk-dot:not(.is-stuck) { animation: none; }
   .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
   .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after { background: CanvasText; border: 0; opacity: 1; }
   .th-pop-dot.is-waiting { background: transparent; border: 1.25px solid CanvasText; box-shadow: none; forced-color-adjust: none; }
-  .th-pop-dot.is-idle, .np-dot.is-idle { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-idle, .np-dot.is-idle, .th-wk-dot.is-done { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
   .np-task-ring .np-ring-tr { stroke: GrayText; opacity: .45; forced-color-adjust: none; }
   .np-task-ring .np-ring-fl, .np-task-ring.is-done .np-ring-chk { stroke: CanvasText; opacity: 1; forced-color-adjust: none; }
   .np-th-calm-sep { background: transparent; border-top: 1px solid GrayText; }

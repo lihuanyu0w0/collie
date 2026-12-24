@@ -52,19 +52,24 @@
     const ms = Date.parse(s);
     return Number.isFinite(ms) && ms > 0 ? s : "";
   }
+  const RECENT_DONE_WORKER_MS = 24 * 60 * 60 * 1000, MAX_RECENT_DONE_WORKERS = 3;
   var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null, _nbWkExpRoot = "";
   const wkCreatedMs = (w, a) => (a && typeof liveCreatedMs === "function" ? liveCreatedMs(a) : 0) || toValidTs(w?.created_at);
   function notebookWorkerMetaText(wk, now = Date.now()) {
-    if (!wk) return { text: "", isStuck: false };
+    if (!wk) return { text: "", isStuck: false, isDone: false };
+    if (wk.isRecentDone) {
+      const el = wk.doneAt ? formatCompactElapsed(wk.doneAt, now) : "";
+      return { text: el ? tx("notes.workerDoneAt", "", { t: el }) : tx("notes.workerDoneCue"), isStuck: false, isDone: true };
+    }
     const st = String(wk.status || ""), el = wk.createdAt ? formatCompactElapsed(wk.createdAt, now) : "";
-    if (isWorkerStuckStatus(wk)) return { text: STATUS_LABEL[st === "blocked" ? "blocked" : "error"] || tx("notes.stuckCue"), isStuck: true };
+    if (isWorkerStuckStatus(wk)) return { text: STATUS_LABEL[st === "blocked" ? "blocked" : "error"] || tx("notes.stuckCue"), isStuck: true, isDone: false };
     const td = wk.todo;
     if (td?.total > 0) {
       const r = `${td.step > 0 ? Math.min(td.total, td.step) : Math.min(td.total, td.done)}/${td.total}`;
-      return { text: el ? `${r} · ${el}` : r, isStuck: false };
+      return { text: el ? `${r} · ${el}` : r, isStuck: false, isDone: false };
     }
-    if (st === "retrying") { const rl = STATUS_LABEL.retrying || tx("st.retrying"); return { text: el ? `${rl} · ${el}` : rl, isStuck: false }; }
-    return { text: el, isStuck: false };
+    if (st === "retrying") { const rl = STATUS_LABEL.retrying || tx("st.retrying"); return { text: el ? `${rl} · ${el}` : rl, isStuck: false, isDone: false }; }
+    return { text: el, isStuck: false, isDone: false };
   }
   function syncNotebookPendingIndicators(unifiedTotalOverride = null, blockedCountOverride = null) {
     const total = unifiedTotalOverride === null ? unifiedPendingCount() : Math.max(0, Number(unifiedTotalOverride) || 0);
@@ -134,6 +139,37 @@
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
       const progress = topic.progress, isStub = th.totalCount < 3 && !inProgress && !progress;
       const isCur = !!curRoot && (topic.root_id === curRoot || (curKey && th.topicKey === curKey));
+      let recentDoneWorkers = null;
+      if (isCur) {
+        const activeSet = new Set(activeWorkers.map((w) => w.name)), seenDone = new Set(), doneList = [];
+        const considerDone = (name) => {
+          const wn = String(name || "").trim();
+          if (!wn || activeSet.has(wn) || seenDone.has(wn)) return;
+          seenDone.add(wn);
+          const link = topic.worker_links?.[wn];
+          if (link && link.owns === false) return;
+          const w = workerByName.get(wn);
+          if (!w) return;
+          const wTk = normalizeTopicKey(w.topic || "");
+          if (th.topicKey && wTk && wTk !== th.topicKey) return;
+          const st = String(w.status || "").toLowerCase();
+          if (!(w.ended || w.stopped || st === "done" || st === "idle" || st === "gone" || st === "failed")) return;
+          const doneAt = toValidTs(w.report_at) || toValidTs(w.ended_at) || toValidTs(w.created_at);
+          if (!doneAt || now - doneAt > RECENT_DONE_WORKER_MS) return;
+          doneList.push({
+            name: wn, label: w.label || "", status: st || "done", ended: true, isRecentDone: true,
+            createdAt: wkCreatedMs(w, null), doneAt, note: w.note || w.last_report || "",
+          });
+        };
+        for (const n of topic.workers || []) considerDone(n);
+        if (th.topicKey) {
+          for (const w of sup.workers || []) if (w?.name && normalizeTopicKey(w.topic || "") === th.topicKey) considerDone(w.name);
+        }
+        if (doneList.length) {
+          doneList.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0) || a.name.localeCompare(b.name));
+          recentDoneWorkers = doneList.slice(0, MAX_RECENT_DONE_WORKERS);
+        }
+      }
       if (isStub && !unread && !th.topic && !isPinned && !isCur) continue;
       const latestAt = toValidTs(th.latest?.at), recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
       if (recent) nextExpireAt = Math.min(nextExpireAt || (latestAt + recentMs), latestAt + recentMs);
@@ -144,7 +180,7 @@
             : hasWaitingTimer ? 4
               : progress && progress.done < progress.total ? 5 : recent ? 5.5 : progress ? 6 : isStub ? 8 : 7;
       allRows.push({ th, tier, isClosed, isPinned, isStub, pending, pendingKind, unread, hasCollieBusy,
-        hasBlockedWorker, hasActiveWorker, activeWorkers, hasWaitingTimer, waitingTimerNextRun, latestAt,
+        hasBlockedWorker, hasActiveWorker, activeWorkers, recentDoneWorkers, hasWaitingTimer, waitingTimerNextRun, latestAt,
         isRecentlyActive: recent, inProgress, progress,
         urgentTargetId: (hasBlockedWorker ? topic.focus_id : pendingTargetId) || th.latest.id || th.rootId,
       });
@@ -203,7 +239,7 @@
   }
   function _nbPlace(parent, node, ref) {
     if (node === ref) return;
-    if (node.isConnected && parent.isConnected && typeof parent.moveBefore === "function") { try { parent.moveBefore(node, ref); return; } catch {} }
+    if (node.isConnected && parent.isConnected && typeof parent.moveBefore === "function" && !node.matches?.(":hover")) { try { parent.moveBefore(node, ref); return; } catch {} }
     parent.insertBefore(node, ref);
   }
   const _nbIsSvg = (el) => el?.namespaceURI === "http://www.w3.org/2000/svg" || el?.tagName?.toUpperCase?.() === "SVG";
@@ -342,16 +378,35 @@
     }
   }
 
+  function _nbMorphContainer(target, html) {
+    if (!target) return;
+    const canRealDom = typeof document !== "undefined" && typeof document.createElement === "function"
+      && typeof target.insertBefore === "function" && typeof target.removeChild === "function" && typeof target.querySelectorAll === "function";
+    if (!canRealDom) { target.innerHTML = html; return; }
+    const tmp = document.createElement("div");
+    if (typeof tmp.isEqualNode !== "function" || typeof tmp.hasAttribute !== "function") { target.innerHTML = html; return; }
+    tmp.innerHTML = html;
+    if (!tmp.children || (html.trim() && !tmp.children.length)) { target.innerHTML = html; return; }
+    const cardPool = new Map();
+    for (const c of target.querySelectorAll(".th-card")) { const k = _nbKey(c); if (k && !cardPool.has(k)) cardPool.set(k, c); }
+    _nbMorphChildren(target, tmp, { cardPool, claimed: new Set(), entered: null });
+  }
+
   function renderCollieThreadsMenu(threadInfo, allEntries) {
     if (!thPopList) return;
     const now = Date.now(), curRoot = activeThreadRoot || "";
     if (_nbWkExpRoot && _nbWkExpRoot !== curRoot) _nbWkExpRoot = "";
     const wkExp = !!(curRoot && _nbWkExpRoot === curRoot);
+    const expNow = typeof isNotebookExpanded === "function" ? isNotebookExpanded() : !!notesPane?.classList?.contains?.("is-expanded");
+    const topicModeNow = typeof isNotebookTopicMode === "function" ? isNotebookTopicMode() : false;
     const topics = sup.topics || [], { byName: workerByName } = getWorkerLookup(), agentByName = getAgentByName();
     const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
     if (_nextTopicRecentExpireAt && now > _nextTopicRecentExpireAt) invalidateCollieThreadsMenu({ keepDomSig: true });
     const cold = isNotebookColdLoading();
+    const endedWkSig = curRoot
+      ? (sup.workers || []).filter((w) => w && (w.ended || w.stopped || w.status === "done" || w.status === "idle")).map((w) => `${w.name}:${w.status || ""}:${w.topic || ""}:${w.report_at || w.ended_at || ""}`).join(",")
+      : "";
     const input = [
       topicRenderKey(),
       [...pendingById].map(([id, k]) => id + ":" + k).join(",") + "|" + [[...dismissedLocal].join(","), [...pickedReplyOpts.keys()].join(","), pendingSays.length ? String(pendingSays.at(-1)?._localId || pendingSays.length) : ""].join(";"),
@@ -359,7 +414,8 @@
         const w = workerByName.get(n), a = agentByName.get(n), td = a?.todo;
         return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
       }).join(",")).join(";"),
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      endedWkSig,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, topicModeNow && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
@@ -368,14 +424,21 @@
     const { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, nextExpireAt } = nbData;
     _nextTopicRecentExpireAt = nextExpireAt;
     const hasFocused = !!focusedRow;
+    const splitTopicZones = !!(hasFocused && topicModeNow && typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl);
     const cntEl = $("#np-threads-cnt"), cntTxt = activeRows.length ? String(activeRows.length) : "";
     _nbTopicStuckRows = activeRows.filter((r) => r.hasBlockedWorker).length;
     _nbTopicPendingRows = activeRows.filter((r) => r.pending).length;
     _nbTopicUnreadRows = activeRows.filter((r) => r.unread).length;
     _hasAnyTopicUnread = _nbTopicUnreadRows > 0;
-    const focusedMeta = focusedRow?.activeWorkers?.map((wk) => `${wk.name}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
+    const focusedWksSorted = hasFocused
+      ? [
+          ...(focusedRow.activeWorkers || []).slice().sort((a, b) => (isWorkerStuckStatus(b) ? 1 : 0) - (isWorkerStuckStatus(a) ? 1 : 0)),
+          ...(focusedRow.recentDoneWorkers || []),
+        ]
+      : null;
+    const focusedMeta = focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, wkExp ? 1 : 0, focusedMeta,
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, splitTopicZones ? 1 : 0, splitTopicZones && expNow ? 1 : 0, splitTopicZones && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (typeof syncTopicStageUI === "function") syncTopicStageUI(null, nbData); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -384,15 +447,14 @@
       else { syncMeta(true); return; }
     }
     const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
-    const focusedWksSorted = hasFocused && focusedRow.activeWorkers?.length
-      ? [...focusedRow.activeWorkers].sort((a, b) => (isWorkerStuckStatus(b) ? 1 : 0) - (isWorkerStuckStatus(a) ? 1 : 0))
-      : null;
-    const exp = typeof isNotebookExpanded === "function" ? isNotebookExpanded() : !!notesPane?.classList?.contains?.("is-expanded");
+    const exp = expNow;
     const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`;
-    const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted ? "0"
+    const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted?.length ? "0"
       : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
     const hadPrevSig = !!thPopSig;
-    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${exp && inactiveThreadsOpen ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
+    const layoutSig = splitTopicZones
+      ? `T|${focusedRow.th?.rootId || ""}|${focusedWkSig}|${wkExp ? 1 : 0}|${rowLayoutKey(focusedRow)}`
+      : `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${exp && inactiveThreadsOpen ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
     const layoutChanged = hadPrevSig && layoutSig !== _lastThPopLayoutSig;
     const paneVisible = sidePaneActiveMode === "threads" && notesOpen && !notesPane?.classList?.contains?.("is-hidden");
     const inOuterTrans = !!(_inNotebookTransition || _npTrans || _inNotebookColdReveal || _inNotebookSilentUpdate);
@@ -409,6 +471,11 @@
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
     if (!allRows.length) {
       _npHasExtraThreads = false;
+      if (typeof _npHasOtherTopics !== "undefined") {
+        _npHasOtherTopics = false;
+        _npOtherTopicsExtras = _npOtherTopicsTotal = _npOtherTopicsActiveExtra = _npOtherTopicsHistExtra = 0;
+      }
+      if (typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && npOtherTopicsListEl.innerHTML) npOtherTopicsListEl.innerHTML = "";
       _nbAnimateListUpdate((cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml), { canAnim: false, keepAnims: false });
       _npDomGen++;
       syncNotebookExpanded();
@@ -446,9 +513,10 @@
         const wks = focusedWksSorted;
         const over = wks.length > 6, vis = over && !wkExp ? wks.slice(0, 5) : wks;
         const items = vis.map((wk) => {
-          const st = isWorkerStuckStatus(wk), { disp, head } = wkInfo(wk), meta = notebookWorkerMetaText(wk, now);
+          const st = !wk.isRecentDone && isWorkerStuckStatus(wk), isDone = !!wk.isRecentDone;
+          const { disp, head } = wkInfo(wk), meta = notebookWorkerMetaText(wk, now);
           const tip = [head, wk.todo?.current || wk.note, meta.text, tx("notes.workerRunDetailsTitle")].filter(Boolean).join(" · ");
-          return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}" title="${esc(tip)}"><span class="th-wk-dot${st ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? " is-stuck" : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
+          return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${isDone ? " is-done" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}"${isDone ? ' data-th-worker-done="1"' : ""} title="${esc(tip)}"><span class="th-wk-dot${st ? " is-stuck" : ""}${isDone ? " is-done" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? " is-stuck" : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
         }).join("");
         const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(curRoot || th.rootId)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
         workerSubHtml = `<ul class="th-wk-list" role="list">${items}${more}</ul>`;
@@ -479,6 +547,59 @@
       const tip = crossDayDate && fullDateTip ? `${baseTip} · ${fullDateTip}` : baseTip;
       return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><div class="th-pop-main${cueHtml ? " has-cue" : ""}">${leadHtml}<div class="th-title-box"><div class="th-pop-title">${esc(dispTitle)}</div>${pinMarkHtml}</div>${cueHtml}</div>${previewHtml}</button>${renameBtnHtml}${pinBtnHtml}</div>${workerSubHtml}</div>`;
     };
+    const searchHistLabel = tx("notes.searchHistoryTopics");
+    const moreHistBtnHtml = (shownInactive.length < inactiveRows.length || sup.earlier)
+      ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory"))}</span></button>` : "";
+    const buildInactiveInner = (isSolo, forceOpen = false, listRows = shownInactive, totalCount = inactiveRows.length) => {
+      const inactOpen = !!(forceOpen || inactiveThreadsOpen);
+      const moreHistHtml = (listRows.length < totalCount || sup.earlier)
+        ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory"))}</span></button>` : "";
+      return `<div class="np-th-sec-inactive${isSolo ? " is-solo" : ""}${inactOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(tx("notes.historyThreads", "历史话题"))}</span></span><span class="np-sub">${totalCount}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${listRows.map((r) => renderRow(r, false)).join("")}</div>${moreHistHtml}</div></div></div>`;
+    };
+
+    if (splitTopicZones) {
+      _npHasExtraThreads = false;
+      const otherActive = shownActive.filter((r) => r !== focusedRow);
+      const otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow);
+      const otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
+      const otherLimit = exp ? 3 : 2;
+      const extraOther = otherActive.slice(otherLimit);
+      const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5);
+      const otherCalmIdx = otherCalmCi > 0 ? otherCalmCi : -1;
+      const renderOtherSlice = (slice, off) => slice.map((r, i) => {
+        const sep = (otherCalmIdx > 0 && off + i === otherCalmIdx) ? "calm" : "";
+        return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, false);
+      }).join("");
+      const otherActiveHtml = otherActive.length
+        ? renderOtherSlice(otherActive.slice(0, otherLimit), 0)
+          + (extraOther.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderOtherSlice(extraOther, otherLimit)}</div></div></div>` : "")
+        : "";
+      const otherHistForceOpen = typeof _npOtherTopicsOpenHist !== "undefined" && !!_npOtherTopicsOpenHist;
+      const otherInactiveHtml = otherShownInactive.length
+        ? (otherActive.length > 0
+            ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner">${buildInactiveInner(false, otherHistForceOpen, otherShownInactive, otherInactiveAll.length)}</div></div>`
+            : buildInactiveInner(true, otherHistForceOpen, otherShownInactive, otherInactiveAll.length))
+        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
+      _npHasOtherTopics = otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier;
+      _npOtherTopicsTotal = otherActive.length + otherInactiveAll.length;
+      _npOtherTopicsActiveExtra = extraOther.length;
+      _npOtherTopicsHistExtra = otherActive.length > 0 ? otherShownInactive.length : 0;
+      _npOtherTopicsExtras = extraOther.length + (otherActive.length > 0 ? otherShownInactive.length : 0);
+      if (typeof npOtherTopicsCountEl !== "undefined" && npOtherTopicsCountEl) {
+        npOtherTopicsCountEl.textContent = _npOtherTopicsTotal > 0 ? String(_npOtherTopicsTotal) : "";
+      }
+      _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });
+      _nbMorphContainer(npOtherTopicsListEl, otherActiveHtml + otherInactiveHtml);
+      _npDomGen++;
+      syncNotebookExpanded();
+      return;
+    }
+
+    if (typeof _npHasOtherTopics !== "undefined") {
+      _npHasOtherTopics = false;
+      _npOtherTopicsExtras = _npOtherTopicsTotal = _npOtherTopicsActiveExtra = _npOtherTopicsHistExtra = 0;
+    }
+    if (typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && npOtherTopicsListEl.innerHTML) npOtherTopicsListEl.innerHTML = "";
     const extraActive = shownActive.slice(THREADS_COMPACT_ACTIVE);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
     if (npThreadsMoreEl && _npHasExtraThreads) {
@@ -495,17 +616,14 @@
       ? renderActiveSlice(shownActive.slice(0, THREADS_COMPACT_ACTIVE), 0)
         + (extraActive.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>` : "")
       : `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
-    const searchHistLabel = tx("notes.searchHistoryTopics");
-    const moreHistBtnHtml = (shownInactive.length < inactiveRows.length || sup.earlier)
-      ? `<button type="button" class="np-th-search-more" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchMoreHistory"))}</span></button>` : "";
     const inactiveSecHtml = shownInactive.length
-      ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner"><div class="np-th-sec-inactive${shownActive.length === 0 ? " is-solo" : ""}${inactiveThreadsOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactiveThreadsOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(tx("notes.historyThreads", "历史话题"))}</span></span><span class="np-sub">${inactiveRows.length}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactiveThreadsOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${shownInactive.map((r) => renderRow(r, false)).join("")}</div>${moreHistBtnHtml}</div></div></div></div></div>`
+      ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner">${buildInactiveInner(shownActive.length === 0)}</div></div>`
       : soloSearchHtml;
     _nbAnimateListUpdate(activeRowsHtml + inactiveSecHtml, { canAnim: canListAnim, keepAnims });
     _npDomGen++;
     syncNotebookExpanded();
   }
-  thPopList?.addEventListener("click", (e) => {
+  function handleNotebookThreadListClick(e) {
     if (e.target.closest(".th-inline-form")) return;
     const hit = (s) => e.target.closest(s);
     if (hit("[data-th-search]")) { stopEv(e); if (typeof openSuperSearchForTopics === "function") openSuperSearchForTopics(); return; }
@@ -517,14 +635,19 @@
     if (toggleBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const willOpen = !inactiveThreadsOpen, sec = toggleBtn.closest?.(".np-th-sec-inactive");
+      const sec = toggleBtn.closest?.(".np-th-sec-inactive");
+      const inOther = !!(typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && sec && npOtherTopicsListEl.contains?.(sec));
+      const willOpen = !((inOther && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist) || inactiveThreadsOpen);
       const mutate = () => {
+        if (inOther && typeof _npOtherTopicsOpenHist !== "undefined" && _npOtherTopicsOpenHist && !willOpen) {
+          _npOtherTopicsOpenHist = false;
+        }
         inactiveThreadsOpen = willOpen;
         store.set("notesInactiveThreadsOpen", inactiveThreadsOpen);
-        sec?.classList?.toggle("is-open", inactiveThreadsOpen);
-        toggleBtn.setAttribute?.("aria-expanded", inactiveThreadsOpen ? "true" : "false");
+        sec?.classList?.toggle("is-open", willOpen);
+        toggleBtn.setAttribute?.("aria-expanded", willOpen ? "true" : "false");
         const body = sec?.querySelector?.(".np-th-inactive-body");
-        if (body) { if ("inert" in body) body.inert = !inactiveThreadsOpen; body.setAttribute?.("aria-hidden", inactiveThreadsOpen ? "false" : "true"); }
+        if (body) { if ("inert" in body) body.inert = !willOpen; body.setAttribute?.("aria-hidden", willOpen ? "false" : "true"); }
       };
       if (typeof runNotebookTransition === "function") runNotebookTransition(mutate, { isCollapse: !willOpen, revealEl: willOpen ? (sec?.querySelector?.(".np-th-inactive-body-inner") || null) : null, revealCls: "is-np-reveal" });
       else { mutate(); if (typeof scheduleNotebookScrollEdge === "function") scheduleNotebookScrollEdge(); }
@@ -548,13 +671,16 @@
     const item = hit("[data-th-pick]");
     if (!item) return;
     e.stopPropagation();
+    if (e.detail > 0) item.blur?.();
     const rootId = item.dataset.thPick, rowTopic = topicDisp(item.dataset.thTopic || "");
     if (activeThreadRoot && ((rootId && rootId === activeThreadRoot) || (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
     if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false }); return; }
     const latestId = item.dataset.thLatest || "", coexist = isWideNotesViewport();
     if (!coexist) DrawerShell.clearNotesOverlay({ sync: true });
     enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(coexist ? { focusInput: false } : {}) });
-  });
+  }
+  thPopList?.addEventListener("click", handleNotebookThreadListClick);
+  if (typeof npOtherTopicsListEl !== "undefined") npOtherTopicsListEl?.addEventListener("click", handleNotebookThreadListClick);
 
 
   function escRegex(s) {
@@ -647,19 +773,24 @@
     return rec;
   }
   function setNbLoading(rootId = "", fallbackTopic = "") {
-    if (!thPopList) return;
-    for (const el of thPopList.querySelectorAll?.(".th-pop-item.is-loading") || []) el.classList.remove("is-loading");
+    const hosts = [thPopList, typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl : null].filter(Boolean);
+    if (!hosts.length) return;
+    for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item.is-loading") || []) el.classList.remove("is-loading");
     if (!rootId && !fallbackTopic) return;
     const tk = normalizeTopicKey(fallbackTopic);
-    for (const el of thPopList.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
-      if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) { el.classList.add("is-loading"); break; }
+    for (const h of hosts) {
+      for (const el of h.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
+        if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) { el.classList.add("is-loading"); return; }
+      }
     }
   }
   function syncNbActiveCls(rootId = "") {
-    for (const el of thPopList?.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
-      const on = !!rootId && el.dataset?.thPick === rootId;
-      el.classList.toggle("active", on); el.setAttribute?.("aria-pressed", on ? "true" : "false");
-      el.closest?.(".th-row-wrap")?.classList?.toggle("is-active", on);
+    for (const h of [thPopList, typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl : null]) {
+      for (const el of h?.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
+        const on = !!rootId && el.dataset?.thPick === rootId;
+        el.classList.toggle("active", on); el.setAttribute?.("aria-pressed", on ? "true" : "false");
+        el.closest?.(".th-row-wrap")?.classList?.toggle("is-active", on);
+      }
     }
   }
   function scheduleDeferredThreadsMenuRender() {
@@ -1105,6 +1236,7 @@
     syncThreadTopicTail();
     const curTopic = activeThreadTopic();
     if (curTopic) tsLRUSave({ revision, topic: curTopic }, tdEntries);
+    if (curTopic && activeThreadRoot && typeof syncNotebookActiveArtifactMarks === "function") syncNotebookActiveArtifactMarks();
     return curTopic;
   }
   async function fetchThreadTopic(key, value, stillCurrent, direction = "", fetchOpts = null) {
@@ -1247,6 +1379,12 @@
     clearStageTransient();
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 170 : 200;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
+    if (prev !== canonRoot) {
+      _nbWkExpRoot = "";
+      if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
+      if (typeof _npOtherTopicsOpenHist !== "undefined") _npOtherTopicsOpenHist = false;
+      if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
+    }
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
@@ -1339,6 +1477,9 @@
     clearStageTransient();
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
     activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = _nbWkExpRoot = "";
+    if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
+    if (typeof _npOtherTopicsOpenHist !== "undefined") _npOtherTopicsOpenHist = false;
+    if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
@@ -1609,7 +1750,10 @@
       st.itemBtn.removeAttribute?.("aria-hidden");
     }
     renderCollieThreadsMenu();
-    if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") focusNS(thPopList?.querySelector?.(`.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`));
+    if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") {
+      const sel = `.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`;
+      focusNS(thPopList?.querySelector?.(sel) || (typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl?.querySelector?.(sel) : null));
+    }
   }
   function startNotesTopicRename(btn, opts = {}) {
     const wrap = !globalThis.__collieDemo ? btn?.closest?.(".th-row-wrap") : null;

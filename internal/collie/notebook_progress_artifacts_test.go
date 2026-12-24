@@ -350,3 +350,108 @@ func TestSuperTopicViewTailParamOpensLatestPage(t *testing.T) {
 			tailPage.HasOlder, tailPage.HasNewer, tailPage.Entries[len(tailPage.Entries)-1].ID)
 	}
 }
+
+func TestNotebookArtifactTopicRootIsolationAndTimerTopicExport(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+
+	now := time.Now().Truncate(time.Second)
+	outDir := filepath.Join(sp.dir, "reports")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sharedPath := filepath.Join(outDir, "shared-checklist.md")
+	otherPath := filepath.Join(outDir, "other-report.md")
+	if err := os.WriteFile(sharedPath, []byte("# 共享核查清单\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherPath, []byte("# 隔壁话题报告\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cross-topic reply chain:
+	// - e1/e2 belong to TopicA (root e1).
+	// - e3 explicitly switches to TopicB while quoting e1 (Re.Entry = "e1").
+	//   Its artifact MUST NOT inherit TopicA's root_id ("e1")!
+	// - sharedPath is mentioned first in TopicA (e2, older) and later in TopicC (e4, newer, no prior cache root).
+	//   Its final artifact MUST carry TopicC's topic & root ("e4"), never a chimera (Topic="TopicC", RootID="e1").
+	entries := []*Entry{
+		{ID: "e1", Role: "user", Thread: mainThread, Topic: "TopicA", Text: "启动 TopicA", At: now.Add(-30 * time.Minute)},
+		{ID: "e2", Role: "collie", Thread: mainThread, Topic: "TopicA", Re: &Quote{Entry: "e1"}, Text: "TopicA 初版产物", Files: []string{sharedPath}, At: now.Add(-20 * time.Minute)},
+		{ID: "e3", Role: "collie", Thread: mainThread, Topic: "TopicB", Re: &Quote{Entry: "e1"}, Text: "TopicB 独立产物", Files: []string{otherPath}, At: now.Add(-10 * time.Minute)},
+		{ID: "e4", Role: "collie", Thread: mainThread, Topic: "TopicC", Text: "TopicC 引用了清单", Files: []string{sharedPath}, At: now.Add(-5 * time.Minute)},
+	}
+	if err := saveState(sp.db, &State{Entries: entries}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sp.mu.Lock()
+	sp.st.Entries = append(sp.st.Entries, entries...)
+	sp.st.Timers = append(sp.st.Timers,
+		&Timer{ID: "tm-a", Spec: "daily 09:00", Thread: mainThread, Topic: "TopicA", Text: "TopicA 每日巡检", NextRun: now.Add(20 * time.Minute), Enabled: true},
+		&Timer{ID: "tm-global", Spec: "daily 10:00", Thread: mainThread, Text: "全局晨报", NextRun: now.Add(30 * time.Minute), Enabled: true},
+	)
+	sp.mu.Unlock()
+
+	nbRec := call(http.MethodGet, "/api/super/notebook", nil)
+	if nbRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/notebook = %d: %s", nbRec.Code, nbRec.Body.String())
+	}
+	var nb notebookView
+	if err := json.Unmarshal(nbRec.Body.Bytes(), &nb); err != nil {
+		t.Fatalf("unmarshal notebook: %v", err)
+	}
+
+	var gotOther, gotShared *notebookArtifact
+	for i := range nb.Artifacts {
+		a := &nb.Artifacts[i]
+		if strings.HasSuffix(a.Path, "other-report.md") {
+			gotOther = a
+		}
+		if strings.HasSuffix(a.Path, "shared-checklist.md") {
+			gotShared = a
+		}
+	}
+	if gotOther == nil {
+		t.Fatalf("missing other-report.md in artifacts: %+v", nb.Artifacts)
+	}
+	if gotOther.Topic != "TopicB" || gotOther.RootID == "e1" || gotOther.RootID != "e3" {
+		t.Fatalf("cross-topic reply leaked TopicA root_id onto TopicB artifact: got=%+v (want Topic=TopicB, RootID=e3)", *gotOther)
+	}
+	if gotShared == nil {
+		t.Fatalf("missing shared-checklist.md in artifacts: %+v", nb.Artifacts)
+	}
+	if gotShared.Topic != "TopicC" || gotShared.RootID == "e1" || gotShared.RootID != "e4" {
+		t.Fatalf("shared artifact mixed TopicC with TopicA root_id: got=%+v (want Topic=TopicC, RootID=e4)", *gotShared)
+	}
+
+	// Direct collector unit check: newer topic without rootID MUST clear stale old topic rootID,
+	// and older conflicting mention MUST NOT backfill old rootID onto newer topic.
+	col := newArtifactCollector()
+	col.addLink("https://example.com/docx/doc-1", "Doc 1", true, "", "TopicA", "e1", "e2", now.Add(-15*time.Minute), true)
+	col.addLink("https://example.com/docx/doc-1", "Doc 1 v2", true, "", "TopicB", "", "e9", now.Add(-5*time.Minute), true)
+	col.addLink("https://example.com/docx/doc-2", "Doc 2", true, "", "TopicB", "", "e10", now.Add(-4*time.Minute), true)
+	col.addLink("https://example.com/docx/doc-2", "Doc 2 old", true, "", "TopicA", "e1", "e2", now.Add(-12*time.Minute), true)
+	res := col.finish(10, false)
+	for _, a := range res {
+		if a.Topic == "TopicB" && a.RootID == "e1" {
+			t.Fatalf("artifactCollector mixed TopicB with TopicA root_id e1: %+v", a)
+		}
+	}
+
+	// Timer topic & root_id export check.
+	var gotTmA, gotTmG *notebookTimer
+	for i := range nb.Timers {
+		if nb.Timers[i].ID == "tm-a" {
+			gotTmA = &nb.Timers[i]
+		}
+		if nb.Timers[i].ID == "tm-global" {
+			gotTmG = &nb.Timers[i]
+		}
+	}
+	if gotTmA == nil || gotTmA.Topic != "TopicA" || gotTmA.RootID != "e1" {
+		t.Fatalf("expected tm-a to export Topic=TopicA and RootID=e1, got=%+v (all=%+v)", gotTmA, nb.Timers)
+	}
+	if gotTmG == nil || gotTmG.Topic != "" || gotTmG.RootID != "" {
+		t.Fatalf("expected global timer to have empty Topic/RootID, got=%+v", gotTmG)
+	}
+}

@@ -377,12 +377,39 @@
               </div>
               <div class="np-sec-panel" id="np-panel-threads" role="tabpanel" aria-labelledby="np-tab-threads">
                 <div class="np-th-list th-pop-list" id="collie-threads-list" role="list"></div>
+                <section class="np-wb-sec" id="np-wb-files" aria-labelledby="np-h-wb-files" hidden>
+                  <div class="np-sec-head">
+                    <h3 class="np-sec-title" id="np-h-wb-files"><span data-i18n="notes.topicFiles">本话题产物</span><span class="np-wb-cnt" id="np-wb-files-count" aria-hidden="true"></span></h3>
+                    <button type="button" class="np-more-pill np-wb-more" id="np-wb-files-more" data-np-wb-more="files" hidden></button>
+                  </div>
+                  <ul class="np-list" id="np-wb-files-list"></ul>
+                </section>
+                <section class="np-wb-sec" id="np-wb-timers" aria-labelledby="np-h-wb-timers" hidden>
+                  <div class="np-sec-head">
+                    <h3 class="np-sec-title" id="np-h-wb-timers"><span data-i18n="notes.topicTimers">本话题定时</span><span class="np-wb-cnt" id="np-wb-timers-count" aria-hidden="true"></span></h3>
+                    <button type="button" class="np-more-pill np-wb-more" id="np-wb-timers-more" data-np-wb-more="timers" hidden></button>
+                  </div>
+                  <ul class="np-list" id="np-wb-timers-list"></ul>
+                </section>
               </div>
               <div class="np-sec-panel" id="np-panel-pins" role="tabpanel" aria-labelledby="np-tab-pins" hidden>
                 <div class="np-pins-list" id="np-pins-list" role="list"></div>
               </div>
             </section>
             <div class="np-ref" id="np-ref">
+              <section class="np-sec np-ref-sec np-other-topics-sec" id="np-sec-other-topics" data-np-ref="other-topics" aria-labelledby="np-h-other-topics" hidden>
+                <div class="np-sec-head">
+                  <h3 class="np-sec-title" id="np-h-other-topics">
+                    <button type="button" class="np-sec-toggle" data-np-other-topics-toggle aria-expanded="true">
+                      <span data-i18n="notes.otherTopics">其他话题</span><span class="np-sec-count" id="np-other-topics-count" aria-hidden="true"></span><svg class="np-sec-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </h3>
+                  <button type="button" class="np-other-more-btn" id="np-other-topics-more" data-np-other-topics-more hidden></button>
+                </div>
+                <div class="np-sec-body" id="np-body-other-topics">
+                  <div class="np-th-list th-pop-list is-other-topics" id="np-other-topics-list" role="list"></div>
+                </div>
+              </section>
               <section class="np-sec np-ref-sec" id="np-sec-plans" data-np-ref="plans" aria-labelledby="np-h-plans" hidden>
                 <div class="np-sec-head">
                   <h3 class="np-sec-title" id="np-h-plans">
