@@ -250,18 +250,19 @@
     return out;
   }
 
+  function activeTodoIdSet(entries = null) {
+    const ids = new Set(), list = sup.todos || [];
+    if (!list.length) return ids;
+    entries ||= pendingSays.length ? chatEntries() : sup.entries;
+    for (const td of list) if (td?.id && !isPendingChatDelete(td.id) && !optimisticallyResolved(td, entries)) ids.add(td.id);
+    return ids;
+  }
   function activeCardPendingIdSet() {
-    const ids = new Set();
+    const entries = pendingSays.length ? chatEntries() : sup.entries, ids = activeTodoIdSet(entries);
     for (const p of activePending()) if (p?.id) ids.add(p.id);
-    const topics = sup.topics || [];
-    if (topics.length) {
-      const entries = pendingSays.length ? chatEntries() : sup.entries;
-      for (const t of topics) {
-        if (!t || t.closed || !t.pending_ids?.length) continue;
-        for (const id of t.pending_ids) {
-          if (id && !ids.has(id) && !isPendingChatDelete(id) && !optimisticallyResolved(id, entries)) ids.add(id);
-        }
-      }
+    for (const t of sup.topics || []) {
+      if (!t || t.closed || !t.pending_ids?.length) continue;
+      for (const id of t.pending_ids) if (id && !ids.has(id) && !isPendingChatDelete(id) && !optimisticallyResolved(id, entries)) ids.add(id);
     }
     return ids;
   }

@@ -186,6 +186,9 @@ async function runBundle(label, jsPath) {
     "    toggleTodosMore: () => { toggleNotebookRefExpand('todos'); },\n" +
     "    renderPendingBar: () => renderPendingBar({ skipJump: true }),\n" +
     "    renderNbTodos: () => renderNbTodos(),\n" +
+    "    renderCollieThreadsMenu: () => renderCollieThreadsMenu(),\n" +
+    "    setPendingOpen: (v) => { pendingOpen = !!v; },\n" +
+    "    activeCardPendingIdSet: () => activeCardPendingIdSet(),\n" +
     "    getState: () => ({ sup, notesExpanded, activeThreadRoot, dismissedLocal: [...dismissedLocal] }),\n" +
     "    setJumpSpy: (fn) => { jumpToEntry = fn; },\n" +
     "    setRenderSuperSpy: (fn) => { renderSuper = fn; },\n" +
@@ -211,6 +214,7 @@ async function runBundle(label, jsPath) {
   const pendWrap = getEl("pending-wrap", "DIV");
   const pendBar = getEl("pending-bar", "DIV");
   const pendList = getEl("pending-list", "DIV");
+  const thList = getEl("collie-threads-list", "DIV");
 
   const apiCalls = [];
   const jumped = [];
@@ -401,6 +405,136 @@ async function runBundle(label, jsPath) {
   todosList.dispatchEvent({ type: "click", target: ckLast });
   await new Promise((r) => setImmediate(r));
   assert.equal(todosSec.hidden, true, label + ": dismissing last todo must hide #np-sec-todos");
+
+  // H) Unified monochrome hollow circle SVG in #pending-bar & #pending-list (no rounded-square <rect>).
+  const nowIso = new Date().toISOString();
+  T.setSup({
+    router: { status: "idle" },
+    hasPending: true,
+    entries: [
+      { id: "e301", role: "collie", text: "Send draft reply to customer", at: nowIso, topic: "Release Check", check: true },
+    ],
+    workers: [],
+    pending: [
+      { id: "e301", at: nowIso, summary: "Send draft reply to customer", kind: "check", check: true, topic: "Release Check" },
+    ],
+    todos: [],
+    pinned: [],
+    topics: [],
+  });
+  T.setPendingOpen(false);
+  T.renderPendingBar();
+  assert.ok(pendBar.innerHTML.includes('class="pending-done" data-dismiss="e301"'), label + ": single hot todo bar renders .pending-done");
+  assert.ok(pendBar.innerHTML.includes('<circle cx="12" cy="12" r="8"/>') && !pendBar.innerHTML.includes("<rect"),
+    label + ": hot todo bar .pending-done must use hollow circle SVG, not <rect>: " + pendBar.innerHTML);
+
+  T.setSup({
+    router: { status: "idle" },
+    hasPending: true,
+    entries: [
+      { id: "e301", role: "collie", text: "Send draft reply to customer", at: nowIso, topic: "Release Check", check: true },
+      { id: "e302", role: "collie", text: "Check staging logs", at: nowIso, check: true },
+    ],
+    workers: [],
+    pending: [
+      { id: "e301", at: nowIso, summary: "Send draft reply to customer", kind: "check", check: true, topic: "Release Check" },
+      { id: "e302", at: nowIso, summary: "Check staging logs", kind: "check", check: true },
+    ],
+    todos: [],
+    pinned: [],
+    topics: [],
+  });
+  T.setPendingOpen(true);
+  T.renderPendingBar();
+  assert.ok(pendList.innerHTML.includes('<circle cx="12" cy="12" r="8"/>') && !pendList.innerHTML.includes("<rect"),
+    label + ": expanded pending list .pending-done must use hollow circle SVG, not <rect>: " + pendList.innerHTML);
+  T.setPendingOpen(false);
+
+  // I) Threads vs To do deduplication (desktop compact + mobile expanded drawer) & activeCardPendingIdSet coverage.
+  const recentIso = new Date(Date.now() - 5 * 60e3).toISOString();
+  T.setSup({
+    router: { status: "idle" },
+    hasPending: true,
+    entries: [
+      { id: "e400", role: "collie", text: "Drafted rollout timeline", at: pastIso, topic: "Release Check" },
+      { id: "e401", role: "collie", text: "Wire monthly rent to landlord", at: pastIso, check: true },
+      { id: "e402", role: "collie", text: "Renew office domain registration", at: recentIso, check: true },
+      { id: "e403", role: "collie", text: "Wait on Alice contract reply", at: recentIso, topic: "Vendor Contract", check: true },
+      { id: "e404", role: "user", text: "Let's wrap Q4 expenses", at: recentIso, topic: "Expenses" },
+      { id: "e405", role: "collie", text: "Collected receipts", at: recentIso, topic: "Expenses" },
+      { id: "e406", role: "collie", text: "Submit Q4 expense report", at: recentIso, topic: "Expenses", check: true },
+      { id: "e407", role: "collie", text: "Send draft reply to customer", at: recentIso, topic: "Release Check", check: true },
+      { id: "e408", role: "collie", text: "Pick up parcel downstairs", at: recentIso, check: true },
+      { id: "e409", role: "collie", text: "Ship release today?", at: recentIso, topic: "Launch Gate", options: ["Ship", "Hold"] },
+      { id: "e410", role: "collie", text: "Send launch announcement email", at: recentIso, topic: "Launch Gate", check: true },
+    ],
+    workers: [],
+    pending: [
+      { id: "e407", at: recentIso, summary: "Send draft reply to customer", kind: "check", check: true, topic: "Release Check" },
+      { id: "e408", at: recentIso, summary: "Pick up parcel downstairs", kind: "check", check: true },
+      { id: "e409", at: recentIso, summary: "Ship release today?", kind: "opt", options: ["Ship", "Hold"], topic: "Launch Gate" },
+    ],
+    todos: [
+      { id: "e401", at: pastIso, summary: "Wire monthly rent to landlord", kind: "check", check: true },
+      { id: "e402", at: recentIso, summary: "Renew office domain registration", kind: "check", check: true, remind_at: futureIso },
+      { id: "e403", at: recentIso, summary: "Wait on Alice contract reply", kind: "check", check: true, topic: "Vendor Contract", remind_at: futureIso },
+      { id: "e406", at: recentIso, summary: "Submit Q4 expense report", kind: "check", check: true, topic: "Expenses", remind_at: futureIso },
+      { id: "e410", at: recentIso, summary: "Send launch announcement email", kind: "check", check: true, topic: "Launch Gate", remind_at: futureIso },
+    ],
+    pinned: [],
+    topics: [
+      // Even if a legacy/synthetic payload includes standalone untagged check rows, frontend must drop them.
+      { root_id: "e401", latest_id: "e401", latest_at: pastIso, latest_role: "collie", title: "Wire monthly rent to landlord", total_count: 1, entry_ids: ["e401"], pending_ids: ["e401"], pending_kind: "check", focus_id: "e401" },
+      { root_id: "e402", latest_id: "e402", latest_at: recentIso, latest_role: "collie", title: "Renew office domain registration", total_count: 1, entry_ids: ["e402"], pending_ids: ["e402"], pending_kind: "check", focus_id: "e402" },
+      { root_id: "e408", latest_id: "e408", latest_at: recentIso, latest_role: "collie", title: "Pick up parcel downstairs", total_count: 1, entry_ids: ["e408"], pending_ids: ["e408"], pending_kind: "check", focus_id: "e408" },
+      // Single-entry topic-backed todo wrapper -> must NOT duplicate into Threads.
+      { root_id: "e403", latest_id: "e403", latest_at: recentIso, latest_role: "collie", topic: "Vendor Contract", title: "Vendor Contract", preview: "Wait on Alice contract reply", total_count: 1, entry_ids: ["e403"], pending_ids: ["e403"], pending_kind: "check", focus_id: "e403" },
+      // Multi-turn active discussion topic whose only pending item is in To do -> stays in Threads WITHOUT redundant To do cue/preview.
+      { root_id: "e404", latest_id: "e406", latest_at: recentIso, latest_role: "collie", topic: "Expenses", title: "Expenses", preview: "Submit Q4 expense report", total_count: 3, entry_ids: ["e404", "e405", "e406"], pending_ids: ["e406"], pending_kind: "check", focus_id: "e406" },
+      // Named topic with hot <24h --check (NOT in To do) -> keeps To do cue in Threads.
+      { root_id: "e400", latest_id: "e407", latest_at: recentIso, latest_role: "collie", topic: "Release Check", title: "Release Check", preview: "Send draft reply to customer", total_count: 2, entry_ids: ["e400", "e407"], pending_ids: ["e407"], pending_kind: "check", focus_id: "e407" },
+      // Named topic with BOTH --opt decision AND a todo in To do -> keeps Needs decision cue (not To do).
+      { root_id: "e409", latest_id: "e410", latest_at: recentIso, latest_role: "collie", topic: "Launch Gate", title: "Launch Gate", preview: "Ship release today?", total_count: 2, entry_ids: ["e409", "e410"], pending_ids: ["e409", "e410"], pending_kind: "opt", focus_id: "e409" },
+    ],
+  });
+
+  // Verify activeCardPendingIdSet covers standalone todos so chat bubbles keep Mark as done even outside sup.topics.
+  const cardPend = T.activeCardPendingIdSet();
+  for (const id of ["e401", "e402", "e403", "e406", "e407", "e408", "e409", "e410"]) {
+    assert.equal(cardPend.has(id), true, label + ": activeCardPendingIdSet must include " + id);
+  }
+
+  for (const mode of [{ name: "desktop", wide: true, w: 1440 }, { name: "mobile-drawer", wide: false, w: 390 }]) {
+    mockWide = mode.wide;
+    ctx.innerWidth = mode.w;
+    ctx.matchMedia = (q) => ({
+      matches: q.includes("min-width: 1180") ? mockWide : false,
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, addListener() {}, removeListener() {},
+    });
+    T.renderPendingBar();
+    T.renderCollieThreadsMenu();
+    const thHtml = thList.innerHTML;
+    // Standalone untagged todos (e401, e402, e408) & solo todo topic wrapper (e403) MUST NOT appear in Threads.
+    for (const badId of ["e401", "e402", "e403", "e408"]) {
+      assert.ok(!thHtml.includes('data-th-pick="' + badId + '"'),
+        label + " (" + mode.name + "): standalone/solo todo " + badId + " must not appear in Threads: " + thHtml);
+    }
+    // Multi-turn Expenses (e404) stays in Threads as a calm topic with NO redundant To do cue or duplicate preview.
+    const expCard = thHtml.split('<div class="th-card').find((c) => c.includes('data-th-pick="e404"')) || "";
+    assert.ok(expCard.includes(">Expenses<"), label + " (" + mode.name + "): multi-turn Expenses stays in Threads");
+    assert.ok(!expCard.includes('data-th-pending="1"') && !expCard.includes("待处理") && !expCard.includes("Submit Q4 expense report"),
+      label + " (" + mode.name + "): Expenses must not repeat To do badge or todo preview: " + expCard);
+    // Launch Gate (e409) keeps --opt decision cue.
+    const gateCard = thHtml.split('<div class="th-card').find((c) => c.includes('data-th-pick="e409"')) || "";
+    assert.ok(gateCard.includes('data-th-pending-kind="opt"') && gateCard.includes("待拍板"),
+      label + " (" + mode.name + "): Launch Gate keeps --opt decision cue: " + gateCard);
+    // Release Check (e400) with hot <24h check (not in To do) keeps its cue in Threads.
+    const rcCard = thHtml.split('<div class="th-card').find((c) => c.includes('data-th-pick="e400"')) || "";
+    assert.ok(rcCard.includes('data-th-pending-kind="check"') && rcCard.includes("待处理"),
+      label + " (" + mode.name + "): Release Check (hot pending, not in To do) keeps cue in Threads: " + rcCard);
+  }
+  mockWide = true;
+  ctx.innerWidth = 1440;
 }
 
 (async () => {

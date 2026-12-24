@@ -114,6 +114,7 @@
     const pendingById = pre?.pendingById || new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const supPendingIds = new Set((sup.pending || []).map((p) => p?.id).filter(Boolean));
     const entriesForPending = pendingSays.length ? chatEntries() : sup.entries;
+    const todoIds = pre?.todoIds || activeTodoIdSet(entriesForPending);
     const isTopicPendingIdOpen = (id) => !!id && !isPendingChatDelete(id) && (supPendingIds.has(id) ? pendingById.has(id) : !optimisticallyResolved(id, entriesForPending));
     const routerHealthKey = pre?.routerHealthKey ?? (isHubDisconnected() ? "offline" : String(sup.router?.health || ""));
     const allRows = [], pinSet = serverPinnedTopicKeySet(), empty = new Map();
@@ -121,14 +122,25 @@
     for (const topic of topics) {
       if (!topic?.root_id || isPendingChatDelete(topic.latest_id || topic.root_id)) continue;
       const th = topicThread(topic, empty), isClosed = !!topic.closed, unread = !isClosed && isTopicVisuallyUnread(th, topic);
-      let pendingKind = isClosed ? "" : (topic.pending_kind || ""), pendingTargetId = isClosed ? "" : (topic.focus_id || "");
-      if (!isClosed && (topic.stuck || !pendingTargetId || !isTopicPendingIdOpen(pendingTargetId))) {
-        pendingKind = pendingTargetId = "";
-        for (const id of topic.pending_ids || []) {
-          if (!isTopicPendingIdOpen(id)) continue;
-          const kind = pendingById.get(id) || topic.pending_kind || "check";
-          if (pendingKind === "opt" && kind !== "opt") continue;
-          pendingKind = kind; pendingTargetId = id;
+      let pendingKind = "", pendingTargetId = "", hadTodoPending = false;
+      if (!isClosed) {
+        const rawPendIds = Array.isArray(topic.pending_ids) ? topic.pending_ids : [];
+        if (rawPendIds.length) {
+          for (const id of rawPendIds) {
+            if (!isTopicPendingIdOpen(id)) continue;
+            if (todoIds.has(id)) { hadTodoPending = true; continue; }
+            const kind = pendingById.get(id) || topic.pending_kind || "check";
+            if (pendingKind === "opt" && kind !== "opt") continue;
+            pendingKind = kind; pendingTargetId = id;
+          }
+        } else if (topic.pending_kind) {
+          const fid = topic.focus_id || "";
+          if (fid && todoIds.has(fid)) {
+            hadTodoPending = true;
+          } else if (!topic.stuck && fid && isTopicPendingIdOpen(fid)) {
+            pendingKind = topic.pending_kind;
+            pendingTargetId = fid;
+          }
         }
       }
       const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet), hasBlockedWorker = !!topic.stuck;
@@ -138,6 +150,10 @@
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
       const progress = topic.progress, isStub = th.totalCount < 3 && !inProgress && !progress;
       const isCur = !!curRoot && (topic.root_id === curRoot || (curKey && th.topicKey === curKey));
+      const hasTodoRef = hadTodoPending || todoIds.has(topic.root_id) || todoIds.has(topic.latest_id);
+      const hasTopicContext = !!th.topic || isPinned || hasActiveWorker || hasBlockedWorker || hasWaitingTimer || !!progress || isCur;
+      if (!hasTopicContext && th.totalCount < 3 && (pendingKind === "check" || hasTodoRef)) continue;
+      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCollieBusy && !pending && !isCur && th.totalCount <= 1 && hasTodoRef) continue;
       let recentDoneWorkers = null;
       if (isCur) {
         const activeSet = new Set(activeWorkers.map((w) => w.name)), seen = new Set(), done = [];
@@ -383,6 +399,7 @@
     const topicModeNow = typeof isNotebookTopicMode === "function" ? isNotebookTopicMode() : false;
     const topics = sup.topics || [], { byName: workerByName } = getWorkerLookup(), agentByName = getAgentByName();
     const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
+    const todoIds = activeTodoIdSet();
     const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
     if (_nextTopicRecentExpireAt && now > _nextTopicRecentExpireAt) invalidateCollieThreadsMenu({ keepDomSig: true });
     const cold = isNotebookColdLoading();
@@ -391,7 +408,7 @@
       : "";
     const input = [
       topicRenderKey(),
-      [...pendingById].map(([id, k]) => id + ":" + k).join(",") + "|" + [[...dismissedLocal].join(","), [...pickedReplyOpts.keys()].join(","), pendingSays.length ? String(pendingSays.at(-1)?._localId || pendingSays.length) : ""].join(";"),
+      [...pendingById].map(([id, k]) => id + ":" + k).join(",") + "|" + [...todoIds].join(",") + "|" + [[...dismissedLocal].join(","), [...pickedReplyOpts.keys()].join(","), pendingSays.length ? String(pendingSays.at(-1)?._localId || pendingSays.length) : ""].join(";"),
       topics.map((t) => (t?.active_workers || []).map((n) => {
         const w = workerByName.get(n), a = agentByName.get(n), td = a?.todo;
         return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
@@ -402,7 +419,7 @@
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
 
-    const nbData = collectNotebookTopicRows(now, { topics, workerByName, agentByName, pendingById, routerHealthKey });
+    const nbData = collectNotebookTopicRows(now, { topics, workerByName, agentByName, pendingById, todoIds, routerHealthKey });
     const { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, nextExpireAt } = nbData;
     _nextTopicRecentExpireAt = nextExpireAt;
     const hasFocused = !!focusedRow;

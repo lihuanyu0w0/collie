@@ -55,9 +55,9 @@ func TestPendingCheckUXContracts(t *testing.T) {
 	contains(demoI18n, `"collie.markHandled": "Mark as done"`, "docs/demo i18n synced")
 	contains(demoI18n, `"collie.markHandled": "标为已处理"`, "docs/demo i18n zh synced")
 
-	// ── app.js: hollow-box icon constant (outline rect, never a filled check) ─
-	contains(app, "const ICON_CHECK_BOX", "hollow box icon constant exists")
-	contains(app, `<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>`, "hollow rounded-square glyph")
+	// ── app.js: hollow-ring icon constant (outline circle, never a filled check) ─
+	contains(app, "const ICON_CHECK_BOX", "hollow ring icon constant exists")
+	contains(app, `<circle cx="12" cy="12" r="8"/>`, "hollow circle glyph")
 	contains(app, "const ICON_ACK_DONE", "settled check icon constant exists")
 
 	// ── app.js: the --check branch splits pending action vs settled receipt ──

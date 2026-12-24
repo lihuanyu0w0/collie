@@ -773,3 +773,100 @@ func TestStaleFollowTodoStandingKeyAndScheduledSkip(t *testing.T) {
 		t.Fatalf("expected stale_follow standing key todo:%s, got %+v", oldResp.Entry, sig)
 	}
 }
+
+// TestStandaloneAndLinkedTodoTopicsDeduplication verifies that:
+//   - Pure standalone untagged --check cards (hot <24h, aged >24h, or scheduled
+//     with --remind) are never synthesized into snap.Topics.
+//   - Linked todo reminders (Timer.For != "") never falsely flag a topic with
+//     HasWaitingTimer, while standalone waiting timers (For == "") still do.
+//   - Named topics with hot --check or --opt cards remain in snap.Topics.
+func TestStandaloneAndLinkedTodoTopicsDeduplication(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	sp.nowFn = func() time.Time { return now }
+
+	// 1. Standalone untagged hot --check (<24h, unscheduled -> pending bar only).
+	rHotSolo := call("POST", "/api/super/reply", map[string]any{
+		"text":  "Pick up dry cleaning tonight",
+		"check": true,
+	})
+	var hotSolo struct{ Entry string }
+	_ = json.Unmarshal(rHotSolo.Body.Bytes(), &hotSolo)
+
+	// 2. Standalone untagged scheduled --check (--remind -> notebook To do only).
+	rSchedSolo := call("POST", "/api/super/reply", map[string]any{
+		"text":   "Renew office domain registration",
+		"check":  true,
+		"remind": "at 2026-12-30 14:00",
+	})
+	var schedSolo struct{ Entry string }
+	_ = json.Unmarshal(rSchedSolo.Body.Bytes(), &schedSolo)
+
+	// 3. Standalone untagged aged --check (>24h -> notebook To do only).
+	sp.mu.Lock()
+	agedSolo := sp.addEntryReplyLocked("collie", mainThread, "Wire monthly rent to landlord", "", "", nil, nil, true)
+	agedSolo.At = now.Add(-72 * time.Hour)
+	sp.changedLocked()
+	sp.mu.Unlock()
+
+	// 4. Named topic with scheduled --check --remind (linked timer For != "" must NOT set HasWaitingTimer).
+	rTopicTodo := call("POST", "/api/super/reply", map[string]any{
+		"text":   "Wait on Alice contract reply",
+		"topic":  "Vendor Contract",
+		"check":  true,
+		"remind": "at 2026-12-28 10:00",
+	})
+	var topicTodo struct{ Entry string }
+	_ = json.Unmarshal(rTopicTodo.Body.Bytes(), &topicTodo)
+
+	// 5. Named topic with standalone waiting timer (For == "" MUST still set HasWaitingTimer).
+	call("POST", "/api/super/reply", map[string]any{
+		"text":  "Canary rollout started",
+		"topic": "Canary Watch",
+	})
+	call("POST", "/api/super/timers", map[string]any{
+		"spec":  "at 2026-12-25 10:00",
+		"text":  "Verify canary metrics",
+		"topic": "Canary Watch",
+	})
+
+	// 6. Named topic with hot <24h --check (stays in snap.Topics and snap.Pending).
+	rTopicHot := call("POST", "/api/super/reply", map[string]any{
+		"text":  "Send draft reply to customer",
+		"topic": "Release Check",
+		"check": true,
+	})
+	var topicHot struct{ Entry string }
+	_ = json.Unmarshal(rTopicHot.Body.Bytes(), &topicHot)
+
+	snap := getSuperSnapshot(t, call)
+	assertDisjointPendingAndTodos(t, snap)
+
+	// Standalone untagged --check cards must live strictly in Pending / Todos and NEVER in Topics.
+	topicByRoot := map[string]SuperTopicView{}
+	topicByName := map[string]SuperTopicView{}
+	for _, tp := range snap.Topics {
+		topicByRoot[tp.RootID] = tp
+		if tp.Topic != "" {
+			topicByName[tp.Topic] = tp
+		}
+	}
+	for _, id := range []string{hotSolo.Entry, schedSolo.Entry, agedSolo.ID} {
+		if tp, leaked := topicByRoot[id]; leaked {
+			t.Fatalf("standalone untagged --check %s leaked into snap.Topics: %+v", id, tp)
+		}
+	}
+	// Linked reminder on Vendor Contract must NOT trigger HasWaitingTimer.
+	if vc, ok := topicByName["Vendor Contract"]; ok && vc.HasWaitingTimer {
+		t.Fatalf("linked todo reminder must not set HasWaitingTimer on Vendor Contract: %+v", vc)
+	}
+	// Standalone waiting timer on Canary Watch MUST still set HasWaitingTimer.
+	if cw, ok := topicByName["Canary Watch"]; !ok || !cw.HasWaitingTimer {
+		t.Fatalf("standalone waiting timer must keep HasWaitingTimer on Canary Watch: got %+v (ok=%v)", cw, ok)
+	}
+	// Named hot --check topic remains in snap.Topics.
+	if rc, ok := topicByName["Release Check"]; !ok || rc.PendingKind != "check" || !slices.Contains(rc.PendingIDs, topicHot.Entry) {
+		t.Fatalf("named hot --check topic Release Check missing or wrong pending state: %+v (ok=%v)", rc, ok)
+	}
+}
