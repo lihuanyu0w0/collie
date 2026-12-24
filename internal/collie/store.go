@@ -887,6 +887,7 @@ type Timer struct {
 	Topic     string     `json:"topic,omitempty"`
 	Text      string     `json:"text"`
 	CheckCmd  string     `json:"check_cmd,omitempty"` // optional local shell pre-filter: exit 0 + empty stdout => silent run (no router wake)
+	For       string     `json:"for,omitempty"`       // linked open --check/--opt entry ID; auto-voids once the card closes
 	NextRun   time.Time  `json:"next_run"`
 	LastRun   *time.Time `json:"last_run,omitempty"`
 	Enabled   bool       `json:"enabled"`

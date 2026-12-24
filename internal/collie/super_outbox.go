@@ -424,9 +424,11 @@ func (sp *Super) sendNotifications() {
 	}
 }
 
-// pendingMaxAge bounds unanswered quick-option prompts and standalone --check
-// cards in the main-chat pending bar to 24 hours so stale cards fade out of
-// the composer bar while topic views and stale_follow keep them visible for
+// pendingMaxAge bounds unanswered quick-option prompts (--opt) and the hot
+// composer-bar window for unscheduled --check cards to 24 hours. Open --check
+// cards never expire: once past 24h (or immediately when a future reminder
+// timer is linked), they move to the notebook's todos list until explicitly
+// closed. Topic views and stale_follow keep --opt cards visible for
 // topicPendingMaxAge (7 days).
 const (
 	pendingMaxAge      = 24 * time.Hour
@@ -434,15 +436,16 @@ const (
 )
 
 // PendingItem is one active Collie message in chat:main (--opt or --check)
-// within pendingMaxAge that still awaits the human's answer or acknowledgement.
+// awaiting the human's answer or acknowledgement.
 type PendingItem struct {
-	ID      string    `json:"id"`
-	At      time.Time `json:"at"`
-	Summary string    `json:"summary"`
-	Topic   string    `json:"topic,omitempty"`
-	Options []string  `json:"options,omitempty"`
-	Check   bool      `json:"check,omitempty"`
-	Kind    string    `json:"kind,omitempty"` // "opt" | "check"
+	ID       string     `json:"id"`
+	At       time.Time  `json:"at"`
+	Summary  string     `json:"summary"`
+	Topic    string     `json:"topic,omitempty"`
+	Options  []string   `json:"options,omitempty"`
+	Check    bool       `json:"check,omitempty"`
+	Kind     string     `json:"kind,omitempty"` // "opt" | "check"
+	RemindAt *time.Time `json:"remind_at,omitempty"`
 }
 
 // PinnedItem is one message in chat:main manually pinned by the human for
@@ -534,6 +537,7 @@ func (sp *Super) trackPendingLocked(id string) {
 	if n := len(sp.st.PendingIDs); n > maxTrackedPending {
 		dropped := append([]string(nil), sp.st.PendingIDs[:n-maxTrackedPending]...)
 		sp.st.PendingIDs = append([]string(nil), sp.st.PendingIDs[n-maxTrackedPending:]...)
+		log.Printf("pending_ids reached cap (%d); dropping %d oldest: %v", maxTrackedPending, len(dropped), dropped)
 		for _, drop := range dropped {
 			sp.pruneEntryCacheIfUnusedLocked(drop)
 		}
@@ -1218,14 +1222,19 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 	alreadyResolved := e != nil && e.Pick != nil && e.Pick.State != PickStateReceded
 	untracked := sp.untrackPendingLocked(id)
 	if alreadyResolved {
-		if untracked {
+		canceledTimers := sp.cancelOrphanedLinkedTimersLocked(now)
+		if untracked || canceledTimers {
 			sp.changedLocked()
 		}
 		sp.pruneEntryCacheIfUnusedLocked(id)
 		hasDB := sp.db != nil
+		dir := sp.dir
 		sp.mu.Unlock()
-		if untracked && hasDB {
+		if (untracked || canceledTimers) && hasDB {
 			sp.flush()
+		}
+		if (untracked || canceledTimers) && dir != "" {
+			sp.writeMessages()
 		}
 		return
 	}
@@ -1243,16 +1252,23 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 		changed = sp.resolveDreamSkillsForEntryLocked(id, "dismissed", now) > 0 || changed
 		sp.revokeApprovalForEntryLocked(id)
 	}
+	if sp.cancelOrphanedLinkedTimersLocked(now) {
+		changed = true
+	}
 	sp.pruneEntryCacheIfUnusedLocked(id)
 	if changed {
 		sp.dropNotifyBufLocked(map[string]bool{id: true})
 		sp.changedLocked()
 	}
 	hasDB := sp.db != nil
+	dir := sp.dir
 	mgr := sp.integrations
 	sp.mu.Unlock()
 	if changed && hasDB {
 		sp.flush()
+	}
+	if changed && dir != "" {
+		sp.writeMessages()
 	}
 	if changed && syncExternal && isAction && mgr != nil {
 		go mgr.SyncResolved(context.Background(), id, "已在网页端标记已处理", "")

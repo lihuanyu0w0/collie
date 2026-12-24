@@ -503,6 +503,7 @@
   }
   function renderPendingBar(opts = {}) {
     renderPinsUI();
+    if (typeof renderNbTodos === "function") renderNbTodos();
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap || !bar || !listEl) return;
     ensureSuperAsksFresh();
@@ -629,6 +630,7 @@
       if (view === "collie") renderSuper(snap ? { restore: snap } : undefined);
       else {
         renderCollieThreadsMenu();
+        if (typeof renderNbTodos === "function") renderNbTodos();
         syncTopicStageUI();
       }
     };

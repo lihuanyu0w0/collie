@@ -1,6 +1,6 @@
   // ───────────────────────────── Unified Minimalist Right Floating Side Card（「小本本」）
-  const NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3, NB_WB_FILES = 3, NB_WB_TIMERS = 2;
-  const NOTES_TABS = ["threads", "pins"], NOTES_REF_KEYS = ["plans", "files", "timers"];
+  const NOTES_COMPACT_TODOS = 3, NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3, NB_WB_FILES = 3, NB_WB_TIMERS = 2;
+  const NOTES_TABS = ["threads", "pins"], NOTES_REF_KEYS = ["todos", "plans", "files", "timers"];
   const NP_ICON_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
   const NP_ICON_SHRINK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l6.5-6.5M10 14l-6.5 6.5"/></svg>';
   const notesPane = $("#notes-pane"), notesScrim = $("#notes-scrim"), notesBtn = $("#open-notes-btn");
@@ -8,6 +8,7 @@
   const npSecTasksEl = $("#np-sec-tasks"), npPanelThreadsEl = $("#np-panel-threads"), npPanelPinsEl = $("#np-panel-pins");
   const npThreadsMoreEl = $("#np-threads-more"), npPinsMoreEl = $("#np-pins-more");
   const npExpBtn = $("#np-exp-btn");
+  const npTodosSecEl = $("#np-sec-todos"), npTodosListEl = $("#np-todos-list"), npTodosMoreEl = $("#np-todos-more");
   const npSecPlansEl = $("#np-sec-plans"), npPlansCountEl = $("#np-plans-count"), npPlansMoreEl = $("#np-plans-more");
   const npPlansListEl = $("#np-plans-list"), npPlansTreeEl = $("#np-plans-tree"), npPlansGroupsEl = $("#np-plans-groups"), npPlansFootEl = $("#np-plans-foot");
   var _npW = { files: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-files" + s)), timers: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-timers" + s)) };
@@ -25,7 +26,8 @@
   let _nbLoadSettled = false, _nbInitialLoadArmed = false, _nbFetchSeq = 0, _nbFetchPromise = null, _nbFetchStartedAt = 0, _nbLastFetchedAt = 0;
   let threadsExpanded = store.get("notesExpanded", false) === true, _npHasExtraThreads = false, _npHasExtraPlans = false;
   var notesExpanded = threadsExpanded, _npHasExtraPins = false, _lastNotesDrawerMode = null;
-  let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
+  let _npRefExtras = { todos: 0, plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
+  let _npTodosSig = "", _npTodosTotal = 0;
   var notesWbExpanded = new Set();
   var _npOtherTopicsFolded = false, _npOtherTopicsExpanded = false, _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
   let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
@@ -242,7 +244,7 @@
       notebookTimersFingerprint(data),
     ].join("\x1f");
   }
-  const notesFolded = new Set((Array.isArray(store.get("notesFold", [])) ? store.get("notesFold", []) : []).filter((k) => NOTES_REF_KEYS.includes(k)));
+  const notesFolded = new Set((Array.isArray(store.get("notesFold", [])) ? store.get("notesFold", []) : []).filter((k) => k !== "todos" && NOTES_REF_KEYS.includes(k)));
   const notesRefExpanded = new Set();
   let _collieShiftMode = null, _collieShiftCur = 0, _collieShiftTarget = 0, _npModeAnimTimer = 0;
   var _collieShiftTimer = 0, _collieShiftEndCleanup = null;
@@ -408,7 +410,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop || !(npBodyEl && npBodyEl.scrollTop > 1)) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -471,7 +473,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([_npW.files[0], _npW.timers[0], _npO[0], npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([_npW.files[0], _npW.timers[0], _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
@@ -527,7 +529,7 @@
     const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
     const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
     const ot = _npOt, otSec = _npO[0], otherSig = `${ot.has ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${ot.ex}:${ot.tot}:${ot.act}:${ot.hEx}`;
-    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
+    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
     _lastNpRefSig = refSig;
     nbSetCls(notesPane, "is-topic-mode", topicMode);
@@ -554,24 +556,26 @@
     if (secFilesEl) nbSetProp(secFilesEl, "hidden", topicMode);
     if (secTimersEl) nbSetProp(secTimersEl, "hidden", topicMode);
     for (const [key, sec, moreBtn, total, titleKey] of [
+      ["todos", npTodosSecEl, npTodosMoreEl, _npTodosTotal, "collie.todoCue"],
       ["plans", npSecPlansEl, npPlansMoreEl, plansTotal, "notes.morePlansTitle"],
       ["files", secFilesEl, $("#np-files-more"), filesTotal, "notes.moreFilesTitle"],
       ["timers", secTimersEl, $("#np-timers-more"), timersTotal, "notes.moreTimersTitle"],
     ]) {
       if (!sec) continue;
-      const folded = notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key), rem = _npRefExtras[key] || 0;
+      const folded = key !== "todos" && notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key), rem = _npRefExtras[key] || 0;
       nbSetCls(sec, "is-folded", folded);
       nbSetCls(sec, "is-ref-open", refOpen && !folded);
-      nbSetAttr(sec.querySelector?.(`[data-np-fold="${key}"]`), "aria-expanded", folded ? "false" : "true");
+      if (key !== "todos") nbSetAttr(sec.querySelector?.(`[data-np-fold="${key}"]`), "aria-expanded", folded ? "false" : "true");
       if (key === "plans") {
         const showTree = !sec.hidden && refOpen && !folded;
         nbSetProp(npPlansListEl, "hidden", showTree);
         nbSetProp(npPlansTreeEl, "hidden", !showTree);
       }
       const txt = refOpen ? shrink : (key === "plans" && _npPlansMoreDoneOnly ? tx("notes.morePlansDone", "", { n: rem }) : `+${rem}`);
-      syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, refOpen ? shrink : tx(titleKey, "", { n: total }), sec.hidden || folded || !refOpen);
+      const moreTitle = refOpen ? shrink : (key === "todos" ? tx("collie.todoCue") : tx(titleKey, "", { n: total }));
+      syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, moreTitle, sec.hidden || folded || !refOpen);
     }
-    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!npSecPlansEl?.hidden);
+    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
     scheduleNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
@@ -609,6 +613,7 @@
       const pill = $(id);
       if (pill) nbSetTabHidden(pill, !active || exp || pill.hidden);
     }
+    renderNbTodos({ skipRefSync: true });
     syncNotebookRefSections();
   }
   function setNotesExpanded(next) {
@@ -662,14 +667,47 @@
     }, !open, open ? npOtherTopicsListEl : null);
   }
   function toggleNotebookRefFold(key) {
-    if (!NOTES_REF_KEYS.includes(key)) return;
+    if (key === "todos" || !NOTES_REF_KEYS.includes(key)) return;
     const willFold = !notesFolded.has(key);
     runNbSecToggle(() => { willFold ? notesFolded.add(key) : notesFolded.delete(key); store.set("notesFold", [...notesFolded]); }, willFold, !willFold ? $(`#np-body-${key}`) : null);
   }
   function toggleNotebookRefExpand(key) {
     if (!NOTES_REF_KEYS.includes(key) || isNotebookExpanded()) return;
     const willOpen = !notesRefExpanded.has(key);
-    runNbSecToggle(() => { notesFolded.delete(key); willOpen ? notesRefExpanded.add(key) : notesRefExpanded.delete(key); }, !willOpen, key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : null, key === "plans" && !willOpen ? "is-gm-swap" : "is-np-reveal");
+    runNbSecToggle(() => {
+      if (key !== "todos") notesFolded.delete(key);
+      willOpen ? notesRefExpanded.add(key) : notesRefExpanded.delete(key);
+      if (key === "todos") renderNbTodos({ skipRefSync: true });
+    }, !willOpen, key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : (key === "todos" ? npTodosListEl : null), key === "plans" && !willOpen ? "is-gm-swap" : "is-np-reveal");
+  }
+  function renderNbTodos(opts = {}) {
+    if (!npTodosSecEl || !npTodosListEl) return;
+    let list = (sup.todos || []).filter((t) => t?.id && !optimisticallyResolved(t) && !(typeof isPendingChatDelete === "function" && isPendingChatDelete(t.id)));
+    const topicMode = isNotebookTopicMode();
+    if (topicMode) {
+      const ctx = nbTopicCtx(), tk = ctx.curTopicKey;
+      list = list.filter((t) => (tk ? normalizeTopicKey(t.topic || "") === tk : !!(ctx.curRoots?.has(t.id))));
+    }
+    const open = isNotebookExpanded() || notesRefExpanded.has("todos");
+    const shown = open ? list : list.slice(0, NOTES_COMPACT_TODOS);
+    const extra = Math.max(0, list.length - NOTES_COMPACT_TODOS);
+    const prevExtra = _npRefExtras.todos, prevHidden = !!npTodosSecEl.hidden;
+    _npTodosTotal = list.length;
+    _npRefExtras.todos = extra;
+    const nextHidden = !list.length;
+    if (npTodosSecEl.hidden !== nextHidden) npTodosSecEl.hidden = nextHidden;
+    const sig = `${curLang()}|${open ? 1 : 0}|${extra}|` + shown.map((t) => `${t.id}:${t.remind_at || ""}:${t.at || ""}:${t.summary || ""}`).join("|");
+    if (sig !== _npTodosSig) {
+      _npTodosSig = sig;
+      const mark = esc(tx("collie.markHandled"));
+      npTodosListEl.innerHTML = shown.map((t) => {
+        const cue = t.remind_at ? formatNotebookTimerClock(t.remind_at) : sepTime(t.at);
+        return `<li class="np-todo"><button type="button" class="np-todo-ck" data-dismiss="${esc(t.id)}" title="${mark}" aria-label="${mark}"><svg class="np-ring" viewBox="0 0 12 12" aria-hidden="true"><circle class="np-ring-tr" cx="6" cy="6" r="4.75"/><path class="np-todo-tick" d="M3.8 6.1l1.5 1.5 2.9-3"/></svg></button><button type="button" class="np-plan-row" data-goto-pending="${esc(t.id)}" title="${esc(t.summary)}"><span class="np-plan-main"><span class="np-plan-title">${esc(t.summary)}</span><span class="np-plan-cue${t.remind_at ? " is-at" : ""}">${esc(cue)}</span></span></button></li>`;
+      }).join("");
+    }
+    if (!opts.skipRefSync && (prevHidden !== nextHidden || prevExtra !== extra || !nextHidden)) {
+      syncNotebookRefSections();
+    }
   }
   function pickCompactGoals(allPlans, limit = NOTES_COMPACT_PLANS) {
     const doing = [], ready = [], confirm = [], waiting = [];
@@ -1503,8 +1541,21 @@
     const next = rows[ev.key === "ArrowDown" ? Math.min(rows.length - 1, i + 1) : Math.max(0, i < 0 ? 0 : i - 1)];
     if (next) { ev.preventDefault(); next.focus?.(); }
   });
+  npTodosListEl?.addEventListener("click", (ev) => {
+    const go = ev.target.closest("[data-goto-pending]");
+    if (go && !isWideNotesViewport()) {
+      ev.preventDefault(); ev.stopPropagation();
+      DrawerShell.clearNotesOverlay({ force: true, sync: true });
+      const id = go.dataset.gotoPending;
+      const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
+      if (delay > 0) setTimeout(() => jumpToEntry(id), delay);
+      else jumpToEntry(id);
+      return;
+    }
+    pqWrapClick(ev);
+  });
   notesPane?.addEventListener("click", (ev) => {
-    if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, [data-unpin], [data-goto-pin]")) return;
+    if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, .np-todo, [data-unpin], [data-goto-pin]")) return;
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
     if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;

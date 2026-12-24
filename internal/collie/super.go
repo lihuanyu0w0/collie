@@ -2001,6 +2001,11 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 }
 
 func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, error) {
+	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, "", scan, scope)
+	return e, sup, warn, err
+}
+
+func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, remindSpec string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2012,11 +2017,21 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	if check && len(opts) > 0 {
 		check = false
 	}
+	remindSpec = strings.TrimSpace(remindSpec)
 	fs := cleanFiles(files)
 	sm := cleanSourceMeta(src)
 	tp := cleanTopic(topic)
 	sp.mu.Lock()
-	now := time.Now()
+	now := sp.now()
+	var remindNext time.Time
+	if remindSpec != "" {
+		var err error
+		remindNext, err = parseSpec(remindSpec, now)
+		if err != nil {
+			sp.mu.Unlock()
+			return nil, nil, "", "", err
+		}
+	}
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
 	var workerWarn, resolvedWorker, topicWarn string
 	if re == nil && strings.TrimSpace(reID) == "" {
@@ -2079,7 +2094,7 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	if len(opts) > 0 {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
 			sp.mu.Unlock()
-			return nil, nil, "", err
+			return nil, nil, "", "", err
 		}
 	}
 	sp.publishEntryLocked(e, externalOrigin)
@@ -2246,6 +2261,23 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 		// that same topic to "superseded" pointing to this new card.
 		topicSupersededIDs = sp.supersedeTopicProgressedOptionsLocked(e, now)
 	}
+	var timerID string
+	if remindSpec != "" {
+		tm := &Timer{
+			ID:      sp.st.nextID("m"),
+			Spec:    remindSpec,
+			Thread:  thread,
+			Topic:   effectiveTopic,
+			Text:    pendingEntrySummary(e, opts),
+			For:     e.ID,
+			NextRun: remindNext,
+			Enabled: true,
+			Owner:   "collie",
+		}
+		sp.st.Timers = append(sp.st.Timers, tm)
+		timerID = tm.ID
+		sp.changedLocked()
+	}
 	seenURL := sp.seenURL
 	eCopy := *e
 	if cleanTopic(eCopy.Topic) == "" && effectiveTopic != "" {
@@ -2254,18 +2286,18 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	if strings.TrimSpace(eCopy.feishuWorkerLabel) == "" && effectiveWorkerLabel != "" {
 		eCopy.feishuWorkerLabel = effectiveWorkerLabel
 	}
-	wroteTopic := tp != "" || cleanTopic(e.Topic) != "" || backfilledWorkerTopic
+	wroteMessages := tp != "" || cleanTopic(e.Topic) != "" || backfilledWorkerTopic || e.Check || timerID != "" || len(explicitSupersededIDs) > 0
 	dir := sp.dir
 	sp.mu.Unlock()
-	if wroteTopic && dir != "" {
+	if wroteMessages && dir != "" {
 		sp.writeMessages()
 	}
 	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
 		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
-	if (scope.label != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0) && sp.db != nil {
-		// Save scoped cards and supersession receipts promptly.
+	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0) && sp.db != nil {
+		// Save scoped cards, linked reminders, and supersession receipts promptly.
 		sp.flush()
 	}
 	if sp.integrations != nil {
@@ -2303,7 +2335,7 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 		warnParts = append(warnParts, topicWarn)
 	}
 	warn := strings.Join(warnParts, "; ")
-	return e, explicitSupersededIDs, warn, nil
+	return e, explicitSupersededIDs, timerID, warn, nil
 }
 
 // notifyEventImmediate records an actionable system event on thread and,
@@ -2969,13 +3001,14 @@ func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time, extraEntry
 		workers = append(workers, cloneWorker(wk))
 	}
 	for _, timer := range sp.st.Timers {
-		if timer == nil || !timer.Enabled || timer.NextRun.IsZero() {
+		if timer == nil || !timer.Enabled || timer.NextRun.IsZero() || strings.TrimSpace(timer.For) != "" {
 			continue
 		}
 		timers = append(timers, &Timer{
 			ID:      timer.ID,
 			Spec:    timer.Spec,
 			Text:    timer.Text,
+			For:     timer.For,
 			NextRun: timer.NextRun,
 			Target:  timer.Target,
 			Topic:   timer.Topic,

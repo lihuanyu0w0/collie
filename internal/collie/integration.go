@@ -1375,7 +1375,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	next := sp.stageHumanWriteLocked()
 	var beforePending []PendingItem
 	if thread == mainThread {
-		beforePending = next.pendingLocked(now)
+		beforePending = next.allOpenPendingLocked(now)
 	}
 	re := next.sayQuoteLocked(ev.ReEntryID)
 	var reTarget, pickTarget *Entry
@@ -1416,6 +1416,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		next.untrackPendingLocked(pickTarget.ID)
 		next.persistEntryMutationLocked(pickTarget)
 		next.resolveDreamSkillsForEntryLocked(pickTarget.ID, "picked", now)
+		next.cancelOrphanedLinkedTimersLocked(now)
 		entryID = pickTarget.ID
 		next.changedLocked()
 		resolvedPickTarget = true
@@ -1489,7 +1490,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	}
 	var afterPending []PendingItem
 	if thread == mainThread {
-		afterPending = next.pendingLocked(now)
+		afterPending = next.allOpenPendingLocked(now)
 	}
 	committed, err := sp.commitHumanWriteLocked(writeCtx, next, key)
 	if err != nil {

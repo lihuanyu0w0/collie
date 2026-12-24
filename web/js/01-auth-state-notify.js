@@ -1074,6 +1074,7 @@
       sup.router?.status || "", sup.router?.turn_kind || "", sup.queued || 0, sup.timers_count ?? "", sup.follow?.next || "",
       sup.last_read_entry_id || "", topicReadSig(sup.topic_read_cursors, sup.topic_read_floor),
       (sup.pending || []).length, sup.pending?.[0]?.id || "", sup.pending?.[sup.pending.length - 1]?.id || "",
+      (sup.todos || []).length, sup.todos?.[0]?.id || "", sup.todos?.[sup.todos.length - 1]?.id || "",
       sup.integrations_summary?.error || 0, sup.plugins_summary?.error || 0, sup.peers_summary?.pending_incoming || 0, sup.peers_summary?.active || 0,
     ].join("|");
     const pendBarMetaSnap = () => [
@@ -3815,7 +3816,7 @@
       delete s.pinned_topics;
     }
     s.entries ||= []; s.workers ||= [];
-    s.pending ||= []; s.pinned = Array.isArray(s.pinned) ? s.pinned : []; s.router ||= { status: "asleep" };
+    s.pending ||= []; s.todos = Array.isArray(s.todos) ? s.todos : []; s.pinned = Array.isArray(s.pinned) ? s.pinned : []; s.router ||= { status: "asleep" };
     s.msg_states = (s.msg_states && typeof s.msg_states === "object" && !Array.isArray(s.msg_states)) ? s.msg_states : {};
     // Migrate legacy kind="later" pending items into pinned.
     if (s.pending.some((p) => p?.kind === "later")) {

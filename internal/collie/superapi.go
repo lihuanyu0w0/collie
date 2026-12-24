@@ -260,8 +260,10 @@ type superView struct {
 	DeletedEntries []string   `json:"deleted_entries,omitempty"`
 	Router         routerView `json:"router"`
 	Earlier        bool       `json:"earlier,omitempty"` // older chat than Entries: /api/super/earlier
-	// Pending: active Collie --opt and --check messages in chat:main (within 24h).
+	// Pending: active Collie --opt and hot (<24h, unscheduled) --check messages in chat:main.
 	Pending []PendingItem `json:"pending"`
+	// Todos: open --check cards parked in the notebook (aged >=24h or with a future reminder).
+	Todos []PendingItem `json:"todos,omitempty"`
 	// PinnedTopics: topic titles/keys manually pinned by the human, preserving pin order.
 	PinnedTopics []string `json:"pinned_topics"`
 	// WaitingTimers: earliest next_run per topic for active one-shot main-chat timers.
@@ -776,7 +778,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	_ = routerMessages.loadHistory(ctx, sp.readDB(), messageState, h)
 	history := h.reader(messageState.Workers)
 	var entryIdx superEntryIndex
-	v.Pending, entryIdx = pendingForThread(messageState, mainThread, now, pendingMaxAge, history.entry)
+	v.Pending, v.Todos, entryIdx = pendingAndTodosForThread(messageState, mainThread, now, pendingMaxAge, history.entry)
 	if v.Pending == nil {
 		v.Pending = []PendingItem{}
 	}

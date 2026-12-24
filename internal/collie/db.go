@@ -1484,8 +1484,9 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 
 	healDismissedEntryPicks(db, st)
 
-	// Load or bootstrap kv.pending_ids, strictly pruning entries older than
-	// pendingMaxAge (24h) or already answered by a subsequent user reply in SQLite.
+	// Load or bootstrap kv.pending_ids, pruning --opt entries older than
+	// pendingMaxAge (24h) or already answered by a subsequent user reply in
+	// SQLite. Tracked --check cards never expire on age.
 	nowLoad := time.Now()
 	cutoff := nowLoad.Add(-pendingMaxAge).Unix()
 	recentByID := make(map[string]*Entry, len(st.Entries))
@@ -1515,7 +1516,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			userRepliesByThread[th] = append(userRepliesByThread[th], e)
 		}
 	}
-	isActiveUnansweredPending := func(e *Entry) bool {
+	isActiveUnansweredPending := func(e *Entry, keepColdCheck bool) bool {
 		if e == nil || e.ID == "" || e.Role != "collie" {
 			return false
 		}
@@ -1526,7 +1527,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		if len(opts) == 0 && !e.Check {
 			return false
 		}
-		if !e.At.IsZero() && nowLoad.Sub(e.At) > pendingMaxAge {
+		if (len(opts) > 0 || !keepColdCheck) && !e.At.IsZero() && nowLoad.Sub(e.At) > pendingMaxAge {
 			return false
 		}
 		th := normalizeThreadID(e.Thread)
@@ -1565,7 +1566,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 				if e == nil {
 					e = lookupEntry(id)
 				}
-				if !isActiveUnansweredPending(e) {
+				if !isActiveUnansweredPending(e, true) {
 					continue
 				}
 				seenPend[id] = true
@@ -1589,7 +1590,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		// unanswered --opt/--check entries from SQLite past the 600-entry window.
 		seenPend := map[string]bool{}
 		for _, e := range recentOrder {
-			if seenPend[e.ID] || !isActiveUnansweredPending(e) {
+			if seenPend[e.ID] || !isActiveUnansweredPending(e, false) {
 				continue
 			}
 			seenPend[e.ID] = true

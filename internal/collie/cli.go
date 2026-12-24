@@ -480,6 +480,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	var supersedes flagList
 	fs.Var(&supersedes, "supersedes", "old pending entry ID(s) superseded by this reply (comma-separated or repeatable, e.g. e123,e456)")
 	check := fs.Bool("check", false, "mark as an external human todo (no --opt; silently checkable)")
+	remind := fs.String("remind", "", "follow-up for a --check/--opt card (in 2h | at YYYY-MM-DD HH:MM | daily 09:00 …); auto-voids once the card closes")
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
 	sourceURL := fs.String("source-url", "", "optional http(s):// or native app scheme:// link to the original external message")
 	sourceHandoff := fs.Bool("source-handoff", false, "hint that --source-url hands off to an external app so temporary browser stub tabs auto-close")
@@ -491,7 +492,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
-			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true,
+			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true, "remind": true,
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
 		},
@@ -502,6 +503,10 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if err := validateReplyCheckOptExclusion(*check, opts); err != nil {
 		return nil, "", err
+	}
+	remindSpec := strings.TrimSpace(*remind)
+	if remindSpec != "" && !*check && len(opts) == 0 {
+		return nil, "", fmt.Errorf("--remind requires --check or --opt")
 	}
 	if err := validateReplyPositionalGuard(fs.Args(), reorderMeta, in, tty); err != nil {
 		return nil, "", err
@@ -539,6 +544,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if *check {
 		body["check"] = true
+	}
+	if remindSpec != "" {
+		body["remind"] = remindSpec
 	}
 	if sl := cleanSourceLabel(*sourceLabel); sl != "" {
 		body["source_label"] = sl
@@ -1671,7 +1679,11 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 			if tp := cleanTopic(t.Topic); tp != "" {
 				topicTag = " [" + tp + "]"
 			}
-			fmt.Fprintf(out, "%-5s %-18s %-18s → %s%s  %s\n", t.ID, t.Spec, state, orStr(t.Target, "router"), topicTag, clip(t.Text, 70))
+			forTag := ""
+			if fid := strings.TrimSpace(t.For); fid != "" {
+				forTag = " for " + fid
+			}
+			fmt.Fprintf(out, "%-5s %-18s %-18s → %s%s%s  %s\n", t.ID, t.Spec, state, orStr(t.Target, "router"), topicTag, forTag, clip(t.Text, 70))
 		}
 		return nil
 	case "rm", "delete":
@@ -3247,7 +3259,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
 - ` + "`reply [--re ID --topic \"t\" --opt \"c\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint 4-12 char fixed direct title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `.
-  - Plain updates, done reports, and FYIs omit ` + "`--opt`" + ` and ` + "`--check`" + `, using ` + "`--no-copy-open`" + ` on receipts. Use ` + "`--check`" + ` alone for human-only offline todos. Put recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards, adding ` + "`--opt`" + ` only if none exist. Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
+  - Plain updates, done reports, and FYIs omit ` + "`--opt`" + ` and ` + "`--check`" + `, with ` + "`--no-copy-open`" + ` on receipts. Use ` + "`--check`" + ` alone for human todos or waits, ` + "`--remind`" + ` for dates. Put recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards, adding ` + "`--opt`" + ` only if none exist. Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
 - ` + "`spawn [--topic \"t\"] [--origin ID] [--name N] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Pass ` + "`--topic`" + `, ` + "`--origin t123`" + ` in multi-topic batches, ASCII ` + "`--name`" + `, and short ` + "`--label`" + `. Write a self-contained brief with local pointers, inlining remote ` + "`--machine`" + ` facts, omitting ` + "`--kind`" + `, ` + "`--model`" + `, and ` + "`--effort`" + ` unless needed. Spawn footer sets local-only scope; run deploy, release, or external steps separately when asked.
 - ` + "`send W`" + `, ` + "`answer W C`" + `, ` + "`stop W...`" + ` (auto-hibernates, ` + "`--oneshot`" + ` after ` + "`report --done`" + `), ` + "`show ID...`" + ` (` + "`--with-screen`" + `, ` + "`m<id>`" + `, prefer over ` + "`list`" + `), ` + "`timer add`" + `, ` + "`search \"q\"`" + `.
@@ -3259,5 +3271,5 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - Outbound writes (` + "`feishu reply`" + `, ` + "`forge comment`" + `, ` + "`peer send`" + `, plugins), from main chat or external events, require a confirmation draft card first using ` + "`--approval-action`" + `, ` + "`--approval-target`" + `, optional ` + "`--approval-payload-sha256`" + `, and ` + "`--approve-opt`" + `, then run with ` + "`--confirm=TOKEN`" + ` once confirmed, except ` + "`[auto-send]`" + ` pals or allowlisted Feishu replies noted on the event.
 - Worker reports: verify ` + "`show`" + ` and deliverables, and ` + "`stop`" + ` only non-oneshot done workers. Save facts in ` + "`notes/`" + ` and engine quirks in ` + "`notes/agents.md`" + `.
 - ` + "`BLOCKED`" + ` in mode ` + "`{{PERMS}}`" + `: answer routine prompts via ` + "`send`" + ` or ` + "`answer`" + ` under ` + "`bypass`" + `, leaving dialogs for humans under ` + "`ask-before-tool`" + `.
-- Ask first with ` + "`--opt`" + `, recommended first, before spend, deletion, scope, or permission changes.
+- Ask first with ` + "`--opt`" + ` before spend, deletion, scope, or permission changes.
 `

@@ -139,6 +139,7 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		Topic    string `json:"topic"`
 		Owner    string `json:"owner"`
 		CheckCmd string `json:"check_cmd"`
+		For      string `json:"for"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -165,7 +166,8 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	next, err := parseSpec(body.Spec, time.Now())
+	sp := s.sup
+	next, err := parseSpec(body.Spec, sp.now())
 	if err != nil || strings.TrimSpace(body.Text) == "" {
 		msg := "text is required"
 		if err != nil {
@@ -177,13 +179,22 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	if body.Thread == "" {
 		body.Thread = mainThread
 	}
-	sp := s.sup
+	rawFor := strings.TrimSpace(body.For)
 	sp.mu.Lock()
+	var forAnchor string
+	if rawFor != "" {
+		forAnchor = sp.liveAnchorLocked(rawFor)
+		if forAnchor == "" {
+			sp.mu.Unlock()
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "for must reference an open --check or --opt card"})
+			return
+		}
+	}
 	if topic == "" && (body.Owner == "" || isRouterCreatedBy(body.Owner)) {
 		topic = sp.captureActiveTurnTopicLocked(body.Thread)
 	}
 	t := &Timer{ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: body.Target,
-		Topic: topic, Text: body.Text, CheckCmd: checkCmd, NextRun: next, Enabled: true, Owner: body.Owner}
+		Topic: topic, Text: body.Text, CheckCmd: checkCmd, For: forAnchor, NextRun: next, Enabled: true, Owner: body.Owner}
 	sp.st.Timers = append(sp.st.Timers, t)
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
@@ -211,13 +222,14 @@ func (s *Server) superUpdateTimer(w http.ResponseWriter, r *http.Request) {
 		Target   *string `json:"target"`
 		Topic    *string `json:"topic"`
 		CheckCmd *string `json:"check_cmd"`
+		For      *string `json:"for"`
 		Enabled  *bool   `json:"enabled"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	if body.Spec == nil && body.Text == nil && body.Thread == nil && body.Target == nil &&
-		body.Topic == nil && body.CheckCmd == nil && body.Enabled == nil {
+		body.Topic == nil && body.CheckCmd == nil && body.For == nil && body.Enabled == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "at least one field to update is required"})
 		return
 	}
@@ -308,6 +320,20 @@ func (s *Server) superUpdateTimer(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.CheckCmd != nil {
 		t.CheckCmd = checkCmd
+	}
+	if body.For != nil {
+		rawFor := strings.TrimSpace(*body.For)
+		if rawFor == "" {
+			t.For = ""
+		} else {
+			forAnchor := sp.liveAnchorLocked(rawFor)
+			if forAnchor == "" {
+				sp.mu.Unlock()
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "for must reference an open --check or --opt card"})
+				return
+			}
+			t.For = forAnchor
+		}
 	}
 	if body.Enabled != nil {
 		t.Enabled = *body.Enabled

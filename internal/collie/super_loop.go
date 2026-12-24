@@ -1101,6 +1101,14 @@ func (sp *Super) recordWorkerProbeYield() {
 	}
 }
 
+func formatLinkedTimerWakeText(entryID, text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fmt.Sprintf("[for %s] still open: re-issue with reply --check --supersedes %s, or dismiss %s if done.", entryID, entryID, entryID)
+	}
+	return fmt.Sprintf("[for %s] %s — still open: re-issue with reply --check --supersedes %s, or dismiss %s if done.", entryID, text, entryID, entryID)
+}
+
 func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
 	if sp.workerRecoveryBlocked {
 		return nil
@@ -1109,6 +1117,27 @@ func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
 	for _, t := range sp.st.Timers {
 		if t != nil && t.Enabled && !t.NextRun.After(now) {
 			at := now
+			wakeText := t.Text
+			if forID := normalizeEntryIDToken(t.For); forID != "" {
+				live := sp.liveAnchorLocked(forID)
+				if live == "" {
+					end := at
+					t.LastRun = &at
+					t.Enabled = false
+					t.Runs = prependTimerRun(t.Runs, TimerRun{
+						FiredAt: at,
+						EndedAt: &end,
+						Status:  timerRunStatusSilent,
+						Summary: "linked card closed",
+					})
+					sp.changedLocked()
+					continue
+				}
+				if live != t.For {
+					t.For = live
+				}
+				wakeText = formatLinkedTimerWakeText(live, t.Text)
+			}
 			t.LastRun = &at
 			t.advance(now)
 			if cmd := strings.TrimSpace(t.CheckCmd); cmd != "" {
@@ -1122,7 +1151,7 @@ func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
 						thread:   t.Thread,
 						target:   t.Target,
 						topic:    t.Topic,
-						text:     t.Text,
+						text:     wakeText,
 						checkCmd: cmd,
 						firedAt:  at,
 					})
@@ -1130,7 +1159,7 @@ func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
 				sp.changedLocked()
 				continue
 			}
-			trig := sp.ingestLocked("timer", t.Thread, t.ID, t.Text, "", t.Target, t.ID)
+			trig := sp.ingestLocked("timer", t.Thread, t.ID, wakeText, "", t.Target, t.ID)
 			if trig != nil {
 				if tp := cleanTopic(t.Topic); tp != "" {
 					trig.Topic = tp
