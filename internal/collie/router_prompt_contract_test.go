@@ -280,6 +280,8 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`--no-copy-open`",
 		"`--check`",
 		"`--opt`",
+		"real trade-offs",
+		"proceed and hold for one clear plan",
 		"`--supersedes`",
 		"`dismiss`",
 		"`send W`",
@@ -332,6 +334,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"~6 KB",
 		"whenever you propose an actionable suggestion",
 		"Strictly respect the human's default agent/model/effort",
+		"Decisions offer 2–3",
 	} {
 		if strings.Contains(doc, movedToSSOT) {
 			t.Fatalf("ROUTER.md must keep moved-to-SSOT detail %q out of static prompt:\n%s", movedToSSOT, doc)
