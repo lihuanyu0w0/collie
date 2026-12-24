@@ -923,7 +923,7 @@
   const ICON_STEP_ERR = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 3.1v3.4"/><circle cx="6" cy="9" r=".8" fill="currentColor" stroke="none"/></svg>';
   function parseMetricTone(raw) {
     const t = String(raw || "").trim().toLowerCase();
-    return (t === "ok" || t === "warn" || t === "danger") ? t : "";
+    return (t === "ok" || t === "warn" || t === "danger" || t === "info") ? t : "";
   }
   function parseMetricsBlock(raw) {
     const items = [];
@@ -3716,7 +3716,7 @@
   const MD_KBD_RE = /&lt;kbd&gt;((?:(?!&lt;(?:\/?kbd\b|[a-z/!]))[^\n]){1,64})&lt;\/kbd&gt;/gi;
   const MD_BR_RE = /&lt;br[ \t]*(?:\/[ \t]*)?&gt;/gi;
   const MD_MARK_RE = /(?<![A-Za-z0-9_=])==(?![=\s])([^\n]*?(?<![=\s]))==(?![A-Za-z0-9_=])/g;
-  const MD_STATUS_RE = /(?<!!)\[!(ok|warn|danger|info):([^\[\]\n\u0000\u0001]{1,160})\]/gi;
+  const MD_STATUS_RE = /(?<!!)\[!(ok|warn|danger|info):([^\[\]\n\u0000\u0001]{1,160})\]([：:、，,。.;；）)！？!?】》」』”’—]*)/gi;
   const PURE_STATUS_HTML_RE = /^<span class="md-status is-(?:ok|warn|danger|info)">[^<]+<\/span>$/;
   function mdRender(src, opts = null) {
     const blocks = [];
@@ -3905,10 +3905,11 @@
           mdImgPaths.add(resolved);
           return keep(`<button type="button" class="thumb md-thumb" data-img="${ep}" data-img-alt="${alt}" aria-label="${alt || esc(tx("file.viewImgTip", "查看大图 {name}", { name: resolved.split("/").pop() || tx("lb.image", "图片") }))}"${thumbSingleArAttr(resolved)}><img alt="${alt}" decoding="async" draggable="false"${thumbImgAttrs(resolved, "md-img")}></button>`);
         })
-        .replace(MD_STATUS_RE, (m, rawTier, innerEsc) => {
+        .replace(MD_STATUS_RE, (m, rawTier, innerEsc, tail) => {
           const rawLabel = unesc(innerEsc).trim();
           if (!rawLabel || rawLabel.length > 48) return m;
-          return keep(`<span class="md-status is-${rawTier.toLowerCase()}">${esc(rawLabel)}</span>`);
+          const b = `<span class="md-status is-${rawTier.toLowerCase()}">${esc(rawLabel)}</span>`;
+          return keep(tail ? `<span class="md-nw">${b}${tail}</span>` : b);
         })
         .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s"]|\([^()\s"]*\))+)\)/g, (_, l, u) => {
           const rawU = unesc(u);
