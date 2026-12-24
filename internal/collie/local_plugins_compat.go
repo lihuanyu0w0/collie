@@ -218,6 +218,9 @@ func collectAllManifestCommands(mf *LocalPluginManifest) map[string][]string {
 	add("restart_cmd", mf.RestartCmd)
 	add("status_cmd", mf.StatusCmd)
 	add("doctor_cmd", mf.DoctorCmd)
+	for _, c := range mf.CLICommands {
+		add("cli_commands."+c.Name, c.Cmd)
+	}
 	if mf.Logs != nil && mf.Logs.Type == "cmd" {
 		add("logs_cmd", mf.Logs.Cmd)
 	}
@@ -752,6 +755,26 @@ func (m *LocalPluginManager) doctorOne(ctx context.Context, it *discoveredLocalP
 		add(LocalPluginCheckItem{Name: "duplicate", Status: "warn", Message: it.duplicateWarning})
 	}
 
+	// 9. CLI subcommand name conflicts across enabled plugins
+	if !it.readOnly && !it.meta.Disabled && len(it.manifest.CLICommands) > 0 {
+		_, conflicts := discoverPluginCLICommands(m.collieDir, m.home)
+		for _, cf := range conflicts {
+			if cf.ShadowedPluginID == it.id {
+				add(LocalPluginCheckItem{
+					Name:    "cli_command:" + cf.Name,
+					Status:  "warn",
+					Message: fmt.Sprintf("CLI subcommand %q is shadowed by plugin %q (alphabetical precedence)", cf.Name, cf.WinnerPluginID),
+				})
+			} else if cf.WinnerPluginID == it.id {
+				add(LocalPluginCheckItem{
+					Name:    "cli_command:" + cf.Name,
+					Status:  "warn",
+					Message: fmt.Sprintf("CLI subcommand %q also declared by plugin %q (using %q)", cf.Name, cf.ShadowedPluginID, cf.WinnerPluginID),
+				})
+			}
+		}
+	}
+
 	return rep
 }
 
@@ -897,6 +920,17 @@ func validateOnePluginDir(dir, collieDir, home string, strict bool) LocalPluginV
 			for k := range action {
 				if !knownActionKeys[k] {
 					unknownKeys = append(unknownKeys, fmt.Sprintf("message_actions[%d].%s", i, k))
+				}
+			}
+		}
+	}
+	var rawCLICmds []map[string]json.RawMessage
+	if raw := rawMap["cli_commands"]; len(raw) > 0 && json.Unmarshal(raw, &rawCLICmds) == nil {
+		knownCLIKeys := knownLocalPluginJSONKeys(reflect.TypeOf(LocalPluginCLICommand{}))
+		for i, cmdObj := range rawCLICmds {
+			for k := range cmdObj {
+				if !knownCLIKeys[k] {
+					unknownKeys = append(unknownKeys, fmt.Sprintf("cli_commands[%d].%s", i, k))
 				}
 			}
 		}

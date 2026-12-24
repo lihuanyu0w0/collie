@@ -78,6 +78,21 @@ func Main(v string) {
 			runCLI(os.Args[1], os.Args[2:])
 			return
 		case mainActionUnknown:
+			if os.Args[1] == "help" {
+				home, _ := os.UserHomeDir()
+				fmt.Fprint(os.Stdout, formatUsageWithPluginCommands(serveUsageHeader, collieDir(), home, detectCLILang(), os.Stderr))
+				return
+			}
+			home, _ := os.UserHomeDir()
+			if matched, code := dispatchPluginCLICommand(context.Background(), os.Args[1], os.Args[2:], pluginCLIDispatchOptions{
+				CollieDir: collieDir(),
+				Home:      home,
+				Stdin:     os.Stdin,
+				Stdout:    os.Stdout,
+				Stderr:    os.Stderr,
+			}); matched {
+				os.Exit(code)
+			}
 			fmt.Fprintf(os.Stderr, "collie: unknown command %q\nrun `collie --help` for usage\n", os.Args[1])
 			os.Exit(1)
 		case mainActionServe:
@@ -121,7 +136,7 @@ func serve() {
 	exitWithParent := flag.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits")
 	parentPID := flag.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits")
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, serveUsageHeader)
+		fmt.Fprint(os.Stderr, formatUsageWithPluginCommands(serveUsageHeader, dir, home, detectCLILang(), os.Stderr))
 		flag.PrintDefaults()
 	}
 	flag.Parse()

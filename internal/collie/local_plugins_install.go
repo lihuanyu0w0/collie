@@ -881,6 +881,11 @@ func (m *LocalPluginManager) collectPreviewCommands(mf *LocalPluginManifest) map
 	if len(mf.DoctorCmd) > 0 {
 		cmds["doctor_cmd"] = slices.Clone(mf.DoctorCmd)
 	}
+	for _, c := range mf.CLICommands {
+		if len(c.Cmd) > 0 {
+			cmds["cli_commands."+c.Name] = slices.Clone(c.Cmd)
+		}
+	}
 	return cmds
 }
 
@@ -1141,6 +1146,7 @@ func (m *LocalPluginManager) buildPreviewManifest(st *stagedPreviewItem, existin
 		ExistingVersion:  exVer,
 		ManifestSHA256:   st.manifestSHA256,
 		Commands:         m.collectPreviewCommands(&st.manifest),
+		CLICommands:      cloneLocalPluginCLICommands(st.manifest.CLICommands),
 		ConfigSchema:     st.manifest.ConfigSchema,
 	}
 }
@@ -1234,10 +1240,46 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 
 	// Build existing plugin lookup for UI/CLI "will upgrade" hints & security diffing.
 	existingByID := map[string]*discoveredLocalPlugin{}
+	existingCLICmdOwner := map[string]string{}
 	existingItems, _ := m.discover()
 	for _, ex := range existingItems {
 		if !ex.readOnly {
 			existingByID[ex.id] = ex
+			if !ex.meta.Disabled && ex.permError == "" {
+				for _, c := range ex.manifest.CLICommands {
+					if _, exists := existingCLICmdOwner[c.Name]; !exists {
+						existingCLICmdOwner[c.Name] = ex.id
+					}
+				}
+			}
+		}
+	}
+
+	// Reject CLI subcommand collisions against installed enabled plugins or
+	// between plugins in the same staged pack during install/update preview.
+	stagedCLICmdOwner := map[string]string{}
+	for _, st := range staged {
+		if forPlugin != "" && st.id != forPlugin {
+			continue
+		}
+		for _, c := range st.manifest.CLICommands {
+			if owner, ok := existingCLICmdOwner[c.Name]; ok && owner != st.id {
+				if stagedSrc.tempDir != "" {
+					_ = os.RemoveAll(stagedSrc.tempDir)
+				}
+				return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, &localPluginConflictError{
+					fmt.Sprintf("plugin %q declares CLI subcommand %q which conflicts with installed plugin %q", st.id, c.Name, owner),
+				}
+			}
+			if owner, ok := stagedCLICmdOwner[c.Name]; ok && owner != st.id {
+				if stagedSrc.tempDir != "" {
+					_ = os.RemoveAll(stagedSrc.tempDir)
+				}
+				return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, &localPluginConflictError{
+					fmt.Sprintf("plugins %q and %q both declare CLI subcommand %q", owner, st.id, c.Name),
+				}
+			}
+			stagedCLICmdOwner[c.Name] = st.id
 		}
 	}
 
