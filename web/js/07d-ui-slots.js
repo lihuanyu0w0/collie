@@ -197,6 +197,7 @@
         }
       }
 
+      const prevActiveGrouper = activeGrouperKey;
       const nextSig = JSON.stringify({ b: nextBadges, g: nextGroupers, a: nextActions });
       if (nextSig === configSig) return;
       configSig = nextSig;
@@ -213,6 +214,7 @@
       for (const k of groupCache.keys()) {
         if (!validGroupers.has(k)) groupCache.delete(k);
       }
+      const validActions = new Set(entityActions.map((a) => a.key));
       if (!grouperPrefLoaded) {
         grouperPrefLoaded = true;
         try {
@@ -227,7 +229,36 @@
         const def = sidebarGroupers.find((g) => g.defaultEnabled);
         if (def) activeGrouperKey = def.key;
       }
+      pruneStaleSlotNodes(validBadges, validActions);
       renderLiveGrouperControl();
+      if (activeGrouperKey !== prevActiveGrouper && typeof renderSessions === "function") {
+        renderSessions();
+      }
+    }
+
+    function pruneStaleSlotNodes(validBadges, validActions) {
+      if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+      for (const el of document.querySelectorAll(".ui-slot-badge")) {
+        const key = `${el.dataset?.slotPlugin || ""}:${el.dataset?.slotId || ""}`;
+        if (!validBadges.has(key)) {
+          const parent = el.parentElement;
+          el.remove?.();
+          if (parent && parent.className?.split?.(/\s+/).includes("ui-slot-badges") && !parent.children?.length) {
+            parent.remove?.();
+          }
+        }
+      }
+      for (const el of document.querySelectorAll(".ui-slot-select, .ui-slot-btn")) {
+        const key = `${el.dataset?.slotPlugin || ""}:${el.dataset?.slotId || ""}`;
+        if (!validActions.has(key)) {
+          const parent = el.parentElement;
+          el._pick?.remove?.();
+          el.remove?.();
+          if (parent && parent.className?.split?.(/\s+/).includes("ui-slot-actions") && !parent.children?.length) {
+            parent.remove?.();
+          }
+        }
+      }
     }
 
     function hasPendingSlots() {
@@ -338,9 +369,8 @@
     function renderBadgesIntoHost(hostEl, target, meta, entryId, rerenderCb) {
       if (!hostEl) return;
       const matching = cardBadges.filter((b) => b.targets.includes(target));
-      if (!matching.length) return;
       let tray = hostEl.querySelector?.(":scope > .ui-slot-badges") || null;
-      if (!meta || typeof meta !== "object") {
+      if (!matching.length || !meta || typeof meta !== "object") {
         tray?.remove?.();
         return;
       }
@@ -462,14 +492,23 @@
     function renderLiveGrouperControl() {
       const summary = $("#live-group > summary");
       if (!summary) return;
-      let sel = summary.querySelector?.(".ui-slot-grouper-select") || null;
+      const existing = [...(summary.querySelectorAll?.(".ui-slot-grouper-select") || [])];
       if (!sidebarGroupers.length) {
-        sel?.remove?.();
+        for (const el of existing) {
+          el._pick?.remove?.();
+          el.remove?.();
+        }
         return;
+      }
+      let sel = existing[0] || null;
+      for (let i = 1; i < existing.length; i++) {
+        existing[i]._pick?.remove?.();
+        existing[i].remove?.();
       }
       if (!sel) {
         sel = document.createElement("select");
         sel.className = "ui-slot-grouper-select";
+        sel.dataset.native = "";
         sel.setAttribute("aria-label", langCode() === "zh" ? "侧边栏分组方式" : "Sidebar grouping");
         sel.addEventListener("click", (ev) => ev.stopPropagation());
         sel.addEventListener("change", (ev) => {
@@ -482,6 +521,10 @@
           if (typeof renderSessions === "function") renderSessions();
         });
         summary.appendChild(sel);
+      } else {
+        sel.dataset.native = "";
+        sel._pick?.remove?.();
+        sel.classList?.remove?.("picked");
       }
       const frag = document.createDocumentFragment();
       const flatOpt = document.createElement("option");
@@ -612,6 +655,7 @@
         if (slot.kind === "select") {
           const sel = document.createElement("select");
           sel.className = "ui-slot-select";
+          sel.dataset.native = "";
           sel.dataset.slotPlugin = slot.pluginId;
           sel.dataset.slotId = slot.id;
           sel.setAttribute("aria-label", lbl);
@@ -712,6 +756,8 @@
         if (entry.timer) clearTimeout(entry.timer);
       }
       badgePending.clear();
+      pruneStaleSlotNodes(new Set(), new Set());
+      renderLiveGrouperControl();
     }
 
     return {

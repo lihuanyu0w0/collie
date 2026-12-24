@@ -26666,26 +26666,44 @@ button.ui-slot-badge:hover { background: var(--st-tint); color: var(--fg); }
 
 #live-group > summary > h2 { white-space: nowrap; flex-shrink: 0; }
 #live-group > summary:has(.ui-slot-grouper-select) { gap: 4px; }
-.ui-slot-grouper-select {
+#live-group > summary > select.ui-slot-grouper-select {
   appearance: none; -webkit-appearance: none;
-  margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 96px; height: 22px;
-  padding: 0 16px 0 6px; border: 1px solid transparent; border-radius: 6px;
-  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%238a8a84' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.75 5 6.25l2.5-2.5'/%3E%3C/svg%3E") no-repeat right 5px center / 9px 9px;
+  width: auto; min-width: 0; max-width: 112px;
+  height: 22px; min-height: 0;
+  margin-left: auto; flex: 0 1 auto;
+  padding: 0 18px 0 6px;
+  border: 1px solid transparent; border-radius: 6px;
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%238a8a84' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.75 5 6.25l2.5-2.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 5px center; background-size: 9px 9px;
   color: var(--fg-3); font: 500 11px/20px var(--sans); letter-spacing: 0; text-transform: none;
+  box-shadow: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
   transition: background-color .12s ease, border-color .12s ease, color .12s ease;
 }
-.ui-slot-grouper-select:hover { background-color: var(--st-tint); border-color: var(--line); color: var(--fg-2); }
-.ui-slot-grouper-select:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; background-color: var(--st-tint); color: var(--fg-2); }
-.ui-slot-grouper-select[data-active="1"] { background-color: var(--st-tint); color: var(--fg-2); }
-.ui-slot-grouper-select[data-active="1"]:hover { background-color: var(--st-tint-strong); border-color: var(--line); color: var(--fg); }
-.ui-slot-grouper-select option { background: var(--bg); color: var(--fg); }
+#live-group > summary > select.ui-slot-grouper-select:not(:disabled):hover {
+  background-color: var(--st-tint); border-color: var(--line); color: var(--fg-2);
+}
+#live-group > summary > select.ui-slot-grouper-select:focus {
+  border-color: var(--line); box-shadow: none;
+}
+#live-group > summary > select.ui-slot-grouper-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px;
+  background-color: var(--st-tint); color: var(--fg-2);
+}
+#live-group > summary > select.ui-slot-grouper-select[data-active="1"] {
+  background-color: var(--st-tint); color: var(--fg-2);
+}
+#live-group > summary > select.ui-slot-grouper-select[data-active="1"]:not(:disabled):hover {
+  background-color: var(--st-tint-strong); border-color: var(--line); color: var(--fg);
+}
+#live-group > summary > select.ui-slot-grouper-select option { background: var(--bg); color: var(--fg); }
 .side-slot-group-head { display: flex; align-items: center; justify-content: space-between; }
 .side-slot-group-link { color: inherit; text-decoration: none; }
 .side-slot-group-link:hover { text-decoration: underline; }
 
 .ui-slot-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.ui-slot-select { height: 26px; max-width: 148px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-2); color: var(--fg); font: 500 12px/1 var(--sans); }
+select.ui-slot-select { width: auto; height: 26px; min-height: 0; max-width: 148px; padding: 0 22px 0 7px; border: 1px solid var(--line-2); border-radius: 6px; background-color: var(--bg-2); color: var(--fg); font: 500 12px/1 var(--sans); }
 /* ─── Worker Execution Timeline & CoT (3-layer conversation flow) ─── */
 .thread,
 .wd-thread {

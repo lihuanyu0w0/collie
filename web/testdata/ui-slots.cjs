@@ -535,6 +535,54 @@ async function run() {
     h.ctx.openPluginEmbed("board/../secret");
     assert.strictEqual(h.elements.plgEmbedWrap.children[0].tagName, "DIV");
   }
+
+  // 7. sidebar_groupers lifecycle idempotency: mount once, clean removal + flat rerender on disable, no duplicates on re-enable.
+  {
+    const h = loadHarness();
+    const withGrouper = {
+      plugins: [{
+        id: "work-items",
+        name: "Work Items",
+        kind: "service",
+        enabled: true,
+        state: "connected",
+        web_proxy_url: "/plugins/work-items/",
+        ui_slots: {
+          sidebar_groupers: [{
+            id: "by-work-item",
+            label: "By work item",
+            label_zh: "按工作项分组",
+            meta_key: "work_items.id",
+            groups_path: "/ui/groups",
+            default_enabled: true,
+          }],
+        },
+      }],
+    };
+    const withoutGrouper = { plugins: [] };
+    const summary = h.elements.liveSummary;
+
+    h.ctx.uiSlots.configure(withGrouper);
+    let selects = summary.querySelectorAll(".ui-slot-grouper-select");
+    assert.strictEqual(selects.length, 1, "expected exactly 1 grouper select on enable");
+    assert.strictEqual("native" in selects[0].dataset, true, "grouper select must opt out of custom .pick wrapper via data-native");
+    assert.strictEqual(h.ctx.uiSlots.getState().activeGrouperKey, "work-items:by-work-item");
+
+    const callsBeforeDisable = h.ctx.renderSessionsCalls;
+    h.ctx.uiSlots.configure(withoutGrouper);
+    selects = summary.querySelectorAll(".ui-slot-grouper-select");
+    assert.strictEqual(selects.length, 0, "expected 0 grouper selects after plugin disabled");
+    assert.strictEqual(h.ctx.uiSlots.getState().activeGrouperKey, "", "activeGrouperKey must reset on plugin disable");
+    assert(h.ctx.renderSessionsCalls > callsBeforeDisable, "disabling active grouper must trigger flat renderSessions()");
+
+    // Re-enable twice (and force extra renderLiveGrouperControl) -> must remain exactly 1 select.
+    h.ctx.uiSlots.configure(withGrouper);
+    h.ctx.uiSlots.configure(withGrouper);
+    h.ctx.uiSlots.renderLiveGrouperControl();
+    selects = summary.querySelectorAll(".ui-slot-grouper-select");
+    assert.strictEqual(selects.length, 1, "expected still exactly 1 grouper select after re-enable");
+    assert.strictEqual(h.ctx.uiSlots.getState().activeGrouperKey, "work-items:by-work-item");
+  }
 }
 
 run().catch((err) => {
