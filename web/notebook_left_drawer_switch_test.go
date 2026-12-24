@@ -66,8 +66,10 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 		label, src := pair[0], pair[1]
 		for _, marker := range []string{
 			`id="topic-crumb"`,
+			`id="tc-track"`,
+			`id="tc-main-btn"`,
+			`id="tc-head-acts"`,
 			`id="tsb-mob-back"`,
-			`id="tsb-title"`,
 			`id="tsb-pin-btn"`,
 			`id="tsb-more-btn"`,
 			`id="tsb-more-menu"`,

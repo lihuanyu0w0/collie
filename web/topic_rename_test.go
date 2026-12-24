@@ -26,8 +26,10 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 	// Static DOM, CSS, and i18n guards
 	for _, marker := range []string{
 		`id="topic-crumb"`,
+		`id="tc-track"`,
+		`id="tc-main-btn"`,
+		`id="tc-head-acts"`,
 		`id="tsb-mob-back"`,
-		`id="tsb-title"`,
 		`id="tsb-rename-form"`,
 		`id="tsb-title-input"`,
 		`id="tsb-pin-btn"`,

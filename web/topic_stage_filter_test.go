@@ -110,12 +110,16 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
+			"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);",
 			".topic-crumb {",
-			"--tc-x",
-			"--tc-rx",
-			"--tc-s",
-			"right: var(--tc-rx);",
-			"transform: translate(var(--tc-s), -50%);",
+			"--tc-s:",
+			"transform: translateX(var(--tc-s));",
+			".tc-seg-item {",
+			".tc-seg-item.is-selected {",
+			"box-shadow: none;",
+			".tc-pin-lbl::after {",
+			".tc-sep {",
+			".tc-head-acts {",
 			".app #v-collie.has-notes.notes-left .topic-crumb",
 			"#super-thread.is-tf-enter",
 			"#super-thread.is-tf-exit",
@@ -127,10 +131,6 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"@keyframes tf-enter { from { opacity: .42; translate: 8px 0 0; }",
 			"@keyframes tf-exit { from { opacity: .48; translate: -7px 0 0; }",
 			"@keyframes tf-swap { from { opacity: .48; translate: 6px 0 0; }",
-			".tsb-pill {",
-			"var(--topic-pill-mix)",
-			"var(--topic-pill-hover-mix)",
-			":is(.tsb-pill, .tsb-title-btn).is-tc-swap",
 			"transition: opacity 90ms ease-out 0ms",
 			"transition: opacity 150ms var(--ease-out-expo) 65ms",
 			".nav-collie.active.is-topic-sub",
@@ -138,7 +138,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"@media (prefers-reduced-motion: reduce)",
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing right-aligned topic-crumb/motion rule %q", label, want)
+				t.Fatalf("%s missing centered segmented topic-crumb/motion rule %q", label, want)
 			}
 		}
 		for _, forbidden := range []string{
@@ -146,16 +146,17 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#v-collie.is-topic-filtered #super-thread { padding-top:",
 			"#v-collie.is-topic-filtered #collie-head-human { display: none; }",
 			"#v-collie.is-topic-filtered #collie-head-btn .chp-sub { display: none; }",
-			"left: var(--tc-x);",
-			"translate(calc(-50% + var(--tc-s)), -50%)",
+			"right: var(--tc-rx);",
+			".tc-active {",
 		} {
 			if strings.Contains(src, forbidden) {
-				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain centered topic-crumb rule (%q)", label, forbidden)
+				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain legacy right-aligned/active-capsule rule (%q)", label, forbidden)
 			}
 		}
 	}
 
-	// 3. Right-aligned topic title lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">.
+	// 3. Centered segmented topic switcher lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">,
+	//    while topic actions (#tc-head-acts: pin + more menu) live on the right in .d-head-acts before #super-search-btn.
 	collieTopIdx := strings.Index(htmlSrc, `<div class="collie-top">`)
 	if collieTopIdx < 0 {
 		t.Fatalf("web/index.html missing .collie-top")
@@ -173,56 +174,61 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	if chpLegacyIdx < 0 || crumbStart < chpLegacyIdx {
 		t.Fatalf("#topic-crumb must live outside .chp-title as a direct sibling in #v-collie .d-head")
 	}
-	crumbMarkup := dHeadMarkup[crumbStart:]
-	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip", "tsb-exit-kbd", `data-i18n="common.back"`, "tc-slash"} {
+	headActsIdx := strings.Index(dHeadMarkup, `class="d-head-acts"`)
+	if headActsIdx < 0 || headActsIdx < crumbStart {
+		t.Fatalf(".d-head-acts must follow #topic-crumb inside #v-collie .d-head")
+	}
+	crumbMarkup := dHeadMarkup[crumbStart:headActsIdx]
+	actsMarkup := dHeadMarkup[headActsIdx:]
+	for _, banned := range []string{"终端已展开", "td-workers", "tsb-worker", "worker-chip", "tsb-exit-kbd", `data-i18n="common.back"`, "tc-slash", `id="tsb-pin-btn"`, `id="tsb-more-btn"`, `id="tc-active"`, `id="tsb-pill"`} {
 		if strings.Contains(crumbMarkup, banned) {
-			t.Fatalf("#topic-crumb must not contain banned/modal token %q", banned)
+			t.Fatalf("#topic-crumb must not contain banned/embedded-action token %q", banned)
 		}
 	}
 
-	// 4. Unified far-left < back lives in .d-head; active capsule holds direct pin + slim 2-item #tsb-more-menu (no x button, no pin in menu).
+	// 4. Unified far-left < back lives before #topic-crumb; #topic-crumb holds #tc-track + #tc-main-btn + #tc-main-sep + #tsb-rename-form;
+	//    right-side #tc-head-acts holds direct pin + full 3-item #tsb-more-menu (pin, rename, close) right before #super-search-btn.
 	if !strings.Contains(dHeadMarkup[:crumbStart], `id="tsb-mob-back"`) {
 		t.Fatalf("#v-collie .d-head must place unified #tsb-mob-back before #topic-crumb")
 	}
 	for _, required := range []string{
-		`<span class="tsb-pill" id="tsb-pill">`,
-		`id="tsb-title"`,
-		`id="tsb-pin-btn"`,
-		`id="tsb-more-btn"`,
-		`id="tsb-more-menu"`,
-		`popover="auto"`,
-		`data-tsb-act="rename"`,
-		`data-tsb-act="close"`,
+		`id="tc-track"`,
+		`id="tc-thumb"`,
+		`id="tc-main-btn"`,
+		`id="tc-main-sep"`,
+		`id="tsb-rename-form"`,
+		`id="tsb-title-input"`,
 	} {
 		if !strings.Contains(crumbMarkup, required) {
 			t.Fatalf("#topic-crumb missing expected markup %q", required)
 		}
 	}
-	for _, removed := range []string{`id="tsb-exit-btn"`, `id="tsb-act-pin"`, `data-tsb-act="pin"`} {
-		if strings.Contains(crumbMarkup, removed) {
-			t.Fatalf("#topic-crumb must not retain removed %q", removed)
+	for _, required := range []string{
+		`id="tc-head-acts"`,
+		`id="tsb-pin-btn"`,
+		`id="tsb-more-btn"`,
+	} {
+		if !strings.Contains(actsMarkup, required) {
+			t.Fatalf(".d-head-acts missing expected right-side topic action markup %q", required)
 		}
 	}
-	pillStart := strings.Index(crumbMarkup, `<span class="tsb-pill" id="tsb-pill">`)
-	firstDotClose := -1
-	secondClose := -1
-	if pillStart >= 0 {
-		firstDotClose = strings.Index(crumbMarkup[pillStart:], `</span>`)
-		if firstDotClose >= 0 {
-			secondClose = strings.Index(crumbMarkup[pillStart+firstDotClose+7:], `</span>`)
+	collieTopTail := htmlSrc[collieTopIdx+headEnd : collieTopIdx+headEnd+1200]
+	for _, required := range []string{
+		`id="tsb-more-menu"`,
+		`popover="auto"`,
+		`data-tsb-act="pin"`,
+		`data-tsb-act="rename"`,
+		`data-tsb-act="close"`,
+	} {
+		if !strings.Contains(collieTopTail, required) {
+			t.Fatalf(".collie-top missing expected top-layer #tsb-more-menu markup %q", required)
 		}
 	}
-	if pillStart < 0 || firstDotClose < 0 || secondClose < 0 {
-		t.Fatalf(".tsb-pill must wrap .tsb-dot and #tsb-title cleanly")
+	if strings.Index(actsMarkup, `id="tc-head-acts"`) > strings.Index(actsMarkup, `id="super-search-btn"`) {
+		t.Fatalf("#tc-head-acts must appear immediately before #super-search-btn inside .d-head-acts")
 	}
-	pillInner := crumbMarkup[pillStart : pillStart+firstDotClose+7+secondClose+7]
-	if !strings.Contains(pillInner, `class="tsb-dot"`) || !strings.Contains(pillInner, `id="tsb-title"`) {
-		t.Fatalf(".tsb-pill must wrap .tsb-dot and #tsb-title, got: %s", pillInner)
-	}
-	for _, mustStayOutside := range []string{`id="tsb-mob-back"`, `id="tsb-pin-btn"`, `id="tsb-more-btn"`, `class="tc-acts"`} {
-		if strings.Contains(pillInner, mustStayOutside) {
-			t.Fatalf(".tsb-pill must NEVER wrap %q", mustStayOutside)
-		}
+	if strings.Contains(dHeadMarkup, `id="tsb-exit-btn"`) {
+		t.Fatalf(".d-head must not retain removed id=\"tsb-exit-btn\"")
 	}
 
 	// 5. Runtime VM regression suite.
@@ -294,9 +300,16 @@ function makeEl(id = "", tag = "DIV") {
     },
     dispatchEvent(ev) {
       const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: this, currentTarget: this, ...ev };
-      for (const fn of [...(listeners.get(e.type) || [])]) fn(e);
+      let cur = this;
+      while (cur) {
+        e.currentTarget = cur;
+        for (const fn of [...(cur._listeners?.get(e.type) || [])]) fn(e);
+        if (ev.bubbles === false) break;
+        cur = cur.parentNode || null;
+      }
       return e;
     },
+    _listeners: listeners,
     showPopover() {
       if (popOpen) return;
       popOpen = true;
@@ -310,6 +323,11 @@ function makeEl(id = "", tag = "DIV") {
     matches(sel) {
       if (sel === ":popover-open") return popOpen;
       if (sel === ".is-open") return this.classList.contains("is-open");
+      if (sel === ".tc-seg-item.is-selected") return this.classList.contains("tc-seg-item") && this.classList.contains("is-selected");
+      if (sel === ".tc-main-item") return this.classList.contains("tc-main-item");
+      if (sel === ".tc-pin-item") return this.classList.contains("tc-pin-item");
+      if (sel === ".tc-pin-lbl") return this.classList.contains("tc-pin-lbl");
+      if (sel === ".tc-pin-txt") return this.classList.contains("tc-pin-txt");
       if (sel === ".tsb-more-item[data-tsb-act]") return this.classList.contains("tsb-more-item") && !!this.dataset.tsbAct;
       if (sel === ".tsb-more-item:not([hidden]):not(:disabled)") return this.classList.contains("tsb-more-item") && !this.hidden && !this.disabled;
       if (sel === "[data-topic-page]") return !!this.dataset.topicPage;
@@ -355,7 +373,7 @@ function makeEl(id = "", tag = "DIV") {
       const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
       if (m) return getEl(m[1]);
       if (sel === ".super-body" || sel === "#v-collie .super-body") return superBody;
-      if (this.id === "super-thread" || this.id === "topic-crumb" || this.id === "tsb-more-list") return null;
+      if (this.id === "super-thread" || this.id === "topic-crumb" || this.id === "tc-track" || this.id === "tsb-more-list") return null;
       if (!subBySel.has(sel)) subBySel.set(sel, makeEl("", "DIV"));
       return subBySel.get(sel);
     },
@@ -414,23 +432,41 @@ const collieTop = makeEl("collie-top", "DIV");
 collieTop.className = "collie-top";
 const topicCrumb = getEl("topic-crumb", "DIV");
 topicCrumb.hidden = true;
+const tcTrack = getEl("tc-track", "DIV");
+tcTrack.className = "tc-track";
+const tcThumb = getEl("tc-thumb", "SPAN");
+tcThumb.className = "tc-thumb";
+tcThumb.hidden = true;
+const tcMainBtn = getEl("tc-main-btn", "BUTTON");
+tcMainBtn.className = "tc-seg-item tc-main-item is-selected";
+tcMainBtn.dataset.tcMain = "1";
+const tcMainLbl = makeEl("", "SPAN");
+tcMainLbl.className = "tc-pin-lbl";
+const tcMainTxt = makeEl("", "SPAN");
+tcMainTxt.className = "tc-pin-txt";
+tcMainTxt.textContent = "主对话";
+tcMainLbl.appendChild(tcMainTxt);
+tcMainBtn.appendChild(tcMainLbl);
+const tcMainSep = getEl("tc-main-sep", "SPAN");
+tcMainSep.className = "tc-sep is-muted";
+tcTrack.append(tcThumb, tcMainBtn, tcMainSep);
 const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
-const tsbPill = getEl("tsb-pill", "SPAN");
-tsbPill.className = "tsb-pill";
-const tsbDot = makeEl("", "SPAN");
-tsbDot.className = "tsb-dot";
-const tsbTitle = getEl("tsb-title", "BUTTON");
-tsbPill.append(tsbDot, tsbTitle);
 const tsbRenameForm = getEl("tsb-rename-form", "FORM");
 tsbRenameForm.hidden = true;
 const tsbTitleInput = getEl("tsb-title-input", "INPUT");
 tsbRenameForm.appendChild(tsbTitleInput);
 const tsbRenameErr = getEl("tsb-rename-err", "DIV");
 tsbRenameErr.hidden = true;
+const tcHeadActs = getEl("tc-head-acts", "SPAN");
+tcHeadActs.className = "tc-head-acts";
+tcHeadActs.hidden = true;
 const tsbPinBtn = getEl("tsb-pin-btn", "BUTTON");
 const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
 const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
 const tsbMoreList = getEl("tsb-more-list", "DIV");
+const tsbActPin = getEl("tsb-act-pin", "BUTTON");
+tsbActPin.className = "tsb-more-item";
+tsbActPin.dataset.tsbAct = "pin";
 const tsbActRename = getEl("tsb-act-rename", "BUTTON");
 tsbActRename.className = "tsb-more-item";
 tsbActRename.dataset.tsbAct = "rename";
@@ -438,11 +474,13 @@ const tsbActSep = getEl("tsb-act-sep", "DIV");
 const tsbActClose = getEl("tsb-act-close", "BUTTON");
 tsbActClose.className = "tsb-more-item";
 tsbActClose.dataset.tsbAct = "close";
-tsbMoreList.append(tsbActRename, tsbActSep, tsbActClose);
+tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
-topicCrumb.append(tsbPill, tsbRenameForm, tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
-collieTop.append(tsbMobBack, topicCrumb, tsbRenameErr);
+tcHeadActs.append(tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
+topicCrumb.append(tcTrack, tsbRenameForm);
+collieTop.append(tsbMobBack, topicCrumb, tcHeadActs, tsbRenameErr);
 vCollie.appendChild(collieTop);
+const activeSegTitle = () => tcTrack.querySelector(".tc-seg-item.is-selected")?.querySelector(".tc-pin-txt")?.textContent || "";
 
 const pendingWrap = getEl("pending-wrap", "DIV");
 pendingWrap.hidden = true;
@@ -796,7 +834,8 @@ assert.ok(T, "test hooks must be exposed");
   assert.ok(!appEl.classList.contains("has-drawer"), "#app must not set has-drawer for topic filter");
   assert.ok(!appEl.classList.contains("side-collapsed"), "sidebar must not auto-collapse for topic filter alone");
   assert.equal(topicCrumb.hidden, false, "#topic-crumb must be visible");
-  assert.equal(tsbTitle.textContent, "发版规划", "#tsb-title must show topic title");
+  assert.equal(activeSegTitle(), "发版规划", "active segmented tab must show topic title");
+  assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must appear when topic is active");
   assert.equal(superInput.placeholder, "在此话题里说…", "placeholder must stay concise without repeating topic title");
   // Topic-scoped #pending-bar: only e11 (发版规划) shown, NOT e21 (设计评审)
   assert.equal(pendingWrap.hidden, false, "#pending-wrap must show current topic pending item");
@@ -821,7 +860,7 @@ assert.ok(T, "test hooks must be exposed");
   T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
   assert.equal(T.getState().activeThreadRoot, "e30");
   assert.ok(superThread.classList.contains("is-tf-swap"), "switching topic A -> B must animate #super-thread with .is-tf-swap");
-  assert.ok(tsbPill.classList.contains("is-tc-swap"), "switching topic A -> B must animate .tsb-pill with .is-tc-swap");
+  assert.equal(activeSegTitle(), "文档整理", "switching topic A -> B must select the new segmented tab");
   assert.equal(pendingWrap.hidden, true, "topic with zero pending items must completely hide #pending-wrap");
   assert.equal(T.unifiedPendingCount(), 2, "global pending count stays 2 even when active topic has 0 pending");
 
@@ -857,11 +896,11 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(brandEv.defaultPrevented, true, "Channel 2c: clicking .brand-name must preventDefault()");
   assert.equal(T.getState().activeThreadRoot, null, "Channel 2c: clicking .brand-name must exit topic filter");
 
-  // Channel 3: Unified far-left < back (#tsb-mob-back) and clicking active title (#tsb-title)
+  // Channel 3: Unified far-left < back (#tsb-mob-back) and clicking Main segment (#tc-main-btn)
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   assert.equal(tsbMobBack.hidden, false, "Channel 3a: #tsb-mob-back must unhide when topic filter is active");
-  tsbTitle.dispatchEvent({ type: "click" });
-  assert.equal(T.getState().activeThreadRoot, null, "Channel 3a: clicking active #tsb-title must exit topic filter");
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().activeThreadRoot, null, "Channel 3a: clicking #tc-main-btn must exit topic filter");
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   tsbMobBack.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "Channel 3b: clicking #tsb-mob-back must exit topic filter");
@@ -900,8 +939,7 @@ assert.ok(T, "test hooks must be exposed");
 
   // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
   T.startStageTitleRename();
-  assert.equal(tsbPill.hidden, true, "#tsb-pill must hide while inline rename form is open");
-  assert.equal(tsbTitle.hidden, true, "#tsb-title must hide while inline rename form is open");
+  assert.equal(tcTrack.hidden, true, "#tc-track must hide while inline rename form is open");
   assert.equal(tsbRenameForm.hidden, false, "#tsb-rename-form must open inline");
   nextOrganizeResponse = {
     ok: false, status: 409,
@@ -923,7 +961,7 @@ assert.ok(T, "test hooks must be exposed");
   apiCalls.length = 0;
   const okRename = await T.submitTopicRename("stage", { rootId: "e10", fromTopic: "发版规划" }, "v0.5.0 发版");
   assert.equal(okRename, true, "clean rename must succeed");
-  assert.equal(tsbTitle.textContent, "v0.5.0 发版", "#tsb-title must update to renamed topic");
+  assert.equal(activeSegTitle(), "v0.5.0 发版", "active segmented tab must update to renamed topic");
 
   // Close topic blocked by 409 active_work, then succeed on retry
   nextCloseError = {
@@ -1117,9 +1155,10 @@ assert.ok(T, "test hooks must be exposed");
       return batch.length;
     };
 
+    const gmProbe = makeEl("div", "gm-replay-probe");
     try {
       T.cancelTfAnim(superThread);
-      T.gmIn(tsbPill, "");
+      T.gmIn(gmProbe, "");
       pendingTimers.length = 0;
       rafQueue.clear();
 
@@ -1128,35 +1167,37 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(superThread.classList.contains("is-tf-enter"), true, "async rAF: first enter must add .is-tf-enter synchronously on Frame 0");
       assert.equal(superThread.classList.contains("is-tf-prep"), false, "async rAF: first enter must not enter .is-tf-prep");
 
-      // 2) e10 -> e20 (is-tf-enter -> is-tf-swap, !hadSame): Frame-0 synchronous .is-tf-swap & .is-tc-swap
+      // 2) e10 -> e20 (is-tf-enter -> is-tf-swap, !hadSame): Frame-0 synchronous .is-tf-swap & gmIn first add
       T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+      T.gmIn(gmProbe, "is-gm-in", 1, 180);
       assert.equal(superThread.classList.contains("is-tf-enter"), false, "async rAF: switching to swap must clear .is-tf-enter");
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "async rAF: first swap must add .is-tf-swap synchronously on Frame 0");
       assert.equal(superThread.classList.contains("is-tf-prep"), false, "async rAF: first swap must not enter .is-tf-prep");
-      assert.equal(tsbPill.classList.contains("is-tc-swap"), true, "async rAF: first pill swap must add .is-tc-swap synchronously on Frame 0");
+      assert.equal(gmProbe.classList.contains("is-gm-in"), true, "async rAF: first gmIn must add .is-gm-in synchronously on Frame 0");
 
       // 3) Consecutive e20 -> e30 (is-tf-swap -> is-tf-swap, hadSame): .is-tf-prep + double rAF crosses Frame 0 Style Recalc then replays
       rafQueue.clear();
       pendingTimers.length = 0;
       T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
+      T.gmIn(gmProbe, "is-gm-in", 1, 180);
       assert.equal(superThread.classList.contains("is-tf-swap"), false, "consecutive is-tf-swap Frame 0 must unload previous .is-tf-swap");
       assert.equal(superThread.classList.contains("is-tf-prep"), true, "consecutive is-tf-swap Frame 0 must stage .is-tf-prep");
       assert.equal(superThread.dataset.tf, "is-tf-swap", "consecutive is-tf-swap Frame 0 must set data-tf=is-tf-swap");
-      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "consecutive gmIn pill swap Frame 0 must unload previous .is-tc-swap");
+      assert.equal(gmProbe.classList.contains("is-gm-in"), false, "consecutive gmIn same-class replay Frame 0 must unload previous .is-gm-in");
 
       // Hop 1 (end of Frame 0 before Style Recalc): must stay in .is-tf-prep and queue Hop 2
       assert.ok(flushOneFrame() > 0, "consecutive is-tf-swap must queue Hop 1 rAF");
       assert.equal(superThread.classList.contains("is-tf-prep"), true, "after Hop 1 rAF, #super-thread must remain in .is-tf-prep across Style Recalc");
       assert.equal(superThread.dataset.tf, "is-tf-swap", "after Hop 1 rAF, data-tf must remain is-tf-swap");
       assert.equal(superThread.classList.contains("is-tf-swap"), false, "after Hop 1 rAF, .is-tf-swap must not re-add in the same frame");
-      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "after Hop 1 rAF, gmIn pill swap must wait for Hop 2 across Style Recalc");
+      assert.equal(gmProbe.classList.contains("is-gm-in"), false, "after Hop 1 rAF, gmIn same-class replay must wait for Hop 2 across Style Recalc");
 
       // Hop 2 (Frame 1): unmounts .is-tf-prep, truly replays .is-tf-swap, arms dur+40 cleanup timer
       assert.ok(flushOneFrame() > 0, "consecutive is-tf-swap must queue Hop 2 rAF");
       assert.equal(superThread.classList.contains("is-tf-prep"), false, "after Hop 2 rAF, #super-thread must exit .is-tf-prep cleanly");
       assert.equal(superThread.dataset.tf, undefined, "after Hop 2 rAF, data-tf must be deleted");
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "after Hop 2 rAF, #super-thread must replay .is-tf-swap");
-      assert.equal(tsbPill.classList.contains("is-tc-swap"), true, "after Hop 2 rAF, gmIn pill swap must replay .is-tc-swap");
+      assert.equal(gmProbe.classList.contains("is-gm-in"), true, "after Hop 2 rAF, gmIn same-class replay must replay .is-gm-in");
       const swapClean = pendingTimers.find((t) => t.active && t.ms === 220);
       assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (180 + 40 = 220ms)");
 
@@ -1200,6 +1241,7 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "post-unpark fresh swap starts synchronously");
       rafQueue.clear();
       T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+      T.gmIn(gmProbe, "is-gm-in", 1, 180);
       assert.equal(superThread.classList.contains("is-tf-prep"), true, "consecutive swap stages .is-tf-prep");
       flushOneFrame(); // Hop 1 -> Hop 2 queued
       mockReducedMotion = true;
@@ -1207,7 +1249,7 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(superThread.classList.contains("is-tf-prep"), false, "reduced motion before Hop 2 must clear .is-tf-prep cleanly");
       assert.equal(superThread.dataset.tf, undefined, "reduced motion before Hop 2 must delete data-tf");
       assert.equal(superThread.classList.contains("is-tf-swap"), false, "reduced motion before Hop 2 must not add .is-tf-swap");
-      assert.equal(tsbPill.classList.contains("is-tc-swap"), false, "reduced motion before Hop 2 must prevent gmIn from adding .is-tc-swap");
+      assert.equal(gmProbe.classList.contains("is-gm-in"), false, "reduced motion before Hop 2 must prevent gmIn from adding .is-gm-in");
       mockReducedMotion = false;
 
       // 7) Cleanup timer (dur + 40 = 220ms) removes .is-tf-swap cleanly

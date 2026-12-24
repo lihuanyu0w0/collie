@@ -55668,12 +55668,13 @@
     return (_workerThreadMapCache = { key, map: out }).map;
   }
 
-  // ───────────────────────────── In-place Topic Filter (.topic-crumb in header)
-  const [tsbEl, tsbMobBackBtn, tsbPillEl, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbPinBtn, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
-    "topic-crumb", "tsb-mob-back", "tsb-pill", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-pin-btn", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
+  // ───────────────────────────── In-place Topic Filter (.topic-crumb segmented switcher)
+  const [tsbEl, tcTrackRawEl, tcThumbEl, tcMainBtn, tcMainSep, tcHeadActsEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbPinBtn, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
+    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-pin-btn", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
-  var tcActiveEl = $("#tc-active"), tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
-  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0;
+  const tcTrackEl = tcTrackRawEl || tsbEl;
+  var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
+  var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
@@ -55947,10 +55948,82 @@
     }
     return out;
   }
-  function syncTopbarPinnedDom(bareItems, activeAnchor) {
-    if (!tsbEl || typeof document?.createElement !== "function" || typeof tsbEl.insertBefore !== "function") return;
+  const _tcSupportsScrollFade = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("animation-timeline", "scroll(self inline)") && CSS.supports("mask-composite", "subtract") && CSS.supports("mask-clip", "no-clip");
+  function _syncTcTrackFade() {
+    if (!tcTrackEl || _tcSupportsScrollFade()) return;
+    const sw = tcTrackEl.scrollWidth || 0, cw = tcTrackEl.clientWidth || 0, sl = tcTrackEl.scrollLeft || 0;
+    const over = sw > cw + 1;
+    nbSetCls(tcTrackEl, "is-overflow", over);
+    nbSetCls(tcTrackEl, "more-start", over && sl > 2);
+    nbSetCls(tcTrackEl, "more-end", over && sl + cw < sw - 2);
+  }
+  function _stopTcThumbGlide() {
+    if (_tcThumbAnim) { try { _tcThumbAnim.cancel?.(); } catch {} _tcThumbAnim = null; }
+    tcTrackEl?.classList?.remove?.("is-gliding");
+    if (tcThumbEl) tcThumbEl.hidden = true;
+  }
+  function _tcGlideThumb(prevEl, prevLeft, prevWidth, nextEl) {
+    _stopTcThumbGlide();
+    if (!prevEl || !nextEl || prevEl === nextEl || !(prevWidth > 0) || !tcThumbEl || !tcTrackEl) return;
+    const nextWidth = nextEl.offsetWidth || 0, nextLeft = nextEl.offsetLeft || 0;
+    if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return;
+    if (typeof tcThumbEl.animate !== "function" || (typeof gmLive === "function" && !gmLive())) return;
+    const dx = prevLeft - nextLeft, sx = prevWidth / nextWidth;
+    tcThumbEl.hidden = false;
+    tcThumbEl.style.left = `${nextLeft}px`;
+    tcThumbEl.style.width = `${nextWidth}px`;
+    tcThumbEl.style.transformOrigin = "left center";
+    tcTrackEl.classList.add("is-gliding");
+    try {
+      const anim = tcThumbEl.animate([
+        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
+        { transform: "translate3d(0, 0, 0) scaleX(1)" },
+      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      _tcThumbAnim = anim;
+      const done = () => {
+        if (_tcThumbAnim !== anim) return;
+        _tcThumbAnim = null;
+        tcTrackEl?.classList?.remove?.("is-gliding");
+        if (tcThumbEl) tcThumbEl.hidden = true;
+      };
+      anim.onfinish = done;
+      anim.oncancel = done;
+    } catch {
+      _stopTcThumbGlide();
+    }
+  }
+  function _setTcLabel(btn, text) {
+    let lbl = btn?.querySelector?.(".tc-pin-lbl") || null;
+    let txt = lbl?.querySelector?.(".tc-pin-txt") || null;
+    if (!lbl && typeof document?.createElement === "function") {
+      lbl = mkTopicEl("span", "tc-pin-lbl");
+      txt = mkTopicEl("span", "tc-pin-txt");
+      lbl.appendChild(txt);
+      btn.appendChild(lbl);
+    }
+    if (lbl) nbSetAttr(lbl, "data-lbl", text);
+    if (txt) nbSetProp(txt, "textContent", text);
+    else if (lbl) nbSetProp(lbl, "textContent", text);
+  }
+  function syncTopbarPinnedDom(items, mainSelected) {
+    if (!tcTrackEl || typeof document?.createElement !== "function" || typeof tcTrackEl.insertBefore !== "function") return;
+    const trackVisible = !!(tsbEl && !tsbEl.hidden && !tcTrackEl.hidden);
+    const prevSel = trackVisible ? [...(tcTrackEl.children || [])].find((c) => c?.classList?.contains?.("tc-seg-item") && c.classList.contains("is-selected")) : null;
+    const prevLeft = prevSel ? (prevSel.offsetLeft || 0) : 0;
+    const prevWidth = prevSel ? (prevSel.offsetWidth || 0) : 0;
+    if (tcMainBtn) {
+      const mainLbl = tx("topic.mainAnchor");
+      nbSetCls(tcMainBtn, "is-selected", mainSelected);
+      nbSetAttr(tcMainBtn, "aria-pressed", mainSelected ? "true" : "false");
+      nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
+      _setTcLabel(tcMainBtn, mainLbl);
+    }
+    if (tcMainSep) {
+      tcMainSep.hidden = items.length === 0;
+      nbSetCls(tcMainSep, "is-muted", mainSelected || !!items[0]?.isSelected);
+    }
     const existing = new Map();
-    for (const ch of [...(tsbEl.children || [])]) {
+    for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
         const k = ch.dataset?.tcKey || "";
         if (k && !existing.has(k)) existing.set(k, ch);
@@ -55958,34 +56031,50 @@
       }
     }
     const used = new Set();
+    let nextSel = mainSelected ? tcMainBtn : null;
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
       if (!btn) {
-        btn = mkTopicEl("button", "", "", { type: "button" });
-        btn.append(mkTopicEl("span", "tc-pin-dot", "", { "aria-hidden": "true" }), mkTopicEl("span", "tc-pin-lbl"));
+        btn = mkTopicEl("button", "tc-seg-item tc-pin-item", "", { type: "button" });
+        const lbl = mkTopicEl("span", "tc-pin-lbl");
+        lbl.appendChild(mkTopicEl("span", "tc-pin-txt"));
+        btn.appendChild(lbl);
       }
       used.add(btn);
-      const st = item.status || "idle";
-      nbSetProp(btn, "className", item.wideOnly ? "tc-pin-item is-wide-only" : "tc-pin-item");
+      const st = item.status || "idle", hasDot = st === "running" || st === "attn";
+      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st });
-      nbSetAttr(btn, "aria-pressed", "false");
+      nbSetAttr(btn, "aria-pressed", item.isSelected ? "true" : "false");
       nbSetProp(btn, "title", item.title);
-      nbSetProp(btn.children?.[0], "className", `tc-pin-dot is-${st}`);
-      nbSetProp(btn.children?.[1], "textContent", item.title);
+      const curDot = btn.children?.[0]?.classList?.contains?.("tc-pin-dot") ? btn.children[0] : null;
+      if (hasDot) {
+        if (curDot) nbSetProp(curDot, "className", `tc-pin-dot is-${st}`);
+        else btn.insertBefore(mkTopicEl("span", `tc-pin-dot is-${st}`, "", { "aria-hidden": "true" }), btn.children?.[0] || null);
+      } else if (curDot) {
+        curDot.remove?.();
+      }
+      _setTcLabel(btn, item.title);
+      if (item.isSelected) nextSel = btn;
       return btn;
     };
     const placeBefore = (node, ref) => {
-      const kids = [...(tsbEl.children || [])], curIdx = kids.indexOf(node), refIdx = ref ? kids.indexOf(ref) : kids.length;
+      const kids = [...(tcTrackEl.children || [])], curIdx = kids.indexOf(node), refIdx = ref ? kids.indexOf(ref) : kids.length;
       if (curIdx >= 0 && curIdx === refIdx - 1) return;
       if (curIdx >= 0 && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-      _nbPlace(tsbEl, node, ref && ref.parentNode === tsbEl ? ref : null);
+      _nbPlace(tcTrackEl, node, ref && ref.parentNode === tcTrackEl ? ref : null);
     };
-    const anchor = activeAnchor?.parentNode === tsbEl ? activeAnchor : null;
-    for (const it of bareItems) if (!it.afterActive) placeBefore(makeBtn(it), anchor);
-    const kidsNow = [...(tsbEl.children || [])], aIdx = anchor ? kidsNow.indexOf(anchor) : -1;
-    const afterRef = aIdx >= 0 ? (kidsNow.slice(aIdx + 1).find((k) => !k?.classList?.contains?.("tc-pin-item")) || null) : null;
-    for (const it of bareItems) if (it.afterActive) placeBefore(makeBtn(it), afterRef);
-    for (const ch of [...(tsbEl.children || [])]) if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) ch.remove?.();
+    for (const it of items) placeBefore(makeBtn(it), null);
+    for (const ch of [...(tcTrackEl.children || [])]) if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) ch.remove?.();
+    if (trackVisible && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false) {
+      _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel);
+    } else if (!trackVisible) {
+      _stopTcThumbGlide();
+    }
+    if (nextSel && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof nextSel.scrollIntoView === "function") {
+      try { nextSel.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
+      catch { try { nextSel.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
+    }
+    _syncTcTrackFade();
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -56018,19 +56107,26 @@
       ? topPins.findIndex((p) => (p.rootId && p.rootId === activeThreadRoot) || (activeKey && p.topicKey === activeKey))
       : -1;
     const isTempActive = active && activePinIdx < 0;
-    const bareItems = [];
-    for (let i = 0; i < topPins.length; i++) {
-      if (i === activePinIdx) continue;
-      bareItems.push({ ...topPins[i], afterActive: activePinIdx >= 0 && i > activePinIdx, wideOnly: false });
+    const segItems = topPins.map((p, i) => ({ ...p, isTemp: false, isSelected: i === activePinIdx }));
+    if (isTempActive) {
+      segItems.push({
+        key: activeThreadRoot ? `r:${activeThreadRoot}` : `t:${activeKey}`,
+        rootId: activeThreadRoot,
+        latestId: String(meta.th?.latest?.id || activeThreadRoot || "").trim(),
+        topic: meta.rawTopic || "",
+        topicKey: activeKey,
+        title: meta.title,
+        status: activeStatus,
+        isTemp: true,
+        isSelected: true,
+      });
     }
-    const maxCompactBare = active ? 2 : 3;
-    for (let i = maxCompactBare; i < bareItems.length; i++) bareItems[i].wideOnly = true;
     const showCrumb = active || topPins.length > 0;
     const editing = active && !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
-    const pinsSig = bareItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.afterActive ? 1 : 0}|${b.wideOnly ? 1 : 0}`).join("\x1e");
+    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
     const sig = active
-      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${pinsSig}`
-      : `0|${lang}|${onbGated}|${pinsSig}`;
+      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${itemsSig}`
+      : `0|${lang}|${onbGated}|${itemsSig}`;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) return;
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
@@ -56039,7 +56135,6 @@
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
       if (superInp.placeholder !== p) superInp.placeholder = p;
     }
-    const hasActiveWrap = !!(tcActiveEl && tsbEl && tcActiveEl.parentNode === tsbEl);
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
       for (const [c, v] of [["is-active", active], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
@@ -56047,24 +56142,25 @@
       if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
       else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
     }
-    if (hasActiveWrap) {
-      tcActiveEl.hidden = !active;
-      nbSetCls(tcActiveEl, "is-renaming", editing); nbSetCls(tcActiveEl, "is-temp", isTempActive);
-      if (active) Object.assign(tcActiveEl.dataset, { tsbStatus: activeStatus, tcTopic: meta.rawTopic || "", tcRoot: activeThreadRoot || "" });
-      else for (const k of ["tsbStatus", "tcTopic", "tcRoot"]) delete tcActiveEl.dataset[k];
-    }
+    if (tcTrackRawEl) tcTrackRawEl.hidden = editing;
     if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
-    syncTopbarPinnedDom(bareItems, hasActiveWrap ? tcActiveEl : tsbPillEl);
+    if (!editing) syncTopbarPinnedDom(segItems, !active);
     if (!active) {
       clearStageTransient();
-      if (!hasActiveWrap) for (const el of [tsbPillEl, tsbRenameForm, tsbPinBtn, tsbMoreBtn]) setItem(el, true);
+      setItem(tsbTitleBtn, true);
+      setItem(tsbRenameForm, true);
+      setItem(tcHeadActsEl, true);
+      setItem(tsbPinBtn, true);
+      setItem(tsbMoreBtn, true);
       return;
     }
-    setItem(tsbPillEl, editing);
-    if (tsbTitleBtn) { setItem(tsbTitleBtn, editing, meta.title); nbSetCls(tsbTitleBtn, "is-renameable", canRename); nbSetProp(tsbTitleBtn, "title", tx("topic.exitFilterAria")); }
+    if (tsbTitleBtn) setItem(tsbTitleBtn, editing, meta.title);
     setItem(tsbRenameForm, !editing);
+    if (tsbRenameForm) tsbRenameForm.dataset.tsbStatus = activeStatus;
     if (!editing) setItem(tsbRenameErrEl, true, "");
     const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
+    const hasMenuActs = hasPin || canRename || hasClose;
+    setItem(tcHeadActsEl, !hasMenuActs);
     if (tsbPinBtn) {
       const pinLbl = tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic");
       tsbPinBtn.hidden = !hasPin;
@@ -56072,9 +56168,10 @@
       nbSetAttr(tsbPinBtn, "aria-pressed", meta.isPinned ? "true" : "false");
       nbSetAttr(tsbPinBtn, "aria-label", pinLbl); nbSetProp(tsbPinBtn, "title", pinLbl);
     }
-    setItem(tsbMoreBtn, !(canRename || hasClose));
+    setItem(tsbMoreBtn, !hasMenuActs);
+    setItem(tsbActPinBtn, !hasPin, tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic"));
     setItem(tsbActRenameBtn, !canRename, tx(meta.isNamed ? "topic.renameTitle" : "topic.nameTitle"));
-    setItem(tsbActSep, !(hasClose && canRename));
+    setItem(tsbActSep, !(hasClose && (hasPin || canRename)));
     if (tsbActCloseBtn) {
       setItem(tsbActCloseBtn, !hasClose, tx(meta.isClosed ? "topic.reopenAction" : "topic.closeAction"));
       tsbActCloseBtn.disabled = topicCloseBusy;
@@ -56449,7 +56546,6 @@
     else _topicFilterHashSynced = location.hash.includes("topic=");
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info });
     syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
-    const pillSwapEl = prev && prev !== canonRoot && !opts.immediate ? (tsbPillEl || tsbTitleBtn) : null;
     const deferMenu = !opts.immediate;
     if (view === "collie") {
       flushParkedSuperRows(true);
@@ -56459,9 +56555,7 @@
       const box = $("#super-thread");
       if (!opts.immediate && cls) playTfAnim(box, cls, dur);
       else cancelTfAnim(box);
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
     } else {
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
     }
@@ -56751,7 +56845,7 @@
     const prev = topicMergePending;
     hideTopicMergeBar("all");
     if (!opts.restoreFocus || !prev) return;
-    if (prev.surface === "stage") focusNS(tsbRenameState && tsbTitleInput ? tsbTitleInput : tsbTitleBtn);
+    if (prev.surface === "stage") focusNS(tsbRenameState && tsbTitleInput ? tsbTitleInput : (tcTrackEl?.querySelector?.(".tc-seg-item.is-selected") || tsbMoreBtn || tcMainBtn));
     else if (prev.surface === "notes") focusNS(nbRenameState?.input);
   }
   function applyOptimisticTopicRenameLocal(ctx, nextTopic, res) {
@@ -56836,7 +56930,7 @@
     if (!opts.keepMergeBar) hideTopicMergeBar("stage");
     if (tsbRenameErrEl) { tsbRenameErrEl.textContent = ""; tsbRenameErrEl.hidden = true; }
     if (!opts.skipSync) syncTopicStageUI();
-    if (had && opts.restoreFocus) focusNS(tsbTitleBtn);
+    if (had && opts.restoreFocus) focusNS(tcTrackEl?.querySelector?.(".tc-seg-item.is-selected") || tsbMoreBtn || tcMainBtn);
   }
   function cancelNotesTopicRename(opts = {}) {
     const st = nbRenameState;
@@ -56951,10 +57045,10 @@
     });
   }
 
-  // ── Header Topic Breadcrumb Event Wiring ──
+  // ── Header Topic Segmented Switcher Event Wiring ──
   const _tcClearDrop = () => { tsbEl?.removeAttribute?.("data-drop"); for (const p of ["--drop-x", "--drop-y", "--drop-h"]) tsbEl?.style?.removeProperty?.(p); };
-  const _tcPinSlots = () => !tsbEl ? [] : [...(tsbEl.children || [])].filter((ch) => {
-    const ok = ch?.classList?.contains?.("tc-pin-item") || (ch === tcActiveEl && !ch.hidden && !ch.classList?.contains?.("is-temp") && !ch.classList?.contains?.("is-renaming"));
+  const _tcPinSlots = () => !tcTrackEl ? [] : [...(tcTrackEl.children || [])].filter((ch) => {
+    const ok = ch?.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp");
     const r = ok && ch.dataset?.tcTopic ? ch.getBoundingClientRect?.() : null;
     return !!(r && r.width > 0 && r.height > 0);
   });
@@ -56982,29 +57076,39 @@
     if (commit && targetIdx !== origIdx && targetIdx !== origIdx + 1) {
       const next = slots.slice(), [moved] = next.splice(origIdx, 1), ins = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
       next.splice(ins, 0, moved);
-      _nbPlace(tsbEl, moved, next[ins + 1] || null);
+      const tempTail = [...(tcTrackEl.children || [])].find((c) => c?.classList?.contains?.("tc-pin-item") && c.classList.contains("is-temp")) || null;
+      _nbPlace(tcTrackEl, moved, next[ins + 1] || tempTail || null);
       const order = next.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
       _tcFlip(next, before);
       if (order.length >= 2) reorderPinnedTopics(order);
     } else _tcFlip([item], before);
   };
   let _tcCtxRightDown = false, _tcCtxPending = null;
+  tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
+  window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
   tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
   tsbPinBtn?.addEventListener("click", (e) => { stopEv(e); const m = getActiveTopicStageMeta(); if (m?.rawTopic) toggleTopicPin(normalizePinnedTopicKey(m.rawTopic), activeThreadRoot, m.rawTopic, m.title); });
   tsbEl?.addEventListener("click", (e) => {
     if (_tcNoClick && performance.now() < _tcNoClick) { stopEv(e); return; }
+    const mainHit = e.target?.closest?.(".tc-main-item");
+    if (mainHit) {
+      stopEv(e); closeTcCtxMenu();
+      if (activeThreadRoot) exitTopicFilter();
+      return;
+    }
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (!pinBtn) return;
     stopEv(e); closeTcCtxMenu();
+    if (pinBtn.classList?.contains?.("is-selected")) return;
     const rootId = String(pinBtn.dataset?.tcRoot || "").trim(), topic = topicDisp(pinBtn.dataset?.tcTopic || ""), latestId = String(pinBtn.dataset?.tcLatest || "").trim();
     if (rootId) enterTopicFilter(rootId, "", latestId || rootId, { defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) });
     else if (topic) openTopicByTitle(topic, { fromSearch: false });
   });
   tsbEl?.addEventListener("pointerdown", (e) => {
     if (e.button === 2) { _tcCtxRightDown = true; return; }
-    if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState || e.target?.closest?.(".tc-acts, .tsb-rename-form, .tsb-more-pop")) return;
-    const item = e.target?.closest?.(".tc-pin-item, #tc-active");
-    if (!item || (item === tcActiveEl && (tcActiveEl.classList?.contains?.("is-temp") || tcActiveEl.classList?.contains?.("is-renaming")))) return;
+    if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState || e.target?.closest?.(".tsb-rename-form")) return;
+    const item = e.target?.closest?.(".tc-pin-item");
+    if (!item || item.classList?.contains?.("is-temp")) return;
     const slots = _tcPinSlots(), origIdx = slots.indexOf(item);
     if (slots.length >= 2 && origIdx >= 0) _tcDrag = { pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, started: false, slots, rects: slots.map((el) => el.getBoundingClientRect()), origIdx, targetIdx: origIdx };
   });
@@ -57014,7 +57118,7 @@
     const dx = e.clientX - d.startX;
     if (!d.started) {
       if (Math.hypot(dx, e.clientY - d.startY) < 6) return;
-      d.started = true; closeTcCtxMenu(); closeTsbMoreMenu();
+      d.started = true; _stopTcThumbGlide(); closeTcCtxMenu(); closeTsbMoreMenu();
       try { d.item.setPointerCapture?.(d.pointerId); } catch {}
       document.documentElement?.classList?.add?.("tc-dragging");
       d.item.classList?.add?.("is-dragging");
@@ -57042,16 +57146,12 @@
   if (typeof addEventListener === "function") addEventListener("blur", () => _tcEndDrag(false));
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches) return;
-    let target = null;
+    if (e.target?.closest?.(".tc-main-item")) return;
     const pinBtn = e.target?.closest?.(".tc-pin-item");
-    if (pinBtn) {
-      const topic = topicDisp(pinBtn.dataset?.tcTopic || ""), rootId = String(pinBtn.dataset?.tcRoot || "").trim();
-      if (topic) target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: true, canRename: !!(rootId || topic), opener: pinBtn };
-    } else if (e.target?.closest?.("#tsb-pill") && activeThreadRoot) {
-      const meta = getActiveTopicStageMeta();
-      if (meta?.isNamed) target = { rootId: activeThreadRoot, latestId: "", topic: meta.rawTopic, title: meta.title, pinned: meta.isPinned, canRename: canRenameThreadObj(meta.th), opener: tsbTitleBtn };
-    }
-    if (!target) return;
+    if (!pinBtn) return;
+    const topic = topicDisp(pinBtn.dataset?.tcTopic || ""), rootId = String(pinBtn.dataset?.tcRoot || "").trim();
+    if (!topic) return;
+    const target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: !pinBtn.classList?.contains?.("is-temp"), canRename: !!(rootId || topic), opener: pinBtn };
     stopEv(e);
     const pos = { clientX: e.clientX, clientY: e.clientY };
     if (_tcCtxRightDown) _tcCtxPending = { pos, target }; else openTcCtxMenu(pos, target);
@@ -57066,7 +57166,6 @@
     else if (t.topic) openTopicByTitle(t.topic, { fromSearch: false }).then?.(() => activeThreadRoot && startStageTitleRename());
   });
   tcCtxMenu?.addEventListener("toggle", (e) => { if (e.newState !== "open") _tcResetCtx(); });
-  tsbTitleBtn?.addEventListener("click", (e) => { e.preventDefault(); if (!(_tcNoClick && performance.now() < _tcNoClick)) exitTopicFilter(); });
   if (tsbTitleInput && tsbRenameForm) wireTopicRenameInput(tsbTitleInput, tsbRenameForm, {
     surface: "stage", getCtx: () => tsbRenameState, isActive: () => !!tsbRenameState,
     onInput: () => updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic)),
@@ -57121,7 +57220,8 @@
     const act = btn.dataset.tsbAct, meta = getActiveTopicStageMeta();
     closeTsbMoreMenu();
     if (!meta) return;
-    if (act === "rename") startStageTitleRename();
+    if (act === "pin" && meta.rawTopic) toggleTopicPin(normalizePinnedTopicKey(meta.rawTopic), activeThreadRoot, meta.rawTopic, meta.title);
+    else if (act === "rename") startStageTitleRename();
     else if (act === "close" && meta.rawTopic) toggleTopicClosed(meta.rawTopic, !meta.isClosed);
   });
   document.addEventListener("pointerdown", (e) => {
