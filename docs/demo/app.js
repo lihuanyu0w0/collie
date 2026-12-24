@@ -35260,6 +35260,7 @@
         sel.addEventListener("change", (ev) => {
           ev.stopPropagation();
           activeGrouperKey = sel.value || "";
+          sel.dataset.active = activeGrouperKey ? "1" : "";
           try { if (typeof store !== "undefined") store.set("sideGrouper", activeGrouperKey); } catch {}
           const g = activeGrouper();
           if (g) ensureGrouperData(g);
@@ -35280,6 +35281,7 @@
       }
       sel.replaceChildren(frag);
       sel.value = activeGrouperKey;
+      sel.dataset.active = activeGrouperKey ? "1" : "";
     }
 
     function groupLiveItems(specs, rowsByKey) {
