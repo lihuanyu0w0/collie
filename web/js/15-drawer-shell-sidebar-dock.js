@@ -3813,7 +3813,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
+      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       DrawerShell.setSidebarOverlay(false, { restoreFocus: true });

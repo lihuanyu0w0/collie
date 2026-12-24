@@ -465,22 +465,18 @@
       el._collieInPlaceHtml = item.inPlaceHtml;
     }
     if (oldActs && oldActs.parentNode === el && el._collieEntryId === (item.entryId || "") && item.entryId) {
-      const wantFocusRoot = item.rootId || "";
-      const oldFocusBtn = oldActs.querySelector?.(".focus-btn");
-      const copyBtn = oldActs.querySelector?.("[data-copy]");
-      if (!wantFocusRoot) {
-        if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) oldActs.removeChild(oldFocusBtn);
-      } else if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) {
-        if (oldFocusBtn.dataset) {
-          if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-          if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-        }
-      } else {
-        const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-        if (nextFocusBtn) oldActs.insertBefore(nextFocusBtn, copyBtn || null);
+      for (const s of [".focus-btn", ".share-btn[data-share]"]) {
+        const oldBtn = oldActs.querySelector?.(s);
+        if (oldBtn && oldBtn.parentNode === oldActs) oldActs.removeChild(oldBtn);
       }
-      const oldShareBtn = oldActs.querySelector?.(".share-btn[data-share]");
-      if (oldShareBtn && oldShareBtn.parentNode === oldActs) oldActs.removeChild(oldShareBtn);
+      const copyBtn = oldActs.querySelector?.("[data-copy]");
+      if (copyBtn) {
+        const copyLbl = tx("common.copy", "复制");
+        if (copyBtn.getAttribute?.("title") !== copyLbl) {
+          copyBtn.setAttribute?.("title", copyLbl);
+          copyBtn.setAttribute?.("aria-label", copyLbl);
+        }
+      }
       const pinBtn = oldActs.querySelector?.(".pin-btn[data-pin]");
       if (pinBtn) {
         const wantPin = !!item.pinned;
@@ -490,6 +486,22 @@
         const pinAria = tx("collie.pin", "收藏");
         if (pinBtn.getAttribute?.("title") !== pinTip) pinBtn.setAttribute?.("title", pinTip);
         if (pinBtn.getAttribute?.("aria-label") !== pinAria) pinBtn.setAttribute?.("aria-label", pinAria);
+      }
+      const reBtn = oldActs.querySelector?.(".re-btn[data-re]");
+      if (reBtn) {
+        const reLbl = tx("collie.reply", "回复");
+        if (reBtn.getAttribute?.("title") !== reLbl) {
+          reBtn.setAttribute?.("title", reLbl);
+          reBtn.setAttribute?.("aria-label", reLbl);
+        }
+      }
+      const moreBtn = oldActs.querySelector?.(".msg-more-btn[data-msg-more]");
+      if (moreBtn) {
+        const moreLbl = tx("common.more", "更多");
+        if (moreBtn.getAttribute?.("title") !== moreLbl) {
+          moreBtn.setAttribute?.("title", moreLbl);
+          moreBtn.setAttribute?.("aria-label", moreLbl);
+        }
       }
     } else {
       const footHtml = item.renderFoot ? item.renderFoot() : "";
@@ -657,7 +669,9 @@
     const clapBtn = actsEl.querySelector?.(".clap-btn[data-clap]");
     const downvoteBtn = actsEl.querySelector?.(".downvote-btn[data-downvote]");
     const dvNoteBtn = actsEl.querySelector?.(".dv-note-btn[data-dv-note]");
+    const moreBtn = actsEl.querySelector?.(".msg-more-btn[data-msg-more]");
     if (!reBtn || reBtn.parentNode !== actsEl || reBtn.dataset?.re !== item.entryId) return false;
+    if (!moreBtn || moreBtn.parentNode !== actsEl || moreBtn.dataset?.msgMore !== item.entryId) return false;
     if (!copyBtn || copyBtn.parentNode !== actsEl || !clapBtn || clapBtn.parentNode !== actsEl || !downvoteBtn || downvoteBtn.parentNode !== actsEl || !dvNoteBtn || dvNoteBtn.parentNode !== actsEl) return false;
 
     const oldGroundingBtn = actsEl.querySelector?.(":scope > .grounding-btn") || actsEl.querySelector?.(".grounding-btn");
@@ -721,36 +735,17 @@
       reBtn.setAttribute?.("aria-label", reLbl);
     }
     if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
-    const shareBtn = actsEl.querySelector?.(".share-btn[data-share]");
-    if (shareBtn && shareBtn.parentNode === actsEl) {
-      const shareLbl = tx("share.btnTitle", "生成分享图");
-      if (shareBtn.getAttribute?.("title") !== shareLbl) {
-        shareBtn.setAttribute?.("title", shareLbl);
-        shareBtn.setAttribute?.("aria-label", shareLbl);
-      }
+    const moreLbl = tx("common.more", "更多");
+    if (moreBtn.getAttribute?.("title") !== moreLbl) {
+      moreBtn.setAttribute?.("title", moreLbl);
+      moreBtn.setAttribute?.("aria-label", moreLbl);
+    }
+    for (const s of [".share-btn[data-share]", ".focus-btn"]) {
+      const stale = actsEl.querySelector?.(s);
+      if (stale && stale.parentNode === actsEl) actsEl.removeChild(stale);
     }
 
-    const wantFocusRoot = item.rootId || "";
-    const oldFocusBtn = actsEl.querySelector?.(".focus-btn");
     const oldPinBtn = actsEl.querySelector?.(".pin-btn[data-pin]");
-    const oldTimeRef = actsEl.querySelector?.(".t");
-    if (!wantFocusRoot) {
-      if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) actsEl.removeChild(oldFocusBtn);
-    } else if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) {
-      if (oldFocusBtn.dataset) {
-        if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-        if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-      }
-      const focusLbl = tx("collie.focusThread", "话题专注");
-      if (oldFocusBtn.getAttribute?.("title") !== focusLbl) {
-        oldFocusBtn.setAttribute?.("title", focusLbl);
-        oldFocusBtn.setAttribute?.("aria-label", focusLbl);
-      }
-    } else {
-      const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-      if (nextFocusBtn) actsEl.insertBefore(nextFocusBtn, oldPinBtn || oldTimeRef || null);
-    }
-
     const wantPinned = !!item.pinned;
     if (oldPinBtn && oldPinBtn.parentNode === actsEl) {
       oldPinBtn.classList?.toggle?.("on", wantPinned);
@@ -762,7 +757,7 @@
       if (oldPinBtn.getAttribute?.("aria-label") !== pinAria) oldPinBtn.setAttribute?.("aria-label", pinAria);
     } else {
       const nextPinBtn = parseSuperNode(pinActBtn(item.entryId, wantPinned));
-      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, oldTimeRef || null);
+      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, reBtn || moreBtn || null);
     }
 
     if (item.at !== undefined) {

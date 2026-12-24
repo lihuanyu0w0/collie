@@ -1126,7 +1126,7 @@
     const msgSig = `u:${curLang()}:${srcSig}${vidVerSig}|${e.text || ""}`;
     const sig = `u|${e.id || ""}|${at}|${isPinned ? 1 : 0}|ms:${msSig}|rj:${rjSig}|ip:${inPlaceHtml}|cm:${cmtSig}|${eRoot}|${st.curDayStamp}|q:${qSig}|${msgSig}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, st.entryById, st.threadInfo, st.knownThreadInfo, hideTopicTitle ? { hideTopicTitle } : null);
-    const renderFoot = () => mineActs(e, at, isPinned, eRoot);
+    const renderFoot = () => mineActs(e, at, isPinned);
     return {
       key: eKey,
       role: "user",

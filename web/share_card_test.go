@@ -1260,15 +1260,16 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     assert.equal(env.byId.get("sc-copy-btn-label").textContent, "Copy image", "onLangChange updates copy button label to English");
   }
 
-  // ─── 7. Verify app.js entry wiring (Collie-only share button in msgActs & thread drawer; hidden on human messages) ───
+  // ─── 7. Verify app.js entry wiring (Collie-only share action inside ··· overflow menu; hidden on human messages) ───
   assert.equal(appSrc.includes("const ICON_SHARE ="), true, "app.js defines monochrome ICON_SHARE");
-  assert.equal(appSrc.includes('class="share-btn" data-share="'), true, "msgActs renders restrained .share-btn");
-  assert.equal(appSrc.includes("window.__collieShareCard?.open?.("), true, "click delegate dispatches [data-share] to __collieShareCard.open");
+  assert.equal(appSrc.includes('class="msg-more-btn" data-msg-more="'), true, "msgActs renders restrained ··· .msg-more-btn");
+  assert.equal(appSrc.includes('data-msg-more-act="'), true, "overflow menu renders data-msg-more-act items");
+  assert.equal(appSrc.includes("window.__collieShareCard?.open?.("), true, "openShareCardForEntry dispatches to __collieShareCard.open");
   assert.equal(appSrc.includes("window.__collieShareCard?.init?.({ getContext: resolveShareCardContext, toast })"), true, "lazy loader initializes __collieShareCard bridge on demand");
   assert.equal(appSrc.includes("window.__collieShareCard?.onLangChange?.()"), true, "language switch notifies __collieShareCard");
-  assert.equal(appSrc.includes('.share-btn[data-share]'), true, "in-place action bar patchers manage .share-btn");
+  assert.equal(appSrc.includes('.msg-more-btn[data-msg-more]'), true, "in-place action bar patchers manage .msg-more-btn");
 
-  // ─── 7a. Behavioral unit test: human messages NEVER render share button; Collie replies ALWAYS render & work ───
+  // ─── 7a. Behavioral unit test: human messages NEVER render share; Collie replies render share inside ··· overflow menu ───
   {
     const extractBlock = (startMarker, endMarker, src = appSrc) => {
       const s = src.indexOf(startMarker);
@@ -1278,40 +1279,43 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
       return src.slice(s, e);
     };
 
-    // Execute real shareActBtn / msgActs / mineActs extracted from assembled app.js
-    const actsSrc = extractBlock("const shareActBtn =", "function copyTextSync(");
+    // Execute real canDeleteChatEntry / msgMoreActBtn / msgActs / mineActs extracted from assembled app.js
+    const moreSrc = extractBlock("function canDeleteChatEntry(", "function chatDeleteError(");
+    const actsSrc = extractBlock("const ICON_COMMENT =", "function copyTextSync(");
     const actsSandbox = {
       esc: (v) => String(v ?? ""),
-      tx: (_k, zh) => zh,
+      tx: (_k, zh) => zh || _k,
       sepTime: () => "19:00",
       ICON_SHARE: "<svg>share</svg>",
       ICON_COPY: "<svg>copy</svg>",
       ICON_COPY_OK: "<svg>ok</svg>",
-      ICON_QUOTE: "<svg>quote</svg>",
-      ICON_TOPIC: "<svg>topic</svg>",
       clapActBtn: () => "<button class=\"clap-btn\"></button>",
       downvoteActBtn: () => "<button class=\"downvote-btn\"></button>",
       downvoteNoteBtn: () => "<button class=\"dv-note-btn\" hidden></button>",
       pinActBtn: (id) => "<button class=\"pin-btn\" data-pin=\"" + id + "\"></button>",
       renderCopyOpenBtnHtml: () => "",
     };
-    const actsFns = vm.runInNewContext(actsSrc + "\n;({ shareActBtn, msgActs, mineActs });", actsSandbox);
+    const actsFns = vm.runInNewContext(moreSrc + "\n" + actsSrc + "\n;({ canDeleteChatEntry, msgMoreActBtn, msgActs, mineActs });", actsSandbox);
 
-    const humanHtml = actsFns.mineActs({ id: "u-101", role: "user", text: "你好" }, 1765105200000, false, "root-1");
+    const humanHtml = actsFns.mineActs({ id: "e101", role: "user", text: "你好" }, 1765105200000, false);
     assert.equal(humanHtml.includes('class="msg-acts"'), true, "human message still renders action bar");
-    assert.equal(humanHtml.includes('data-copy="u-101"'), true, "human message keeps copy button");
-    assert.equal(humanHtml.includes('data-pin="u-101"'), true, "human message keeps pin button");
-    assert.equal(humanHtml.includes('data-open-thread="root-1"'), true, "human message keeps focus-thread button");
+    assert.equal(humanHtml.includes('data-copy="e101"'), true, "human message keeps copy button");
+    assert.equal(humanHtml.includes('data-pin="e101"'), true, "human message keeps pin button");
+    assert.equal(humanHtml.includes('data-re="e101"'), true, "human message renders reply button");
+    assert.equal(humanHtml.includes('class="msg-more-btn" data-msg-more="e101" data-msg-role="user"'), true, "deletable human message renders ··· overflow button");
+    assert.equal(humanHtml.includes("focus-btn"), false, "human message action bar must NOT render retired .focus-btn");
     assert.equal(humanHtml.includes("data-share"), false, "human message action bar must NOT render data-share");
     assert.equal(humanHtml.includes("share-btn"), false, "human message action bar must NOT render .share-btn");
 
-    const collieHtml = actsFns.msgActs({ id: "c-202", role: "collie", text: "收到" }, 1765105200000, false, "root-1");
-    assert.equal(collieHtml.includes('class="share-btn" data-share="c-202"'), true, "Collie reply action bar renders .share-btn with entry id");
+    const collieHtml = actsFns.msgActs({ id: "c-202", role: "collie", text: "收到" }, 1765105200000, false);
+    assert.equal(collieHtml.includes('class="msg-more-btn" data-msg-more="c-202" data-msg-role="collie"'), true, "Collie reply action bar renders ··· overflow button with entry id");
+    assert.equal(collieHtml.includes("share-btn"), false, "Collie reply moves share into ··· overflow menu instead of inline .share-btn");
+    assert.equal(collieHtml.includes("focus-btn"), false, "Collie reply removes retired bottom .focus-btn");
     assert.equal(collieHtml.includes('data-copy="c-202"'), true, "Collie reply keeps copy button");
-    assert.equal(collieHtml.includes('data-re="c-202"'), true, "Collie reply keeps quote button");
+    assert.equal(collieHtml.includes('data-re="c-202"'), true, "Collie reply keeps comment button");
     assert.equal(collieHtml.includes('data-pin="c-202"'), true, "Collie reply keeps pin button");
 
-    // Verify promoteUserNodeInPlace strips any stale .share-btn from existing user DOM nodes
+    // Verify promoteUserNodeInPlace strips any stale .share-btn / .focus-btn from existing user DOM nodes
     const promoteSrc = extractBlock("function promoteUserNodeInPlace(", "function findCollieFootEl(");
     const makeSimpleEl = (cls = "", attrs = {}) => {
       const aMap = new Map(Object.entries(attrs));
@@ -1343,6 +1347,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
           if (sel === ".share-btn[data-share]") return chList.find((x) => x.className.includes("share-btn")) || null;
           if (sel === ".pin-btn[data-pin]") return chList.find((x) => x.className.includes("pin-btn")) || null;
           if (sel === "[data-copy]") return chList.find((x) => x.className.includes("copy-btn")) || null;
+          if (sel === ".re-btn[data-re]") return chList.find((x) => x.className.includes("re-btn")) || null;
+          if (sel === ".msg-more-btn[data-msg-more]") return chList.find((x) => x.className.includes("msg-more-btn")) || null;
           if (sel === ".focus-btn") return chList.find((x) => x.className.includes("focus-btn")) || null;
           if (sel === ":scope > .msg-acts") return chList.find((x) => x.className.includes("msg-acts")) || null;
           if (sel === ".msg.user") return chList.find((x) => x.className.includes("msg user")) || null;
@@ -1359,11 +1365,15 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     userMsg.dataset.id = "u-101";
     const userActs = makeSimpleEl("msg-acts");
     const staleShare = makeSimpleEl("share-btn", { "data-share": "u-101" });
+    const staleFocus = makeSimpleEl("focus-btn");
     const userCopy = makeSimpleEl("copy-btn", { "data-copy": "u-101" });
     const userPin = makeSimpleEl("pin-btn", { "data-pin": "u-101" });
+    const userRe = makeSimpleEl("re-btn", { "data-re": "u-101" });
     userActs.appendChild(userCopy);
     userActs.appendChild(staleShare);
+    userActs.appendChild(staleFocus);
     userActs.appendChild(userPin);
+    userActs.appendChild(userRe);
     userRow.appendChild(userMsg);
     userRow.appendChild(userActs);
 
@@ -1375,15 +1385,16 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
       patchUserBelowStateBarInPlace: () => ({ layoutChanged: false }),
       patchUserReplyRowInPlace: () => ({ layoutChanged: false }),
       parseSuperNode: () => null,
-      focusActBtn: () => "",
       tx: (_k, zh) => zh,
     });
     promoteFn(userRow, { entryId: "u-101", key: "u-101", sig: "s1", pinned: false, rootId: "", at: 1765105200000, msgState: null });
     assert.equal(userActs.querySelector(".share-btn[data-share]") === null, true, "promoteUserNodeInPlace removes any stale .share-btn on user messages");
+    assert.equal(userActs.querySelector(".focus-btn") === null, true, "promoteUserNodeInPlace removes any stale .focus-btn on user messages");
     assert.equal(userActs.querySelector("[data-copy]") !== null, true, "promoteUserNodeInPlace keeps user copy button");
     assert.equal(userActs.querySelector(".pin-btn[data-pin]") !== null, true, "promoteUserNodeInPlace keeps user pin button");
+    assert.equal(userActs.querySelector(".re-btn[data-re]") !== null, true, "promoteUserNodeInPlace keeps user reply button");
 
-    // Verify patchCollieActsInPlace preserves and updates .share-btn on Collie messages
+    // Verify patchCollieActsInPlace preserves and updates .msg-more-btn and strips stale .share-btn / .focus-btn
     const patchCollieSrc = extractBlock("function patchCollieActsInPlace(", "function patchCollieFootInPlace(");
     const collieActs = makeSimpleEl("msg-acts");
     const cRe = makeSimpleEl("re-btn"); cRe.dataset.re = "c-202";
@@ -1391,16 +1402,18 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
     const cClap = makeSimpleEl("clap-btn");
     const cDv = makeSimpleEl("downvote-btn");
     const cDvNote = makeSimpleEl("dv-note-btn");
-    const cShare = makeSimpleEl("share-btn", { title: "old" });
+    const cMore = makeSimpleEl("msg-more-btn", { title: "old" }); cMore.dataset.msgMore = "c-202";
+    const cStaleShare = makeSimpleEl("share-btn", { "data-share": "c-202" });
     const cPin = makeSimpleEl("pin-btn");
-    for (const child of [cClap, cDv, cDvNote, cCopy, cRe, cShare, cPin]) collieActs.appendChild(child);
+    for (const child of [cClap, cDv, cDvNote, cCopy, cPin, cRe, cMore, cStaleShare]) collieActs.appendChild(child);
     collieActs.querySelector = (sel) => {
       if (sel === ".re-btn[data-re]") return cRe;
       if (sel === "[data-copy]") return cCopy;
       if (sel === ".clap-btn[data-clap]") return cClap;
       if (sel === ".downvote-btn[data-downvote]") return cDv;
       if (sel === ".dv-note-btn[data-dv-note]") return cDvNote;
-      if (sel === ".share-btn[data-share]") return cShare;
+      if (sel === ".msg-more-btn[data-msg-more]") return cMore;
+      if (sel === ".share-btn[data-share]") return cStaleShare.parentNode === collieActs ? cStaleShare : null;
       if (sel === ".pin-btn[data-pin]") return cPin;
       return null;
     };
@@ -1408,17 +1421,17 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-collie", 
       String,
       applyClapBtnState: () => {},
       applyDownvoteBtnState: () => {},
-      tx: (k, zh) => (k === "share.btnTitle" ? "Share as image" : zh),
+      tx: (k, zh) => (k === "common.more" ? "More" : zh),
       parseSuperNode: () => null,
       pinActBtn: () => "",
-      focusActBtn: () => "",
       sepTime: () => "19:00",
       esc: (v) => String(v ?? ""),
     });
     const patchedOk = patchCollieFn(collieActs, { entryId: "c-202", pinned: false, claps: 0, downvoted: false, dvNote: false, rootId: "" });
     assert.equal(patchedOk, true, "patchCollieActsInPlace succeeds on Collie action bar");
-    assert.equal(cShare.getAttribute("title"), "Share as image", "patchCollieActsInPlace updates Collie .share-btn title");
-    assert.equal(cShare.getAttribute("aria-label"), "Share as image", "patchCollieActsInPlace updates Collie .share-btn aria-label");
+    assert.equal(cMore.getAttribute("title"), "More", "patchCollieActsInPlace updates Collie .msg-more-btn title");
+    assert.equal(cMore.getAttribute("aria-label"), "More", "patchCollieActsInPlace updates Collie .msg-more-btn aria-label");
+    assert.equal(collieActs.querySelector(".share-btn[data-share]") === null, true, "patchCollieActsInPlace strips stale inline .share-btn");
   }
 
   // ─── 7b. Regression guard: lazy on-demand init, lazy DOM mount & resolveShareCardContext symbol resolution in assembled app.js ───

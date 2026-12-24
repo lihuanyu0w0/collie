@@ -621,7 +621,8 @@ const actsE4 = msgE4.querySelector(".msg-acts");
 const reBtnE4 = actsE4.querySelector('.re-btn[data-re="e4"]');
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-2: Plan A removes .msg-foot wrapper");
 assert.equal(msgE4.querySelector(".thread-entry") === null, true, "P2b-2: Plan A removes bottom .thread-entry bar");
-assert.ok(actsE4.querySelector('.focus-btn[data-open-thread="e1"]'), "P2b-2: e4 keeps .focus-btn in .msg-acts");
+assert.equal(actsE4.querySelector(".focus-btn"), null, "P2b-2: bottom .msg-acts removes retired .focus-btn");
+assert.ok(actsE4.querySelector('.msg-more-btn[data-msg-more="e4"]'), "P2b-2: e4 keeps .msg-more-btn in .msg-acts");
 
 // Add another reply e5 to e4 -> e4 preserves exact .msg-acts & .re-btn in place with zero wrap/unwrap churn
 const e5Reply3 = { id: "e5", role: "user", text: "继续追问", at: "2026-12-01T08:03:00Z", re: { entry: "e4", who: "Collie", text: e4Reply2.text } };
@@ -636,7 +637,7 @@ T.renderSuper();
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-3: e4 stays unwrapped without .msg-foot");
 assert.equal(msgE4.querySelector(".msg-acts") === actsE4, true, "P2b-3: preserves exact .msg-acts node");
 assert.equal(msgE4.querySelector('.re-btn[data-re="e4"]') === reBtnE4, true, "P2b-3: preserves exact .re-btn node");
-assert.ok(actsE4.querySelector(".focus-btn"), "P2b-3: .focus-btn stays intact in place");
+assert.ok(actsE4.querySelector('.msg-more-btn[data-msg-more="e4"]'), "P2b-3: .msg-more-btn stays intact in place");
 
 // Remove e5 -> e4 still preserves exact .msg-acts & .re-btn in place
 T.setSup({
@@ -650,7 +651,7 @@ T.renderSuper();
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-4: e4 stays unwrapped without .msg-foot");
 assert.equal(msgE4.querySelector(".msg-acts") === actsE4, true, "P2b-4: preserves exact .msg-acts node");
 assert.equal(msgE4.querySelector('.re-btn[data-re="e4"]') === reBtnE4, true, "P2b-4: preserves exact .re-btn node");
-assert.ok(actsE4.querySelector(".focus-btn"), "P2b-4: .focus-btn stays intact in place");
+assert.ok(actsE4.querySelector('.msg-more-btn[data-msg-more="e4"]'), "P2b-4: .msg-more-btn stays intact in place");
 
 // ─── P2c: Snapshot window switch before next renderSuper falls back to last rendered entries cache ───
 // Simulate a new 200-entry snapshot arriving (with skipSpill=true) where e1 slid out before renderSuper runs.

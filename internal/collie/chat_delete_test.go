@@ -191,9 +191,12 @@ const c = {
  tx:(_,fallback)=>fallback, esc:s=>s
 };
 vm.runInNewContext(src.slice(start,end),c);
-assert.match(c.deleteChatBtn(victim),/data-delete-chat="e1"/);
-assert.equal(c.deleteChatBtn({...victim,thread:"peer:another"}),"");
-assert.equal(c.deleteChatBtn({id:"local-123"}),"");
+assert.equal(c.canDeleteChatEntry(victim),true);
+assert.equal(c.canDeleteChatEntry({...victim,thread:"peer:another"}),false);
+assert.equal(c.canDeleteChatEntry({id:"local-123"}),false);
+assert.match(c.msgMoreActBtn(victim,true),/data-msg-more="e1"/);
+assert.equal(c.msgMoreActBtn({...victim,thread:"peer:another"},true),"");
+assert.equal(c.msgMoreActBtn({id:"local-123"},true),"");
 c.reconcileChatDeletion({chat_revision:2,deleted_entries:["e1"]});
 for(const entries of [c.older,c.tdEntries,c.anchorWin.entries,c.anchorWin.inPlaceEntries]) {
  assert.equal(entries.length,1);

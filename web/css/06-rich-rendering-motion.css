@@ -560,7 +560,7 @@
 #v-collie .say .msg.assistant:has(> .msg-acts .re-btn.has-draft) > .msg-acts {
   opacity: 1; visibility: visible; pointer-events: auto;
 }
-#v-collie .say:not(:hover) .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:focus-within) > :not(.re-btn) {
+#v-collie .say:not(:hover) .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:focus-within):not(.is-menu-open) > :not(.re-btn) {
   opacity: 0; pointer-events: none;
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -574,10 +574,10 @@
   }
 }
 @media (hover: none) {
-  #v-collie .say .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:has(:focus-visible)) {
+  #v-collie .say .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:has(:focus-visible)):not(.is-menu-open) {
     opacity: 1; visibility: visible; pointer-events: none; transform: none;
   }
-  #v-collie .say .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:has(:focus-visible)) > :not(.re-btn) {
+  #v-collie .say .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts:not(:has(:focus-visible)):not(.is-menu-open) > :not(.re-btn) {
     opacity: 0; visibility: hidden; pointer-events: none;
   }
   #v-collie .say .msg.assistant:not(.show-time):has(> .msg-acts .re-btn.has-draft) > .msg-acts > .re-btn.has-draft {

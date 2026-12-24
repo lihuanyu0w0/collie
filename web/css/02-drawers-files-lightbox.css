@@ -838,14 +838,16 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
 @media (prefers-reduced-motion: no-preference) {
   .wd-more-pop[popover],
   .wd-topic-pop[popover],
-  .tsb-more-pop[popover] {
+  .tsb-more-pop[popover],
+  .msg-more-pop[popover] {
     opacity: 0;
     transition: opacity .12s ease, display .12s, overlay .12s;
     transition-behavior: allow-discrete;
   }
   .wd-more-pop[popover]:is(:popover-open, .\:popover-open),
   .wd-topic-pop[popover]:is(:popover-open, .\:popover-open),
-  .tsb-more-pop[popover]:is(:popover-open, .\:popover-open) {
+  .tsb-more-pop[popover]:is(:popover-open, .\:popover-open),
+  .msg-more-pop[popover]:is(:popover-open, .\:popover-open) {
     opacity: 1; transition-duration: .10s;
     will-change: opacity;
     @starting-style { opacity: 0; }

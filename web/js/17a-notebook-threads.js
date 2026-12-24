@@ -30,7 +30,7 @@
     };
     if (box && (_lastMarkedGen !== superDomGen || _lastMarkedRoot !== curRoot)) {
       const had = !!_lastMarkedRoot; _lastMarkedGen = superDomGen; _lastMarkedRoot = curRoot;
-      syncAct(box, had ? ".re[data-open-thread].active, .focus-btn.active" : "", "openThread", curRoot, (e) => `.re[data-open-thread="${e}"], .focus-btn[data-open-thread="${e}"]`);
+      syncAct(box, had ? ".re[data-open-thread].active" : "", "openThread", curRoot, (e) => `.re[data-open-thread="${e}"]`);
     }
     const sideKey = view === "collie" ? curRoot : "";
     if (_lastSideMarkedKey !== sideKey) {
@@ -765,6 +765,7 @@
   function clearStageTransient() {
     closeTsbMoreMenu();
     closeTcCtxMenu();
+    closeMsgMoreMenu();
     if (tsbRenameState) cancelStageTitleRename({ skipSync: true });
     if (topicMergePending?.surface === "stage") hideTopicMergeBar("stage");
     tdTopicRevisionReload = null;
@@ -791,12 +792,13 @@
     _topicFilterHashSynced = !!rootId && location.hash === target;
   }
   const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
+  const _hidePop = (el) => { if (!el) return; try { if (el.matches?.(":popover-open")) el.hidePopover?.(); } catch {} el.classList?.remove?.("is-open"); };
+  const _showPop = (el, src) => { try { el.showPopover?.(src ? { source: src } : undefined); } catch { try { el.showPopover?.(); } catch {} } if (!el.matches?.(":popover-open")) el.classList?.add?.("is-open"); };
   function isTsbMoreOpen() { return _isPopOpen(tsbMoreMenu); }
   function closeTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu) return;
     const wasOpen = isTsbMoreOpen();
-    try { if (tsbMoreMenu.matches?.(":popover-open")) tsbMoreMenu.hidePopover?.(); } catch {}
-    tsbMoreMenu.classList?.remove?.("is-open");
+    _hidePop(tsbMoreMenu);
     clearPopoverAnchorStyles?.(tsbMoreMenu);
     tsbMoreBtn?.setAttribute?.("aria-expanded", "false");
     if (wasOpen && opts.restoreFocus) focusNS(tsbMoreBtn);
@@ -804,10 +806,8 @@
   function openTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu || !tsbMoreBtn) return;
     syncTopicStageUI();
-    if (typeof tsbMoreMenu.showPopover === "function") {
-      try { tsbMoreMenu.showPopover({ source: tsbMoreBtn }); } catch { try { tsbMoreMenu.showPopover(); } catch {} }
-    }
-    if (!tsbMoreMenu.matches?.(":popover-open")) { tsbMoreMenu.classList?.add?.("is-open"); tsbMoreBtn.setAttribute("aria-expanded", "true"); }
+    _showPop(tsbMoreMenu, tsbMoreBtn);
+    if (!tsbMoreMenu.matches?.(":popover-open")) tsbMoreBtn.setAttribute("aria-expanded", "true");
     if (!_tsbSupportsAnchorCSS()) anchorPopover?.(tsbMoreMenu, tsbMoreBtn, { align: "right", gap: 6 });
     if (opts.focusFirst) focusNS(tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)"));
   }
@@ -821,7 +821,7 @@
   function closeTcCtxMenu(opts = {}) {
     if (!tcCtxMenu) return;
     const wasOpen = isTcCtxOpen(), ret = opts.restoreFocus ? _tcCtxTarget?.opener : null;
-    try { if (tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.hidePopover?.(); } catch {}
+    _hidePop(tcCtxMenu);
     _tcResetCtx();
     if (wasOpen && ret) focusNS(ret);
   }
@@ -835,12 +835,52 @@
       tcCtxRenameBtn.hidden = !canRen;
       if (canRen) tcCtxRenameBtn.textContent = tx("topic.renameTitle");
     }
-    try { tcCtxMenu.showPopover?.(); } catch {}
-    if (!tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.classList?.add?.("is-open");
+    _showPop(tcCtxMenu);
     const vw = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280, vh = typeof innerHeight === "number" && innerHeight > 0 ? innerHeight : 800;
     tcCtxMenu.style?.setProperty?.("left", `${Math.round(Math.max(8, Math.min(Number(ev?.clientX) || 16, vw - (tcCtxMenu.offsetWidth || 140) - 8)))}px`);
     tcCtxMenu.style?.setProperty?.("top", `${Math.round(Math.max(8, Math.min(Number(ev?.clientY) || 56, vh - (tcCtxMenu.offsetHeight || 76) - 8)))}px`);
     focusNS(tcCtxPinBtn);
+  }
+  var msgMoreMenu = $("#msg-more-menu"), _msgMoreSt = null, _msgMoreSkip = null;
+  function isMsgMoreOpen() { return _isPopOpen(msgMoreMenu); }
+  function _fillMsgMore(id, isMine) {
+    const canDel = canDeleteChatEntry(findChatEntryById(id) || { id, role: isMine ? "user" : "collie" });
+    if (!msgMoreMenu || (isMine && !canDel)) return false;
+    const it = (a, ico, t, c = "") => `<button type="button" class="tsb-more-item msg-more-item${c}" role="menuitem" data-msg-more-act="${a}"${a === "delete" ? ' aria-haspopup="dialog"' : ""}>${ico}<span>${esc(t)}</span></button>`;
+    msgMoreMenu.innerHTML = `<div class="tsb-more-list">${isMine ? "" : it("share", ICON_SHARE, tx("share.btnTitle"))}${!isMine && canDel ? '<hr class="tsb-more-sep">' : ""}${canDel ? it("delete", ICON_TRASH, tx("collie.deleteMessage"), " is-danger") : ""}</div>`;
+    return true;
+  }
+  function positionMsgMoreMenu() {
+    const s = _msgMoreSt;
+    if (!msgMoreMenu || !s || !isMsgMoreOpen()) return;
+    if (s.btn?.isConnected === false) return closeMsgMoreMenu();
+    anchorPopover?.(msgMoreMenu, s.btn, { align: s.isMine ? "end" : "start", measureRect: true, useVisualViewport: true, estWidth: 156, estHeight: s.isMine ? 44 : 84 });
+  }
+  function closeMsgMoreMenu(opts = {}) {
+    const was = isMsgMoreOpen(), s = _msgMoreSt;
+    _msgMoreSt = null;
+    s?.btn?.setAttribute?.("aria-expanded", "false");
+    s?.acts?.classList?.remove?.("is-menu-open");
+    _hidePop(msgMoreMenu); clearPopoverAnchorStyles?.(msgMoreMenu);
+    if (was && opts.restoreFocus && s?.btn?.isConnected !== false) focusNS(s.btn);
+  }
+  function openMsgMoreMenu(btn, opts = {}) {
+    const id = btn?.dataset?.msgMore || "", isMine = btn?.dataset?.msgRole === "user";
+    if (!msgMoreMenu || !id || !_fillMsgMore(id, isMine)) return false;
+    closeTsbMoreMenu(); closeTcCtxMenu(); closeMsgMoreMenu(); releasePopoverClosePin?.(msgMoreMenu);
+    const acts = btn.closest?.(".msg-acts") || null;
+    _msgMoreSt = { id, isMine, btn, acts };
+    btn.setAttribute?.("aria-expanded", "true");
+    acts?.classList?.add?.("is-menu-open");
+    _showPop(msgMoreMenu, btn);
+    positionMsgMoreMenu();
+    if (opts.focusFirst) focusNS(msgMoreMenu.querySelector?.(".tsb-more-item"));
+    return true;
+  }
+  function toggleMsgMoreMenu(btn, focusFirst = false) {
+    if (_msgMoreSkip && _msgMoreSkip[0] === btn && Date.now() < _msgMoreSkip[1]) { _msgMoreSkip = null; return; }
+    if (isMsgMoreOpen() && _msgMoreSt?.btn === btn) closeMsgMoreMenu();
+    else openMsgMoreMenu(btn, { focusFirst });
   }
   const topbarTopicStatus = (r) => (!r || r.isClosed) ? "idle" : (r.hasBlockedWorker || r.pending) ? "attn" : (r.hasActiveWorker || r.hasCollieBusy) ? "running" : r.unread ? "attn" : "idle";
   function collectTopbarPinnedTopics(nbData) {
@@ -2005,6 +2045,25 @@
   };
   _wireMenuKeyNav(tsbMoreList);
   _wireMenuKeyNav(tcCtxList);
+  _wireMenuKeyNav(msgMoreMenu);
+  msgMoreMenu?.addEventListener("toggle", (e) => (e.newState === "open" ? positionMsgMoreMenu() : closeMsgMoreMenu()));
+  msgMoreMenu?.addEventListener("click", (e) => {
+    const btn = e.target?.closest?.(".msg-more-item[data-msg-more-act]");
+    if (!btn) return;
+    stopEv(e);
+    const act = btn.dataset.msgMoreAct, id = _msgMoreSt?.id || "";
+    closeMsgMoreMenu();
+    if (id) (act === "share" ? openShareCardForEntry : confirmChatDelete)(id);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!isMsgMoreOpen() || msgMoreMenu?.contains?.(e.target)) return;
+    if (_msgMoreSt?.btn?.contains?.(e.target)) _msgMoreSkip = [_msgMoreSt.btn, Date.now() + 400];
+    closeMsgMoreMenu();
+  }, true);
+  window.addEventListener?.("collie:lang", () => { if (isMsgMoreOpen() && _msgMoreSt) _fillMsgMore(_msgMoreSt.id, _msgMoreSt.isMine) ? positionMsgMoreMenu() : closeMsgMoreMenu(); });
+  for (const t of [window, window.visualViewport]) t?.addEventListener?.("resize", positionMsgMoreMenu, { passive: true });
+  window.addEventListener?.("scroll", (e) => { if (isMsgMoreOpen() && !msgMoreMenu?.contains?.(e.target)) closeMsgMoreMenu(); }, { capture: true, passive: true });
+  window.addEventListener?.("hashchange", () => { if (isMsgMoreOpen()) closeMsgMoreMenu(); });
   tsbMoreBtn?.addEventListener("click", (e) => { stopEv(e); isTsbMoreOpen() ? closeTsbMoreMenu() : openTsbMoreMenu({ focusFirst: e.detail === 0 }); });
   tsbMoreBtn?.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openTsbMoreMenu({ focusFirst: true }); } });
   tsbMoreMenu?.addEventListener("toggle", (e) => {
@@ -2036,9 +2095,11 @@
     if (dir === "before" || dir === "after") { stopEv(e); loadThreadPage(dir, { auto: false }); }
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.key === "ArrowDown") { const b = ev.target?.closest?.(".msg-more-btn[data-msg-more]"); if (b) { ev.preventDefault(); openMsgMoreMenu(b, { focusFirst: true }); } return; }
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
     if (_tcDrag) { ev.preventDefault(); _tcEndDrag(false); return; }
-    const close = isTcCtxOpen() ? closeTcCtxMenu : isTsbMoreOpen() ? closeTsbMoreMenu : topicMergePending ? dismissTopicMergeBar : tsbRenameState ? cancelStageTitleRename : nbRenameState ? cancelNotesTopicRename : null;
+    const close = isMsgMoreOpen() ? closeMsgMoreMenu : isTcCtxOpen() ? closeTcCtxMenu : isTsbMoreOpen() ? closeTsbMoreMenu : topicMergePending ? dismissTopicMergeBar : tsbRenameState ? cancelStageTitleRename : nbRenameState ? cancelNotesTopicRename : null;
     if (close) { ev.preventDefault(); close({ restoreFocus: true }); return; }
     if (view !== "collie" || !activeThreadRoot) return;
     const ae = document.activeElement;

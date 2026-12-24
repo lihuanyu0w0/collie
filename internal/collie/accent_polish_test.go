@@ -41,7 +41,7 @@ for (const sel of [
   "#v-collie .re.active",
   "#v-collie .re.active :is(.re-topic, .re-who)",
   "#v-collie .re.active .re-tail",
-  ".msg-acts button.focus-btn.active",
+  ".msg-acts button.msg-more-btn[aria-expanded=\"true\"]",
   ".item-th-btn.active",
   ".th-row-wrap.is-active",
   ".th-pop-item.active .th-pop-title",

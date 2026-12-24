@@ -225,7 +225,6 @@
   let pendingOpenThread = null;
   let pendingOpenWorker = null;
   const tdRootFetchTried = new Set();
-  const ICON_TOPIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 11a2 2 0 0 1-2 2H7l-3.5 3V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M15.5 8.5h3a2 2 0 0 1 2 2V20L17 17h-6.5a2 2 0 0 1-2-2v-2"/></svg>`;
   const ICON_RE_CHEV = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
   const ICON_INPLACE_REPLY = `<svg class="ir-reply-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v5A2.5 2.5 0 0 0 6 11h6.5"/><path d="M9.75 8.25 12.5 11l-2.75 2.75"/></svg>`;
   const ICON_SHARE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></svg>`;

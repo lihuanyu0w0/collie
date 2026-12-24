@@ -2036,6 +2036,7 @@
   guardPopoverClosePin($("#wd-topic-menu"));
   guardPopoverClosePin($("#tsb-more-menu"));
   guardPopoverClosePin($("#tc-ctx-menu"));
+  guardPopoverClosePin($("#msg-more-menu"));
   function syncOverlayLayer(pop, back, { showPop, showBack, host }) {
     const targetHost = host || document.body;
     if (showPop) {
@@ -13084,7 +13085,6 @@
   let pendingOpenThread = null;
   let pendingOpenWorker = null;
   const tdRootFetchTried = new Set();
-  const ICON_TOPIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 11a2 2 0 0 1-2 2H7l-3.5 3V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M15.5 8.5h3a2 2 0 0 1 2 2V20L17 17h-6.5a2 2 0 0 1-2-2v-2"/></svg>`;
   const ICON_RE_CHEV = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
   const ICON_INPLACE_REPLY = `<svg class="ir-reply-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v5A2.5 2.5 0 0 0 6 11h6.5"/><path d="M9.75 8.25 12.5 11l-2.75 2.75"/></svg>`;
   const ICON_SHARE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></svg>`;
@@ -21098,22 +21098,18 @@
       el._collieInPlaceHtml = item.inPlaceHtml;
     }
     if (oldActs && oldActs.parentNode === el && el._collieEntryId === (item.entryId || "") && item.entryId) {
-      const wantFocusRoot = item.rootId || "";
-      const oldFocusBtn = oldActs.querySelector?.(".focus-btn");
-      const copyBtn = oldActs.querySelector?.("[data-copy]");
-      if (!wantFocusRoot) {
-        if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) oldActs.removeChild(oldFocusBtn);
-      } else if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) {
-        if (oldFocusBtn.dataset) {
-          if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-          if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-        }
-      } else {
-        const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-        if (nextFocusBtn) oldActs.insertBefore(nextFocusBtn, copyBtn || null);
+      for (const s of [".focus-btn", ".share-btn[data-share]"]) {
+        const oldBtn = oldActs.querySelector?.(s);
+        if (oldBtn && oldBtn.parentNode === oldActs) oldActs.removeChild(oldBtn);
       }
-      const oldShareBtn = oldActs.querySelector?.(".share-btn[data-share]");
-      if (oldShareBtn && oldShareBtn.parentNode === oldActs) oldActs.removeChild(oldShareBtn);
+      const copyBtn = oldActs.querySelector?.("[data-copy]");
+      if (copyBtn) {
+        const copyLbl = tx("common.copy", "复制");
+        if (copyBtn.getAttribute?.("title") !== copyLbl) {
+          copyBtn.setAttribute?.("title", copyLbl);
+          copyBtn.setAttribute?.("aria-label", copyLbl);
+        }
+      }
       const pinBtn = oldActs.querySelector?.(".pin-btn[data-pin]");
       if (pinBtn) {
         const wantPin = !!item.pinned;
@@ -21123,6 +21119,22 @@
         const pinAria = tx("collie.pin", "收藏");
         if (pinBtn.getAttribute?.("title") !== pinTip) pinBtn.setAttribute?.("title", pinTip);
         if (pinBtn.getAttribute?.("aria-label") !== pinAria) pinBtn.setAttribute?.("aria-label", pinAria);
+      }
+      const reBtn = oldActs.querySelector?.(".re-btn[data-re]");
+      if (reBtn) {
+        const reLbl = tx("collie.reply", "回复");
+        if (reBtn.getAttribute?.("title") !== reLbl) {
+          reBtn.setAttribute?.("title", reLbl);
+          reBtn.setAttribute?.("aria-label", reLbl);
+        }
+      }
+      const moreBtn = oldActs.querySelector?.(".msg-more-btn[data-msg-more]");
+      if (moreBtn) {
+        const moreLbl = tx("common.more", "更多");
+        if (moreBtn.getAttribute?.("title") !== moreLbl) {
+          moreBtn.setAttribute?.("title", moreLbl);
+          moreBtn.setAttribute?.("aria-label", moreLbl);
+        }
       }
     } else {
       const footHtml = item.renderFoot ? item.renderFoot() : "";
@@ -21290,7 +21302,9 @@
     const clapBtn = actsEl.querySelector?.(".clap-btn[data-clap]");
     const downvoteBtn = actsEl.querySelector?.(".downvote-btn[data-downvote]");
     const dvNoteBtn = actsEl.querySelector?.(".dv-note-btn[data-dv-note]");
+    const moreBtn = actsEl.querySelector?.(".msg-more-btn[data-msg-more]");
     if (!reBtn || reBtn.parentNode !== actsEl || reBtn.dataset?.re !== item.entryId) return false;
+    if (!moreBtn || moreBtn.parentNode !== actsEl || moreBtn.dataset?.msgMore !== item.entryId) return false;
     if (!copyBtn || copyBtn.parentNode !== actsEl || !clapBtn || clapBtn.parentNode !== actsEl || !downvoteBtn || downvoteBtn.parentNode !== actsEl || !dvNoteBtn || dvNoteBtn.parentNode !== actsEl) return false;
 
     const oldGroundingBtn = actsEl.querySelector?.(":scope > .grounding-btn") || actsEl.querySelector?.(".grounding-btn");
@@ -21354,36 +21368,17 @@
       reBtn.setAttribute?.("aria-label", reLbl);
     }
     if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
-    const shareBtn = actsEl.querySelector?.(".share-btn[data-share]");
-    if (shareBtn && shareBtn.parentNode === actsEl) {
-      const shareLbl = tx("share.btnTitle", "生成分享图");
-      if (shareBtn.getAttribute?.("title") !== shareLbl) {
-        shareBtn.setAttribute?.("title", shareLbl);
-        shareBtn.setAttribute?.("aria-label", shareLbl);
-      }
+    const moreLbl = tx("common.more", "更多");
+    if (moreBtn.getAttribute?.("title") !== moreLbl) {
+      moreBtn.setAttribute?.("title", moreLbl);
+      moreBtn.setAttribute?.("aria-label", moreLbl);
+    }
+    for (const s of [".share-btn[data-share]", ".focus-btn"]) {
+      const stale = actsEl.querySelector?.(s);
+      if (stale && stale.parentNode === actsEl) actsEl.removeChild(stale);
     }
 
-    const wantFocusRoot = item.rootId || "";
-    const oldFocusBtn = actsEl.querySelector?.(".focus-btn");
     const oldPinBtn = actsEl.querySelector?.(".pin-btn[data-pin]");
-    const oldTimeRef = actsEl.querySelector?.(".t");
-    if (!wantFocusRoot) {
-      if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) actsEl.removeChild(oldFocusBtn);
-    } else if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) {
-      if (oldFocusBtn.dataset) {
-        if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-        if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-      }
-      const focusLbl = tx("collie.focusThread", "话题专注");
-      if (oldFocusBtn.getAttribute?.("title") !== focusLbl) {
-        oldFocusBtn.setAttribute?.("title", focusLbl);
-        oldFocusBtn.setAttribute?.("aria-label", focusLbl);
-      }
-    } else {
-      const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-      if (nextFocusBtn) actsEl.insertBefore(nextFocusBtn, oldPinBtn || oldTimeRef || null);
-    }
-
     const wantPinned = !!item.pinned;
     if (oldPinBtn && oldPinBtn.parentNode === actsEl) {
       oldPinBtn.classList?.toggle?.("on", wantPinned);
@@ -21395,7 +21390,7 @@
       if (oldPinBtn.getAttribute?.("aria-label") !== pinAria) oldPinBtn.setAttribute?.("aria-label", pinAria);
     } else {
       const nextPinBtn = parseSuperNode(pinActBtn(item.entryId, wantPinned));
-      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, oldTimeRef || null);
+      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, reBtn || moreBtn || null);
     }
 
     if (item.at !== undefined) {
@@ -26236,7 +26231,7 @@
     const msgSig = `u:${curLang()}:${srcSig}${vidVerSig}|${e.text || ""}`;
     const sig = `u|${e.id || ""}|${at}|${isPinned ? 1 : 0}|ms:${msSig}|rj:${rjSig}|ip:${inPlaceHtml}|cm:${cmtSig}|${eRoot}|${st.curDayStamp}|q:${qSig}|${msgSig}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, st.entryById, st.threadInfo, st.knownThreadInfo, hideTopicTitle ? { hideTopicTitle } : null);
-    const renderFoot = () => mineActs(e, at, isPinned, eRoot);
+    const renderFoot = () => mineActs(e, at, isPinned);
     return {
       key: eKey,
       role: "user",
@@ -46984,8 +46979,6 @@
     return `<button type="button" class="dv-note-btn" data-dv-note="${esc(id)}" title="${esc(tx("downvote.addNoteTitle"))}"${show ? "" : " hidden"}>${esc(tx("downvote.addNote"))}</button>`;
   }
   const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(tx("collie.pin"))}">${ICON_PIN}</button>`;
-  const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle"))}" aria-label="${esc(tx("share.btnTitle"))}">${ICON_SHARE}</button>`;
-  const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("collie.focusThread"))}" aria-label="${esc(tx("collie.focusThread"))}">${ICON_TOPIC}</button>` : "";
   // A deleted message may still be in an earlier page, a quoted reply or a
   // pending touch-scroll batch. Never spill it back into the new live window.
   // Non-deletion chat_revision bumps (e.g. topic rename / merge) keep the open
@@ -47092,6 +47085,7 @@
     } else if (rawHint && typeof pendingTopicRenameAnchor !== "undefined") {
       pendingTopicRenameAnchor = null;
     }
+    if (typeof closeMsgMoreMenu === "function") closeMsgMoreMenu();
     closeSuperSearchFn?.(false);
     hideSearchPanel();
     searchQuery = "";
@@ -47099,10 +47093,15 @@
     searchFlat = [];
     $("#super-search-list")?.replaceChildren();
   }
-  function deleteChatBtn(e) {
-    if (globalThis.__collieDemo || !/^e\d+$/.test(e.id) || (e.thread && e.thread !== "chat:main")) return "";
-    const title = esc(tx("collie.deleteMessage"));
-    return `<button type="button" class="delete-chat-btn" data-delete-chat="${esc(e.id)}" title="${title}" aria-label="${title}" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>`;
+  function canDeleteChatEntry(e) {
+    return !!(e && !globalThis.__collieDemo && /^e\d+$/.test(e.id || "") && (!e.thread || e.thread === "chat:main"));
+  }
+  const ICON_TRASH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>`;
+  const ICON_MORE_DOTS = `<svg class="ic-more" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>`;
+  function msgMoreActBtn(e, isMine = false) {
+    if (!e?.id || (isMine && !canDeleteChatEntry(e))) return "";
+    const l = esc(tx("common.more"));
+    return `<button type="button" class="msg-more-btn" data-msg-more="${esc(e.id)}" data-msg-role="${isMine ? "user" : "collie"}" aria-haspopup="menu" aria-expanded="false" aria-controls="msg-more-menu" title="${l}" aria-label="${l}">${ICON_MORE_DOTS}</button>`;
   }
   function chatDeleteError(err) {
     switch (err.status) {
@@ -47403,13 +47402,14 @@
     hideChatUndoBar();
     return commitChatDeleteItem(item, { keepalive: !!opts.keepalive });
   }
-  // 1px single speech-bubble line icon (same 24 viewBox / stroke as copy and #).
-  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"/></svg>`;
-  const commentActBtn = (id, cmt = null) => {
-    const open = !!cmt?.open;
-    const draft = !open && !!cmt?.hasDraft;
-    const lbl = esc(tx("collie.comment"));
-    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}" aria-expanded="${open ? "true" : "false"}" title="${lbl}" aria-label="${lbl}">${ICON_COMMENT}</button>`;
+  // 1px rounded speech-bubble line icon with subtle text lines (same 24 viewBox / stroke as sibling icons).
+  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"/><path d="M8 8.4h8.5M8 12h5.5"/></svg>`;
+  const commentActBtn = (id, cmt = null, isMine = false) => {
+    const open = !isMine && !!cmt?.open;
+    const draft = !isMine && !open && !!cmt?.hasDraft;
+    const lbl = esc(isMine ? tx("collie.reply", "回复") : tx("collie.comment"));
+    const expAttr = isMine ? "" : ` aria-expanded="${open ? "true" : "false"}"`;
+    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}"${expAttr} title="${lbl}" aria-label="${lbl}">${ICON_COMMENT}</button>`;
   };
   function applyCommentBtnState(btn, cmt = null) {
     if (!btn) return;
@@ -47425,7 +47425,7 @@
       btn.setAttribute?.("aria-label", lbl);
     }
   }
-  const msgActs = (e, at, pinned = false, focusRoot = "", claps = 0, copyOpenTarget = null, downvoted = false, dvNote = false, includeGrounding = false, cmt = null) => e.id ? `<div class="msg-acts">
+  const msgActs = (e, at, pinned = false, _focusRoot = "", claps = 0, copyOpenTarget = null, downvoted = false, dvNote = false, includeGrounding = false, cmt = null) => e.id ? `<div class="msg-acts">
       ${includeGrounding && typeof renderGroundingHintBtnHtml === "function" ? renderGroundingHintBtnHtml(e, "main") : ""}
       ${copyOpenTarget ? renderCopyOpenBtnHtml(e.id, copyOpenTarget, "main") : ""}
       ${clapActBtn(e.id, claps)}
@@ -47433,18 +47433,16 @@
       ${downvoteNoteBtn(e.id, downvoted && dvNote)}
       <span class="act-sep" aria-hidden="true"></span>
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
-      ${commentActBtn(e.id, cmt)}
-      ${shareActBtn(e.id)}
-      ${focusActBtn(e.id, focusRoot)}
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}
+      ${commentActBtn(e.id, cmt)}
+      ${msgMoreActBtn(e, false)}
       ${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}</div>` : "";
-  // Under your own message, at its right edge: when you said it, focus-thread, copy, and pin.
-  const mineActs = (e, at, pinned = false, focusRoot = "") => e.id ? `<div class="msg-acts">${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}
-      ${focusActBtn(e.id, focusRoot)}
+  // Under your own message, at its right edge: timestamp, copy, favorite, reply, and overflow (delete).
+  const mineActs = (e, at, pinned = false) => e.id ? `<div class="msg-acts">${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}</div>` : "";
+      ${commentActBtn(e.id, null, true)}
+      ${msgMoreActBtn(e, true)}</div>` : "";
   if (typeof $ === "function") {
     $("#chat-undo-btn")?.addEventListener?.("click", (ev) => {
       ev.preventDefault();
@@ -47700,8 +47698,8 @@
       handleDownvoteNoteClick(dvn.dataset.dvNote || "");
       return;
     }
-    const del = ev.target.closest("button[data-delete-chat]");
-    if (del) { ev.preventDefault(); confirmChatDelete(del.dataset.deleteChat); return; }
+    const mmb = ev.target.closest(".msg-more-btn[data-msg-more]");
+    if (mmb) { ev.preventDefault(); ev.stopPropagation(); toggleMsgMoreMenu?.(mmb, ev.detail === 0); return; }
     const pb = ev.target.closest(".pin-btn[data-pin]");
     if (pb) {
       ev.preventDefault();
@@ -47756,12 +47754,6 @@
     if (grb) {
       ev.preventDefault();
       if (typeof requestGroundingVerify === "function") requestGroundingVerify(grb);
-      return;
-    }
-    const sb = ev.target.closest("[data-share]");
-    if (sb) {
-      ev.preventDefault();
-      openShareCardForEntry(sb.dataset.share || "");
       return;
     }
     const b = ev.target.closest("[data-copy]");
@@ -47946,6 +47938,7 @@
     if (window.getSelection?.()?.toString?.().trim()) return;
     if (!matchMedia("(hover: none)").matches) return;
     if (e.target.closest("#v-collie .msg-acts button")) return;
+    if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
     if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re")) return;
     const openMsgs = [...document.querySelectorAll("#v-collie .msg.show-time")];
@@ -53153,7 +53146,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
+      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
@@ -54973,7 +54966,7 @@
     };
     if (box && (_lastMarkedGen !== superDomGen || _lastMarkedRoot !== curRoot)) {
       const had = !!_lastMarkedRoot; _lastMarkedGen = superDomGen; _lastMarkedRoot = curRoot;
-      syncAct(box, had ? ".re[data-open-thread].active, .focus-btn.active" : "", "openThread", curRoot, (e) => `.re[data-open-thread="${e}"], .focus-btn[data-open-thread="${e}"]`);
+      syncAct(box, had ? ".re[data-open-thread].active" : "", "openThread", curRoot, (e) => `.re[data-open-thread="${e}"]`);
     }
     const sideKey = view === "collie" ? curRoot : "";
     if (_lastSideMarkedKey !== sideKey) {
@@ -55708,6 +55701,7 @@
   function clearStageTransient() {
     closeTsbMoreMenu();
     closeTcCtxMenu();
+    closeMsgMoreMenu();
     if (tsbRenameState) cancelStageTitleRename({ skipSync: true });
     if (topicMergePending?.surface === "stage") hideTopicMergeBar("stage");
     tdTopicRevisionReload = null;
@@ -55734,12 +55728,13 @@
     _topicFilterHashSynced = !!rootId && location.hash === target;
   }
   const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
+  const _hidePop = (el) => { if (!el) return; try { if (el.matches?.(":popover-open")) el.hidePopover?.(); } catch {} el.classList?.remove?.("is-open"); };
+  const _showPop = (el, src) => { try { el.showPopover?.(src ? { source: src } : undefined); } catch { try { el.showPopover?.(); } catch {} } if (!el.matches?.(":popover-open")) el.classList?.add?.("is-open"); };
   function isTsbMoreOpen() { return _isPopOpen(tsbMoreMenu); }
   function closeTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu) return;
     const wasOpen = isTsbMoreOpen();
-    try { if (tsbMoreMenu.matches?.(":popover-open")) tsbMoreMenu.hidePopover?.(); } catch {}
-    tsbMoreMenu.classList?.remove?.("is-open");
+    _hidePop(tsbMoreMenu);
     clearPopoverAnchorStyles?.(tsbMoreMenu);
     tsbMoreBtn?.setAttribute?.("aria-expanded", "false");
     if (wasOpen && opts.restoreFocus) focusNS(tsbMoreBtn);
@@ -55747,10 +55742,8 @@
   function openTsbMoreMenu(opts = {}) {
     if (!tsbMoreMenu || !tsbMoreBtn) return;
     syncTopicStageUI();
-    if (typeof tsbMoreMenu.showPopover === "function") {
-      try { tsbMoreMenu.showPopover({ source: tsbMoreBtn }); } catch { try { tsbMoreMenu.showPopover(); } catch {} }
-    }
-    if (!tsbMoreMenu.matches?.(":popover-open")) { tsbMoreMenu.classList?.add?.("is-open"); tsbMoreBtn.setAttribute("aria-expanded", "true"); }
+    _showPop(tsbMoreMenu, tsbMoreBtn);
+    if (!tsbMoreMenu.matches?.(":popover-open")) tsbMoreBtn.setAttribute("aria-expanded", "true");
     if (!_tsbSupportsAnchorCSS()) anchorPopover?.(tsbMoreMenu, tsbMoreBtn, { align: "right", gap: 6 });
     if (opts.focusFirst) focusNS(tsbMoreList?.querySelector?.(".tsb-more-item:not([hidden]):not(:disabled)"));
   }
@@ -55764,7 +55757,7 @@
   function closeTcCtxMenu(opts = {}) {
     if (!tcCtxMenu) return;
     const wasOpen = isTcCtxOpen(), ret = opts.restoreFocus ? _tcCtxTarget?.opener : null;
-    try { if (tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.hidePopover?.(); } catch {}
+    _hidePop(tcCtxMenu);
     _tcResetCtx();
     if (wasOpen && ret) focusNS(ret);
   }
@@ -55778,12 +55771,52 @@
       tcCtxRenameBtn.hidden = !canRen;
       if (canRen) tcCtxRenameBtn.textContent = tx("topic.renameTitle");
     }
-    try { tcCtxMenu.showPopover?.(); } catch {}
-    if (!tcCtxMenu.matches?.(":popover-open")) tcCtxMenu.classList?.add?.("is-open");
+    _showPop(tcCtxMenu);
     const vw = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280, vh = typeof innerHeight === "number" && innerHeight > 0 ? innerHeight : 800;
     tcCtxMenu.style?.setProperty?.("left", `${Math.round(Math.max(8, Math.min(Number(ev?.clientX) || 16, vw - (tcCtxMenu.offsetWidth || 140) - 8)))}px`);
     tcCtxMenu.style?.setProperty?.("top", `${Math.round(Math.max(8, Math.min(Number(ev?.clientY) || 56, vh - (tcCtxMenu.offsetHeight || 76) - 8)))}px`);
     focusNS(tcCtxPinBtn);
+  }
+  var msgMoreMenu = $("#msg-more-menu"), _msgMoreSt = null, _msgMoreSkip = null;
+  function isMsgMoreOpen() { return _isPopOpen(msgMoreMenu); }
+  function _fillMsgMore(id, isMine) {
+    const canDel = canDeleteChatEntry(findChatEntryById(id) || { id, role: isMine ? "user" : "collie" });
+    if (!msgMoreMenu || (isMine && !canDel)) return false;
+    const it = (a, ico, t, c = "") => `<button type="button" class="tsb-more-item msg-more-item${c}" role="menuitem" data-msg-more-act="${a}"${a === "delete" ? ' aria-haspopup="dialog"' : ""}>${ico}<span>${esc(t)}</span></button>`;
+    msgMoreMenu.innerHTML = `<div class="tsb-more-list">${isMine ? "" : it("share", ICON_SHARE, tx("share.btnTitle"))}${!isMine && canDel ? '<hr class="tsb-more-sep">' : ""}${canDel ? it("delete", ICON_TRASH, tx("collie.deleteMessage"), " is-danger") : ""}</div>`;
+    return true;
+  }
+  function positionMsgMoreMenu() {
+    const s = _msgMoreSt;
+    if (!msgMoreMenu || !s || !isMsgMoreOpen()) return;
+    if (s.btn?.isConnected === false) return closeMsgMoreMenu();
+    anchorPopover?.(msgMoreMenu, s.btn, { align: s.isMine ? "end" : "start", measureRect: true, useVisualViewport: true, estWidth: 156, estHeight: s.isMine ? 44 : 84 });
+  }
+  function closeMsgMoreMenu(opts = {}) {
+    const was = isMsgMoreOpen(), s = _msgMoreSt;
+    _msgMoreSt = null;
+    s?.btn?.setAttribute?.("aria-expanded", "false");
+    s?.acts?.classList?.remove?.("is-menu-open");
+    _hidePop(msgMoreMenu); clearPopoverAnchorStyles?.(msgMoreMenu);
+    if (was && opts.restoreFocus && s?.btn?.isConnected !== false) focusNS(s.btn);
+  }
+  function openMsgMoreMenu(btn, opts = {}) {
+    const id = btn?.dataset?.msgMore || "", isMine = btn?.dataset?.msgRole === "user";
+    if (!msgMoreMenu || !id || !_fillMsgMore(id, isMine)) return false;
+    closeTsbMoreMenu(); closeTcCtxMenu(); closeMsgMoreMenu(); releasePopoverClosePin?.(msgMoreMenu);
+    const acts = btn.closest?.(".msg-acts") || null;
+    _msgMoreSt = { id, isMine, btn, acts };
+    btn.setAttribute?.("aria-expanded", "true");
+    acts?.classList?.add?.("is-menu-open");
+    _showPop(msgMoreMenu, btn);
+    positionMsgMoreMenu();
+    if (opts.focusFirst) focusNS(msgMoreMenu.querySelector?.(".tsb-more-item"));
+    return true;
+  }
+  function toggleMsgMoreMenu(btn, focusFirst = false) {
+    if (_msgMoreSkip && _msgMoreSkip[0] === btn && Date.now() < _msgMoreSkip[1]) { _msgMoreSkip = null; return; }
+    if (isMsgMoreOpen() && _msgMoreSt?.btn === btn) closeMsgMoreMenu();
+    else openMsgMoreMenu(btn, { focusFirst });
   }
   const topbarTopicStatus = (r) => (!r || r.isClosed) ? "idle" : (r.hasBlockedWorker || r.pending) ? "attn" : (r.hasActiveWorker || r.hasCollieBusy) ? "running" : r.unread ? "attn" : "idle";
   function collectTopbarPinnedTopics(nbData) {
@@ -56948,6 +56981,25 @@
   };
   _wireMenuKeyNav(tsbMoreList);
   _wireMenuKeyNav(tcCtxList);
+  _wireMenuKeyNav(msgMoreMenu);
+  msgMoreMenu?.addEventListener("toggle", (e) => (e.newState === "open" ? positionMsgMoreMenu() : closeMsgMoreMenu()));
+  msgMoreMenu?.addEventListener("click", (e) => {
+    const btn = e.target?.closest?.(".msg-more-item[data-msg-more-act]");
+    if (!btn) return;
+    stopEv(e);
+    const act = btn.dataset.msgMoreAct, id = _msgMoreSt?.id || "";
+    closeMsgMoreMenu();
+    if (id) (act === "share" ? openShareCardForEntry : confirmChatDelete)(id);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!isMsgMoreOpen() || msgMoreMenu?.contains?.(e.target)) return;
+    if (_msgMoreSt?.btn?.contains?.(e.target)) _msgMoreSkip = [_msgMoreSt.btn, Date.now() + 400];
+    closeMsgMoreMenu();
+  }, true);
+  window.addEventListener?.("collie:lang", () => { if (isMsgMoreOpen() && _msgMoreSt) _fillMsgMore(_msgMoreSt.id, _msgMoreSt.isMine) ? positionMsgMoreMenu() : closeMsgMoreMenu(); });
+  for (const t of [window, window.visualViewport]) t?.addEventListener?.("resize", positionMsgMoreMenu, { passive: true });
+  window.addEventListener?.("scroll", (e) => { if (isMsgMoreOpen() && !msgMoreMenu?.contains?.(e.target)) closeMsgMoreMenu(); }, { capture: true, passive: true });
+  window.addEventListener?.("hashchange", () => { if (isMsgMoreOpen()) closeMsgMoreMenu(); });
   tsbMoreBtn?.addEventListener("click", (e) => { stopEv(e); isTsbMoreOpen() ? closeTsbMoreMenu() : openTsbMoreMenu({ focusFirst: e.detail === 0 }); });
   tsbMoreBtn?.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openTsbMoreMenu({ focusFirst: true }); } });
   tsbMoreMenu?.addEventListener("toggle", (e) => {
@@ -56979,9 +57031,11 @@
     if (dir === "before" || dir === "after") { stopEv(e); loadThreadPage(dir, { auto: false }); }
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.key === "ArrowDown") { const b = ev.target?.closest?.(".msg-more-btn[data-msg-more]"); if (b) { ev.preventDefault(); openMsgMoreMenu(b, { focusFirst: true }); } return; }
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
     if (_tcDrag) { ev.preventDefault(); _tcEndDrag(false); return; }
-    const close = isTcCtxOpen() ? closeTcCtxMenu : isTsbMoreOpen() ? closeTsbMoreMenu : topicMergePending ? dismissTopicMergeBar : tsbRenameState ? cancelStageTitleRename : nbRenameState ? cancelNotesTopicRename : null;
+    const close = isMsgMoreOpen() ? closeMsgMoreMenu : isTcCtxOpen() ? closeTcCtxMenu : isTsbMoreOpen() ? closeTsbMoreMenu : topicMergePending ? dismissTopicMergeBar : tsbRenameState ? cancelStageTitleRename : nbRenameState ? cancelNotesTopicRename : null;
     if (close) { ev.preventDefault(); close({ restoreFocus: true }); return; }
     if (view !== "collie" || !activeThreadRoot) return;
     const ae = document.activeElement;
@@ -65443,7 +65497,7 @@
       "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
       "#login", "#quota-popover", "#collie-head-pop", "#side-plugins-pop", "#hub-switch-pop", "#pending-list", "#cite-suggest",
-      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu", "#tc-ctx-menu",
+      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu",
     ]) setVHProp($(sel), v);
     setVHProp(pickPop, v);
     setVHProp(dirPop, v);

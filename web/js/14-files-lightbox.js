@@ -1523,8 +1523,6 @@
     return `<button type="button" class="dv-note-btn" data-dv-note="${esc(id)}" title="${esc(tx("downvote.addNoteTitle"))}"${show ? "" : " hidden"}>${esc(tx("downvote.addNote"))}</button>`;
   }
   const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("collie.unpin") : tx("collie.pin"))}" aria-label="${esc(tx("collie.pin"))}">${ICON_PIN}</button>`;
-  const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle"))}" aria-label="${esc(tx("share.btnTitle"))}">${ICON_SHARE}</button>`;
-  const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("collie.focusThread"))}" aria-label="${esc(tx("collie.focusThread"))}">${ICON_TOPIC}</button>` : "";
   // A deleted message may still be in an earlier page, a quoted reply or a
   // pending touch-scroll batch. Never spill it back into the new live window.
   // Non-deletion chat_revision bumps (e.g. topic rename / merge) keep the open
@@ -1631,6 +1629,7 @@
     } else if (rawHint && typeof pendingTopicRenameAnchor !== "undefined") {
       pendingTopicRenameAnchor = null;
     }
+    if (typeof closeMsgMoreMenu === "function") closeMsgMoreMenu();
     closeSuperSearchFn?.(false);
     hideSearchPanel();
     searchQuery = "";
@@ -1638,10 +1637,15 @@
     searchFlat = [];
     $("#super-search-list")?.replaceChildren();
   }
-  function deleteChatBtn(e) {
-    if (globalThis.__collieDemo || !/^e\d+$/.test(e.id) || (e.thread && e.thread !== "chat:main")) return "";
-    const title = esc(tx("collie.deleteMessage"));
-    return `<button type="button" class="delete-chat-btn" data-delete-chat="${esc(e.id)}" title="${title}" aria-label="${title}" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>`;
+  function canDeleteChatEntry(e) {
+    return !!(e && !globalThis.__collieDemo && /^e\d+$/.test(e.id || "") && (!e.thread || e.thread === "chat:main"));
+  }
+  const ICON_TRASH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>`;
+  const ICON_MORE_DOTS = `<svg class="ic-more" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>`;
+  function msgMoreActBtn(e, isMine = false) {
+    if (!e?.id || (isMine && !canDeleteChatEntry(e))) return "";
+    const l = esc(tx("common.more"));
+    return `<button type="button" class="msg-more-btn" data-msg-more="${esc(e.id)}" data-msg-role="${isMine ? "user" : "collie"}" aria-haspopup="menu" aria-expanded="false" aria-controls="msg-more-menu" title="${l}" aria-label="${l}">${ICON_MORE_DOTS}</button>`;
   }
   function chatDeleteError(err) {
     switch (err.status) {
@@ -1942,13 +1946,14 @@
     hideChatUndoBar();
     return commitChatDeleteItem(item, { keepalive: !!opts.keepalive });
   }
-  // 1px single speech-bubble line icon (same 24 viewBox / stroke as copy and #).
-  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"/></svg>`;
-  const commentActBtn = (id, cmt = null) => {
-    const open = !!cmt?.open;
-    const draft = !open && !!cmt?.hasDraft;
-    const lbl = esc(tx("collie.comment"));
-    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}" aria-expanded="${open ? "true" : "false"}" title="${lbl}" aria-label="${lbl}">${ICON_COMMENT}</button>`;
+  // 1px rounded speech-bubble line icon with subtle text lines (same 24 viewBox / stroke as sibling icons).
+  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"/><path d="M8 8.4h8.5M8 12h5.5"/></svg>`;
+  const commentActBtn = (id, cmt = null, isMine = false) => {
+    const open = !isMine && !!cmt?.open;
+    const draft = !isMine && !open && !!cmt?.hasDraft;
+    const lbl = esc(isMine ? tx("collie.reply", "回复") : tx("collie.comment"));
+    const expAttr = isMine ? "" : ` aria-expanded="${open ? "true" : "false"}"`;
+    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}"${expAttr} title="${lbl}" aria-label="${lbl}">${ICON_COMMENT}</button>`;
   };
   function applyCommentBtnState(btn, cmt = null) {
     if (!btn) return;
@@ -1964,7 +1969,7 @@
       btn.setAttribute?.("aria-label", lbl);
     }
   }
-  const msgActs = (e, at, pinned = false, focusRoot = "", claps = 0, copyOpenTarget = null, downvoted = false, dvNote = false, includeGrounding = false, cmt = null) => e.id ? `<div class="msg-acts">
+  const msgActs = (e, at, pinned = false, _focusRoot = "", claps = 0, copyOpenTarget = null, downvoted = false, dvNote = false, includeGrounding = false, cmt = null) => e.id ? `<div class="msg-acts">
       ${includeGrounding && typeof renderGroundingHintBtnHtml === "function" ? renderGroundingHintBtnHtml(e, "main") : ""}
       ${copyOpenTarget ? renderCopyOpenBtnHtml(e.id, copyOpenTarget, "main") : ""}
       ${clapActBtn(e.id, claps)}
@@ -1972,18 +1977,16 @@
       ${downvoteNoteBtn(e.id, downvoted && dvNote)}
       <span class="act-sep" aria-hidden="true"></span>
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
-      ${commentActBtn(e.id, cmt)}
-      ${shareActBtn(e.id)}
-      ${focusActBtn(e.id, focusRoot)}
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}
+      ${commentActBtn(e.id, cmt)}
+      ${msgMoreActBtn(e, false)}
       ${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}</div>` : "";
-  // Under your own message, at its right edge: when you said it, focus-thread, copy, and pin.
-  const mineActs = (e, at, pinned = false, focusRoot = "") => e.id ? `<div class="msg-acts">${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}
-      ${focusActBtn(e.id, focusRoot)}
+  // Under your own message, at its right edge: timestamp, copy, favorite, reply, and overflow (delete).
+  const mineActs = (e, at, pinned = false) => e.id ? `<div class="msg-acts">${at ? `<span class="t">${esc(sepTime(at))}</span>` : ""}
       <button type="button" class="copy-btn" data-copy="${esc(e.id)}" title="${esc(tx("common.copy"))}" aria-label="${esc(tx("common.copy"))}">${ICON_COPY}${ICON_COPY_OK}</button>
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}</div>` : "";
+      ${commentActBtn(e.id, null, true)}
+      ${msgMoreActBtn(e, true)}</div>` : "";
   if (typeof $ === "function") {
     $("#chat-undo-btn")?.addEventListener?.("click", (ev) => {
       ev.preventDefault();
@@ -2239,8 +2242,8 @@
       handleDownvoteNoteClick(dvn.dataset.dvNote || "");
       return;
     }
-    const del = ev.target.closest("button[data-delete-chat]");
-    if (del) { ev.preventDefault(); confirmChatDelete(del.dataset.deleteChat); return; }
+    const mmb = ev.target.closest(".msg-more-btn[data-msg-more]");
+    if (mmb) { ev.preventDefault(); ev.stopPropagation(); toggleMsgMoreMenu?.(mmb, ev.detail === 0); return; }
     const pb = ev.target.closest(".pin-btn[data-pin]");
     if (pb) {
       ev.preventDefault();
@@ -2295,12 +2298,6 @@
     if (grb) {
       ev.preventDefault();
       if (typeof requestGroundingVerify === "function") requestGroundingVerify(grb);
-      return;
-    }
-    const sb = ev.target.closest("[data-share]");
-    if (sb) {
-      ev.preventDefault();
-      openShareCardForEntry(sb.dataset.share || "");
       return;
     }
     const b = ev.target.closest("[data-copy]");
@@ -2485,6 +2482,7 @@
     if (window.getSelection?.()?.toString?.().trim()) return;
     if (!matchMedia("(hover: none)").matches) return;
     if (e.target.closest("#v-collie .msg-acts button")) return;
+    if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
     if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re")) return;
     const openMsgs = [...document.querySelectorAll("#v-collie .msg.show-time")];
