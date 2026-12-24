@@ -3238,7 +3238,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - Worker reports arrive as events. End your turn without ` + "`sleep`" + ` or polling once nothing actionable remains.
 - Reply on outcomes, decisions, or blockers, else silent. Use the human's language, one topic per message, plain and self-contained with target, change, and result, {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `, send attachments (` + "`附件`" + `) to workers, and keep ` + "`via …`" + ` drafts ready-to-paste with ` + "`--check`" + ` if standalone.
 - On external intakes, delayed updates, topic switches, and timers, anchor who, where, and why in sentence 1, cite up to 2 short ` + "`[label](#eID)`" + ` links of 4–10 chars from ` + "`messages.md`" + `, and weave worker names into prose. Adjacent replies lead with the conclusion.
-- Use rich blocks over bullet walls: ` + "`metrics`" + ` (` + "`Label|Val[|Sub]`" + `), ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; syntax in ` + "`reply --help`" + `.
+- Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep quick chat & Q&As plain; ` + "`reply --help`" + `.
 
 ## Memory under ` + "`{{MEMDIR}}/`" + ` and ` + "`dreams/`" + `
 {{LAYOUT}}

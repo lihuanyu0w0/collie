@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// routerPromptMaxBytes is the hard total size ceiling (5.0 KiB) for default
+// routerPromptMaxBytes is the hard total size ceiling (5.125 KiB) for default
 // short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.25 KiB) bounds the
 // realistic long-path/long-model configuration with full worker defaults.
 const (
-	routerPromptMaxBytes     = 5120
+	routerPromptMaxBytes     = 5248
 	routerPromptLongMaxBytes = 5376
 )
 
@@ -57,7 +57,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	inlineCodeRe := regexp.MustCompile("`[^`\n]+`")
 	quotedArgRe := regexp.MustCompile(`"[^"\n]+"`)
 
-	// 1. Default short-bin rendering: <= 5,120 B, < 15 sym/KB, zero `->`, zero nested parens.
+	// 1. Default short-bin rendering: <= 5,248 B, < 15 sym/KB, zero `->`, zero nested parens.
 	sp, _, _ := newPendingTestEnv(t)
 	sp.bin = "collie"
 	if err := sp.writeRouterFiles(); err != nil {
@@ -241,8 +241,9 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"ready-to-paste",
 		"[label](#eID)",
 		"concise, expand on demand",
-		// Hot-path anchor #1: high-frequency metrics & steps syntax + reply --help pointer
-		"`metrics` (`Label|Val[|Sub]`)",
+		// Hot-path anchor #1: high-frequency metrics, status tags & steps syntax + reply --help pointer
+		"`metrics` (`Label|Val[|Sub[|ok|warn|danger]]`, neutral blank)",
+		"short `[!ok|warn|danger|info:label]` tags",
 		"`steps` (`[x]/[~]/[!]/[ ] Title|Note`)",
 		"`--file PATH`",
 		"`reply --help`",
