@@ -365,6 +365,9 @@ func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) err
 	if err := validatePluginMessageActions(mf.MessageActions); err != nil {
 		return err
 	}
+	// cli_commands is an additive manifest field (introduced in manifest v2)
+	// accepted on both schema_version 1 (or omitted/0) and schema_version 2,
+	// matching existing additive fields such as sidebar and message_actions.
 	if err := validatePluginCLICommands(mf.CLICommands); err != nil {
 		return err
 	}

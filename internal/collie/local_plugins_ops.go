@@ -15,6 +15,34 @@ import (
 	"unicode"
 )
 
+// checkCLICommandEnableConflicts verifies that enabling it will not collide
+// with any CLI subcommand declared by another currently enabled plugin.
+func (m *LocalPluginManager) checkCLICommandEnableConflicts(it *discoveredLocalPlugin) error {
+	if it == nil || it.readOnly || len(it.manifest.CLICommands) == 0 {
+		return nil
+	}
+	existingItems, _ := m.discover()
+	activeOwners := map[string]string{}
+	for _, ex := range existingItems {
+		if ex.readOnly || ex.id == it.id || ex.meta.Disabled || ex.permError != "" {
+			continue
+		}
+		for _, c := range ex.manifest.CLICommands {
+			if _, exists := activeOwners[c.Name]; !exists {
+				activeOwners[c.Name] = ex.id
+			}
+		}
+	}
+	for _, c := range it.manifest.CLICommands {
+		if owner, exists := activeOwners[c.Name]; exists {
+			return &localPluginConflictError{
+				fmt.Sprintf("cannot enable plugin %q: CLI subcommand %q conflicts with enabled plugin %q", it.id, c.Name, owner),
+			}
+		}
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------- Action (start / stop / restart / check)
 
 func (m *LocalPluginManager) Action(ctx context.Context, id, action string) (LocalPluginView, string, error) {
@@ -57,6 +85,11 @@ func (m *LocalPluginManager) Action(ctx context.Context, id, action string) (Loc
 
 	switch action {
 	case "start":
+		if it.meta.Disabled {
+			if err := m.checkCLICommandEnableConflicts(it); err != nil {
+				return LocalPluginView{}, "", err
+			}
+		}
 		if len(startCmd) > 0 {
 			if err := runStep(startCmd); err != nil {
 				return LocalPluginView{}, strings.Join(outLines, "\n"), err
@@ -105,6 +138,9 @@ func (m *LocalPluginManager) Action(ctx context.Context, id, action string) (Loc
 		}
 
 	case "enable":
+		if err := m.checkCLICommandEnableConflicts(it); err != nil {
+			return LocalPluginView{}, "", err
+		}
 		if len(startCmd) > 0 {
 			if err := runStep(startCmd); err != nil {
 				return LocalPluginView{}, strings.Join(outLines, "\n"), err
@@ -204,6 +240,11 @@ func (m *LocalPluginManager) SetAutoStart(ctx context.Context, id string, enable
 	_, startCmd, _, _, _ := m.effectiveCommands(&it.manifest)
 	if len(startCmd) == 0 {
 		return LocalPluginView{}, &localPluginBadRequestError{fmt.Sprintf("plugin %q does not declare start_cmd", it.id)}
+	}
+	if enabled && it.meta.Disabled {
+		if err := m.checkCLICommandEnableConflicts(it); err != nil {
+			return LocalPluginView{}, err
+		}
 	}
 	it.meta.AutoStart = enabled
 	if enabled {

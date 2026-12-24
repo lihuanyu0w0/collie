@@ -610,7 +610,21 @@ func (m *LocalPluginManager) checkCommandExecutable(cmdName string, rawArgv []st
 	return LocalPluginCheckItem{Name: "cmd:" + cmdName, Status: "ok", Message: fmt.Sprintf("%s (%s)", exe, m.displayPath(found))}
 }
 
-func (m *LocalPluginManager) doctorOne(ctx context.Context, it *discoveredLocalPlugin) LocalPluginDoctorReport {
+func indexPluginCLICommandConflicts(conflicts []pluginCLICommandConflict) map[string][]pluginCLICommandConflict {
+	if len(conflicts) == 0 {
+		return nil
+	}
+	byPlugin := make(map[string][]pluginCLICommandConflict, len(conflicts)*2)
+	for _, cf := range conflicts {
+		byPlugin[cf.WinnerPluginID] = append(byPlugin[cf.WinnerPluginID], cf)
+		if cf.ShadowedPluginID != cf.WinnerPluginID {
+			byPlugin[cf.ShadowedPluginID] = append(byPlugin[cf.ShadowedPluginID], cf)
+		}
+	}
+	return byPlugin
+}
+
+func (m *LocalPluginManager) doctorOne(ctx context.Context, it *discoveredLocalPlugin, cliConflictsByPlugin map[string][]pluginCLICommandConflict) LocalPluginDoctorReport {
 	rep := LocalPluginDoctorReport{
 		ID:         it.id,
 		Name:       it.manifest.Name,
@@ -755,10 +769,9 @@ func (m *LocalPluginManager) doctorOne(ctx context.Context, it *discoveredLocalP
 		add(LocalPluginCheckItem{Name: "duplicate", Status: "warn", Message: it.duplicateWarning})
 	}
 
-	// 9. CLI subcommand name conflicts across enabled plugins
+	// 9. CLI subcommand name conflicts across enabled plugins (precomputed once in Doctor)
 	if !it.readOnly && !it.meta.Disabled && len(it.manifest.CLICommands) > 0 {
-		_, conflicts := discoverPluginCLICommands(m.collieDir, m.home)
-		for _, cf := range conflicts {
+		for _, cf := range cliConflictsByPlugin[it.id] {
 			if cf.ShadowedPluginID == it.id {
 				add(LocalPluginCheckItem{
 					Name:    "cli_command:" + cf.Name,
@@ -797,7 +810,12 @@ func (m *LocalPluginManager) Doctor(ctx context.Context, targetID string) (Local
 		if err != nil {
 			return LocalPluginDoctorResponse{}, err
 		}
-		rep := m.doctorOne(ctx, it)
+		var cliConflictsByPlugin map[string][]pluginCLICommandConflict
+		if !it.readOnly && !it.meta.Disabled && len(it.manifest.CLICommands) > 0 {
+			_, conflicts := discoverPluginCLICommands(m.collieDir, m.home)
+			cliConflictsByPlugin = indexPluginCLICommandConflicts(conflicts)
+		}
+		rep := m.doctorOne(ctx, it, cliConflictsByPlugin)
 		resp.Reports = append(resp.Reports, rep)
 		resp.Healthy = rep.Healthy
 		return resp, nil
@@ -811,9 +829,17 @@ func (m *LocalPluginManager) Doctor(ctx context.Context, targetID string) (Local
 	if len(items) == 0 {
 		return resp, nil
 	}
+	var cliConflictsByPlugin map[string][]pluginCLICommandConflict
+	for _, it := range items {
+		if !it.readOnly && !it.meta.Disabled && len(it.manifest.CLICommands) > 0 {
+			_, conflicts := discoverPluginCLICommands(m.collieDir, m.home)
+			cliConflictsByPlugin = indexPluginCLICommandConflicts(conflicts)
+			break
+		}
+	}
 	reports := make([]LocalPluginDoctorReport, len(items))
 	if len(items) == 1 {
-		reports[0] = m.doctorOne(ctx, items[0])
+		reports[0] = m.doctorOne(ctx, items[0], cliConflictsByPlugin)
 	} else {
 		conc := localPluginProbeConcurrency
 		if conc < 1 {
@@ -830,7 +856,7 @@ func (m *LocalPluginManager) Doctor(ctx context.Context, targetID string) (Local
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				reports[idx] = m.doctorOne(ctx, item)
+				reports[idx] = m.doctorOne(ctx, item, cliConflictsByPlugin)
 			}(i, it)
 		}
 		wg.Wait()

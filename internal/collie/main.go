@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +30,7 @@ type mainAction int
 const (
 	mainActionServe mainAction = iota
 	mainActionVersion
+	mainActionHelp
 	mainActionNode
 	mainActionBridge
 	mainActionHerdrGuard
@@ -39,6 +42,8 @@ func classifyMainArg(arg string) mainAction {
 	switch arg {
 	case "version", "--version", "-v":
 		return mainActionVersion
+	case "help":
+		return mainActionHelp
 	case "node":
 		return mainActionNode
 	case "_bridge":
@@ -65,6 +70,9 @@ func Main(v string) {
 		case mainActionVersion:
 			fmt.Println("collie", version)
 			return
+		case mainActionHelp:
+			runHelp(os.Args[2:])
+			return
 		case mainActionNode:
 			runNode(os.Args[2:])
 			return
@@ -78,11 +86,6 @@ func Main(v string) {
 			runCLI(os.Args[1], os.Args[2:])
 			return
 		case mainActionUnknown:
-			if os.Args[1] == "help" {
-				home, _ := os.UserHomeDir()
-				fmt.Fprint(os.Stdout, formatUsageWithPluginCommands(serveUsageHeader, collieDir(), home, detectCLILang(), os.Stderr))
-				return
-			}
 			home, _ := os.UserHomeDir()
 			if matched, code := dispatchPluginCLICommand(context.Background(), os.Args[1], os.Args[2:], pluginCLIDispatchOptions{
 				CollieDir: collieDir(),
@@ -102,6 +105,79 @@ func Main(v string) {
 		}
 	}
 	serve()
+}
+
+type serveFlags struct {
+	addr           *string
+	sock           *string
+	token          *string
+	publicURL      *string
+	name           *string
+	isolated       *bool
+	adopt          *bool
+	exitWithParent *bool
+	parentPID      *int
+}
+
+type serveFlagSet = flag.FlagSet
+
+func registerServeFlags(flag *serveFlagSet, home string) serveFlags {
+	return serveFlags{
+		addr:           flag.String("addr", envOr("COLLIE_ADDR", ":7788"), "listen address"),
+		sock:           flag.String("socket", envOr("HERDR_SOCKET_PATH", filepath.Join(home, ".config/herdr/herdr.sock")), "herdr API socket"),
+		token:          flag.String("token", os.Getenv("COLLIE_TOKEN"), "access token (default: generated and stored in ~/.collie/token)"),
+		publicURL:      flag.String("url", os.Getenv("COLLIE_URL"), "address phones and computers should use, e.g. http://10.0.0.5:7788 (default: detected LAN addresses)"),
+		name:           flag.String("name", os.Getenv("COLLIE_NAME"), "how this hub computer is shown (default: hostname)"),
+		isolated:       flag.Bool("isolated", envTruthy(os.Getenv(collieIsolatedEnv)), "run in isolated/ephemeral mode (bind auto-started herdr lifecycle to this hub and default socket inside COLLIE_HOME)"),
+		adopt:          flag.Bool("adopt", envTruthy(os.Getenv(collieAdoptDBEnv)), "adopt an existing herd.db from a different COLLIE_HOME or HERDR_SOCKET_PATH"),
+		exitWithParent: flag.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits"),
+		parentPID:      flag.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits"),
+	}
+}
+
+func writeServeUsage(w io.Writer, fs *flag.FlagSet, dir, home string) {
+	fmt.Fprint(w, formatUsageWithPluginCommands(serveUsageHeader, dir, home, detectCLILang(), w))
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+}
+
+func runHelp(args []string) {
+	home, _ := os.UserHomeDir()
+	dir := collieDir()
+	if len(args) == 0 || args[0] == "serve" || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fs := flag.NewFlagSet("collie", flag.ContinueOnError)
+		registerServeFlags(fs, home)
+		writeServeUsage(os.Stderr, fs, dir, home)
+		return
+	}
+	target := args[0]
+	rest := slices.Clone(args[1:])
+	if !slices.Contains(rest, "--help") && !slices.Contains(rest, "-h") {
+		rest = append(rest, "--help")
+	}
+	switch target {
+	case "version", "--version", "-v":
+		fmt.Fprintln(os.Stderr, "usage: collie version\n  print collie version")
+		return
+	case "node":
+		runNode(rest)
+		return
+	}
+	if _, ok := cliCommands[target]; ok {
+		runCLI(target, rest)
+		return
+	}
+	if matched, code := dispatchPluginCLICommand(context.Background(), target, rest, pluginCLIDispatchOptions{
+		CollieDir: dir,
+		Home:      home,
+		Stdin:     os.Stdin,
+		Stdout:    os.Stdout,
+		Stderr:    os.Stderr,
+	}); matched {
+		os.Exit(code)
+	}
+	fmt.Fprintf(os.Stderr, "collie: unknown help topic %q\nrun `collie --help` for usage\n", target)
+	os.Exit(1)
 }
 
 const serveUsageHeader = "usage: collie [serve] [flags]                 run the hub\n" +
@@ -126,23 +202,24 @@ const serveUsageHeader = "usage: collie [serve] [flags]                 run the 
 func serve() {
 	home, _ := os.UserHomeDir()
 	dir := collieDir()
-	addr := flag.String("addr", envOr("COLLIE_ADDR", ":7788"), "listen address")
-	sock := flag.String("socket", envOr("HERDR_SOCKET_PATH", filepath.Join(home, ".config/herdr/herdr.sock")), "herdr API socket")
-	token := flag.String("token", os.Getenv("COLLIE_TOKEN"), "access token (default: generated and stored in ~/.collie/token)")
-	publicURL := flag.String("url", os.Getenv("COLLIE_URL"), "address phones and computers should use, e.g. http://10.0.0.5:7788 (default: detected LAN addresses)")
-	name := flag.String("name", os.Getenv("COLLIE_NAME"), "how this hub computer is shown (default: hostname)")
-	isolated := flag.Bool("isolated", envTruthy(os.Getenv(collieIsolatedEnv)), "run in isolated/ephemeral mode (bind auto-started herdr lifecycle to this hub and default socket inside COLLIE_HOME)")
-	adopt := flag.Bool("adopt", envTruthy(os.Getenv(collieAdoptDBEnv)), "adopt an existing herd.db from a different COLLIE_HOME or HERDR_SOCKET_PATH")
-	exitWithParent := flag.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits")
-	parentPID := flag.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits")
-	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, formatUsageWithPluginCommands(serveUsageHeader, dir, home, detectCLILang(), os.Stderr))
-		flag.PrintDefaults()
+	fs := flag.NewFlagSet("collie", flag.ExitOnError)
+	sf := registerServeFlags(fs, home)
+	addr := sf.addr
+	sock := sf.sock
+	token := sf.token
+	publicURL := sf.publicURL
+	name := sf.name
+	isolated := sf.isolated
+	adopt := sf.adopt
+	exitWithParent := sf.exitWithParent
+	parentPID := sf.parentPID
+	fs.Usage = func() {
+		writeServeUsage(os.Stderr, fs, dir, home)
 	}
-	flag.Parse()
+	fs.Parse(os.Args[1:])
 
 	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
-	flag.Visit(func(f *flag.Flag) {
+	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "socket" {
 			sockExplicit = true
 		}

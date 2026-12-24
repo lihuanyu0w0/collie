@@ -1245,7 +1245,7 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 	for _, ex := range existingItems {
 		if !ex.readOnly {
 			existingByID[ex.id] = ex
-			if !ex.meta.Disabled && ex.permError == "" {
+			if ex.permError == "" {
 				for _, c := range ex.manifest.CLICommands {
 					if _, exists := existingCLICmdOwner[c.Name]; !exists {
 						existingCLICmdOwner[c.Name] = ex.id
@@ -1255,8 +1255,9 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 		}
 	}
 
-	// Reject CLI subcommand collisions against installed enabled plugins or
-	// between plugins in the same staged pack during install/update preview.
+	// Reject CLI subcommand collisions against all installed plugins (including
+	// disabled ones, so later re-enabling cannot silently shadow another plugin)
+	// or between plugins in the same staged pack during install/update preview.
 	stagedCLICmdOwner := map[string]string{}
 	for _, st := range staged {
 		if forPlugin != "" && st.id != forPlugin {

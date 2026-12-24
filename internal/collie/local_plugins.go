@@ -203,7 +203,10 @@ type LocalPluginMessageAction struct {
 }
 
 // LocalPluginCLICommand declares a top-level `collie <name>` subcommand backed
-// by a local plugin executable.
+// by a local plugin executable. As an additive manifest field introduced in
+// manifest v2, `cli_commands` is accepted on both schema_version 1 (or omitted)
+// and schema_version 2, matching existing additive fields like sidebar and
+// message_actions.
 type LocalPluginCLICommand struct {
 	Name       string   `json:"name"`
 	Summary    string   `json:"summary"`

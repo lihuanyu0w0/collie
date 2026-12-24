@@ -342,13 +342,14 @@ func TestPluginCLIConflictPrecedenceDoctorAndInstallPreview(t *testing.T) {
 		t.Fatalf("disabled plugin command must not dispatch")
 	}
 
-	// 2. Doctor reports conflict warning on both plugins.
+	// 2. Doctor reports conflict warning on both plugins (all-plugins & single-target).
 	mgr := newLocalPluginManager(collieDir, home, nil, nil, nil)
 	docResp, err := mgr.Doctor(context.Background(), "")
 	if err != nil {
 		t.Fatalf("Doctor: %v", err)
 	}
 	foundShadowWarn := false
+	foundWinnerWarn := false
 	for _, rep := range docResp.Reports {
 		if rep.ID == "beta-plug" {
 			for _, c := range rep.Checks {
@@ -357,9 +358,31 @@ func TestPluginCLIConflictPrecedenceDoctorAndInstallPreview(t *testing.T) {
 				}
 			}
 		}
+		if rep.ID == "alpha-plug" {
+			for _, c := range rep.Checks {
+				if c.Name == "cli_command:shared-cmd" && c.Status == "warn" && strings.Contains(c.Message, "also declared by plugin \"beta-plug\"") {
+					foundWinnerWarn = true
+				}
+			}
+		}
 	}
-	if !foundShadowWarn {
-		t.Fatalf("expected doctor warn check for shadowed cli_command on beta-plug, got %+v", docResp.Reports)
+	if !foundShadowWarn || !foundWinnerWarn {
+		t.Fatalf("expected doctor warn checks for both winner and shadowed plugins, got shadow=%v winner=%v reports=%+v", foundShadowWarn, foundWinnerWarn, docResp.Reports)
+	}
+	singleDoc, err := mgr.Doctor(context.Background(), "beta-plug")
+	if err != nil {
+		t.Fatalf("Doctor(beta-plug): %v", err)
+	}
+	foundSingleShadow := false
+	for _, rep := range singleDoc.Reports {
+		for _, c := range rep.Checks {
+			if c.Name == "cli_command:shared-cmd" && c.Status == "warn" && strings.Contains(c.Message, "shadowed by plugin \"alpha-plug\"") {
+				foundSingleShadow = true
+			}
+		}
+	}
+	if !foundSingleShadow {
+		t.Fatalf("expected single-target Doctor(beta-plug) to flag shadowed cli_command, got %+v", singleDoc.Reports)
 	}
 
 	// 3. Install preview rejects a new plugin colliding with an installed plugin's cli_command.
@@ -666,5 +689,164 @@ func TestPluginManifestDiffCLICommandsRequireConfirmation(t *testing.T) {
 	diffRem := mgr.computePluginManifestDiff(changedMF, oldMF)
 	if !diffRem.HasChanges || diffRem.RequiresConfirmation {
 		t.Fatalf("removing cli_commands should record change without blocking confirmation: %+v", diffRem)
+	}
+}
+
+func TestPluginCLICollisionWithDisabledInstallAndEnable(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires unix")
+	}
+
+	home := t.TempDir()
+	collieDir := filepath.Join(home, ".collie")
+	pluginsRoot := filepath.Join(collieDir, "plugins")
+
+	// alpha-off is installed and currently disabled, declaring "clash-cmd".
+	alphaDir := writeTestCLIPlugin(t, pluginsRoot, "alpha-off", LocalPluginManifest{
+		Kind: "provider",
+		CLICommands: []LocalPluginCLICommand{
+			{Name: "clash-cmd", Summary: "From alpha", Cmd: []string{"${PLUGIN_DIR}/bin/run.sh"}},
+		},
+	}, map[string]string{
+		"bin/run.sh": "#!/bin/sh\necho alpha\n",
+	}, true)
+
+	mgr := newLocalPluginManager(collieDir, home, nil, nil, nil)
+
+	// 1. Install-while-conflicting-disabled: PreviewInstall must reject a new
+	//    plugin declaring a CLI command already owned by a disabled plugin.
+	srcNew := t.TempDir()
+	writeTestCLIPlugin(t, srcNew, "beta-new", LocalPluginManifest{
+		Kind: "provider",
+		CLICommands: []LocalPluginCLICommand{
+			{Name: "clash-cmd", Summary: "From beta", Cmd: []string{"${PLUGIN_DIR}/bin/run.sh"}},
+		},
+	}, map[string]string{
+		"bin/run.sh": "#!/bin/sh\necho beta\n",
+	}, false)
+
+	_, err := mgr.PreviewInstall(context.Background(), filepath.Join(srcNew, "beta-new"), "")
+	var conflictErr *localPluginConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("expected localPluginConflictError installing plugin colliding with disabled plugin, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "clash-cmd") || !strings.Contains(err.Error(), "alpha-off") {
+		t.Fatalf("expected error to name command and conflicting disabled plugin, got: %v", err)
+	}
+
+	// 2. Enable-blocked-by-collision: if beta-on is also present on disk and enabled,
+	//    re-enabling alpha-off must fail with a conflict error and keep alpha-off disabled.
+	writeTestCLIPlugin(t, pluginsRoot, "beta-on", LocalPluginManifest{
+		Kind: "provider",
+		CLICommands: []LocalPluginCLICommand{
+			{Name: "clash-cmd", Summary: "From beta-on", Cmd: []string{"${PLUGIN_DIR}/bin/run.sh"}},
+		},
+	}, map[string]string{
+		"bin/run.sh": "#!/bin/sh\necho beta-on\n",
+	}, false)
+
+	_, _, err = mgr.Action(context.Background(), "alpha-off", "enable")
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("expected localPluginConflictError when enabling alpha-off with active collision, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "clash-cmd") || !strings.Contains(err.Error(), "beta-on") {
+		t.Fatalf("expected enable error to name command and conflicting enabled plugin, got: %v", err)
+	}
+	if !readLocalPluginMeta(alphaDir).Disabled {
+		t.Fatalf("expected alpha-off to remain disabled after failed enable")
+	}
+
+	// Once beta-on is disabled, enabling alpha-off succeeds.
+	if _, _, err := mgr.Action(context.Background(), "beta-on", "disable"); err != nil {
+		t.Fatalf("disable beta-on: %v", err)
+	}
+	if _, _, err := mgr.Action(context.Background(), "alpha-off", "enable"); err != nil {
+		t.Fatalf("expected enabling alpha-off to succeed after beta-on is disabled, got: %v", err)
+	}
+	if readLocalPluginMeta(alphaDir).Disabled {
+		t.Fatalf("expected alpha-off to be enabled")
+	}
+}
+
+func TestValidatePluginCLICommandsAdditiveSchemaVersions(t *testing.T) {
+	t.Parallel()
+	for _, sv := range []int{0, 1, 2} {
+		mf := &LocalPluginManifest{
+			SchemaVersion: sv,
+			ID:            "compat-plug",
+			Name:          "Compat Plug",
+			Description:   "Additive cli_commands compatibility",
+			Kind:          "service",
+			Version:       "1.0.0",
+			CLICommands: []LocalPluginCLICommand{
+				{Name: "compat-cmd", Summary: "Run compat", Cmd: []string{"echo", "ok"}},
+			},
+		}
+		if err := validateLocalPluginManifest(mf, "compat-plug"); err != nil {
+			t.Fatalf("expected cli_commands to be accepted on schema_version=%d, got: %v", sv, err)
+		}
+	}
+}
+
+func TestCollieHelpAlignsWithDashDashHelpAndForwardsSubcommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires unix")
+	}
+
+	collieHome := t.TempDir()
+	pluginsRoot := filepath.Join(collieHome, "plugins")
+	writeTestCLIPlugin(t, pluginsRoot, "helper-plug", LocalPluginManifest{
+		CLICommands: []LocalPluginCLICommand{
+			{Name: "demo-help", Summary: "Demo plugin help", Cmd: []string{"${PLUGIN_DIR}/bin/demo.sh"}},
+		},
+	}, map[string]string{
+		"bin/demo.sh": "#!/bin/sh\necho \"DEMO_HELP_ARGS:$*\"\n",
+	}, false)
+
+	// 1. `collie help` matches `collie --help` (stderr, server flags, plugin commands, exit 0).
+	dashOut, dashErr, dashCode := runMainSubprocess(t, collieHome, "--help")
+	helpOut, helpErr, helpCode := runMainSubprocess(t, collieHome, "help")
+	if dashCode != 0 || helpCode != 0 {
+		t.Fatalf("exit codes: --help=%d help=%d (dashErr=%q helpErr=%q)", dashCode, helpCode, dashErr, helpErr)
+	}
+	if helpOut != "" || dashOut != "" {
+		t.Fatalf("expected empty stdout for top-level help, got --help=%q help=%q", dashOut, helpOut)
+	}
+	if helpErr != dashErr {
+		t.Fatalf("`collie help` stderr differs from `collie --help`:\n--- help ---\n%s\n--- --help ---\n%s", helpErr, dashErr)
+	}
+	for _, want := range []string{"usage: collie [serve] [flags]", "Plugin commands:", "collie demo-help", "-addr"} {
+		if !strings.Contains(helpErr, want) {
+			t.Fatalf("collie help missing %q:\n%s", want, helpErr)
+		}
+	}
+
+	// 2. `collie help <builtin>` forwards to `<builtin> --help`.
+	spawnOut, spawnErr, spawnCode := runMainSubprocess(t, collieHome, "help", "spawn")
+	if spawnCode != 0 {
+		t.Fatalf("collie help spawn exit code = %d, want 0 (stdout=%q stderr=%q)", spawnCode, spawnOut, spawnErr)
+	}
+	spawnCombined := spawnOut + spawnErr
+	if strings.Contains(spawnCombined, "usage: collie [serve] [flags]") || !strings.Contains(spawnCombined, "spawn") {
+		t.Fatalf("collie help spawn did not forward to spawn help: stdout=%q stderr=%q", spawnOut, spawnErr)
+	}
+
+	plugOut, plugErr, plugCode := runMainSubprocess(t, collieHome, "help", "plugin")
+	if plugCode != 0 || !strings.Contains(plugOut+plugErr, "collie plugin") {
+		t.Fatalf("collie help plugin = (code=%d stdout=%q stderr=%q), want plugin usage", plugCode, plugOut, plugErr)
+	}
+
+	// 3. `collie help <plugin-cmd>` forwards `--help` to the plugin executable.
+	pOut, pErr, pCode := runMainSubprocess(t, collieHome, "help", "demo-help")
+	if pCode != 0 || strings.TrimSpace(pOut) != "DEMO_HELP_ARGS:--help" {
+		t.Fatalf("collie help demo-help = (code=%d stdout=%q stderr=%q), want DEMO_HELP_ARGS:--help", pCode, pOut, pErr)
+	}
+
+	// 4. `collie help <unknown>` exits 1 with a clear diagnostic.
+	_, unkErr, unkCode := runMainSubprocess(t, collieHome, "help", "no-such-cmd")
+	if unkCode != 1 || !strings.Contains(unkErr, "unknown help topic") {
+		t.Fatalf("collie help no-such-cmd = (code=%d stderr=%q), want exit 1 with unknown help topic", unkCode, unkErr)
 	}
 }

@@ -2,12 +2,16 @@
 
 A local plugin can declare top-level `collie <name>` subcommands in `plugin.json`.
 Collie discovers enabled plugins directly from local disk without requiring the Hub
-to be running, lists them under `Plugin commands:` in `collie --help`, and forwards
-execution to the plugin's executable.
+to be running, lists them under `Plugin commands:` in `collie --help` and
+`collie help`, and forwards execution (including `collie help <name>`) to the
+plugin's executable.
 
 ## Declare a subcommand
 
-Add `cli_commands` to a schema v2 `plugin.json` and validate it with
+Add `cli_commands` to `plugin.json` (recommended with `"schema_version": 2`; as
+an additive manifest field, `cli_commands` is accepted on both `schema_version` 1
+/ omitted and `schema_version` 2, matching existing additive fields such as
+`sidebar` and `message_actions`) and validate it with
 `collie plugin validate --strict ./my-plugin`:
 
 ```json
@@ -53,12 +57,15 @@ any reserved command name (`reply`, `spawn`, `plugin`, `serve`, `node`, `version
 `_bridge`, `_herdr-guard`, `help`, and reserved plugin IDs).
 
 - **`collie plugin add` preview**: blocks installation if a declared subcommand
-  conflicts with an already-installed enabled plugin or another plugin in the same
-  pack.
+  conflicts with any already-installed plugin (including disabled plugins) or
+  another plugin in the same pack.
+- **`collie plugin enable` / `start`**: blocks enabling a plugin if any of its
+  declared `cli_commands` conflict with an already-enabled plugin.
 - **Runtime discovery & `collie plugin doctor`**: skips disabled plugins and
   manifests with insecure permissions. If two enabled plugins declare the same
-  subcommand name, the lexicographically smaller plugin ID wins, a warning is
-  written to stderr, and `collie plugin doctor` flags the conflict.
+  subcommand name (for example, edited directly on disk), the lexicographically
+  smaller plugin ID wins, a warning is written to stderr, and
+  `collie plugin doctor` flags the conflict.
 
 ## Execution environment and isolation
 
