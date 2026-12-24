@@ -24,7 +24,7 @@
     };
 
     const isTopicStageAnimating = (el) => !!(el?.classList && (
-      el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
+      el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
     ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
       if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;

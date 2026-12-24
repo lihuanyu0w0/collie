@@ -747,6 +747,27 @@
   function scheduleDeferredThreadsMenuRender() {
     if (!_deferredMenuTimer) _deferredMenuTimer = setTimeout(() => { _deferredMenuTimer = 0; renderCollieThreadsMenu(); }, 0);
   }
+  let _tfA = 0;
+  function cancelTfAnim(box = $("#super-thread")) {
+    if (_tfA) { if (_tfA.r) cancelAnimationFrame?.(_tfA.r); clearTimeout(_tfA.t); _tfA = 0; }
+    box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
+    if (box?.dataset) delete box.dataset.tf;
+  }
+  function playTfAnim(box, cls, dur) {
+    cancelTfAnim(box);
+    if (!box?.classList || !cls || !gmLive()) return;
+    const st = _tfA = { r: 0, t: 0 }; let ran = 0;
+    if (box.dataset) box.dataset.tf = cls;
+    box.classList.add("is-tf-prep");
+    const go = () => {
+      ran = 1; if (_tfA !== st) return; st.r = 0;
+      box.classList.remove("is-tf-prep"); if (box.dataset) delete box.dataset.tf;
+      if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
+      box.classList.add(cls);
+      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 20);
+    };
+    if (typeof requestAnimationFrame === "function") { const id = requestAnimationFrame(go); if (!ran && _tfA === st) st.r = id; } else go();
+  }
   function clearPendingTopicSwitch() {
     if (pendingTopicSwitch?.softTimer) clearTimeout(pendingTopicSwitch.softTimer);
     pendingTopicSwitch = null;
@@ -1392,7 +1413,7 @@
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
     clearStageTransient();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 170 : 200;
+    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 180 : 220;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -1415,13 +1436,12 @@
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
-      if (!opts.immediate && cls) {
-        const box = $("#super-thread");
-        gmIn(box, cls, box?._gmI?.[0] === cls ? 1 : 0, dur);
-      }
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
+      const box = $("#super-thread");
+      if (!opts.immediate && cls) playTfAnim(box, cls, dur);
+      else cancelTfAnim(box);
+      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
     } else {
-      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 150);
+      if (pillSwapEl) gmIn(pillSwapEl, "is-tc-swap", pillSwapEl._gmI?.[0] === "is-tc-swap" ? 1 : 0, 180);
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
     }
@@ -1515,12 +1535,14 @@
       } else {
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
-      if (!opts.immediate) {
-        const box = $("#super-thread");
-        gmIn(box, "is-tf-exit", box?._gmI?.[0] === "is-tf-exit" ? 1 : 0, 180);
-      }
-    } else if (deferMenu) scheduleDeferredThreadsMenuRender();
-    else renderCollieThreadsMenu();
+      const box = $("#super-thread");
+      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 170);
+      else cancelTfAnim(box);
+    } else {
+      cancelTfAnim($("#super-thread"));
+      if (deferMenu) scheduleDeferredThreadsMenuRender();
+      else renderCollieThreadsMenu();
+    }
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }

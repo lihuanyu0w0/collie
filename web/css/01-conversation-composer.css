@@ -5712,15 +5712,15 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 @media (prefers-reduced-motion: no-preference) {
   .topic-crumb {
     opacity: 1; translate: 0;
-    transition: opacity 180ms var(--ease-out-expo), translate 180ms var(--ease-out-expo), display 180ms;
+    transition: opacity 220ms var(--ease-out-expo), translate 220ms var(--ease-out-expo), display 220ms;
     transition-behavior: allow-discrete;
-    @starting-style { opacity: 0; translate: 6px 0; }
+    @starting-style { opacity: 0; translate: 8px 0; }
   }
   .topic-crumb[hidden] {
-    opacity: 0; translate: 4px 0; pointer-events: none;
-    transition-duration: 100ms; transition-timing-function: ease-out;
+    opacity: 0; translate: 6px 0; pointer-events: none;
+    transition-duration: 130ms; transition-timing-function: ease-out;
   }
-  :is(.tsb-pill, .tsb-title-btn).is-tc-swap { animation: tc-swap 130ms var(--ease-out-expo) both; }
+  :is(.tsb-pill, .tsb-title-btn).is-tc-swap { animation: tc-swap 180ms var(--ease-out-expo) both; }
 }
 @keyframes tc-swap { from { opacity: .45; } }
 

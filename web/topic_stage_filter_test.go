@@ -121,9 +121,6 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#super-thread.is-tf-exit",
 			"#super-thread.is-tf-swap",
 			"#super-thread.is-tf-pending",
-			"@keyframes tf-enter { from { opacity: .58; translate: 4px 0 0; }",
-			"@keyframes tf-exit { from { opacity: .62; translate: -4px 0 0; }",
-			"@keyframes tf-swap { from { opacity: .62; translate: 3px 0 0; }",
 			".tsb-pill {",
 			"var(--topic-pill-mix)",
 			"var(--topic-pill-hover-mix)",
@@ -136,6 +133,19 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing right-aligned topic-crumb/motion rule %q", label, want)
+			}
+		}
+		if label == "web/app.css" {
+			for _, want := range []string{
+				"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }",
+				"#super-thread.is-tf-prep[data-tf=\"is-tf-enter\"] { opacity: .42; translate: 8px 0 0; }",
+				"@keyframes tf-enter { from { opacity: .42; translate: 8px 0 0; }",
+				"@keyframes tf-exit { from { opacity: .48; translate: -7px 0 0; }",
+				"@keyframes tf-swap { from { opacity: .48; translate: 6px 0 0; }",
+			} {
+				if !strings.Contains(src, want) {
+					t.Fatalf("%s missing topic motion rule %q", label, want)
+				}
 			}
 		}
 		for _, forbidden := range []string{
