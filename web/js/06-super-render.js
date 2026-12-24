@@ -19,7 +19,7 @@
       });
     }
     const prevCollieId = superLastCollieId;
-    const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {});
+    const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {}, ctx);
     const gotNewCollieReply = !!(superLastCollieId && prevCollieId && superLastCollieId !== prevCollieId);
     const busyInfo = anchorWin ? null : rawBusyInfo;
     const busy = busyInfo?.text || null;
@@ -2646,7 +2646,7 @@
       : null;
 
     const { busy, busyChanged, topBarChanged } = syncSuperChrome(r, allEntries, wk, opts, {
-      wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
+      wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide, activeTopicTh,
     });
     const wkMountedNow = (wasWkHidden || wasWkCollapsing) && !wk.hidden && !superSilentAckCollapsing;
     const wkHiddenNow = !wasWkHidden && !!wk.hidden;

@@ -1339,7 +1339,13 @@
       if (isInPlace) markInPlaceJustSent(mine._localId);
     }
     noteUserActive();
-    const localSendTok = beginSuperLocalSend({ isPick });
+    const localTopic = effTopic || (normRe?.entry ? cleanTopicText(findChatEntryById(normRe.entry)?.topic || "") : "");
+    const localSendTok = beginSuperLocalSend({
+      isPick,
+      topic: localTopic,
+      rootId: activeThreadRoot || "",
+      reEntry: normRe?.entry || "",
+    });
     if (scrollBottom) {
       clearCollieDeferredNew();
       if (anchorWin) exitAnchorWindowToTail();

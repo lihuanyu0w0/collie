@@ -3,6 +3,8 @@ package collie
 import (
 	"context"
 	"errors"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -432,4 +434,147 @@ func (m routerMessageView) topicRouterBusy(
 		}
 	}
 	return out
+}
+
+// routerThinkingTopics collects deduplicated sorted normalized topic keys and
+// root entry IDs for active chat-turn processing or queued human chat.
+// Returns nil when neither a chat turn nor queued human chat is active (so
+// idle snapshots omit thinking_topics). Returns a non-nil pointer (possibly
+// pointing to []) while chat thinking or queued chat is active, letting
+// topic-filtered views suppress #super-working for unrelated topics or untagged
+// general messages while keeping backward compatibility with older hubs.
+func routerThinkingTopics(
+	st *State,
+	history messageHistory,
+	router routerView,
+	msgStates map[string]MsgStateView,
+	topicBusy topicBusyMap,
+	groups []SuperTopicView,
+) *[]string {
+	chatWorking := !router.Replied && !router.Dreaming && !router.Handover &&
+		router.TurnKind == "chat" && (router.Status == "working" || router.Status == "starting")
+	queuedChat := router.QueuedChat && !router.Dreaming && !router.Handover
+	if !chatWorking && !queuedChat {
+		return nil
+	}
+
+	groupByEntry := make(map[string]*SuperTopicView, len(groups)*2)
+	groupByTopic := make(map[string]*SuperTopicView, len(groups))
+	groupByWorker := make(map[string][]*SuperTopicView)
+	for i := range groups {
+		g := &groups[i]
+		if g.RootID != "" {
+			groupByEntry[g.RootID] = g
+		}
+		for _, id := range g.EntryIDs {
+			if id != "" {
+				groupByEntry[id] = g
+			}
+		}
+		if tk := normalizeTopicKey(g.Topic); tk != "" {
+			groupByTopic[tk] = g
+		}
+		for name, link := range g.WorkerLinks {
+			if link.Owns && name != "" {
+				groupByWorker[name] = append(groupByWorker[name], g)
+			}
+		}
+	}
+
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(raw string) {
+		k := normalizeTopicKey(raw)
+		if k != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	addGroup := func(g *SuperTopicView) {
+		if g == nil {
+			return
+		}
+		if tk := normalizeTopicKey(g.Topic); tk != "" {
+			add(tk)
+		}
+		if rid := strings.TrimSpace(g.RootID); rid != "" {
+			add(rid)
+		}
+	}
+	addEntry := func(eid string) {
+		eid = strings.TrimSpace(eid)
+		if eid == "" {
+			return
+		}
+		if g := groupByEntry[eid]; g != nil {
+			addGroup(g)
+			return
+		}
+		add(eid)
+		if history.entry != nil {
+			if u := history.entry(eid); u != nil {
+				if history.topic != nil {
+					if tp := cleanTopic(history.topic(u)); tp != "" {
+						add(tp)
+						if g := groupByTopic[normalizeTopicKey(tp)]; g != nil {
+							addGroup(g)
+						}
+					}
+				}
+				if u.Re != nil {
+					if pe := strings.TrimSpace(u.Re.Entry); pe != "" {
+						if pg := groupByEntry[pe]; pg != nil {
+							addGroup(pg)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	for eid, ms := range msgStates {
+		if eid == "" || ms.State == "missed" || ms.Reason == "auth" {
+			continue
+		}
+		if ms.State == "processing" || (queuedChat && ms.State == "queued") {
+			addEntry(eid)
+		}
+	}
+	if queuedChat && st != nil {
+		for _, t := range st.Triggers {
+			if t == nil || t.Status != "queued" || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread {
+				continue
+			}
+			if len(t.Targets) > 0 && !slices.Contains(t.Targets, routerName) {
+				continue
+			}
+			if eid := chatTriggerEntryID(t); eid != "" {
+				addEntry(eid)
+			} else if tp := cleanTopic(t.Topic); tp != "" {
+				add(tp)
+				if g := groupByTopic[normalizeTopicKey(tp)]; g != nil {
+					addGroup(g)
+				}
+			}
+		}
+	}
+	if chatWorking {
+		for eid := range topicBusy.byEntry {
+			addEntry(eid)
+		}
+		for tk := range topicBusy.byTopic {
+			add(tk)
+			if g := groupByTopic[tk]; g != nil {
+				addGroup(g)
+			}
+		}
+		for wName := range topicBusy.byWorker {
+			for _, g := range groupByWorker[wName] {
+				addGroup(g)
+			}
+		}
+	}
+
+	sort.Strings(out)
+	return &out
 }

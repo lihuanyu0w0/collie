@@ -205,6 +205,11 @@ type routerView struct {
 	QueuedChat bool `json:"queued_chat,omitempty"`
 	// TurnKind distinguishes human-chat turns ("chat") from background worker/timer/system turns ("background").
 	TurnKind string `json:"turn_kind,omitempty"`
+	// ThinkingTopics lists active normalized topic keys and root entry IDs for
+	// the router's current chat turn or queued human chat. Nil (omitted) when
+	// idle; non-nil (possibly empty []) while chat thinking/queued so topic views
+	// can hide #super-working for unrelated topics or untagged general messages.
+	ThinkingTopics *[]string `json:"thinking_topics,omitempty"`
 	// Activity is "retrying" only while the router is silently retrying a failed
 	// human chat turn; normal thinking copy rotates client-side. Never persisted
 	// to Entries or pushed to Feishu.
@@ -826,6 +831,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	}
 	progress := sp.topicTaskProgress(ctx, taskRefs, groups, h)
 	topicPending := mergeTopicPending(v.Pending, pending7d, now)
+	v.Router.ThinkingTopics = routerThinkingTopics(messageState, history, v.Router, v.MsgStates, topicBusy, groups)
 	v.Topics, v.Threads = projectTopicsWithBusy(groups, now, messageState, topicPending, topicBusy, activity, progress)
 	v.Topics = compactSuperTopics(v.Topics, v.Workers, v.EndedWorkerIndex)
 	v.Threads = compactColdSuperThreads(v.Threads, v.Entries, v.Workers, v.EndedWorkerIndex)
