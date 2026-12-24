@@ -2247,9 +2247,11 @@
       const willOn = !pb.classList.contains("on");
       togglePin(pb.dataset.pin);
       if (!prefersReducedMotion()) {
-        pb.classList.toggle("pin-pop", willOn);
+        pb.classList.remove("pin-pop", "pin-unpop");
         clearTimeout(pb._pinPopT);
-        if (willOn) pb._pinPopT = setTimeout(() => pb.classList.remove("pin-pop"), 240);
+        const popCls = willOn ? "pin-pop" : "pin-unpop";
+        pb.classList.add(popCls);
+        pb._pinPopT = setTimeout(() => pb.classList.remove(popCls), 250);
       }
       return;
     }

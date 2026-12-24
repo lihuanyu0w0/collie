@@ -1438,7 +1438,10 @@
     animation: dv-pop-b 220ms cubic-bezier(.22, 1, .36, 1);
   }
   .msg-acts button.pin-btn.pin-pop svg {
-    animation: pin-pop 210ms cubic-bezier(.34, 1.56, .64, 1);
+    animation: pin-pop 230ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .msg-acts button.pin-btn.pin-unpop svg {
+    animation: pin-unpop 180ms cubic-bezier(.22, 1, .36, 1);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1517,8 +1520,13 @@
 }
 @keyframes pin-pop {
   0%   { transform: scale(1); }
-  35%  { transform: scale(.86); }
-  72%  { transform: scale(1.18); }
+  32%  { transform: scale(.86); }
+  68%  { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+@keyframes pin-unpop {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(.88); }
   100% { transform: scale(1); }
 }
 @media (pointer: coarse) {
@@ -1560,21 +1568,20 @@
 }
 .pin-eyebrow {
   display: grid;
-  grid-template-rows: 1fr;
+  grid-template-rows: 0fr;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease;
+  transition: grid-template-rows 220ms cubic-bezier(.22, .68, .36, 1);
 }
 .pin-eyebrow.is-open {
-  opacity: 1;
+  grid-template-rows: 1fr;
   pointer-events: auto;
 }
 .pin-eyebrow.is-closing {
-  opacity: 0;
-  transition: opacity 120ms ease;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms cubic-bezier(.4, 0, .2, 1);
 }
 .pin-eyebrow-inner {
   min-height: 0;
@@ -1582,6 +1589,23 @@
   overflow: hidden;
   display: flex;
   align-items: flex-start;
+  transform-origin: left center;
+  opacity: 0;
+  transform: translateY(-2px) scale(.96);
+  transition:
+    opacity 180ms ease-out 30ms,
+    transform 220ms cubic-bezier(.22, .68, .36, 1);
+}
+.pin-eyebrow.is-open > .pin-eyebrow-inner {
+  opacity: 1;
+  transform: none;
+}
+.pin-eyebrow.is-closing > .pin-eyebrow-inner {
+  opacity: 0;
+  transform: translateY(-2px) scale(.96);
+  transition:
+    opacity 110ms ease-out,
+    transform 160ms cubic-bezier(.4, 0, .2, 1);
 }
 #v-collie .say > .pin-eyebrow {
   grid-column: 2;
@@ -1593,15 +1617,22 @@
 }
 #v-collie .mine > .pin-eyebrow > .pin-eyebrow-inner {
   justify-content: flex-end;
+  transform-origin: right center;
 }
 .pin-ind {
   display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px;
   font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--fg-2); user-select: none;
 }
-.pin-ind svg { width: 13px; height: 13px; color: var(--pin); stroke-width: 1.5; }
+.pin-ind svg {
+  width: 13px; height: 13px; color: var(--pin); stroke-width: 1.5;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(.22, .68, .36, 1) 20ms;
+}
+.pin-eyebrow:not(.is-open) .pin-ind svg { transform: scale(.82); }
+.pin-eyebrow.is-closing .pin-ind svg { transition: transform 140ms cubic-bezier(.4, 0, .2, 1); }
 .pin-ind .pin-body { fill: currentColor; }
-#v-collie .mine > .pin-ind,
-#v-collie .mine > .pin-eyebrow .pin-ind { align-self: flex-end; margin: 0 2px 4px; }
+#v-collie .mine > .pin-ind { align-self: flex-end; margin: 0 2px 4px; }
+#v-collie .mine > .pin-eyebrow .pin-ind { margin: 0 2px 4px; }
 .src-badge {
   display: inline-flex; align-items: center; gap: 4.5px; max-width: min(100%, 300px); min-block-size: 22px;
   padding: 2px 8px 2px 6.5px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-2);
@@ -1751,7 +1782,13 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 @media (prefers-reduced-motion: reduce) {
   .pin-eyebrow,
-  .pin-eyebrow.is-closing { transition: none; }
+  .pin-eyebrow.is-closing,
+  .pin-eyebrow-inner,
+  .pin-eyebrow.is-closing > .pin-eyebrow-inner,
+  .pin-ind svg,
+  .pin-eyebrow.is-closing .pin-ind svg { transition: none; }
+  .pin-eyebrow-inner,
+  .pin-eyebrow:not(.is-open) .pin-ind svg { transform: none; }
   :is(.src-badge.is-link, .src-badge-ico, .src-badge-ext, .copy-open-btn, .co-ico, .co-ext) { transition: none; }
   :is(a.src-badge.is-link, .copy-open-btn):is(:hover, :active),
   :is(a.src-badge.is-link, .copy-open-btn):hover :is(.src-badge-ext, .co-ext) { transform: none; }

@@ -146,7 +146,7 @@
     _superPatchTpl.innerHTML = html;
     return _superPatchTpl.content.firstElementChild;
   }
-  const PIN_EYEBROW_FALLBACK_MS = 260;
+  const PIN_EYEBROW_FALLBACK_MS = 300;
   function renderPinEyebrowHtml(open = true) {
     const lbl = esc(tx("collie.pinned", "已收藏"));
     return `<div class="pin-eyebrow${open ? " is-open" : ""}"${open ? "" : ' aria-hidden="true"'}><div class="pin-eyebrow-inner"><div class="pin-ind">${ICON_PIN}<span>${lbl}</span></div></div></div>`;
@@ -259,7 +259,7 @@
     if (typeof curPin.addEventListener === "function") {
       const onEnd = (ev) => {
         if (ev && ev.target && ev.target !== curPin) return;
-        if (ev && ev.propertyName && ev.propertyName !== "opacity") return;
+        if (ev && ev.propertyName && ev.propertyName !== "grid-template-rows") return;
         finish();
       };
       curPin._pinCloseOnEnd = onEnd;
