@@ -950,6 +950,8 @@ func cloneEntry(e *Entry) *Entry {
 	ec.Files = slices.Clone(e.Files)
 	ec.Reactions = cloneEntryReactions(e.Reactions)
 	ec.Grounding = cloneEntryGrounding(e.Grounding)
+	ec.Meta = cloneStringMap(e.Meta)
+	ec.MetaProvenance = cloneStringMap(e.MetaProvenance)
 	ec.feishuOriginChain = nil
 	return &ec
 }
@@ -968,6 +970,8 @@ func cloneWorker(w *Worker) *Worker {
 		ts := *w.IdleSince
 		wc.IdleSince = &ts
 	}
+	wc.Meta = cloneStringMap(w.Meta)
+	wc.MetaProvenance = cloneStringMap(w.MetaProvenance)
 	return &wc
 }
 
@@ -983,6 +987,8 @@ func cloneTimer(tm *Timer) *Timer {
 	}
 	cp.StandingKeys = slices.Clone(tm.StandingKeys)
 	cp.Runs = cloneTimerRuns(tm.Runs)
+	cp.Meta = cloneStringMap(tm.Meta)
+	cp.MetaProvenance = cloneStringMap(tm.MetaProvenance)
 	return &cp
 }
 
@@ -1014,6 +1020,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 			}
 			tc := *t
 			tc.Targets = slices.Clone(t.Targets)
+			tc.Meta = cloneStringMap(t.Meta)
 			cp.Triggers = append(cp.Triggers, &tc)
 		}
 	}
@@ -1026,6 +1033,8 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 			thc := *th
 			thc.Subscribers = slices.Clone(th.Subscribers)
 			thc.Triggers = slices.Clone(th.Triggers)
+			thc.Meta = cloneStringMap(th.Meta)
+			thc.MetaProvenance = cloneStringMap(th.MetaProvenance)
 			cp.Threads[k] = &thc
 		}
 	}
@@ -1135,6 +1144,7 @@ func cloneStateForFlush(st *State) *State {
 			}
 			tc := *t
 			tc.Targets = slices.Clone(t.Targets)
+			tc.Meta = cloneStringMap(t.Meta)
 			cp.Triggers = append(cp.Triggers, &tc)
 		}
 	}
@@ -1147,6 +1157,8 @@ func cloneStateForFlush(st *State) *State {
 			thc := *th
 			thc.Subscribers = slices.Clone(th.Subscribers)
 			thc.Triggers = slices.Clone(th.Triggers)
+			thc.Meta = cloneStringMap(th.Meta)
+			thc.MetaProvenance = cloneStringMap(th.MetaProvenance)
 			cp.Threads[k] = &thc
 		}
 	}
@@ -1971,11 +1983,20 @@ func (sp *Super) ReplyWithTopicWorker(thread, text, reID, worker string, options
 }
 
 func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, scan *routerReplyGrounding, scope approvalScope) (*Entry, string, error) {
-	e, _, warn, err := sp.postReplyWithGroundingAndSupersedes(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, nil, scan, scope)
+	e, _, warn, err := sp.postReplyWithGroundingSupersedesAndMeta(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, nil, scan, scope, nil, "")
+	return e, warn, err
+}
+
+func (sp *Super) postReplyWithMeta(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, scan *routerReplyGrounding, scope approvalScope, meta map[string]string, metaActor string) (*Entry, string, error) {
+	e, _, warn, err := sp.postReplyWithGroundingSupersedesAndMeta(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, nil, scan, scope, meta, metaActor)
 	return e, warn, err
 }
 
 func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, error) {
+	return sp.postReplyWithGroundingSupersedesAndMeta(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, scan, scope, nil, "")
+}
+
+func (sp *Super) postReplyWithGroundingSupersedesAndMeta(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope, meta map[string]string, metaActor string) (*Entry, []string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2050,6 +2071,7 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, ApprovalAction: scope.label,
+		Meta: cloneStringMap(meta), MetaProvenance: makeMetaProvenance(meta, metaActor),
 	}
 	if len(opts) > 0 {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
@@ -2395,6 +2417,7 @@ func (sp *Super) ingestNotifyLocked(source, thread, from, text, key, ref, summar
 	if len(meta) > 0 {
 		t.Meta = maps.Clone(meta[0])
 	}
+	sp.attachInheritedTriggerMetaLocked(t, "")
 	sp.st.Triggers = append(sp.st.Triggers, t)
 	th := sp.threadLocked(thread)
 	th.LastAt = t.At
@@ -2490,6 +2513,7 @@ func (sp *Super) ingestLocked(source, thread, from, text, key, target, ref strin
 	if len(meta) > 0 {
 		t.Meta = maps.Clone(meta[0])
 	}
+	sp.attachInheritedTriggerMetaLocked(t, target)
 	t.ID = sp.st.nextID("t")
 	sp.st.Triggers = append(sp.st.Triggers, t)
 	th := sp.threadLocked(thread)
@@ -2498,6 +2522,38 @@ func (sp *Super) ingestLocked(source, thread, from, text, key, target, ref strin
 	sp.wakeForTriggerLocked(t)
 	sp.changedLocked()
 	return t
+}
+
+func (sp *Super) attachInheritedTriggerMetaLocked(t *Trigger, target string) {
+	if sp == nil || sp.st == nil || t == nil {
+		return
+	}
+	if t.Source == "worker" {
+		name := t.Ref
+		if name == "" {
+			name = t.From
+		}
+		if w := sp.st.Workers[name]; w != nil {
+			copyTriggerMetaFallback(&t.Meta, w.Meta)
+		}
+	} else if t.Source == "timer" && t.Ref != "" {
+		for _, tm := range sp.st.Timers {
+			if tm != nil && tm.ID == t.Ref {
+				copyTriggerMetaFallback(&t.Meta, tm.Meta)
+				break
+			}
+		}
+	}
+	if target != "" && target != routerName {
+		if w := sp.st.Workers[target]; w != nil {
+			copyTriggerMetaFallback(&t.Meta, w.Meta)
+		}
+	}
+	if t.Thread != "" && t.Thread != mainThread {
+		if th := sp.st.Threads[t.Thread]; th != nil {
+			copyTriggerMetaFallback(&t.Meta, th.Meta)
+		}
+	}
 }
 
 func (sp *Super) wakeForTriggerLocked(t *Trigger) {

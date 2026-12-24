@@ -118,6 +118,23 @@ func (f *flushSigHasher) writeTimePtr(tp *time.Time) {
 	f.writeTime(*tp)
 }
 
+func (f *flushSigHasher) writeStringMap(m map[string]string) {
+	if len(m) == 0 {
+		f.writeUint64(0)
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	f.writeUint64(uint64(len(keys)))
+	for _, k := range keys {
+		f.writeString(k)
+		f.writeString(m[k])
+	}
+}
+
 // worker hashes every persisted JSON field of Worker using cleanTopic on Topic
 // to match saveStateWithChatDelete's normalization.
 func (f *flushSigHasher) worker(w *Worker) flushSig {
@@ -170,6 +187,8 @@ func (f *flushSigHasher) worker(w *Worker) flushSig {
 	f.writeString(w.OriginEntry)
 	f.writeString(cleanTopic(w.Topic))
 	f.writeString(w.Session)
+	f.writeStringMap(w.Meta)
+	f.writeStringMap(w.MetaProvenance)
 	return f.sum()
 }
 
@@ -212,6 +231,8 @@ func (f *flushSigHasher) timer(t *Timer) flushSig {
 	f.writeString(t.LastOutcome)
 	f.writeTimePtr(t.LastTriggeredAt)
 	f.writeStrings(t.StandingKeys)
+	f.writeStringMap(t.Meta)
+	f.writeStringMap(t.MetaProvenance)
 	return f.sum()
 }
 

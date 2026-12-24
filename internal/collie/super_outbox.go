@@ -435,13 +435,14 @@ const (
 // PendingItem is one active Collie message in chat:main (--opt or --check)
 // within pendingMaxAge that still awaits the human's answer or acknowledgement.
 type PendingItem struct {
-	ID      string    `json:"id"`
-	At      time.Time `json:"at"`
-	Summary string    `json:"summary"`
-	Topic   string    `json:"topic,omitempty"`
-	Options []string  `json:"options,omitempty"`
-	Check   bool      `json:"check,omitempty"`
-	Kind    string    `json:"kind,omitempty"` // "opt" | "check"
+	ID      string            `json:"id"`
+	At      time.Time         `json:"at"`
+	Summary string            `json:"summary"`
+	Topic   string            `json:"topic,omitempty"`
+	Options []string          `json:"options,omitempty"`
+	Check   bool              `json:"check,omitempty"`
+	Kind    string            `json:"kind,omitempty"` // "opt" | "check"
+	Meta    map[string]string `json:"meta,omitempty"`
 }
 
 // PinnedItem is one message in chat:main manually pinned by the human for
@@ -2295,6 +2296,10 @@ func machineInstalledAgentsList(m Machine) []string {
 }
 
 func (sp *Super) List() string {
+	return sp.ListWithMetaFilter(nil)
+}
+
+func (sp *Super) ListWithMetaFilter(metaFilter map[string]string) string {
 	var machines []Machine
 	if sp.s != nil && sp.s.herdr != nil {
 		machines = sp.s.herdr.Machines()
@@ -2358,6 +2363,9 @@ func (sp *Super) List() string {
 		if w.Ended && now.Sub(w.CreatedAt) > 24*time.Hour {
 			continue
 		}
+		if !matchesEntityMeta(w.Meta, metaFilter) {
+			continue
+		}
 		any = true
 		labelCol := ""
 		if w.Label != "" {
@@ -2380,6 +2388,9 @@ func (sp *Super) List() string {
 	b.WriteString("threads:\n")
 	ths := make([]*Thread, 0, len(sp.st.Threads))
 	for _, th := range sp.st.Threads {
+		if !matchesEntityMeta(th.Meta, metaFilter) {
+			continue
+		}
 		ths = append(ths, th)
 	}
 	sort.Slice(ths, func(i, j int) bool { return ths[i].LastAt.After(ths[j].LastAt) })
@@ -2391,7 +2402,7 @@ func (sp *Super) List() string {
 	}
 	b.WriteString("timers:\n")
 	for _, t := range sp.st.Timers {
-		if t.Enabled {
+		if t.Enabled && matchesEntityMeta(t.Meta, metaFilter) {
 			fmt.Fprintf(&b, "  %s %q next=%s → %s\n", t.ID, t.Spec, t.NextRun.Format("01-02 15:04"), clip(t.Text, 60))
 		}
 	}

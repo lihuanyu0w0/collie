@@ -140,10 +140,21 @@ func (sp *Super) Spawn(kind, cwd, task, thread, name, label, by, machine, model,
 
 var errWorkerResumeConflict = errors.New("worker state changed during resume")
 
+type metaProtectedError struct {
+	Keys []string
+}
+
+func (e *metaProtectedError) Error() string {
+	return fmt.Sprintf("meta key(s) %s protected (written by human)", strings.Join(e.Keys, ", "))
+}
+
 type spawnOpts struct {
 	oneShot            bool
 	requireEndedResume bool
 	expectedEndedGen   uint64
+	meta               map[string]string
+	metaActor          string
+	resumedFrom        *Worker
 }
 
 func (sp *Super) verifyEndedResumeTargetLocked(name string, opts spawnOpts) error {
@@ -369,6 +380,14 @@ func resolveDefaultWorkerCwd(target *Machine, defMachine, defCwd, defMachineHome
 	return ""
 }
 
+func (sp *Super) SpawnWithMeta(kind, cwd, task, thread, name, label, by, machine, model, effort string, subscribe bool, resume, explicitOrigin, explicitTopic string, meta map[string]string, metaActor string, resumedFrom *Worker) (*Worker, <-chan error, error) {
+	return sp.spawnWithOptions(kind, cwd, task, thread, name, label, by, machine, model, effort, subscribe, resume, explicitOrigin, explicitTopic, spawnOpts{
+		meta:        meta,
+		metaActor:   metaActor,
+		resumedFrom: resumedFrom,
+	})
+}
+
 func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, machine, model, effort string, subscribe bool, resume, explicitOrigin, explicitTopic string, opts spawnOpts) (*Worker, <-chan error, error) {
 	by = normalizeWorkerCreatedBy(by)
 	if by == "" {
@@ -576,7 +595,49 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		originEntry = sp.workerSpawnOriginLocked(explicitOrigin, originEntry)
 	}
 	topic, topicWarn := sp.resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty, topicLockWarning: topicWarn}
+	var inherited []struct {
+		meta map[string]string
+		prov map[string]string
+	}
+	if opts.resumedFrom != nil && len(opts.resumedFrom.Meta) > 0 {
+		inherited = append(inherited, struct {
+			meta map[string]string
+			prov map[string]string
+		}{meta: opts.resumedFrom.Meta, prov: opts.resumedFrom.MetaProvenance})
+	} else if resume != "" {
+		if prev := sp.st.Workers[name]; prev != nil && prev.Session == resume && len(prev.Meta) > 0 {
+			inherited = append(inherited, struct {
+				meta map[string]string
+				prov map[string]string
+			}{meta: prev.Meta, prov: prev.MetaProvenance})
+		}
+	}
+	if thread != "" && thread != mainThread {
+		if th := sp.st.Threads[thread]; th != nil && len(th.Meta) > 0 {
+			inherited = append(inherited, struct {
+				meta map[string]string
+				prov map[string]string
+			}{meta: th.Meta, prov: th.MetaProvenance})
+		}
+	}
+	effActor := opts.metaActor
+	if effActor == "" {
+		if by == metaProvenanceHuman {
+			effActor = metaProvenanceHuman
+		} else {
+			effActor = metaProvenanceCollie
+		}
+	}
+	mergedMeta, mergedProv, protected, metaErr := mergeInheritedEntityMeta(opts.meta, effActor, inherited...)
+	if metaErr != nil {
+		sp.mu.Unlock()
+		return nil, nil, metaErr
+	}
+	if len(protected) > 0 {
+		sp.mu.Unlock()
+		return nil, nil, &metaProtectedError{Keys: protected}
+	}
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, Meta: mergedMeta, MetaProvenance: mergedProv, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty, topicLockWarning: topicWarn}
 	if topic != "" && originEntry != "" {
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}

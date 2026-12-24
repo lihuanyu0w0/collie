@@ -942,6 +942,9 @@ func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble stri
 		if tag := formatTriggerOneShotTag(t); tag != "" {
 			fmt.Fprintf(&b, " · %s", tag)
 		}
+		if metaSummary := formatTriggerDeliveryMeta(t.Meta); metaSummary != "" {
+			fmt.Fprintf(&b, " · meta %s", metaSummary)
+		}
 		fmt.Fprintf(&b, " · %s\n", t.At.Format("15:04"))
 		if tok := strings.TrimSpace(t.ApprovalToken); tok != "" {
 			fmt.Fprintf(&b, "  [approval_token: %s — valid for one confirmed external send via --confirm=%s or --approval-token %s]\n", tok, tok, tok)

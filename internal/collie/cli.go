@@ -190,6 +190,9 @@ func cliRequest(client *http.Client, method, path string, body any) (*http.Respo
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
+	if os.Getenv("HERDR_PANE_ID") != "" {
+		req.Header.Set("X-Collie-Actor", routerName)
+	}
 	resp, err := doCLIRequest(client, req)
 	if err != nil {
 		return nil, fmt.Errorf("collie server unreachable: %w", err)
@@ -446,11 +449,14 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	approvalPayloadSHA256 := fs.String("approval-payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
 	var approveOpts flagList
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
+	var metas flagList
+	fs.Var(&metas, "meta", "optional entity metadata key=value pair (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
 			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true,
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
+			"meta": true,
 		},
 		map[string]bool{"check": true, "source-handoff": true, "no-copy-open": true, "h": true, "help": true},
 	)
@@ -527,6 +533,13 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if len(approveOpts) > 0 {
 		body["approval_options"] = []string(approveOpts)
+	}
+	parsedMeta, err := parseMetaPairs(metas)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(parsedMeta) > 0 {
+		body["meta"] = parsedMeta
 	}
 	return body, "", nil
 }
@@ -761,10 +774,12 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	origin := fs.String("origin", "", "optional trigger or entry id (e.g. t123 or e123) that originated this worker")
 	re := fs.String("re", "", "alias for --origin (trigger or entry id, e.g. t123 or e123)")
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this worker's thread")
+	var metas flagList
+	fs.Var(&metas, "meta", "optional entity metadata key=value pair (repeatable)")
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{
 			"kind": true, "cwd": true, "thread": true, "name": true, "label": true,
-			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "re": true, "topic": true,
+			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "re": true, "topic": true, "meta": true,
 		},
 		map[string]bool{"subscribe": true, "oneshot": true, "h": true, "help": true},
 	)
@@ -807,6 +822,13 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	}
 	if tp != "" {
 		body["topic"] = tp
+	}
+	parsedMeta, err := parseMetaPairs(metas)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(parsedMeta) > 0 {
+		body["meta"] = parsedMeta
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "subscribe" {
@@ -1297,8 +1319,38 @@ func cliShow(args []string) error {
 	return runShowCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
+func parseListPath(args []string) (string, error) {
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	var metas flagList
+	fs.Var(&metas, "meta", "filter by entity metadata key=value (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if fs.NArg() != 0 {
+		return "", fmt.Errorf("usage: collie list [--meta k=v ...]")
+	}
+	if _, err := parseMetaFilterPairs(metas); err != nil {
+		return "", err
+	}
+	if len(metas) == 0 {
+		return "/api/super/list", nil
+	}
+	q := url.Values{}
+	for _, m := range metas {
+		q.Add("meta", m)
+	}
+	return "/api/super/list?" + q.Encode(), nil
+}
+
 func cliList(args []string) error {
-	b, err := cliCall("GET", "/api/super/list", nil)
+	path, err := parseListPath(args)
+	if err == flag.ErrHelp {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b, err := cliCall("GET", path, nil)
 	if err == nil {
 		os.Stdout.Write(b)
 	}
@@ -1583,11 +1635,14 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		fmt.Fprint(out, timerUsageText)
 		return nil
 	case "ls", "list":
-		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
-			fmt.Fprintln(out, "usage: collie timer ls")
+		path, err := parseTimerListPath(args[1:])
+		if err == flag.ErrHelp {
 			return nil
 		}
-		b, err := call("GET", "/api/super/timers", nil)
+		if err != nil {
+			return err
+		}
+		b, err := call("GET", path, nil)
 		if err != nil {
 			return err
 		}
@@ -1681,14 +1736,39 @@ func parseTimerRun(args []string, errOut io.Writer) (string, bool, error) {
 	return strings.TrimSpace(fs.Arg(0)), *force, nil
 }
 
+func parseTimerListPath(args []string) (string, error) {
+	fs := flag.NewFlagSet("timer ls", flag.ContinueOnError)
+	var metas flagList
+	fs.Var(&metas, "meta", "filter timers by entity metadata key=value (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if fs.NArg() != 0 {
+		return "", fmt.Errorf("usage: collie timer ls [--meta k=v ...]")
+	}
+	if _, err := parseMetaFilterPairs(metas); err != nil {
+		return "", err
+	}
+	if len(metas) == 0 {
+		return "/api/super/timers", nil
+	}
+	q := url.Values{}
+	for _, m := range metas {
+		q.Add("meta", m)
+	}
+	return "/api/super/timers?" + q.Encode(), nil
+}
+
 func parseTimerAdd(args []string) (map[string]any, error) {
 	fs := flag.NewFlagSet("timer add", flag.ContinueOnError)
 	thread := fs.String("thread", mainThread, "thread the timer fires into")
 	to := fs.String("to", "", "worker to wake (default: router)")
 	topic := fs.String("topic", "", "short fixed topic title for thread grouping")
 	checkCmd := fs.String("check-cmd", "", "optional local shell pre-check (15s timeout): exit 0 with empty stdout records a silent run without waking router")
+	var metas flagList
+	fs.Var(&metas, "meta", "optional entity metadata key=value pair (repeatable)")
 	reordered := reorderKnownFlagsFirst(args,
-		map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true},
+		map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true, "meta": true},
 		map[string]bool{"h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
@@ -1698,8 +1778,12 @@ func parseTimerAdd(args []string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsedMeta, err := parseMetaPairs(metas)
+	if err != nil {
+		return nil, err
+	}
 	if fs.NArg() < 2 {
-		return nil, fmt.Errorf(`usage: collie timer add [--thread T] [--to worker] [--topic "title"] [--check-cmd "cmd"] "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>" <text>`)
+		return nil, fmt.Errorf(`usage: collie timer add [--thread T] [--to worker] [--topic "title"] [--check-cmd "cmd"] [--meta k=v ...] "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>" <text>`)
 	}
 	body := map[string]any{
 		"spec":   fs.Arg(0),
@@ -1713,6 +1797,9 @@ func parseTimerAdd(args []string) (map[string]any, error) {
 	}
 	if cmd := strings.TrimSpace(*checkCmd); cmd != "" {
 		body["check_cmd"] = cmd
+	}
+	if len(parsedMeta) > 0 {
+		body["meta"] = parsedMeta
 	}
 	return body, nil
 }

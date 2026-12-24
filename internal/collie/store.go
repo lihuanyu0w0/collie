@@ -55,11 +55,13 @@ const (
 )
 
 type Thread struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title,omitempty"`
-	Subscribers []string  `json:"subscribers"`
-	LastAt      time.Time `json:"last_at"`
-	Triggers    []string  `json:"triggers"`
+	ID             string            `json:"id"`
+	Title          string            `json:"title,omitempty"`
+	Subscribers    []string          `json:"subscribers"`
+	LastAt         time.Time         `json:"last_at"`
+	Triggers       []string          `json:"triggers"`
+	Meta           map[string]string `json:"meta,omitempty"`
+	MetaProvenance map[string]string `json:"meta_provenance,omitempty"`
 }
 
 type Worker struct {
@@ -130,6 +132,9 @@ type Worker struct {
 	// Session is its agent's conversation id, kept after it stops so a later
 	// `spawn --resume` can carry on where it left off.
 	Session string `json:"session,omitempty"`
+	// Generic key/value metadata and per-key writer provenance ("human", "collie", "plugin:<id>").
+	Meta           map[string]string `json:"meta,omitempty"`
+	MetaProvenance map[string]string `json:"meta_provenance,omitempty"`
 	// cwdFallbackNote holds an in-memory notice when spawn fell back to home (~)
 	// because the requested cwd did not exist and could not be created.
 	cwdFallbackNote string
@@ -343,6 +348,9 @@ type Entry struct {
 	Topic string `json:"topic,omitempty"`
 	// Optional tool-use signal from the reply's active Router transcript.
 	Grounding *EntryGrounding `json:"grounding,omitempty"`
+	// Generic key/value metadata and per-key writer provenance.
+	Meta           map[string]string `json:"meta,omitempty"`
+	MetaProvenance map[string]string `json:"meta_provenance,omitempty"`
 	// suppressFeishuMention silences <at> push on Feishu cards for low-urgency
 	// replies (e.g. peer FYI change notices) while preserving interactive buttons.
 	suppressFeishuMention bool
@@ -894,10 +902,12 @@ type Timer struct {
 	FireCount int        `json:"fire_count,omitempty"`
 	Runs      []TimerRun `json:"runs,omitempty"`
 	// Built-in timer bookkeeping stored directly on the unified Timer row.
-	LastDate        string     `json:"last_date,omitempty"`
-	LastOutcome     string     `json:"last_outcome,omitempty"`
-	LastTriggeredAt *time.Time `json:"last_triggered_at,omitempty"`
-	StandingKeys    []string   `json:"standing_keys,omitempty"`
+	LastDate        string            `json:"last_date,omitempty"`
+	LastOutcome     string            `json:"last_outcome,omitempty"`
+	LastTriggeredAt *time.Time        `json:"last_triggered_at,omitempty"`
+	StandingKeys    []string          `json:"standing_keys,omitempty"`
+	Meta            map[string]string `json:"meta,omitempty"`
+	MetaProvenance  map[string]string `json:"meta_provenance,omitempty"`
 }
 
 // EngineLaunchOverride customizes the launch command, static args, environment,

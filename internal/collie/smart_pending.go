@@ -91,6 +91,47 @@ func (sp *Super) effectiveEntryTopicDisplayWithCacheLocked(e *Entry, byID map[st
 	return entryTopicWithHistory(e, byID, sp.st.Workers, sp.entryByIDCachedLocked)
 }
 
+func pendingEntryMeta(e *Entry, st *State, byID map[string]*Entry, entry func(string) *Entry) map[string]string {
+	if e == nil {
+		return nil
+	}
+	var out map[string]string
+	copyTriggerMetaFallback(&out, e.Meta)
+	if st != nil {
+		lookup := func(id string) *Entry {
+			if found := byID[id]; found != nil || entry == nil {
+				return found
+			}
+			return entry(id)
+		}
+		if e.Re != nil && e.Re.Worker != "" && st.Workers != nil {
+			if w := st.Workers[e.Re.Worker]; w != nil && len(w.Meta) > 0 &&
+				workerMatchesEvent(w, e.Re.WorkerID, quotedWorkerEventAt(e.Re, e.At, lookup), lookup) {
+				copyTriggerMetaFallback(&out, w.Meta)
+			}
+		}
+		if e.WorkerID != "" && st.Workers != nil {
+			for _, w := range st.Workers {
+				if w != nil && w.ID == e.WorkerID && len(w.Meta) > 0 {
+					copyTriggerMetaFallback(&out, w.Meta)
+					break
+				}
+			}
+		}
+		if e.Ref != "" && st.Workers != nil {
+			if w := st.Workers[e.Ref]; w != nil && len(w.Meta) > 0 {
+				copyTriggerMetaFallback(&out, w.Meta)
+			}
+		}
+		if st.Threads != nil {
+			if th := st.Threads[normalizeThreadID(e.Thread)]; th != nil && len(th.Meta) > 0 {
+				copyTriggerMetaFallback(&out, th.Meta)
+			}
+		}
+	}
+	return out
+}
+
 func entryTopicWithHistory(e *Entry, byID map[string]*Entry, workers map[string]*Worker, entry func(string) *Entry) string {
 	lookup := func(id string) *Entry {
 		if found := byID[id]; found != nil || entry == nil {
@@ -246,6 +287,7 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 			Options: opts,
 			Check:   e.Check,
 			Kind:    kind,
+			Meta:    pendingEntryMeta(e, st, byID, entry),
 		})
 	}
 

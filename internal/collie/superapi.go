@@ -55,6 +55,8 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("PATCH /api/super/timers/{id}", s.superUpdateTimer)
 	api("POST /api/super/timers/{id}/delete", s.superDeleteTimer)
 	api("POST /api/super/timers/{id}/run", s.superRunTimer)
+	api("PATCH /api/super/entities/{kind}/{id}/meta", s.superPatchEntityMeta)
+	api("GET /api/super/entities/meta", s.superQueryEntityMeta)
 	api("GET /api/super/settings", s.superSettings)
 	api("PATCH /api/super/settings", s.superPatchSettings)
 	api("POST /api/super/settings", s.superSaveSettings)
