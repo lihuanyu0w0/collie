@@ -93,11 +93,9 @@
   --st-seam-hover: color-mix(in srgb, var(--fg) 8.8%, var(--bg));
   --st-solid-bg: var(--accent);
   --st-solid-fg: var(--on-accent);
-  --tc-tray-bg: color-mix(in srgb, var(--fg) 4.2%, transparent);
-  --tc-thumb-bg: var(--composer-bg, var(--bg));
-  --tc-thumb-line: color-mix(in srgb, var(--fg) 9%, transparent);
-  --tc-hover-bg: color-mix(in srgb, var(--fg) 4.5%, transparent);
-  --tc-sep-bg: color-mix(in srgb, var(--fg) 12%, transparent);
+  --tc-pill-bg: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
+  --tc-sep-bg: color-mix(in srgb, var(--fg) 11%, transparent);
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
   --like-fg-hover: #e55b84;
@@ -295,11 +293,9 @@
     --st-seam-hover: color-mix(in srgb, var(--fg) 13%, var(--bg));
     --st-solid-bg: var(--accent);
     --st-solid-fg: var(--on-accent);
-    --tc-tray-bg: rgba(255, 255, 255, .055);
-    --tc-thumb-bg: color-mix(in srgb, var(--fg) 10.5%, var(--bg));
-    --tc-thumb-line: rgba(255, 255, 255, .11);
-    --tc-hover-bg: rgba(255, 255, 255, .06);
-    --tc-sep-bg: rgba(255, 255, 255, .14);
+    --tc-pill-bg: color-mix(in srgb, var(--fg) 11.5%, transparent);
+    --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
+    --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
     --like-fg: #ff85a8;
     --like-fg-hover: #ff9ab7;
     --like-tint: rgba(251, 114, 153, 0.16);
@@ -425,11 +421,9 @@
   --st-seam-hover: color-mix(in srgb, var(--fg) 13%, var(--bg));
   --st-solid-bg: var(--accent);
   --st-solid-fg: var(--on-accent);
-  --tc-tray-bg: rgba(255, 255, 255, .055);
-  --tc-thumb-bg: color-mix(in srgb, var(--fg) 10.5%, var(--bg));
-  --tc-thumb-line: rgba(255, 255, 255, .11);
-  --tc-hover-bg: rgba(255, 255, 255, .06);
-  --tc-sep-bg: rgba(255, 255, 255, .14);
+  --tc-pill-bg: color-mix(in srgb, var(--fg) 11.5%, transparent);
+  --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
+  --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
   --like-fg: #ff85a8;
   --like-fg-hover: #ff9ab7;
   --like-tint: rgba(251, 114, 153, 0.16);

@@ -8,15 +8,16 @@ import (
 )
 
 // TestTopbarPinnedTopicsContractsAndRuntime verifies the centered 3-column
-// segmented topbar topic switcher: isomorphic Main + pinned/temp items (1px
-// border, zero desktop shadow, bold-width reservation for 0px shift), zero
-// embedded icons inside #topic-crumb, right-side #tc-head-acts topic menu
-// (pin/unpin, rename, close) next to search, active-only 5px dots (idle omits
-// dot completely), opacity-only 1px x 12px divider between Main and first
-// topic, blank main topbar with 0 pins ([Main | Current] when active), wide
-// auto-hidden < back vs mobile/narrow preserved <, horizontal scroll edge-fade,
-// desktop pointer drag-to-reorder & right-click protection on Main, and
-// docs/demo sync.
+// trayless soft-pill topbar topic switcher: transparent frameless outer
+// container, isomorphic Main + pinned/temp borderless zero-shadow full pills
+// (border-radius: 999px, bold-width reservation for 0.0px shift), zero
+// embedded icons inside #topic-crumb, zero standalone topbar pin button,
+// right-side #tc-head-acts holding only ··· menu (pin/unpin, rename, close)
+// beside search, active-only 5px dots (idle omits dot completely), subtle
+// 1px x 12px divider between Main and topics, blank main topbar with 0 pins
+// ([Main | Current] when active), wide auto-hidden < back vs mobile/narrow
+// preserved <, horizontal scroll edge-fade, desktop pointer drag-to-reorder &
+// right-click protection on Main, and docs/demo sync.
 func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 	t.Parallel()
 
@@ -47,7 +48,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 		t.Fatalf("read docs/demo/app.js: %v", err)
 	}
 
-	// 1. Static HTML & i18n contracts (single DOM, centered segmented track, zero embedded pin/more inside #topic-crumb, right-side #tc-head-acts before search)
+	// 1. Static HTML & i18n contracts (single DOM, centered soft-pill track, zero embedded actions inside #topic-crumb, no standalone topbar pin button, right-side #tc-head-acts ··· menu before search)
 	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
@@ -58,7 +59,6 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			`id="tc-main-btn"`,
 			`id="tc-main-sep"`,
 			`id="tc-head-acts"`,
-			`id="tsb-pin-btn"`,
 			`id="tsb-more-btn"`,
 			`id="tsb-more-menu"`,
 			`id="tsb-act-pin"`,
@@ -69,18 +69,18 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			`id="tc-ctx-rename"`,
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing required segmented topbar markup %q", label, want)
+				t.Fatalf("%s missing required soft-pill topbar markup %q", label, want)
 			}
 		}
 		if strings.Count(src, `id="topic-crumb"`) != 1 {
 			t.Fatalf("%s must contain exactly one #topic-crumb (zero duplicate DOM)", label)
 		}
-		for _, forbidden := range []string{`id="tc-all-btn"`, `class="tc-all-btn"`, `id="tsb-exit-btn"`, `id="tc-active"`, `id="tsb-pill"`, `id="tsb-title"`} {
+		for _, forbidden := range []string{`id="tsb-pin-btn"`, `class="icon-btn tsb-pin-btn"`, `id="tc-all-btn"`, `class="tc-all-btn"`, `id="tsb-exit-btn"`, `id="tc-active"`, `id="tsb-pill"`, `id="tsb-title"`} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must not contain removed/forbidden markup %q", label, forbidden)
 			}
 		}
-		// Ensure #topic-crumb itself NEVER contains pin or ··· controls (moved to .d-head-acts before #super-search-btn)
+		// Ensure #topic-crumb itself NEVER contains ··· or pin controls (only ··· lives in .d-head-acts before #super-search-btn)
 		crumbIdx := strings.Index(src, `id="topic-crumb"`)
 		actsIdx := strings.Index(src, `class="d-head-acts"`)
 		if crumbIdx < 0 || actsIdx <= crumbIdx {
@@ -104,35 +104,34 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 		}
 	}
 
-	// 2. Static CSS contracts: 3-column centered grid, segmented tray & isomorphic 1px zero-shadow thumb, bold reservation,
-	//    opacity-only divider, active-only 5px dots, horizontal scroll edge-fade, wide auto-hidden <, dark tokens, reduced motion
+	// 2. Static CSS contracts: 3-column centered grid, trayless transparent outer container, isomorphic borderless zero-shadow
+	//    999px soft pill, bold reservation, subtle 1px x 12px divider, active-only 5px dots, horizontal scroll edge-fade,
+	//    wide auto-hidden <, dark tokens, reduced motion, and zero tray/border/topbar-pin regressions
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
-			"--tc-tray-bg:",
-			"--tc-thumb-bg:",
-			"--tc-thumb-line:",
+			"--tc-pill-bg:",
+			"--tc-hover-bg:",
 			"--tc-sep-bg:",
 			"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);",
 			"grid-area: 1 / 2;",
 			"justify-self: center;",
 			"@container collie-top (inline-size >= 540px)",
 			".topic-crumb {",
-			"background: var(--tc-tray-bg);",
-			"border-radius: 10px;",
+			"padding: 0;",
+			"background: transparent;",
 			".tc-track {",
 			"overflow-x: auto;",
 			"scroll-padding-inline: var(--fade-size);",
 			"animation-timeline: scroll(self inline);",
 			".tc-thumb {",
 			".tc-seg-item {",
-			"border: 1px solid transparent;",
-			"border-radius: 7px;",
+			"border: none;",
+			"border-radius: 999px;",
 			"box-shadow: none;",
 			"touch-action: manipulation;",
 			".tc-seg-item.is-selected {",
-			"background: var(--tc-thumb-bg);",
-			"border-color: var(--tc-thumb-line);",
+			"background: var(--tc-pill-bg);",
 			"font-weight: 600;",
 			".tc-pin-lbl::after {",
 			"content: attr(data-lbl);",
@@ -146,7 +145,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-pin-dot.is-attn { background: var(--sem-warn-dot); }",
 			".tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }",
 			".tc-head-acts {",
-			".tsb-pin-btn.is-pinned .tc-pin-head {",
+			".tsb-more-btn {",
 			"html.tc-dragging",
 			".topic-crumb[data-drop]::after",
 			".tc-ctx-pop[popover] {",
@@ -158,7 +157,16 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			"@media (forced-colors: active)",
 		} {
 			if !strings.Contains(src, want) {
-				t.Fatalf("%s missing required segmented topbar CSS rule %q", label, want)
+				t.Fatalf("%s missing required soft-pill topbar CSS rule %q", label, want)
+			}
+		}
+		for _, forbidden := range []string{
+			"--tc-tray-bg",
+			"--tc-thumb-line",
+			".tsb-pin-btn",
+		} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s must NOT retain removed tray/border/topbar-pin CSS token %q", label, forbidden)
 			}
 		}
 	}
@@ -396,7 +404,7 @@ tcMainTxt.textContent = "主对话";
 tcMainLbl.appendChild(tcMainTxt);
 tcMainBtn.appendChild(tcMainLbl);
 const tcMainSep = getEl("tc-main-sep", "SPAN");
-tcMainSep.className = "tc-sep is-muted";
+tcMainSep.className = "tc-sep";
 tcTrack.append(tcThumb, tcMainBtn, tcMainSep);
 
 const tsbRenameForm = getEl("tsb-rename-form", "FORM");
@@ -410,7 +418,6 @@ topicCrumb.append(tcTrack, tsbRenameForm);
 const tcHeadActs = getEl("tc-head-acts", "SPAN");
 tcHeadActs.className = "tc-head-acts";
 tcHeadActs.hidden = true;
-const tsbPinBtn = getEl("tsb-pin-btn", "BUTTON");
 const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
 const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
 const tsbMoreList = getEl("tsb-more-list", "DIV");
@@ -426,7 +433,7 @@ tsbActClose.className = "tsb-more-item";
 tsbActClose.dataset.tsbAct = "close";
 tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
-tcHeadActs.append(tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
+tcHeadActs.append(tsbMoreBtn, tsbMoreMenu);
 
 const tcCtxMenu = getEl("tc-ctx-menu", "DIV");
 tcCtxMenu.className = "tsb-more-pop tc-ctx-pop";
@@ -642,21 +649,21 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   T.enterTopicFilter("e40", "", "e41", { defaultBottom: true, fallbackTopic: "线上排障" });
   assert.equal(topicCrumb.hidden, false, "entering topic with 0 pins must reveal compact [ Main | Current ] switcher");
   assert.deepEqual(visibleOrder(), ["主对话", "*线上排障"], "0-pin topic view must show [主对话 | 当前话题] cleanly");
-  assert.equal(tcMainSep.classList.contains("is-muted"), true, "divider must mute when adjacent 1st topic is selected");
+  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider stays visible between Main and current topic");
   assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must show when topic is active");
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "clicking 主对话 returns to main view");
   assert.equal(topicCrumb.hidden, true, "exiting back to 0-pin main view hides #topic-crumb cleanly");
 
-  // 2. Main view with 3 pinned topics (running + pending + idle): Main selected, divider muted, idle has ZERO dot
+  // 2. Main view with 3 pinned topics (running + pending + idle): Main selected, subtle divider visible, idle has ZERO dot
   serverPins = ["发版规划", "设计评审", "文档整理"];
   T.setMainData({ entries: baseEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: serverPins });
   assert.equal(topicCrumb.hidden, false, "pinned topics in main view must reveal #topic-crumb");
   assert.equal(tcHeadActs.hidden, true, "right-side topic actions must stay hidden in main view");
   assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"], "main view must show 主对话 selected + pinned topics in exact order");
   assert.equal(tcMainBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(tcMainSep.hidden, false, "divider exists between Main and pinned topics");
-  assert.equal(tcMainSep.classList.contains("is-muted"), true, "divider mutes when Main is selected");
+  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider exists between Main and pinned topics");
+  assert.equal(tcMainSep.classList.contains("is-muted"), false, "trayless soft-pill divider stays calmly visible without flickering");
 
   // Active-only dots: running (green), attn (amber), idle (NO dot element at all!)
   const dot0 = pinBtns()[0].querySelector(".tc-pin-dot");
@@ -665,6 +672,11 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(dot0?.className, "tc-pin-dot is-running", "running worker topic must show 5px running dot");
   assert.equal(dot1?.className, "tc-pin-dot is-attn", "pending decision topic must show 5px attn dot");
   assert.equal(dot2, null, "idle topic must omit status dot completely (0px footprint)");
+
+  // Bold-width reservation data-lbl must match text on Main & every pinned pill for 0.0px shift
+  for (const btn of segBtns()) {
+    assert.equal(btn.querySelector(".tc-pin-lbl")?.getAttribute("data-lbl"), segText(btn), "every pill must reserve bold width via data-lbl");
+  }
 
   // Language switch updates Main anchor text & bold-width data-lbl
   sandbox.CollieI18n.setLang("en");
@@ -676,30 +688,29 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(segText(tcMainBtn), "主对话");
   assert.equal(tcMainLbl.getAttribute("data-lbl"), "主对话");
 
-  // 3. Clicking pinned topic #2 selects it in-place with ZERO child-count change (no embedded pin/···) and reveals divider + right-side actions
+  // 3. Clicking pinned topic #2 selects it in-place with ZERO child-count change (no embedded icons) and reveals only ··· menu trigger on right
   const beforeKidsCounts = segBtns().map((b) => b.children.length);
   pinBtns()[1].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e20", "clicking pinned item must enter topic filter");
   assert.deepEqual(visibleOrder(), ["主对话", "发版规划", "*设计评审", "文档整理"], "selected topic highlights in-place symmetrically");
   assert.deepEqual(segBtns().map((b) => b.children.length), beforeKidsCounts, "selecting a topic must NEVER insert icons or alter child structure inside switcher");
-  assert.equal(tcMainSep.classList.contains("is-muted"), false, "divider must appear cleanly when neither Main nor 1st topic is selected");
+  assert.equal(tcMainSep.hidden, false, "divider remains cleanly visible between Main and topics");
   assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must appear when topic is active");
-  assert.equal(tsbPinBtn.hidden, false, "right-side pin button must appear");
   assert.equal(tsbMoreBtn.hidden, false, "right-side ··· menu trigger must appear");
   assert.equal(tsbActPin.hidden, false, "··· menu must include pin/unpin action");
   assert.equal(tsbActPin.textContent, "取消置顶话题");
   assert.equal(tsbActRename.textContent, "重命名话题");
   assert.equal(tsbActClose.textContent, "结束话题");
 
-  // Clicking 1st topic mutes divider again (adjacent neighbor selected)
+  // Clicking 1st topic keeps divider calmly visible and preserves 5px running dot
   pinBtns()[0].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e10");
-  assert.equal(tcMainSep.classList.contains("is-muted"), true, "divider must mute when adjacent 1st topic is selected");
+  assert.equal(tcMainSep.hidden, false, "divider stays visible when 1st topic is selected");
   assert.equal(pinBtns()[0].querySelector(".tc-pin-dot")?.className, "tc-pin-dot is-running", "active running topic preserves 5px running dot");
 
-  // Clicking already-selected topic stays calmly on that topic (standard segmented switcher behavior)
+  // Clicking already-selected topic stays calmly on that topic
   pinBtns()[0].dispatchEvent({ type: "click" });
-  assert.equal(T.getState().activeThreadRoot, "e10", "clicking already-selected segment keeps topic active");
+  assert.equal(T.getState().activeThreadRoot, "e10", "clicking already-selected pill keeps topic active");
 
   // 4. Esc while focused in #super-input must NOT exit; Esc outside input MUST exit
   doc.activeElement = superInput;
@@ -714,7 +725,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(tcHeadActs.hidden, true, "exiting topic hides right-side #tc-head-acts");
   assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"]);
 
-  // 5. Right-side ··· menu pin toggle & far-left < back (#tsb-mob-back) exit
+  // 5. Far-left < back (#tsb-mob-back) exit
   pinBtns()[0].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e10");
   assert.equal(tsbMobBack.hidden, false, "#tsb-mob-back stays unhidden in DOM for mobile/narrow fallback (hidden on wide desktop via CSS)");
@@ -722,12 +733,11 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(T.getState().activeThreadRoot, null, "clicking #tsb-mob-back must exit to main view");
   assert.equal(tsbMobBack.hidden, true);
 
-  // 6. Unpinned topic selected -> temporary isomorphic segment at rightmost end; menu pin promotes & right pin button unpins; disappears on exit
+  // 6. Unpinned topic selected -> temporary isomorphic pill at rightmost end; ··· menu pin promotes & unpins cleanly; disappears on exit
   T.enterTopicFilter("e40", "", "e41", { defaultBottom: true, fallbackTopic: "线上排障" });
   assert.equal(T.getState().activeThreadRoot, "e40");
   assert.deepEqual(visibleOrder(), ["主对话", "发版规划", "设计评审", "文档整理", "*线上排障"], "unpinned topic must appear temporarily at rightmost end");
-  assert.equal(pinBtns().at(-1).classList.contains("is-temp"), true, "unpinned active segment carries .is-temp");
-  assert.equal(tsbPinBtn.classList.contains("is-pinned"), false);
+  assert.equal(pinBtns().at(-1).classList.contains("is-temp"), true, "unpinned active pill carries .is-temp");
   assert.equal(tsbActPin.textContent, "置顶话题");
 
   // Pin via right-side ··· menu item (#tsb-act-pin)
@@ -735,18 +745,19 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   tsbMoreMenu.dispatchEvent({ type: "click", target: tsbActPin });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.equal(tsbPinBtn.classList.contains("is-pinned"), true, "menu pin action must highlight #tsb-pin-btn");
-  assert.equal(tsbActPin.textContent, "取消置顶话题");
+  assert.equal(tsbActPin.textContent, "取消置顶话题", "··· menu pin action must flip label to unpin");
   assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "线上排障" && c.body?.pinned === true));
 
-  // Unpin via direct right-side pin button (#tsb-pin-btn)
-  tsbPinBtn.dispatchEvent({ type: "click" });
+  // Unpin via right-side ··· menu item (#tsb-act-pin)
+  apiCalls.length = 0;
+  tsbMoreMenu.dispatchEvent({ type: "click", target: tsbActPin });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.equal(tsbPinBtn.classList.contains("is-pinned"), false);
+  assert.equal(tsbActPin.textContent, "置顶话题", "··· menu unpin action must flip label back to pin");
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "线上排障" && c.body?.pinned === false));
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null);
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"], "temporary unpinned segment must vanish immediately on exit");
+  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"], "temporary unpinned pill must vanish immediately on exit");
 
   // 7. Capacity cap (>4 pinned topics): max 4 shown in topbar; selecting 5th pinned topic appends temporary segment cleanly
   serverPins = ["发版规划", "设计评审", "文档整理", "性能压测", "安全审计", "成本优化"];

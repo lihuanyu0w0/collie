@@ -115,6 +115,8 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"--tc-s:",
 			"transform: translateX(var(--tc-s));",
 			".tc-seg-item {",
+			"border: none;",
+			"border-radius: 999px;",
 			".tc-seg-item.is-selected {",
 			"box-shadow: none;",
 			".tc-pin-lbl::after {",
@@ -148,6 +150,8 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"#v-collie.is-topic-filtered #collie-head-btn .chp-sub { display: none; }",
 			"right: var(--tc-rx);",
 			".tc-active {",
+			"--tc-tray-bg",
+			".tsb-pin-btn",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain legacy right-aligned/active-capsule rule (%q)", label, forbidden)
@@ -155,8 +159,8 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 		}
 	}
 
-	// 3. Centered segmented topic switcher lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">,
-	//    while topic actions (#tc-head-acts: pin + more menu) live on the right in .d-head-acts before #super-search-btn.
+	// 3. Centered soft-pill topic switcher lives as a direct sibling after .chp-title inside #v-collie's single <header class="d-head">,
+	//    while topic overflow menu (#tc-head-acts: ··· only, no standalone pin button) lives on the right in .d-head-acts before #super-search-btn.
 	collieTopIdx := strings.Index(htmlSrc, `<div class="collie-top">`)
 	if collieTopIdx < 0 {
 		t.Fatalf("web/index.html missing .collie-top")
@@ -187,7 +191,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	}
 
 	// 4. Unified far-left < back lives before #topic-crumb; #topic-crumb holds #tc-track + #tc-main-btn + #tc-main-sep + #tsb-rename-form;
-	//    right-side #tc-head-acts holds direct pin + full 3-item #tsb-more-menu (pin, rename, close) right before #super-search-btn.
+	//    right-side #tc-head-acts holds only #tsb-more-btn (full 3-item #tsb-more-menu: pin, rename, close) right before #super-search-btn, with NO standalone #tsb-pin-btn.
 	if !strings.Contains(dHeadMarkup[:crumbStart], `id="tsb-mob-back"`) {
 		t.Fatalf("#v-collie .d-head must place unified #tsb-mob-back before #topic-crumb")
 	}
@@ -205,12 +209,14 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 	}
 	for _, required := range []string{
 		`id="tc-head-acts"`,
-		`id="tsb-pin-btn"`,
 		`id="tsb-more-btn"`,
 	} {
 		if !strings.Contains(actsMarkup, required) {
 			t.Fatalf(".d-head-acts missing expected right-side topic action markup %q", required)
 		}
+	}
+	if strings.Contains(actsMarkup, `id="tsb-pin-btn"`) {
+		t.Fatalf(".d-head-acts must NOT render standalone #tsb-pin-btn (pin/unpin lives in ··· menu)")
 	}
 	collieTopTail := htmlSrc[collieTopIdx+headEnd : collieTopIdx+headEnd+1200]
 	for _, required := range []string{
@@ -460,7 +466,6 @@ tsbRenameErr.hidden = true;
 const tcHeadActs = getEl("tc-head-acts", "SPAN");
 tcHeadActs.className = "tc-head-acts";
 tcHeadActs.hidden = true;
-const tsbPinBtn = getEl("tsb-pin-btn", "BUTTON");
 const tsbMoreBtn = getEl("tsb-more-btn", "BUTTON");
 const tsbMoreMenu = getEl("tsb-more-menu", "DIV");
 const tsbMoreList = getEl("tsb-more-list", "DIV");
@@ -476,7 +481,7 @@ tsbActClose.className = "tsb-more-item";
 tsbActClose.dataset.tsbAct = "close";
 tsbMoreList.append(tsbActPin, tsbActRename, tsbActSep, tsbActClose);
 tsbMoreMenu.appendChild(tsbMoreList);
-tcHeadActs.append(tsbPinBtn, tsbMoreBtn, tsbMoreMenu);
+tcHeadActs.append(tsbMoreBtn, tsbMoreMenu);
 topicCrumb.append(tcTrack, tsbRenameForm);
 collieTop.append(tsbMobBack, topicCrumb, tcHeadActs, tsbRenameErr);
 vCollie.appendChild(collieTop);
@@ -926,16 +931,15 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(sayCall.body.reply_to, "e13", "message sent in topic filter must auto-attach reply_to of active topic");
   assert.equal(sayCall.body.topic, "发版规划", "message sent in topic filter must auto-attach active topic");
 
-  // ── C. Tightening 3: Direct capsule pin toggle, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
+  // ── C. Tightening 3: ··· menu pin toggle, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
   apiCalls.length = 0;
-  tsbPinBtn.dispatchEvent({ type: "click" });
+  assert.equal(tsbActPin.textContent, "置顶话题", "unpinned active topic must offer 置顶话题 inside ··· menu");
+  tsbMoreMenu.dispatchEvent({ type: "click", target: tsbActPin });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   const pinCall = apiCalls.find((c) => c.url === "/api/super/topics/pin");
-  assert.ok(pinCall && pinCall.body.pinned === true, "direct capsule pin must POST /api/super/topics/pin");
-  assert.equal(tsbPinBtn.classList.contains("is-pinned"), true, "direct capsule pin must flip to .is-pinned");
-  assert.equal(tsbPinBtn.getAttribute("aria-pressed"), "true", "direct capsule pin must set aria-pressed=true");
-  assert.equal(tsbPinBtn.getAttribute("aria-label"), "取消置顶话题", "direct capsule pin aria-label must flip to unpin");
+  assert.ok(pinCall && pinCall.body.pinned === true, "··· menu pin action must POST /api/super/topics/pin");
+  assert.equal(tsbActPin.textContent, "取消置顶话题", "··· menu pin action must flip label to unpin");
 
   // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
   T.startStageTitleRename();

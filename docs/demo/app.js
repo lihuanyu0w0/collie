@@ -55668,9 +55668,9 @@
     return (_workerThreadMapCache = { key, map: out }).map;
   }
 
-  // ───────────────────────────── In-place Topic Filter (.topic-crumb segmented switcher)
-  const [tsbEl, tcTrackRawEl, tcThumbEl, tcMainBtn, tcMainSep, tcHeadActsEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbPinBtn, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
-    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-pin-btn", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
+  // ───────────────────────────── In-place Topic Filter (.topic-crumb soft-pill switcher)
+  const [tsbEl, tcTrackRawEl, tcThumbEl, tcMainBtn, tcMainSep, tcHeadActsEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
+    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
@@ -56018,10 +56018,7 @@
       nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
       _setTcLabel(tcMainBtn, mainLbl);
     }
-    if (tcMainSep) {
-      tcMainSep.hidden = items.length === 0;
-      nbSetCls(tcMainSep, "is-muted", mainSelected || !!items[0]?.isSelected);
-    }
+    if (tcMainSep) tcMainSep.hidden = items.length === 0;
     const existing = new Map();
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
@@ -56150,7 +56147,6 @@
       setItem(tsbTitleBtn, true);
       setItem(tsbRenameForm, true);
       setItem(tcHeadActsEl, true);
-      setItem(tsbPinBtn, true);
       setItem(tsbMoreBtn, true);
       return;
     }
@@ -56161,13 +56157,6 @@
     const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
     const hasMenuActs = hasPin || canRename || hasClose;
     setItem(tcHeadActsEl, !hasMenuActs);
-    if (tsbPinBtn) {
-      const pinLbl = tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic");
-      tsbPinBtn.hidden = !hasPin;
-      nbSetCls(tsbPinBtn, "is-pinned", meta.isPinned);
-      nbSetAttr(tsbPinBtn, "aria-pressed", meta.isPinned ? "true" : "false");
-      nbSetAttr(tsbPinBtn, "aria-label", pinLbl); nbSetProp(tsbPinBtn, "title", pinLbl);
-    }
     setItem(tsbMoreBtn, !hasMenuActs);
     setItem(tsbActPinBtn, !hasPin, tx(meta.isPinned ? "notes.unpinTopic" : "notes.pinTopic"));
     setItem(tsbActRenameBtn, !canRename, tx(meta.isNamed ? "topic.renameTitle" : "topic.nameTitle"));
@@ -57087,7 +57076,6 @@
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
   tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
-  tsbPinBtn?.addEventListener("click", (e) => { stopEv(e); const m = getActiveTopicStageMeta(); if (m?.rawTopic) toggleTopicPin(normalizePinnedTopicKey(m.rawTopic), activeThreadRoot, m.rawTopic, m.title); });
   tsbEl?.addEventListener("click", (e) => {
     if (_tcNoClick && performance.now() < _tcNoClick) { stopEv(e); return; }
     const mainHit = e.target?.closest?.(".tc-main-item");

@@ -70,7 +70,6 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			`id="tc-main-btn"`,
 			`id="tc-head-acts"`,
 			`id="tsb-mob-back"`,
-			`id="tsb-pin-btn"`,
 			`id="tsb-more-btn"`,
 			`id="tsb-more-menu"`,
 			`popover="auto"`,
@@ -79,8 +78,8 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 				t.Fatalf("%s missing expected topic-crumb marker %q", label, marker)
 			}
 		}
-		if strings.Contains(src, `id="thread-drawer"`) || strings.Contains(src, `id="td-topic-switch-pop"`) || strings.Contains(src, `id="topic-stage-bar"`) || strings.Contains(src, `id="composer-topic-anchor"`) {
-			t.Fatalf("%s must not retain removed #thread-drawer, #td-topic-switch-pop, #topic-stage-bar, or #composer-topic-anchor markup", label)
+		if strings.Contains(src, `id="tsb-pin-btn"`) || strings.Contains(src, `id="thread-drawer"`) || strings.Contains(src, `id="td-topic-switch-pop"`) || strings.Contains(src, `id="topic-stage-bar"`) || strings.Contains(src, `id="composer-topic-anchor"`) {
+			t.Fatalf("%s must not retain removed #tsb-pin-btn, #thread-drawer, #td-topic-switch-pop, #topic-stage-bar, or #composer-topic-anchor markup", label)
 		}
 	}
 

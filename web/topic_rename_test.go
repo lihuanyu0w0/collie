@@ -32,7 +32,6 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 		`id="tsb-mob-back"`,
 		`id="tsb-rename-form"`,
 		`id="tsb-title-input"`,
-		`id="tsb-pin-btn"`,
 		`id="tsb-more-btn"`,
 	} {
 		if !strings.Contains(htmlSrc, marker) {
@@ -40,6 +39,7 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 		}
 	}
 	for _, forbiddenHTML := range []string{
+		`id="tsb-pin-btn"`,
 		`id="topic-stage-bar"`,
 		`id="composer-topic-anchor"`,
 		`id="td-rename-count"`,
