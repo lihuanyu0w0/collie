@@ -349,7 +349,7 @@ type PeerInboxPayload struct {
 
 type PeerSendRequest struct {
 	TopicID       string `json:"topic_id,omitempty"`
-	Topic         string `json:"topic,omitempty"`
+	Topic         string `json:"topic,omitempty"` // legacy alias for TopicID when TopicID/InReplyTo are empty; routes peer thread only, never chat:main e.Topic
 	Kind          string `json:"kind,omitempty"`
 	Subject       string `json:"subject,omitempty"`
 	Body          string `json:"body"`
@@ -4326,6 +4326,11 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 				subject = prev.Subject
 			}
 		}
+	}
+	if topicID == "" {
+		// Backward-compatible fallback for legacy callers passing `topic` without `topic_id`:
+		// route peer:<id>:<topicID> only, never stamp chat:main system receipt e.Topic.
+		topicID = strings.TrimSpace(req.Topic)
 	}
 	topicID = normalizePeerTopicID(topicID, subject)
 	if subject == "" {

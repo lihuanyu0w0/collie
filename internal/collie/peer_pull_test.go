@@ -1282,4 +1282,44 @@ func TestPeerSendTopicRoutesPeerThreadWithoutPollutingMainChat(t *testing.T) {
 	if topic, ref := latestReceipt(hubB, resBWith.MsgID); topic != "" || ref != wantRefB {
 		t.Fatalf("B->A receipt topic=%q ref=%q, want topic=\"\" ref=%q", topic, ref, wantRefB)
 	}
+
+	// Legacy fallback: Topic without TopicID/InReplyTo still routes peer:<id>:<topicID>
+	// without stamping chat:main receipt e.Topic.
+	resLegacyTopic, code, err := hubA.sup.peers.SendToPeer(context.Background(), peerBOnA.ID, PeerSendRequest{
+		Topic:         "legacy-sync-window",
+		Kind:          "fyi",
+		Subject:       "legacy caller topic alias",
+		Body:          "routing via legacy topic field",
+		Confirm:       true,
+		ApprovalToken: hubA.approveSend(),
+	}, hubA.token)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("SendToPeer A->B legacy Topic fallback: code=%d err=%v", code, err)
+	}
+	wantLegacyRef := "peer:" + peerBOnA.ID + ":legacy-sync-window"
+	if resLegacyTopic.TopicID != "legacy-sync-window" || resLegacyTopic.Thread != wantLegacyRef {
+		t.Fatalf("legacy Topic fallback routing = topic_id:%q thread:%q, want legacy-sync-window / %q", resLegacyTopic.TopicID, resLegacyTopic.Thread, wantLegacyRef)
+	}
+	if topic, ref := latestReceipt(hubA, resLegacyTopic.MsgID); topic != "" || ref != wantLegacyRef {
+		t.Fatalf("legacy Topic fallback receipt topic=%q ref=%q, want topic=\"\" ref=%q", topic, ref, wantLegacyRef)
+	}
+
+	// InReplyTo inheritance takes precedence over legacy Topic when TopicID is empty.
+	resReplyInherit, code, err := hubA.sup.peers.SendToPeer(context.Background(), peerBOnA.ID, PeerSendRequest{
+		Topic:         "ignored-when-replying",
+		InReplyTo:     resLegacyTopic.MsgID,
+		Kind:          "reply",
+		Body:          "inheriting original peer thread",
+		Confirm:       true,
+		ApprovalToken: hubA.approveSend(),
+	}, hubA.token)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("SendToPeer A->B inReplyTo precedence: code=%d err=%v", code, err)
+	}
+	if resReplyInherit.TopicID != "legacy-sync-window" || resReplyInherit.Thread != wantLegacyRef {
+		t.Fatalf("inReplyTo precedence = topic_id:%q thread:%q, want legacy-sync-window / %q", resReplyInherit.TopicID, resReplyInherit.Thread, wantLegacyRef)
+	}
+	if topic, ref := latestReceipt(hubA, resReplyInherit.MsgID); topic != "" || ref != wantLegacyRef {
+		t.Fatalf("inReplyTo precedence receipt topic=%q ref=%q, want topic=\"\" ref=%q", topic, ref, wantLegacyRef)
+	}
 }

@@ -1102,7 +1102,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 	if cache.workerTopics == nil || len(cp.Workers) > 0 || cache.workerTopicsCount != len(st.Workers) {
 		wt := make(map[string]*topicAgg)
 		for _, w := range st.Workers {
-			if w != nil {
+			if isTopicAggWorker(w) {
 				addTopicAgg(wt, w.Topic, w.CreatedAt, w.Thread, w.Name)
 			}
 		}
@@ -1404,7 +1404,7 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	for k, v := range searchDelta {
 		sp.saved.search[k] = v
 	}
-	if workCache.topicAggs != nil {
+	if workCache.topicAggs != nil && sp.saved.topicAggs != nil {
 		sp.saved.topicAggs = workCache.topicAggs
 	}
 	for id, ack := range snap.offWindowAcks {

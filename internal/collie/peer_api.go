@@ -591,7 +591,7 @@ func (s *Server) superPeersSend(w http.ResponseWriter, r *http.Request) {
 	}
 	var rawReq struct {
 		TopicID       string       `json:"topic_id,omitempty"`
-		Topic         string       `json:"topic,omitempty"`
+		Topic         string       `json:"topic,omitempty"` // legacy fallback alias for topic_id in SendToPeer (routes peer thread only, never chat:main receipt)
 		Kind          string       `json:"kind,omitempty"`
 		Subject       string       `json:"subject,omitempty"`
 		Body          string       `json:"body"`
