@@ -578,7 +578,7 @@
             }
             captureViewScroll("collie", null, navCur);
             syncCollieResizeBaseline();
-          } else if (origin.entryId && origin.fromAnchorWin) {
+          } else if (origin.entryId && (origin.fromAnchorWin || origin.fromTopicWindow)) {
             if (jumpReturnOrigin === origin) jumpReturnOrigin = null;
             superJumpHiding = false;
             await jumpToEntry(origin.entryId, { soft: true });

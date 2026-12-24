@@ -3780,9 +3780,6 @@
       if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
         closeWorkerDrawer({ immediate: true });
       }
-      if (activeThreadRoot && typeof closeThreadDrawer === "function") {
-        closeThreadDrawer({ rerender: false });
-      }
       if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
         closeFilePane({ immediate: true });
       }

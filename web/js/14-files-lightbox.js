@@ -2436,6 +2436,21 @@
     const openTh = e.target.closest("[data-open-thread]");
     if (openTh) {
       e.preventDefault();
+      if (activeThreadRoot && openTh.classList?.contains?.("re") && openTh.closest?.("#super-thread")) {
+        const gotoId = String(openTh.dataset?.goto || "").trim();
+        if (gotoId) {
+          const focus = e.detail === 0 && openTh.matches?.(":focus-visible");
+          const originRow = openTh.closest?.("#v-collie .say, #v-collie .mine");
+          const originId = originRow?.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "";
+          const opts = { recordReturn: originId || true, fromTopicQuote: true };
+          if (focus) opts.focus = true;
+          jumpToEntry(gotoId, opts);
+          return;
+        }
+        if (typeof isSameActiveTopicTarget === "function" && isSameActiveTopicTarget(openTh.dataset.openThread)) {
+          return;
+        }
+      }
       const mainRow = openTh.closest?.("#super-thread .say, #super-thread .mine");
       const mainAnchorId = mainRow
         ? (mainRow.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "")
@@ -2454,13 +2469,15 @@
     const focus = e.detail === 0 && a.matches(":focus-visible");
     if (a.dataset.goto) {
       const originMsg = a.closest?.("#v-collie .msg[data-id]")
-        || a.closest?.("#v-collie .mine")?.querySelector?.(".msg[data-id]");
+        || a.closest?.("#v-collie .mine")?.querySelector?.(".msg[data-id]")
+        || a.closest?.("#v-collie .say")?.querySelector?.(".msg[data-id]");
       const originId = originMsg?.dataset?.id || "";
       const isCite = !!a.classList?.contains("cite-pill");
       const isInPlaceReply = !!a.classList?.contains("inplace-reply");
       const opts = {};
       if (focus) opts.focus = true;
       if (isCite || isInPlaceReply || originId) opts.recordReturn = originId || true;
+      if (activeThreadRoot && a.classList?.contains?.("re")) opts.fromTopicQuote = true;
       jumpToEntry(a.dataset.goto, Object.keys(opts).length ? opts : undefined);
     } else if (a.dataset.gotoWorker) {
       jumpToWorkerEvent(a.dataset.gotoWorker, a.dataset.before || "", focus ? { focus: true } : undefined);
