@@ -564,8 +564,9 @@ const sandbox = {
         for (const t of body.order) if (serverPins.includes(t) && !next.includes(t)) next.push(t);
         for (const t of serverPins) if (!next.includes(t)) next.push(t);
         serverPins = next;
-      } else if (body.pinned) serverPins = [body.topic, ...serverPins.filter((x) => x !== body.topic)];
-      else serverPins = serverPins.filter((x) => x !== body.topic);
+      } else if (body.pinned) {
+        if (!serverPins.includes(body.topic)) serverPins = [...serverPins, body.topic];
+      } else serverPins = serverPins.filter((x) => x !== body.topic);
       return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, pinned_topics: serverPins }) };
     }
     if (u === "/api/super/topics/close") {

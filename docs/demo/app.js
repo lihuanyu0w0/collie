@@ -5820,21 +5820,21 @@
     });
     const pendingPins = [...pinnedTopicsLocal.values()]
       .filter((loc) => loc && loc.pinned)
-      .sort((a, b) => (b.seq || 0) - (a.seq || 0));
+      .sort((a, b) => (a.seq || 0) - (b.seq || 0));
     const out = [];
     const seen = new Set();
+    for (const item of filtered) {
+      const ks = extractPinnedTopicKeys(item);
+      if (!ks.length || ks.some((k) => seen.has(k))) continue;
+      for (const k of ks) seen.add(k);
+      out.push(item);
+    }
     for (const loc of pendingPins) {
       const rec = { key: loc.canonKey || loc.keys?.[0] || "", root_id: loc.rootId || "", topic: loc.topic || "" };
       const ks = extractPinnedTopicKeys(rec);
       if (!ks.length || ks.some((k) => seen.has(k))) continue;
       for (const k of ks) seen.add(k);
       out.push(rec);
-    }
-    for (const item of filtered) {
-      const ks = extractPinnedTopicKeys(item);
-      if (!ks.length || ks.some((k) => seen.has(k))) continue;
-      for (const k of ks) seen.add(k);
-      out.push(item);
     }
     return out;
   }
@@ -5853,14 +5853,14 @@
       for (const k of ks) seen.add(k);
       next.push(item);
     }
-    if (pinned && displayTopic) next.unshift(displayTopic);
+    if (pinned && displayTopic) next.push(displayTopic);
     sup.pinned_topics = next;
   }
   function applySingleTopicPinToCommittedFallback(cands, rec, pinned) {
     const cur = loadCommittedPinnedTopicsFallback();
     const candSet = new Set(cands);
     const next = cur.filter((item) => !extractPinnedTopicKeys(item).some((k) => candSet.has(k)));
-    if (pinned && rec) next.unshift(rec);
+    if (pinned && rec) next.push(rec);
     _pinnedTopicsCommittedFallback = dedupPinnedFallbackList(next).slice(0, 120);
   }
   function applyPinnedTopicsOrderLocal(orderedTopics) {
@@ -55758,6 +55758,7 @@
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
+  var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
@@ -55940,19 +55941,23 @@
   const _tcResetCtx = () => {
     _tcCtxTarget = null;
     tcCtxMenu?.classList?.remove?.("is-open");
-    tcCtxMenu?.style?.removeProperty?.("left");
-    tcCtxMenu?.style?.removeProperty?.("top");
+    if (!tcCtxMenu?._closePin) {
+      tcCtxMenu?.style?.removeProperty?.("left");
+      tcCtxMenu?.style?.removeProperty?.("top");
+    }
   };
   function closeTcCtxMenu(opts = {}) {
     if (!tcCtxMenu) return;
     const wasOpen = isTcCtxOpen(), ret = opts.restoreFocus ? _tcCtxTarget?.opener : null;
     _hidePop(tcCtxMenu);
+    releasePopoverClosePin?.(tcCtxMenu);
     _tcResetCtx();
     if (wasOpen && ret) focusNS(ret);
   }
   function openTcCtxMenu(ev, target) {
     if (!tcCtxMenu || !tcCtxPinBtn || !target?.topic) return;
     closeTsbMoreMenu();
+    releasePopoverClosePin?.(tcCtxMenu);
     _tcCtxTarget = target;
     tcCtxPinBtn.textContent = tx(target.pinned ? "notes.unpinTopic" : "notes.pinTopic");
     if (tcCtxRenameBtn) {
@@ -56040,6 +56045,14 @@
     nbSetCls(tcTrackEl, "more-start", over && sl > 2);
     nbSetCls(tcTrackEl, "more-end", over && sl + cw < sw - 2);
   }
+  function _stopTcItemAnims() {
+    _tcFlipToken++;
+    if (_tcItemAnims.size) {
+      for (const a of _tcItemAnims.values()) { try { a.cancel?.(); } catch {} }
+      _tcItemAnims.clear();
+    }
+    tcTrackEl?.classList?.remove?.("is-flipping");
+  }
   function _stopTcThumbGlide() {
     if (_tcThumbAnim) { try { _tcThumbAnim.cancel?.(); } catch {} _tcThumbAnim = null; }
     tcTrackEl?.classList?.remove?.("is-gliding");
@@ -56088,9 +56101,19 @@
     if (txt) nbSetProp(txt, "textContent", text);
     else if (lbl) nbSetProp(lbl, "textContent", text);
   }
-  function syncTopbarPinnedDom(items, mainSelected) {
+  function syncTopbarPinnedDom(items, mainSelected, opts = null) {
     if (!tcTrackEl || typeof document?.createElement !== "function" || typeof tcTrackEl.insertBefore !== "function") return;
     const trackVisible = !!(tsbEl && !tsbEl.hidden && !tcTrackEl.hidden);
+    const canFlip = trackVisible && opts?.wasVisible !== false && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive());
+    const overBefore = canFlip && (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
+    const beforeLeft = canFlip ? new Map() : null;
+    if (beforeLeft) {
+      for (const ch of (tcTrackEl.children || [])) {
+        if (!ch || ch.hidden || (!ch.classList?.contains?.("tc-seg-item") && ch !== tcMainSep)) continue;
+        const r = ch.getBoundingClientRect?.();
+        if (r && r.width > 0) beforeLeft.set(ch, r.left);
+      }
+    }
     const prevSel = trackVisible ? [...(tcTrackEl.children || [])].find((c) => c?.classList?.contains?.("tc-seg-item") && c.classList.contains("is-selected")) : null;
     const prevLeft = prevSel ? (prevSel.offsetLeft || 0) : 0;
     const prevWidth = prevSel ? (prevSel.offsetWidth || 0) : 0;
@@ -56101,7 +56124,9 @@
       nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
       _setTcLabel(tcMainBtn, mainLbl);
     }
+    const prevSepHidden = tcMainSep ? !!tcMainSep.hidden : false;
     if (tcMainSep) tcMainSep.hidden = items.length === 0;
+    const sepChanged = tcMainSep ? (!!tcMainSep.hidden !== prevSepHidden) : false;
     const existing = new Map();
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
@@ -56110,7 +56135,7 @@
         else ch.remove?.();
       }
     }
-    const used = new Set();
+    const used = new Set(), entered = [];
     let nextSel = mainSelected ? tcMainBtn : null;
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
@@ -56119,6 +56144,7 @@
         const lbl = mkTopicEl("span", "tc-pin-lbl");
         lbl.appendChild(mkTopicEl("span", "tc-pin-txt"));
         btn.appendChild(lbl);
+        entered.push(btn);
       }
       used.add(btn);
       const st = item.status || "idle", hasDot = st === "running" || st === "attn";
@@ -56137,22 +56163,75 @@
       if (item.isSelected) nextSel = btn;
       return btn;
     };
-    const placeBefore = (node, ref) => {
-      const kids = [...(tcTrackEl.children || [])], curIdx = kids.indexOf(node), refIdx = ref ? kids.indexOf(ref) : kids.length;
-      if (curIdx >= 0 && curIdx === refIdx - 1) return;
-      if (curIdx >= 0 && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-      _nbPlace(tcTrackEl, node, ref && ref.parentNode === tcTrackEl ? ref : null);
-    };
-    for (const it of items) placeBefore(makeBtn(it), null);
-    for (const ch of [...(tcTrackEl.children || [])]) if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) ch.remove?.();
-    if (trackVisible && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false) {
-      _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel);
-    } else if (!trackVisible) {
-      _stopTcThumbGlide();
+    const nodes = items.map(makeBtn);
+    let domMutated = false;
+    for (const ch of [...(tcTrackEl.children || [])]) {
+      if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) { ch.remove?.(); domMutated = true; }
+    }
+    const curPins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item"));
+    if (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i])) {
+      domMutated = true;
+      let baseIdx = 0;
+      const kids = [...(tcTrackEl.children || [])];
+      for (let i = 0; i < kids.length; i++) if (!kids[i]?.classList?.contains?.("tc-pin-item")) baseIdx = i + 1;
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i], ref = (tcTrackEl.children || [])[baseIdx + i] || null;
+        if (ref === node) continue;
+        if (node.parentNode === tcTrackEl && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
+        _nbPlace(tcTrackEl, node, ref && ref.parentNode === tcTrackEl ? ref : null);
+      }
     }
     if (nextSel && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof nextSel.scrollIntoView === "function") {
       try { nextSel.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
       catch { try { nextSel.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
+    }
+    if (canFlip && (domMutated || sepChanged)) {
+      _stopTcThumbGlide();
+      _stopTcItemAnims();
+      const overAfter = (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
+      const moves = [];
+      for (const [el, bLeft] of beforeLeft) {
+        if (!el?.isConnected || el.hidden) continue;
+        const r = el.getBoundingClientRect?.();
+        if (!r || !(r.width > 0)) continue;
+        const dx = bLeft - r.left;
+        if (Math.abs(dx) >= 1 && Math.abs(dx) <= 600) moves.push([el, dx]);
+      }
+      const newPins = entered.filter((el) => el?.isConnected !== false);
+      if (moves.length || newPins.length) {
+        if (!overBefore && !overAfter) tcTrackEl.classList?.add?.("is-flipping");
+        const tok = ++_tcFlipToken, started = [], easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+        for (const [el, dx] of moves) {
+          if (typeof el.animate !== "function") continue;
+          try {
+            const a = el.animate([{ transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }], { duration: 190, easing });
+            if (a) { _tcItemAnims.set(el, a); started.push(a); }
+          } catch {}
+        }
+        for (const el of newPins) {
+          if (typeof el.animate !== "function") continue;
+          try {
+            const a = el.animate([{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "scale(1)" }], { duration: 170, easing });
+            if (a) { _tcItemAnims.set(el, a); started.push(a); }
+          } catch {}
+        }
+        if (started.length) {
+          Promise.allSettled(started.map(_nbAnimDone)).then(() => {
+            if (_tcFlipToken !== tok) return;
+            for (const [el, a] of [..._tcItemAnims]) if (started.includes(a)) _tcItemAnims.delete(el);
+            tcTrackEl?.classList?.remove?.("is-flipping");
+            _syncTcTrackFade();
+          });
+        } else {
+          tcTrackEl.classList?.remove?.("is-flipping");
+        }
+      }
+    } else if (trackVisible && !domMutated && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false) {
+      if (_tcItemAnims.size) _stopTcItemAnims();
+      _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel);
+    } else if (!trackVisible) {
+      _stopTcThumbGlide();
+      _stopTcItemAnims();
     }
     _syncTcTrackFade();
   }
@@ -56215,6 +56294,7 @@
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
       if (superInp.placeholder !== p) superInp.placeholder = p;
     }
+    const wasHidden = !!tsbEl?.hidden;
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
       for (const [c, v] of [["is-active", active], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
@@ -56224,7 +56304,27 @@
     }
     if (tcTrackRawEl) tcTrackRawEl.hidden = editing;
     if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
-    if (!editing) syncTopbarPinnedDom(segItems, !active);
+    if (!editing) {
+      _tcHideGen++;
+      if (_tcHideTimer) { clearTimeout(_tcHideTimer); _tcHideTimer = 0; }
+      const hideAnims = (!showCrumb && !wasHidden && tsbEl && (typeof gmLive !== "function" || gmLive()) && typeof tsbEl.getAnimations === "function")
+        ? tsbEl.getAnimations().filter((a) => a && a.playState === "running")
+        : [];
+      if (hideAnims.length) {
+        _stopTcThumbGlide();
+        _stopTcItemAnims();
+        const gen = _tcHideGen, snapItems = segItems, snapMain = !active;
+        const finishHide = () => {
+          if (_tcHideGen !== gen) return;
+          if (_tcHideTimer) { clearTimeout(_tcHideTimer); _tcHideTimer = 0; }
+          if (tsbEl?.hidden) syncTopbarPinnedDom(snapItems, snapMain, { wasVisible: false });
+        };
+        _tcHideTimer = setTimeout(finishHide, 220);
+        Promise.allSettled(hideAnims.map(_nbAnimDone)).then(finishHide);
+      } else {
+        syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb });
+      }
+    }
     if (!active) {
       clearStageTransient();
       setItem(tsbTitleBtn, true);
@@ -56830,7 +56930,7 @@
     try { await nextChain; } finally { if (_topicPinChainByKey.get(canonKey) === nextChain) _topicPinChainByKey.delete(canonKey); }
   }
   var _topicPinOrderChain = Promise.resolve();
-  const _refreshPinsUI = () => { _tsbUiSig = ""; invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); syncTopicStageUI(); };
+  const _refreshPinsUI = () => { invalidateCollieThreadsMenu({ keepDomSig: true }); renderCollieThreadsMenu(); syncTopicStageUI(); };
   async function reorderPinnedTopics(orderedTopics) {
     const clean = Array.isArray(orderedTopics) ? orderedTopics.map((t) => topicDisp(t)).filter(Boolean) : [];
     if (clean.length < 2) return;
@@ -57203,7 +57303,7 @@
     const dx = e.clientX - d.startX;
     if (!d.started) {
       if (Math.hypot(dx, e.clientY - d.startY) < 6) return;
-      d.started = true; _stopTcThumbGlide(); closeTcCtxMenu(); closeTsbMoreMenu();
+      d.started = true; _stopTcThumbGlide(); _stopTcItemAnims(); closeTcCtxMenu(); closeTsbMoreMenu();
       try { d.item.setPointerCapture?.(d.pointerId); } catch {}
       document.documentElement?.classList?.add?.("tc-dragging");
       d.item.classList?.add?.("is-dragging");
@@ -57236,7 +57336,7 @@
     if (!pinBtn) return;
     const topic = topicDisp(pinBtn.dataset?.tcTopic || ""), rootId = String(pinBtn.dataset?.tcRoot || "").trim();
     if (!topic) return;
-    const target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: !pinBtn.classList?.contains?.("is-temp"), canRename: !!(rootId || topic), opener: pinBtn };
+    const target = { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: isTopicRowPinned({ rootId, topic, topicKey: normalizeTopicKey(topic) }), canRename: !!(rootId || topic), opener: pinBtn };
     stopEv(e);
     const pos = { clientX: e.clientX, clientY: e.clientY };
     if (_tcCtxRightDown) _tcCtxPending = { pos, target }; else openTcCtxMenu(pos, target);

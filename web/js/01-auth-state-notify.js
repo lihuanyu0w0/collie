@@ -2025,21 +2025,21 @@
     });
     const pendingPins = [...pinnedTopicsLocal.values()]
       .filter((loc) => loc && loc.pinned)
-      .sort((a, b) => (b.seq || 0) - (a.seq || 0));
+      .sort((a, b) => (a.seq || 0) - (b.seq || 0));
     const out = [];
     const seen = new Set();
+    for (const item of filtered) {
+      const ks = extractPinnedTopicKeys(item);
+      if (!ks.length || ks.some((k) => seen.has(k))) continue;
+      for (const k of ks) seen.add(k);
+      out.push(item);
+    }
     for (const loc of pendingPins) {
       const rec = { key: loc.canonKey || loc.keys?.[0] || "", root_id: loc.rootId || "", topic: loc.topic || "" };
       const ks = extractPinnedTopicKeys(rec);
       if (!ks.length || ks.some((k) => seen.has(k))) continue;
       for (const k of ks) seen.add(k);
       out.push(rec);
-    }
-    for (const item of filtered) {
-      const ks = extractPinnedTopicKeys(item);
-      if (!ks.length || ks.some((k) => seen.has(k))) continue;
-      for (const k of ks) seen.add(k);
-      out.push(item);
     }
     return out;
   }
@@ -2058,14 +2058,14 @@
       for (const k of ks) seen.add(k);
       next.push(item);
     }
-    if (pinned && displayTopic) next.unshift(displayTopic);
+    if (pinned && displayTopic) next.push(displayTopic);
     sup.pinned_topics = next;
   }
   function applySingleTopicPinToCommittedFallback(cands, rec, pinned) {
     const cur = loadCommittedPinnedTopicsFallback();
     const candSet = new Set(cands);
     const next = cur.filter((item) => !extractPinnedTopicKeys(item).some((k) => candSet.has(k)));
-    if (pinned && rec) next.unshift(rec);
+    if (pinned && rec) next.push(rec);
     _pinnedTopicsCommittedFallback = dedupPinnedFallbackList(next).slice(0, 120);
   }
   function applyPinnedTopicsOrderLocal(orderedTopics) {

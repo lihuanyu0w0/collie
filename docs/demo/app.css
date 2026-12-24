@@ -7782,6 +7782,12 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
     --fade-end-pos: 0;
   }
 }
+.tc-track.is-flipping {
+  overflow: visible;
+  mask: none;
+  -webkit-mask-image: none;
+  animation: none;
+}
 
 /* Transient GPU-only sliding soft pill during switch transitions (strictly zero border, zero shadow) */
 .tc-thumb {
