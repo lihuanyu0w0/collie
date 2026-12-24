@@ -183,6 +183,165 @@
     const cleanRowTopic = cleanNotebookTitle(th.topic || (th._pinKey ? th.title : "")), dispTitle = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || tx("drawer.threadTitle");
     return { dotCls, collieBusyTone, urgentCue, unreadCueActive, waitingCueActive, cue, cleanRowTopic, dispTitle };
   }
+  const _nbFadeAnims = new Map();
+  const _nbCancel = (a) => { try { a?.cancel?.(); } catch {} };
+  const _nbPlay = (el, kf, opt) => { try { return el.animate(kf, opt) || null; } catch { return null; } };
+  const _nbRectTop = (el) => { const r = el?.getBoundingClientRect?.(); return r && r.height > 0 ? r.top : null; };
+  const _nbAnimDone = (a) => (a?.finished && typeof a.finished.then === "function") ? a.finished
+    : new Promise((res) => { if (!a) { res(); return; } const pf = a.onfinish, pc = a.oncancel; a.onfinish = () => { pf?.(); res(); }; a.oncancel = () => { pc?.(); res(); }; });
+  function stopNotebookListAnims(opts) {
+    const prev = thPopList?._nbAnims;
+    if (thPopList) thPopList._nbAnims = null;
+    if (prev?.length) for (const a of prev) _nbCancel(a);
+    if (!opts?.keepFade && _nbFadeAnims.size) { for (const a of _nbFadeAnims.values()) _nbCancel(a); _nbFadeAnims.clear(); }
+  }
+  function _nbSyncAttrs(el, next) {
+    if (!el?.attributes || !next?.attributes) return;
+    for (let i = el.attributes.length - 1; i >= 0; i--) { const n = el.attributes[i].name; if (!next.hasAttribute(n)) el.removeAttribute(n); }
+    for (let i = 0; i < next.attributes.length; i++) { const a = next.attributes[i]; if (el.getAttribute(a.name) !== a.value) el.setAttribute(a.name, a.value); }
+    if ("inert" in el) { const want = next.hasAttribute("inert"); if (el.inert !== want) el.inert = want; }
+  }
+  function _nbPlace(parent, node, ref) {
+    if (node === ref) return;
+    if (node.isConnected && parent.isConnected && typeof parent.moveBefore === "function") { try { parent.moveBefore(node, ref); return; } catch {} }
+    parent.insertBefore(node, ref);
+  }
+  const _nbIsSvg = (el) => el?.namespaceURI === "http://www.w3.org/2000/svg" || el?.tagName?.toUpperCase?.() === "SVG";
+  function _nbKey(el) {
+    const cl = el?.classList;
+    if (!cl) return "";
+    if (cl.contains("th-card")) {
+      const b = el.querySelector?.("[data-th-pick]"), r = b?.getAttribute?.("data-th-pick"), t = b?.getAttribute?.("data-th-topic");
+      return r ? "r:" + r : t ? "t:" + normalizeTopicKey(t) : "";
+    }
+    if (cl.contains("th-pop-dot")) return "dot";
+    if (cl.contains("th-wk-dot")) return "wk-dot";
+    if (cl.contains("th-wk-sub")) return "wk:" + (el.getAttribute?.("data-th-worker") || "");
+    if (cl.contains("np-th-calm-sep")) return "sep:" + (el.getAttribute?.("data-sep") || "");
+    if (cl.contains("np-fold-more")) return cl.contains("np-th-inactive-fold") ? "fold-inact" : el.querySelector?.(".np-th-search-more.is-solo") ? "fold-search" : "fold-more";
+    if (el.tagName === "LI") { const wk = el.querySelector?.("[data-th-worker]")?.getAttribute?.("data-th-worker"); return wk ? "wk:" + wk : el.querySelector?.("[data-th-wk-more]") ? "wk-more" : ""; }
+    if (el.id) return "#" + el.id;
+    for (const c of ["th-pop-item", "th-rename-btn", "th-pin-btn", "th-wk-list", "np-fold", "np-empty", "np-skel-row"]) if (cl.contains(c)) return c;
+    return "";
+  }
+  const _nbSlotKey = (el, counts) => { const b = _nbKey(el) || ("@" + el.tagName), n = counts.get(b) || 0; counts.set(b, n + 1); return n ? `${b}#${n}` : b; };
+  function _nbAdoptPooled(root, ctx) {
+    for (const stub of [...(root.querySelectorAll?.(".th-card") || [])]) {
+      const k = _nbKey(stub), pooled = k ? ctx.cardPool.get(k) : null;
+      if (pooled && !ctx.claimed.has(pooled)) {
+        ctx.claimed.add(pooled);
+        _nbMorphEl(pooled, stub, ctx);
+        const p = stub.parentNode;
+        if (p) { _nbPlace(p, pooled, stub); p.removeChild(stub); }
+      } else ctx.entered?.push(stub);
+    }
+  }
+  function _nbMorphEl(oldEl, nextEl, ctx) {
+    if (oldEl.isEqualNode?.(nextEl) && (!("inert" in oldEl) || oldEl.inert === nextEl.hasAttribute("inert"))) return;
+    _nbSyncAttrs(oldEl, nextEl);
+    if (!nextEl.children.length) { if (oldEl.children.length || oldEl.textContent !== nextEl.textContent) oldEl.textContent = nextEl.textContent; return; }
+    if (!oldEl.children.length) oldEl.textContent = "";
+    _nbMorphChildren(oldEl, nextEl, ctx);
+  }
+  function _nbMorphChildren(oldParent, newParent, ctx) {
+    const oldKids = [...oldParent.children], newKids = [...newParent.children];
+    const oldMap = new Map(), oldCnt = new Map(), newCnt = new Map();
+    for (const el of oldKids) oldMap.set(_nbSlotKey(el, oldCnt), el);
+    for (let i = 0; i < newKids.length; i++) {
+      const nextEl = newKids[i], sk = _nbSlotKey(nextEl, newCnt);
+      let match = oldMap.get(sk);
+      if ((!match || ctx.claimed.has(match)) && nextEl.classList?.contains("th-card")) { const ck = _nbKey(nextEl); match = ck ? ctx.cardPool.get(ck) : null; }
+      if (match && !ctx.claimed.has(match) && match.tagName === nextEl.tagName && (!_nbIsSvg(match) || match.isEqualNode?.(nextEl))) {
+        ctx.claimed.add(match);
+        if (!_nbIsSvg(match)) _nbMorphEl(match, nextEl, ctx);
+        _nbPlace(oldParent, match, oldParent.children[i] || null);
+      } else {
+        _nbPlace(oldParent, nextEl, oldParent.children[i] || null);
+        if (nextEl.classList?.contains("th-card") || nextEl.tagName === "LI" || nextEl.classList?.contains("th-wk-sub") || nextEl.classList?.contains("th-wk-list")) ctx.entered?.push(nextEl);
+        else _nbAdoptPooled(nextEl, ctx);
+      }
+    }
+    for (const old of oldKids) if (!ctx.claimed.has(old) && old.parentNode === oldParent) oldParent.removeChild(old);
+  }
+  function _nbIsVisible(el) {
+    if (!el?.isConnected) return false;
+    const exp = typeof isNotebookExpanded === "function" ? isNotebookExpanded() : !!notesPane?.classList?.contains?.("is-expanded");
+    if (!exp && el.closest?.(".np-fold")) return false;
+    const inactBody = el.closest?.(".np-th-inactive-body");
+    return !(inactBody && !inactBody.closest?.(".np-th-sec-inactive.is-open"));
+  }
+  function _nbAnimateListUpdate(html, opts) {
+    const canRealDom = typeof document !== "undefined" && typeof document.createElement === "function"
+      && typeof thPopList.insertBefore === "function" && typeof thPopList.removeChild === "function" && typeof thPopList.querySelectorAll === "function";
+    const canAnim = !!opts?.canAnim && canRealDom && typeof thPopList.animate === "function";
+    if (!canAnim && !opts?.keepAnims) stopNotebookListAnims();
+    if (!canRealDom) { thPopList.innerHTML = html; return; }
+    const tmp = document.createElement("div");
+    if (typeof tmp.isEqualNode !== "function" || typeof tmp.hasAttribute !== "function") { thPopList.innerHTML = html; return; }
+    tmp.innerHTML = html;
+    if (!tmp.children || (html.trim() && !tmp.children.length)) { thPopList.innerHTML = html; return; }
+    const wide = typeof isWideNotesViewport === "function" && isWideNotesViewport(), beforeTop = new Map();
+    let beforeRefTop = null, beforePaneH = 0;
+    // Phase 1 (reads): capture live positions before cancelling previous FLIPs.
+    if (canAnim) {
+      for (const el of thPopList.querySelectorAll(".th-card, .np-th-calm-sep, .np-th-sec-inactive, .th-wk-list > li")) {
+        if (!_nbIsVisible(el)) continue;
+        const y = _nbRectTop(el);
+        if (y !== null) beforeTop.set(el, y);
+      }
+      if (npRefEl && !npRefEl.hidden) beforeRefTop = _nbRectTop(npRefEl);
+      if (wide && notesPane && !_npTrans) beforePaneH = notesPane.getBoundingClientRect?.()?.height || 0;
+      stopNotebookListAnims({ keepFade: true });
+    }
+    // Phase 2 (writes): recursive keyed morph with cross-container .th-card pool reuse.
+    const cardPool = new Map();
+    for (const c of thPopList.querySelectorAll(".th-card")) { const k = _nbKey(c); if (k && !cardPool.has(k)) cardPool.set(k, c); }
+    const entered = [];
+    _nbMorphChildren(thPopList, tmp, { cardPool, claimed: new Set(), entered: canAnim ? entered : null });
+    for (const [el, a] of _nbFadeAnims) if (!el?.isConnected) { _nbCancel(a); _nbFadeAnims.delete(el); }
+    if (!canAnim) return;
+    for (const c of thPopList.querySelectorAll(".th-card")) if (_nbIsVisible(c) && !beforeTop.has(c) && !entered.includes(c)) entered.push(c);
+    // Phase 3 (reads): measure post-morph resting rects with zero interleaved writes.
+    const afterTop = new Map();
+    for (const el of beforeTop.keys()) { if (!_nbIsVisible(el)) continue; const y = _nbRectTop(el); if (y !== null) afterTop.set(el, y); }
+    const afterRefTop = beforeRefTop !== null && npRefEl?.isConnected && !npRefEl.hidden ? _nbRectTop(npRefEl) : null;
+    const afterPaneH = wide && beforePaneH > 0 && notesPane && !_npTrans ? (notesPane.getBoundingClientRect?.()?.height || 0) : 0;
+    const visEntered = entered.filter(_nbIsVisible);
+    // Phase 4 (writes): compute ancestor-deduplicated FLIPs and start compositor animations.
+    const plan = [], totalDy = new Map();
+    const resolveDy = (el) => {
+      if (totalDy.has(el)) return totalDy.get(el);
+      let p = el.parentElement, anc = 0;
+      while (p && p !== thPopList) { if (afterTop.has(p)) { anc = resolveDy(p); break; } p = p.parentElement; }
+      const dy = Math.max(-220, Math.min(220, (beforeTop.get(el) - afterTop.get(el)) - anc)), eff = Math.abs(dy) >= 1 ? dy : 0;
+      totalDy.set(el, anc + eff);
+      if (eff) plan.push([el, eff]);
+      return anc + eff;
+    };
+    for (const el of afterTop.keys()) resolveDy(el);
+    if (afterRefTop !== null) { const refDy = Math.max(-220, Math.min(220, beforeRefTop - afterRefTop)); if (Math.abs(refDy) >= 1) plan.push([npRefEl, refDy]); }
+    const dur = 240, easing = "cubic-bezier(0.22, 1, 0.36, 1)", flipAnims = [];
+    for (const [el, dy] of plan) { const a = _nbPlay(el, [{ transform: `translate3d(0, ${dy.toFixed(1)}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], { duration: dur, easing }); if (a) flipAnims.push(a); }
+    for (const el of visEntered) {
+      const isSub = el.classList?.contains("th-wk-sub") || el.classList?.contains("th-wk-list") || el.tagName === "LI", eOpt = { duration: isSub ? 175 : 195, delay: 45, easing, fill: "backwards" };
+      if (_nbFadeAnims.has(el)) { _nbCancel(_nbFadeAnims.get(el)); _nbFadeAnims.delete(el); }
+      const fade = _nbPlay(el, [{ opacity: 0 }, { opacity: 1 }], eOpt);
+      if (fade) { const drop = () => { if (_nbFadeAnims.get(el) === fade) _nbFadeAnims.delete(el); }; _nbFadeAnims.set(el, fade); _nbAnimDone(fade).then(drop, drop); }
+      const slide = _nbPlay(el, [{ transform: `translate3d(0, ${isSub ? -3 : -5}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], eOpt);
+      if (slide) flipAnims.push(slide);
+    }
+    if (wide && beforePaneH > 0 && afterPaneH > 0 && Math.abs(afterPaneH - beforePaneH) >= 1) {
+      const cardAnim = _nbPlay(notesPane, [{ height: beforePaneH.toFixed(1) + "px" }, { height: afterPaneH.toFixed(1) + "px" }], { duration: dur, easing, fill: "none" });
+      if (cardAnim) flipAnims.push(cardAnim);
+    }
+    if (flipAnims.length) {
+      thPopList._nbAnims = flipAnims;
+      Promise.allSettled(flipAnims.map(_nbAnimDone)).then(() => {
+        if (thPopList._nbAnims === flipAnims) { thPopList._nbAnims = null; if (typeof scheduleNotebookScrollEdge === "function") scheduleNotebookScrollEdge(); }
+      });
+    }
+  }
+
   function renderCollieThreadsMenu(threadInfo, allEntries) {
     if (!thPopList) return;
     const now = Date.now(), curRoot = activeThreadRoot || "";
@@ -223,8 +382,24 @@
       if (nbRenameState.input && nbRenameState.input.isConnected === false) nbRenameState = null;
       else { syncMeta(true); return; }
     }
-    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${hasFocused ? (focusedRow.activeWorkers?.length || 0) : -1}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map((r) => `${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`).join(",")}`;
-    const done = !!thPopSig && layoutSig !== _lastThPopLayoutSig && sidePaneActiveMode === "threads" && gmNotes();
+    const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
+    const focusedWksSorted = hasFocused && focusedRow.activeWorkers?.length
+      ? [...focusedRow.activeWorkers].sort((a, b) => (isWorkerStuckStatus(b) ? 1 : 0) - (isWorkerStuckStatus(a) ? 1 : 0))
+      : null;
+    const exp = typeof isNotebookExpanded === "function" ? isNotebookExpanded() : !!notesPane?.classList?.contains?.("is-expanded");
+    const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`;
+    const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted ? "0"
+      : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
+    const hadPrevSig = !!thPopSig;
+    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${exp && inactiveThreadsOpen ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
+    const layoutChanged = hadPrevSig && layoutSig !== _lastThPopLayoutSig;
+    const paneVisible = sidePaneActiveMode === "threads" && notesOpen && !notesPane?.classList?.contains?.("is-hidden");
+    const inOuterTrans = !!(_inNotebookTransition || _npTrans || _inNotebookColdReveal || _inNotebookSilentUpdate);
+    const canListAnim = layoutChanged && paneVisible && !inOuterTrans
+      && !$("#v-collie")?.classList?.contains?.("no-notes-anim")
+      && (!notesPane?._slideSettleAt || notesPane._slideSettleAt <= performance.now() + 16)
+      && typeof gmLive === "function" && gmLive();
+    const keepAnims = !layoutChanged && paneVisible && !inOuterTrans;
     _lastThPopLayoutSig = layoutSig;
     syncMeta(false);
     thPopSig = sig;
@@ -233,10 +408,9 @@
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
     if (!allRows.length) {
       _npHasExtraThreads = false;
-      thPopList.innerHTML = (cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml);
+      _nbAnimateListUpdate((cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml), { canAnim: false, keepAnims: false });
       _npDomGen++;
       syncNotebookExpanded();
-      if (done) done();
       return;
     }
     const renderRow = (r, foldPreview) => {
@@ -267,8 +441,8 @@
         const lbl = cleanNotebookTitle(wk.label), disp = lbl || stripNotebookInternalPrefix(wk.name) || wk.name;
         return { disp, head: lbl && lbl !== wk.name ? `${lbl} (${wk.name})` : disp };
       };
-      if (isFocused && activeWorkers?.length) {
-        const wks = [...activeWorkers].sort((a, b) => (isWorkerStuckStatus(b) ? 1 : 0) - (isWorkerStuckStatus(a) ? 1 : 0));
+      if (isFocused && focusedWksSorted?.length) {
+        const wks = focusedWksSorted;
         const over = wks.length > 6, vis = over && !wkExp ? wks.slice(0, 5) : wks;
         const items = vis.map((wk) => {
           const st = isWorkerStuckStatus(wk), { disp, head } = wkInfo(wk), meta = notebookWorkerMetaText(wk, now);
@@ -312,8 +486,10 @@
         ? (inactiveRows.length ? tx("notes.moreThreadsActiveWithHistTitle", "", { active: activeRows.length, hist: inactiveRows.length }) : tx("notes.moreThreadsActiveTitle", "", { n: activeRows.length }))
         : tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length });
     }
-    const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
-    const renderActiveSlice = (slice, off) => slice.map((r, i) => ((hasFocused && off + i === 1) || (calmSplitIdx > 0 && off + i === calmSplitIdx) ? '<div class="np-th-calm-sep" role="separator" aria-hidden="true"></div>' : "") + renderRow(r, true)).join("");
+    const renderActiveSlice = (slice, off) => slice.map((r, i) => {
+      const sep = (hasFocused && off + i === 1) ? "focus" : (calmSplitIdx > 0 && off + i === calmSplitIdx) ? "calm" : "";
+      return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, true);
+    }).join("");
     const activeRowsHtml = shownActive.length
       ? renderActiveSlice(shownActive.slice(0, THREADS_COMPACT_ACTIVE), 0)
         + (extraActive.length ? `<div class="np-fold np-fold-more" style="--stagger: 40ms"><div class="np-fold-inner"><div class="np-th-sublist">${renderActiveSlice(extraActive, THREADS_COMPACT_ACTIVE)}</div></div></div>` : "")
@@ -324,10 +500,9 @@
     const inactiveSecHtml = shownInactive.length
       ? `<div class="np-fold np-fold-more np-th-inactive-fold" style="--stagger: 50ms"><div class="np-fold-inner"><div class="np-th-sec-inactive${shownActive.length === 0 ? " is-solo" : ""}${inactiveThreadsOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactiveThreadsOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(tx("notes.historyThreads", "历史话题"))}</span></span><span class="np-sub">${inactiveRows.length}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactiveThreadsOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${shownInactive.map((r) => renderRow(r, false)).join("")}</div>${moreHistBtnHtml}</div></div></div></div></div>`
       : soloSearchHtml;
-    thPopList.innerHTML = activeRowsHtml + inactiveSecHtml;
+    _nbAnimateListUpdate(activeRowsHtml + inactiveSecHtml, { canAnim: canListAnim, keepAnims });
     _npDomGen++;
     syncNotebookExpanded();
-    if (done) done();
   }
   thPopList?.addEventListener("click", (e) => {
     if (e.target.closest(".th-inline-form")) return;

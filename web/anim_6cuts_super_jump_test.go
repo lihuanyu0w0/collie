@@ -82,7 +82,7 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
 
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
   assert.ok(js.includes("if (_parkedSuperRows.length && !opts.fromNotebook) flushParkedSuperRows();"), label + ": Cut 3 preserves parked rows across notebook sidebar collapse");
-  assert.ok(js.includes("if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition) scheduleNotebookScrollEdge();"), label + ": Cut 5 silences npScrollRO during notebook transitions");
+  assert.ok(js.includes("if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition && !thPopList?._nbAnims) scheduleNotebookScrollEdge();"), label + ": Cut 5 silences npScrollRO during notebook transitions");
   assert.ok(js.includes("function syncSuperJumpWorkingClearance("), label + ": Cut 7 syncs #super-working.is-jump-clear");
   const resizeBlock = js.slice(js.indexOf("const applyResizeFrame = (e) => {"), js.indexOf("_drawerGlideCleanup = (snap) => {"));
   assert.ok(resizeBlock.length > 0 && !resizeBlock.includes("drawerScroller.scrollHeight"), label + ": Cut 4 removes per-frame drawerScroller.scrollHeight forced reflow");

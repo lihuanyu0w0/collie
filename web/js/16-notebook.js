@@ -324,6 +324,7 @@
   var _inNotebookTransition = false;
   function stopNotebookTransition() {
     clearNotesSlotMotion();
+    if (typeof stopNotebookListAnims === "function") stopNotebookListAnims();
     const t = _npTrans;
     if (!t) return;
     _npTrans = null;
@@ -406,7 +407,7 @@
     st.timer = setTimeout(finish, dur + 60);
   }
   const gmNotes = () => {
-    if (_inNotebookTransition || _npTrans
+    if (_inNotebookTransition || _npTrans || thPopList?._nbAnims
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
@@ -414,7 +415,7 @@
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
-    if (!notesPane || !npBodyEl || _inNotebookTransition) return null;
+    if (!notesPane || !npBodyEl || _inNotebookTransition || _npTrans || thPopList?._nbAnims) return null;
     return isWideNotesViewport()
       && notesOpen
       && !notesPane.classList.contains("is-hidden")
@@ -1471,7 +1472,7 @@
     }).observe(collieTopEl);
     if (npBodyEl) {
       const npScrollRO = new ResizeObserver(() => {
-        if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition) scheduleNotebookScrollEdge();
+        if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition && !thPopList?._nbAnims) scheduleNotebookScrollEdge();
       });
       npScrollRO.observe(npBodyEl);
       if (npSecTasksEl) npScrollRO.observe(npSecTasksEl);
