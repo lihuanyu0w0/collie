@@ -140,6 +140,32 @@
       boot();
     }, delay);
   }
+  function isIOSSuspendEligible() {
+    return typeof isIOSWebKit === "function" && isIOSWebKit() && isStandaloneMode();
+  }
+  function suspendBgSharedStreams() {
+    if (liveEvRetryTimer) { clearTimeout(liveEvRetryTimer); liveEvRetryTimer = 0; }
+    if (liveEvOfflineTimer) { clearTimeout(liveEvOfflineTimer); liveEvOfflineTimer = 0; }
+    try { liveEv?.suspend?.(); } catch {}
+    for (const [, r] of remote) {
+      if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
+      if (r.retryTimer) { clearTimeout(r.retryTimer); r.retryTimer = 0; }
+      try { r.es?.suspend?.(); } catch {}
+    }
+  }
+  function resumeBgSharedStreams() {
+    let resumedMain = false;
+    if (liveEv?.isSuspended) {
+      resumedMain = true;
+      try { liveEv.resume(); } catch {}
+    }
+    for (const [, r] of remote) {
+      if (r.es?.isSuspended) {
+        try { r.es.resume(); } catch {}
+      }
+    }
+    return resumedMain;
+  }
   function cancelBgAuxStreamRelease() {
     if (bgAuxReleaseTimer) { clearTimeout(bgAuxReleaseTimer); bgAuxReleaseTimer = 0; }
   }
@@ -155,6 +181,7 @@
       try { closeStream(); } catch {}
       try { closeWorkerDrawerStream(); } catch {}
       try { if (typeof closeExt === "function") closeExt(); } catch {}
+      if (isIOSSuspendEligible()) suspendBgSharedStreams();
     }, AUX_STREAM_BG_RELEASE_MS);
   }
   function teardownLiveStreams() {
@@ -567,6 +594,10 @@
         }, es.isSharedFollower ? 5300 : 5000);
       }
     };
+    if (document.hidden && isIOSSuspendEligible()) {
+      if (liveEv?.isSuspended) es.suspend();
+      else if (!bgAuxReleaseTimer) scheduleBgAuxStreamRelease();
+    }
   }
   async function loadHubs() {
     try { hubs = (await api("/api/hubs")).hubs || []; } catch { return; }
@@ -1045,13 +1076,15 @@
     return true;
   }
   function resumeStream(reason, opts = {}) {
+    const resumedMain = resumeBgSharedStreams();
     const force = !!opts?.force || reason === "watchdog" || reason === "pageshow" || reason === "online";
-    if (!force && isMainSSEHealthy()) {
+    if (!resumedMain && !force && isMainSSEHealthy()) {
       reconnectActiveAuxStreams(false);
       return;
     }
     armResumeAnchor();
-    connect({ force });
+    if (!resumedMain) connect({ force });
+    else ensureSSEWatchdog();
     reconnectActiveAuxStreams(true);
     if (reason === "online" && typeof retryBrokenThumbs === "function") retryBrokenThumbs("online");
     if (reason === "pageshow") loadHubs();
@@ -1405,7 +1438,8 @@
     // When already attached to a live shared channel, avoid tearing down the
     // channel or bouncing Web Locks leadership on routine resume/reconnect.
     if (liveEv && liveEv._isShared && !liveEv.isClosed && !opts?.recreate) {
-      if (opts?.force || liveEv.isLeader) liveEv.forceReconnect(true);
+      if (liveEv.isSuspended) liveEv.resume();
+      else if (opts?.force || liveEv.isLeader) liveEv.forceReconnect(true);
       else liveEv.probeLeader();
       ensureSSEWatchdog();
       return;
@@ -1623,14 +1657,16 @@
       cancelSessionAutoRecover();
       scheduleSessionAutoRecover();
     }
+    const resumedMain = resumeBgSharedStreams();
     const now = Date.now();
     const evHealthy = isMainSSEHealthy(now);
     const sharedFollowerHealthy = !!(liveEv?.isSharedFollower && evHealthy);
-    const needReconnect = !evHealthy || (hiddenMs >= RESUME_SSE_RECYCLE_MS && !sharedFollowerHealthy);
+    const needReconnect = resumedMain || !evHealthy || (hiddenMs >= RESUME_SSE_RECYCLE_MS && !sharedFollowerHealthy);
     const needRevalidate = needReconnect || pendingSseResync || (hydratedFromCache && !liveSuperSynced);
     if (needRevalidate) armResumeAnchor();
     if (needReconnect) {
-      connect();
+      if (!resumedMain) connect();
+      else ensureSSEWatchdog();
     } else if (sharedFollowerHealthy && hiddenMs >= 3000) {
       liveEv.probeLeader();
     }

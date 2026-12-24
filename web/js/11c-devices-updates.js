@@ -594,14 +594,14 @@
         versionRetries = 0;
       } else if (versionRetries < 6) {
         versionRetries++;
-        versionRetryT = setTimeout(checkUpdates, 5000);
+        versionRetryT = setTimeout(() => { if (!document.hidden) checkUpdates(); }, 5000);
       }
       syncPendingUpdateFromServer(r.pending_update || null, r.update_error || null, { version: r.version, build });
       noteBuild(build);
       renderUpdateEntry();
     } catch {}
   }
-  setInterval(checkUpdates, 30 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) checkUpdates(); }, 30 * 60 * 1000);
 
   // Clipboard API needs a secure context; plain-http LAN addresses fall back.
   async function copy(text) {

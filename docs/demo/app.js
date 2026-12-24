@@ -3307,9 +3307,9 @@
     const HANDOVER_GRACE_MS = 2500, FORCE_DEBOUNCE_MS = 1000;
     const SLIM_SUPER_RE = /"(?:pinned|workers|entries|topics|threads|ended_worker_index)_unchanged"\s*:\s*true|"(?:topics|workers)_patch"\s*:/;
 
-    let closed = false, leader = false, stealing = false;
+    let closed = false, suspended = false, leader = false, stealing = false;
     let mode = hasWebLocks() ? "locks" : "heartbeat";
-    let readyState = CONNECTING, epoch = 0, leaderId = "";
+    let readyState = CONNECTING, epoch = 0, leaderId = "", lockGen = 0;
     let lastContactAt = bornAt, lastActivityAt = bornAt, lastReconnectAt = 0, syncAt = 0;
     let lockAbort = null, releaseLock = null, bestClaim = null, es = null;
     let hbTimer = 0, watchTimer = 0, claimTimer = 0, probeTimer = 0, handoverTimer = 0;
@@ -3317,7 +3317,7 @@
     const listeners = new Map();
 
     const safePost = (msg) => {
-      if (closed || !bc) return;
+      if (closed || suspended || !bc) return;
       try { bc.postMessage(msg); } catch {}
     };
     const readLease = () => {
@@ -3327,7 +3327,7 @@
       } catch { return null; }
     };
     const writeLease = () => {
-      if (mode !== "heartbeat" || !leader || closed || typeof localStorage === "undefined") return;
+      if (mode !== "heartbeat" || !leader || closed || suspended || typeof localStorage === "undefined") return;
       try { localStorage.setItem(leaseKey, JSON.stringify({ id: tabId, ep: epoch, exp: Date.now() + LEASE_TTL_MS })); } catch {}
     };
     const clearLease = () => {
@@ -3345,11 +3345,11 @@
       return out;
     };
     const emitLocal = (type, evObj) => {
-      if (closed) return;
+      if (closed || suspended) return;
       const set = listeners.get(type);
       if (!set || !set.size) return;
       for (const fn of [...set]) {
-        if (closed) return;
+        if (closed || suspended) return;
         try { fn(evObj); } catch {}
       }
     };
@@ -3380,7 +3380,7 @@
     const releaseLeadership = (sendBye) => {
       if (hbTimer) { clearInterval(hbTimer); hbTimer = 0; }
       closeNativeES();
-      if (!leader) return;
+      if (!leader) { dropHeldLock(); return; }
       const ep = epoch;
       leader = false;
       clearLease();
@@ -3388,19 +3388,19 @@
       dropHeldLock();
     };
     const fireOpen = () => {
-      if (closed) return;
+      if (closed || suspended) return;
       readyState = OPEN;
       lastActivityAt = Date.now();
       if (handoverTimer) { clearTimeout(handoverTimer); handoverTimer = 0; }
       try { handle.onopen?.({ type: "open" }); } catch {}
     };
     const fireError = (nextRs) => {
-      if (closed) return;
+      if (closed || suspended) return;
       readyState = typeof nextRs === "number" ? nextRs : CONNECTING;
       try { handle.onerror?.({ type: "error" }); } catch {}
     };
     const postHeartbeat = () => {
-      if (closed || !leader) return;
+      if (closed || suspended || !leader) return;
       writeLease();
       safePost({ t: "hb", id: tabId, ep: epoch, rs: readyState, act: lastActivityAt, etags: currentEtags() });
     };
@@ -3414,7 +3414,7 @@
     );
 
     const openLeaderES = () => {
-      if (closed || !leader) return;
+      if (closed || suspended || !leader) return;
       closeNativeES();
       const url = buildUrl();
       prevEtags = Object.create(null);
@@ -3438,7 +3438,7 @@
 
       for (const evType of eventTypes) {
         cur.addEventListener(evType, (e) => {
-          if (closed || !leader || es !== cur) return;
+          if (closed || suspended || !leader || es !== cur) return;
           lastActivityAt = Date.now();
           const data = typeof e?.data === "string" ? e.data : "";
           const rawLid = (evType !== "quota" && e?.lastEventId) ? String(e.lastEventId) : "";
@@ -3455,12 +3455,12 @@
         });
       }
       cur.onopen = () => {
-        if (closed || !leader || es !== cur) return;
+        if (closed || suspended || !leader || es !== cur) return;
         fireOpen();
         postHeartbeat();
       };
       cur.onerror = () => {
-        if (closed || !leader || es !== cur) return;
+        if (closed || suspended || !leader || es !== cur) return;
         const rs = typeof cur.readyState === "number" ? cur.readyState : CONNECTING;
         fireError(rs);
         safePost({ t: "err", id: tabId, ep: epoch, rs });
@@ -3468,7 +3468,7 @@
     };
 
     const stepDown = (newLeaderId, newEpoch, leaderRs) => {
-      if (closed) return;
+      if (closed || suspended) return;
       clearWaitTimers();
       releaseLeadership(false);
       leaderId = newLeaderId || "";
@@ -3480,7 +3480,7 @@
     };
 
     const becomeLeader = () => {
-      if (closed) { dropHeldLock(); return; }
+      if (closed || suspended) { dropHeldLock(); return; }
       clearWaitTimers();
       leader = true;
       epoch = Math.max(epoch, Date.now()) + 1;
@@ -3493,7 +3493,7 @@
     };
 
     const requestSync = (force = false) => {
-      if (closed || leader) return;
+      if (closed || suspended || leader) return;
       const now = Date.now();
       if (!force && syncAt > 0 && (now - syncAt) < 400) return;
       syncAt = now;
@@ -3509,7 +3509,7 @@
     };
 
     const handleSyncRequest = (msg) => {
-      if (closed || !leader || !msg?.from || msg.from === tabId) return;
+      if (closed || suspended || !leader || !msg?.from || msg.from === tabId) return;
       const reqEtags = msg.etags && typeof msg.etags === "object" ? msg.etags : {};
       const myEtags = currentEtags();
       const snapshots = [];
@@ -3541,7 +3541,7 @@
     };
 
     const startClaim = () => {
-      if (closed || leader || bestClaim) return;
+      if (closed || suspended || leader || bestClaim) return;
       const mine = { id: tabId, vis: isHidden() ? 0 : 1, ts: bornAt };
       bestClaim = mine;
       safePost({ t: "claim", ...mine });
@@ -3549,18 +3549,18 @@
         claimTimer = 0;
         const winner = bestClaim;
         bestClaim = null;
-        if (closed || leader) return;
+        if (closed || suspended || leader) return;
         if (winner?.id === tabId) becomeLeader();
         else lastContactAt = Date.now();
       }, CLAIM_WAIT_MS);
     };
 
     const probeLeader = () => {
-      if (closed || leader || probeTimer || bestClaim) return;
+      if (closed || suspended || leader || probeTimer || bestClaim) return;
       safePost({ t: "ping", from: tabId });
       probeTimer = setTimeout(() => {
         probeTimer = 0;
-        if (closed || leader) return;
+        if (closed || suspended || leader) return;
         // Only a visible tab may steal a frozen Web Lock; normal close/crash
         // releases the lock automatically to the next queued tab.
         if (mode === "locks" && hasWebLocks()) {
@@ -3572,7 +3572,7 @@
     };
 
     const enterHeartbeatMode = () => {
-      if (closed) return;
+      if (closed || suspended) return;
       mode = "heartbeat";
       abortLockWait();
       stealing = false;
@@ -3588,7 +3588,7 @@
     };
 
     const requestWebLock = (steal) => {
-      if (closed) return;
+      if (closed || suspended) return;
       if (!hasWebLocks()) { enterHeartbeatMode(); return; }
       if (steal) {
         if (stealing || isHidden()) return;
@@ -3597,12 +3597,13 @@
       } else if (lockAbort || leader || stealing) {
         return;
       }
+      const g = ++lockGen;
       // Web Locks spec forbids combining `signal` with `steal: true`.
       const ac = (!steal && typeof AbortController === "function") ? new AbortController() : null;
       if (ac) lockAbort = ac;
       const settle = () => {
         if (ac && lockAbort === ac) lockAbort = null;
-        if (steal) stealing = false;
+        if (steal && g === lockGen) stealing = false;
       };
       const lockOpts = steal
         ? { mode: "exclusive", steal: true }
@@ -3611,7 +3612,7 @@
       try {
         req = navigator.locks.request(channelName, lockOpts, () => {
           settle();
-          if (closed) return;
+          if (closed || suspended || g !== lockGen) return;
           return new Promise((resolve) => {
             releaseLock = resolve;
             becomeLeader();
@@ -3624,7 +3625,7 @@
       }
       req?.catch?.((err) => {
         settle();
-        if (closed) return;
+        if (closed || suspended || g !== lockGen) return;
         if (err?.name === "AbortError") {
           // Aborted by close/freeze/steal: stay in locks mode; if our held
           // lock was stolen by another tab, step down immediately.
@@ -3664,7 +3665,7 @@
     };
 
     bc.onmessage = (event) => {
-      if (closed) return;
+      if (closed || suspended) return;
       const msg = event?.data;
       if (!msg || typeof msg !== "object" || msg.id === tabId) return;
       const now = Date.now();
@@ -3707,7 +3708,7 @@
           if (handoverTimer) clearTimeout(handoverTimer);
           handoverTimer = setTimeout(() => {
             handoverTimer = 0;
-            if (!closed && !leader && !leaderId) fireError(CONNECTING);
+            if (!closed && !suspended && !leader && !leaderId) fireError(CONNECTING);
           }, HANDOVER_GRACE_MS);
           if (mode === "locks") requestWebLock(false);
           else startClaim();
@@ -3761,14 +3762,14 @@
     };
 
     const onFreeze = () => {
-      if (closed) return;
+      if (closed || suspended) return;
       clearWaitTimers();
       abortLockWait();
       releaseLeadership(true);
       leaderId = "";
     };
     const onResume = () => {
-      if (closed || leader) return;
+      if (closed || suspended || leader) return;
       if (mode === "locks") requestWebLock(false);
       probeLeader();
     };
@@ -3778,13 +3779,38 @@
       try { document.addEventListener("resume", onResume); } catch {}
     }
 
+    const startWatch = () => {
+      if (watchTimer || closed || suspended) return;
+      watchTimer = setInterval(() => {
+        if (closed || suspended || leader || isHidden()) return;
+        if (Date.now() - lastContactAt > (mode === "locks" ? LOCK_SILENT_MS : FALLBACK_SILENT_MS)) probeLeader();
+      }, WATCH_MS);
+    };
+    const start = () => {
+      if (closed || suspended) return;
+      startWatch();
+      if (mode === "locks") {
+        requestWebLock(false);
+        // Fast-path sync when joining an existing OPEN Leader (avoid waiting 8s for hb).
+        if (!probeTimer) {
+          probeTimer = setTimeout(() => {
+            probeTimer = 0;
+            if (!closed && !suspended && !leader && !leaderId) probeLeader();
+          }, 25);
+        }
+      } else {
+        enterHeartbeatMode();
+      }
+    };
+
     const handle = {
       _isShared: true,
       get isClosed() { return closed; },
-      get isLeader() { return leader && !closed; },
-      get isSharedFollower() { return !leader && !closed; },
+      get isSuspended() { return suspended && !closed; },
+      get isLeader() { return leader && !closed && !suspended; },
+      get isSharedFollower() { return !leader && !closed && !suspended; },
       get electionMode() { return mode; },
-      get readyState() { return closed ? CLOSED : readyState; },
+      get readyState() { return (closed || suspended) ? CLOSED : readyState; },
       get lastActivityAt() { return lastActivityAt; },
       onopen: null,
       onerror: null,
@@ -3796,12 +3822,12 @@
       },
       removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
       probeLeader() {
-        if (closed) return;
+        if (closed || suspended) return;
         if (leader) { if (!es || es.readyState === CLOSED) openLeaderES(); else postHeartbeat(); return; }
         probeLeader();
       },
       forceReconnect(force = true) {
-        if (closed) return;
+        if (closed || suspended) return;
         const now = Date.now();
         if (leader) {
           if ((now - lastReconnectAt) < FORCE_DEBOUNCE_MS && (!force || (es && es.readyState !== CLOSED))) return;
@@ -3813,10 +3839,31 @@
         safePost({ t: "reconnect", from: tabId, force: !!force });
         if (force) probeLeader();
       },
+      suspend() {
+        if (closed || suspended) return;
+        suspended = true;
+        readyState = CLOSED;
+        lockGen++;
+        stealing = false;
+        clearWaitTimers();
+        abortLockWait();
+        if (watchTimer) { clearInterval(watchTimer); watchTimer = 0; }
+        releaseLeadership(true);
+        leaderId = "";
+      },
+      resume() {
+        if (closed || !suspended) return;
+        suspended = false;
+        readyState = CONNECTING;
+        lastContactAt = lastReconnectAt = Date.now();
+        start();
+      },
       close() {
         if (closed) return;
         closed = true;
+        suspended = false;
         readyState = CLOSED;
+        lockGen++;
         clearWaitTimers();
         abortLockWait();
         if (watchTimer) { clearInterval(watchTimer); watchTimer = 0; }
@@ -3832,24 +3879,7 @@
       },
     };
 
-    watchTimer = setInterval(() => {
-      if (closed || leader || isHidden()) return;
-      if (Date.now() - lastContactAt > (mode === "locks" ? LOCK_SILENT_MS : FALLBACK_SILENT_MS)) probeLeader();
-    }, WATCH_MS);
-
-    const start = () => {
-      if (closed) return;
-      if (mode === "locks") {
-        requestWebLock(false);
-        // Fast-path sync when joining an existing OPEN Leader (avoid waiting 8s for hb).
-        probeTimer = setTimeout(() => {
-          probeTimer = 0;
-          if (!closed && !leader && !leaderId) probeLeader();
-        }, 25);
-      } else {
-        enterHeartbeatMode();
-      }
-    };
+    startWatch();
     if (typeof queueMicrotask === "function") queueMicrotask(start);
     else Promise.resolve().then(start);
 
@@ -3997,6 +4027,32 @@
       boot();
     }, delay);
   }
+  function isIOSSuspendEligible() {
+    return typeof isIOSWebKit === "function" && isIOSWebKit() && isStandaloneMode();
+  }
+  function suspendBgSharedStreams() {
+    if (liveEvRetryTimer) { clearTimeout(liveEvRetryTimer); liveEvRetryTimer = 0; }
+    if (liveEvOfflineTimer) { clearTimeout(liveEvOfflineTimer); liveEvOfflineTimer = 0; }
+    try { liveEv?.suspend?.(); } catch {}
+    for (const [, r] of remote) {
+      if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
+      if (r.retryTimer) { clearTimeout(r.retryTimer); r.retryTimer = 0; }
+      try { r.es?.suspend?.(); } catch {}
+    }
+  }
+  function resumeBgSharedStreams() {
+    let resumedMain = false;
+    if (liveEv?.isSuspended) {
+      resumedMain = true;
+      try { liveEv.resume(); } catch {}
+    }
+    for (const [, r] of remote) {
+      if (r.es?.isSuspended) {
+        try { r.es.resume(); } catch {}
+      }
+    }
+    return resumedMain;
+  }
   function cancelBgAuxStreamRelease() {
     if (bgAuxReleaseTimer) { clearTimeout(bgAuxReleaseTimer); bgAuxReleaseTimer = 0; }
   }
@@ -4012,6 +4068,7 @@
       try { closeStream(); } catch {}
       try { closeWorkerDrawerStream(); } catch {}
       try { if (typeof closeExt === "function") closeExt(); } catch {}
+      if (isIOSSuspendEligible()) suspendBgSharedStreams();
     }, AUX_STREAM_BG_RELEASE_MS);
   }
   function teardownLiveStreams() {
@@ -4424,6 +4481,10 @@
         }, es.isSharedFollower ? 5300 : 5000);
       }
     };
+    if (document.hidden && isIOSSuspendEligible()) {
+      if (liveEv?.isSuspended) es.suspend();
+      else if (!bgAuxReleaseTimer) scheduleBgAuxStreamRelease();
+    }
   }
   async function loadHubs() {
     try { hubs = (await api("/api/hubs")).hubs || []; } catch { return; }
@@ -4902,13 +4963,15 @@
     return true;
   }
   function resumeStream(reason, opts = {}) {
+    const resumedMain = resumeBgSharedStreams();
     const force = !!opts?.force || reason === "watchdog" || reason === "pageshow" || reason === "online";
-    if (!force && isMainSSEHealthy()) {
+    if (!resumedMain && !force && isMainSSEHealthy()) {
       reconnectActiveAuxStreams(false);
       return;
     }
     armResumeAnchor();
-    connect({ force });
+    if (!resumedMain) connect({ force });
+    else ensureSSEWatchdog();
     reconnectActiveAuxStreams(true);
     if (reason === "online" && typeof retryBrokenThumbs === "function") retryBrokenThumbs("online");
     if (reason === "pageshow") loadHubs();
@@ -5262,7 +5325,8 @@
     // When already attached to a live shared channel, avoid tearing down the
     // channel or bouncing Web Locks leadership on routine resume/reconnect.
     if (liveEv && liveEv._isShared && !liveEv.isClosed && !opts?.recreate) {
-      if (opts?.force || liveEv.isLeader) liveEv.forceReconnect(true);
+      if (liveEv.isSuspended) liveEv.resume();
+      else if (opts?.force || liveEv.isLeader) liveEv.forceReconnect(true);
       else liveEv.probeLeader();
       ensureSSEWatchdog();
       return;
@@ -5480,14 +5544,16 @@
       cancelSessionAutoRecover();
       scheduleSessionAutoRecover();
     }
+    const resumedMain = resumeBgSharedStreams();
     const now = Date.now();
     const evHealthy = isMainSSEHealthy(now);
     const sharedFollowerHealthy = !!(liveEv?.isSharedFollower && evHealthy);
-    const needReconnect = !evHealthy || (hiddenMs >= RESUME_SSE_RECYCLE_MS && !sharedFollowerHealthy);
+    const needReconnect = resumedMain || !evHealthy || (hiddenMs >= RESUME_SSE_RECYCLE_MS && !sharedFollowerHealthy);
     const needRevalidate = needReconnect || pendingSseResync || (hydratedFromCache && !liveSuperSynced);
     if (needRevalidate) armResumeAnchor();
     if (needReconnect) {
-      connect();
+      if (!resumedMain) connect();
+      else ensureSSEWatchdog();
     } else if (sharedFollowerHealthy && hiddenMs >= 3000) {
       liveEv.probeLeader();
     }
@@ -36822,14 +36888,14 @@
         versionRetries = 0;
       } else if (versionRetries < 6) {
         versionRetries++;
-        versionRetryT = setTimeout(checkUpdates, 5000);
+        versionRetryT = setTimeout(() => { if (!document.hidden) checkUpdates(); }, 5000);
       }
       syncPendingUpdateFromServer(r.pending_update || null, r.update_error || null, { version: r.version, build });
       noteBuild(build);
       renderUpdateEntry();
     } catch {}
   }
-  setInterval(checkUpdates, 30 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) checkUpdates(); }, 30 * 60 * 1000);
 
   // Clipboard API needs a secure context; plain-http LAN addresses fall back.
   async function copy(text) {

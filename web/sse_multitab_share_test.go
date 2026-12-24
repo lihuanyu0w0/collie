@@ -213,6 +213,7 @@ function createCluster(opts = {}) {
       postMessage(data) {
         if (this.closed || this._tab.frozen || this._tab.crashed) return;
         if (data && data.t === "sync-req") bcSyncReqCount++;
+        if (data && data.t === "hb") this._tab.hbSentCount++;
         const cloned = JSON.parse(JSON.stringify(data));
         const peers = bcByName.get(this.name);
         if (!peers) return;
@@ -318,6 +319,7 @@ function createCluster(opts = {}) {
       hidden: !!tabOpts.hidden,
       _channels: new Set(),
       _esList: [],
+      hbSentCount: 0,
       quotaEvents: [],
       fetchCalls: [],
     };
@@ -375,8 +377,10 @@ function createCluster(opts = {}) {
     const useBroadcastChannel = tabOpts.broadcastChannel !== undefined ? tabOpts.broadcastChannel : (opts.broadcastChannel !== false);
 
     const nav = {
-      platform: "Linux",
-      userAgent: "Linux Chrome",
+      platform: tabOpts.platform || "Linux",
+      userAgent: tabOpts.userAgent || "Linux Chrome",
+      maxTouchPoints: tabOpts.maxTouchPoints || 0,
+      standalone: !!tabOpts.standalone,
       language: "zh-CN",
       languages: ["zh-CN"],
       clipboard: { writeText: async () => {} },
@@ -481,7 +485,11 @@ function createCluster(opts = {}) {
         setItem: (k, v) => sharedStorage.set(k, String(v)),
         removeItem: (k) => sharedStorage.delete(k),
       },
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      matchMedia: (q) => ({
+        matches: !!tabOpts.standalone && String(q || "").includes("display-mode: standalone"),
+        addEventListener() {},
+        removeEventListener() {},
+      }),
       getComputedStyle: () => ({ getPropertyValue: () => "" }),
       getSelection: () => ({ isCollapsed: true, toString: () => "" }),
       addEventListener: (t, fn) => addL(winListeners, t, fn),
@@ -564,6 +572,7 @@ function createCluster(opts = {}) {
     advanceTime,
     now: () => fakeNow,
     sharedStorage,
+    hasLockHolder: (name) => !!locksByName.get(String(name))?.holder,
     lockQueueLen: (name) => (locksByName.get(String(name))?.queue.length || 0),
     getSyncReqCount: () => bcSyncReqCount,
   };
@@ -1135,6 +1144,173 @@ async function runSuiteForBundle(label, src) {
     await cluster.advanceTime(18000);
     assert.equal(cluster.getSyncReqCount(), syncReqsAfterCatchup, label + " [12]: zero sync-req loop after Follower caught up");
     assert.equal(countSnapFetches(fol), folSnapFetchesAfterCatchup, label + " [12]: zero extra /api/super or /api/state fetches on subsequent heartbeats");
+  }
+
+  // ── 13) iOS Standalone PWA 5s background suspend / resume, <5s short-switch cancel,
+  //        iPadOS multi-window sharing preservation, checkUpdates hidden guard, & non-iOS isolation
+  {
+    const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+    const IPAD_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+    const remoteHubs = [{ key: "mac-studio", name: "Mac Studio", url: "http://10.0.0.2:7788", token: "tok-test" }];
+
+    // 13a) Single iPhone Standalone PWA: <5s short switch stays connected; >=5s suspends WebLock/SSE/hbTimer;
+    //      30m checkUpdates skips while hidden; foreground return resumes + revalidates cleanly.
+    let iosSupRev = 1;
+    const cIOS = createCluster({
+      webLocks: true,
+      broadcastChannel: true,
+      hubs: remoteHubs,
+      fetchHandler: async (url) => {
+        if (url.startsWith("/api/session")) return makeResponse({ ok: true });
+        if (url.startsWith("/api/version")) return makeResponse({ version: "v1.0.0", latest: "v1.0.0", outdated: [], machines: [] });
+        if (url.startsWith("/api/super")) {
+          return makeResponse({
+            router: { status: "idle" },
+            chat_revision: iosSupRev,
+            entries: [{ id: "e" + iosSupRev, role: "collie", text: "ios-rev-" + iosSupRev, at: "2026-12-21T07:20:00Z" }],
+            workers: [], topics: [], threads: [], ended_worker_index: [], pending: [], pinned: [], queued: 0,
+          }, { etag: '"ios-sup-' + iosSupRev + '"' });
+        }
+        if (url.startsWith("/api/state")) {
+          return makeResponse({ ok: true, agents: [], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] }, { etag: '"ios-st-1"' });
+        }
+        if (url.startsWith("/api/hubs")) return makeResponse({ hubs: remoteHubs });
+        return makeResponse({ ok: true });
+      },
+    });
+    const tIOS = cIOS.spawnTab({ src, name: "iphone-pwa", userAgent: IPHONE_UA, platform: "iPhone", standalone: true });
+    await tIOS.T.boot();
+    await cIOS.advanceTime(80);
+
+    assert.equal(tIOS.T.getLiveEv()._isShared, true, label + " [13a]: iOS standalone keeps shared SSE layer");
+    assert.equal(tIOS.T.getLiveEv().isLeader, true, label + " [13a]: iOS standalone becomes Leader");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:main"), true, label + " [13a]: main WebLock held initially");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:remote:mac-studio"), true, label + " [13a]: remote WebLock held initially");
+    const initMainES = cIOS.activeMainES()[0];
+    const initRemoteES = cIOS.activeES((u) => u.startsWith("http://10.0.0.2:7788/api/events"))[0];
+    assert.ok(initMainES && initRemoteES, label + " [13a]: main and remote EventSources open");
+
+    // Short switch (<5s): hide for 2s then return -> suspend cancelled, zero disconnect!
+    tIOS.setHidden(true);
+    await cIOS.advanceTime(2000);
+    tIOS.setHidden(false);
+    await cIOS.advanceTime(5500);
+    assert.equal(tIOS.T.getLiveEv().isSuspended, false, label + " [13a]: <5s short switch cancels suspend");
+    assert.equal(cIOS.activeMainES().length, 1, label + " [13a]: main ES stays open after <5s short switch");
+    assert.equal(cIOS.activeMainES()[0], initMainES, label + " [13a]: exact same main ES kept across <5s short switch");
+    assert.equal(cIOS.activeES((u) => u.startsWith("http://10.0.0.2:7788/api/events"))[0], initRemoteES, label + " [13a]: exact same remote ES kept across <5s short switch");
+
+    // Long background (>=5s): stays alive at 4.9s, then suspends cleanly at 5.1s!
+    tIOS.setHidden(true);
+    await cIOS.advanceTime(4900);
+    assert.equal(tIOS.T.getLiveEv().isSuspended, false, label + " [13a]: not yet suspended at 4.9s");
+    assert.equal(cIOS.activeMainES().length, 1, label + " [13a]: main ES still open at 4.9s");
+    await cIOS.advanceTime(200);
+    assert.equal(tIOS.T.getLiveEv().isSuspended, true, label + " [13a]: main shared handle suspended after 5s");
+    assert.equal(tIOS.T.getLiveEv().isClosed, false, label + " [13a]: suspended handle is not permanently closed");
+    assert.equal(tIOS.T.getLiveEv().readyState, 2, label + " [13a]: suspended handle reports CLOSED readyState");
+    assert.equal(tIOS.T.getRemote().get("mac-studio")?.es?.isSuspended, true, label + " [13a]: remote Hub handle suspended after 5s");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:main"), false, label + " [13a]: main WebLock released on suspend");
+    assert.equal(cIOS.lockQueueLen("collie:sse:v1:main"), 0, label + " [13a]: main WebLock queue empty on suspend");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:remote:mac-studio"), false, label + " [13a]: remote WebLock released on suspend");
+    assert.equal(cIOS.activeMainES().length, 0, label + " [13a]: main native EventSource closed on suspend");
+    assert.equal(cIOS.activeES((u) => u.startsWith("http://10.0.0.2:7788/api/events")).length, 0, label + " [13a]: remote native EventSource closed on suspend");
+    assert.equal(tIOS.T.getSseOffline(), false, label + " [13a]: clean suspend does not flash offline");
+
+    // Verify hbTimer stopped, stray background retries blocked, and 30m checkUpdates skipped while hidden.
+    const hbWhileSuspended = tIOS.hbSentCount;
+    const totalESWhileSuspended = cIOS.esAll.length;
+    const verFetchesBefore = tIOS.fetchCalls.filter((c) => c.url.startsWith("/api/version")).length;
+    tIOS.T.getLiveEv().forceReconnect(true);
+    tIOS.T.getLiveEv().probeLeader();
+    for (let i = 0; i < 4; i++) {
+      await cIOS.advanceTime(8 * 60 * 1000);
+    }
+    assert.equal(tIOS.hbSentCount, hbWhileSuspended, label + " [13a]: hbTimer stopped (zero BroadcastChannel heartbeats while suspended)");
+    assert.equal(cIOS.esAll.length, totalESWhileSuspended, label + " [13a]: zero background EventSource retries while suspended");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:main"), false, label + " [13a]: main WebLock stays released while suspended");
+    assert.equal(tIOS.fetchCalls.filter((c) => c.url.startsWith("/api/version")).length, verFetchesBefore, label + " [13a]: 30m checkUpdates skipped while document.hidden");
+
+    // Foreground return: resumes immediately (even if focus fires right after visibilitychange) and revalidates!
+    iosSupRev = 2;
+    tIOS.setHidden(false);
+    await cIOS.advanceTime(5);
+    tIOS.dispatchWin("focus");
+    await cIOS.advanceTime(120);
+    assert.equal(tIOS.T.getLiveEv().isSuspended, false, label + " [13a]: main handle resumed on foreground return");
+    assert.equal(tIOS.T.getLiveEv().isLeader, true, label + " [13a]: main handle re-acquired leadership on return");
+    assert.equal(tIOS.T.getLiveEv().readyState, 1, label + " [13a]: main handle OPEN after resume");
+    assert.equal(tIOS.T.getRemote().get("mac-studio")?.es?.isSuspended, false, label + " [13a]: remote handle resumed on return");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:main"), true, label + " [13a]: main WebLock re-acquired on return");
+    assert.equal(cIOS.hasLockHolder("collie:sse:v1:remote:mac-studio"), true, label + " [13a]: remote WebLock re-acquired on return");
+    assert.equal(cIOS.activeMainES().length, 1, label + " [13a]: strictly 1 main ES opened on resume (no focus double-open)");
+    assert.equal(cIOS.activeES((u) => u.startsWith("http://10.0.0.2:7788/api/events")).length, 1, label + " [13a]: strictly 1 remote ES opened on resume");
+    assert.equal(tIOS.T.getSup().chat_revision, 2, label + " [13a]: silentRevalidateOnResume caught up to rev 2");
+
+    // Resumed handle still delivers live SSE frames to existing listeners.
+    cIOS.activeMainES()[0].emit("super", {
+      router: { status: "idle" },
+      chat_revision: 3,
+      entries: [{ id: "e3", role: "collie", text: "ios-live-3", at: "2026-12-21T07:55:00Z" }],
+      workers: [], topics: [], threads: [], ended_worker_index: [], pending: [], pinned: [], queued: 0,
+    }, '"ios-sup-3"');
+    await cIOS.flushMicrotasks(20);
+    assert.equal(tIOS.T.getSup().chat_revision, 3, label + " [13a]: resumed handle preserved SSE event listeners");
+
+    // 13b) iPadOS Standalone multi-window (Stage Manager / Split View) preserves shared single connection
+    //      and hands off leadership smoothly when one window backgrounds for 5s.
+    const cIPad = createCluster({ webLocks: true, broadcastChannel: true });
+    const ipad1 = cIPad.spawnTab({ src, name: "ipad-1", userAgent: IPAD_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: true });
+    const ipad2 = cIPad.spawnTab({ src, name: "ipad-2", userAgent: IPAD_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: true });
+    await Promise.all([ipad1.T.boot(), ipad2.T.boot()]);
+    await cIPad.advanceTime(80);
+    assert.equal(cIPad.activeMainES().length, 1, label + " [13b]: 2 iPadOS standalone windows share strictly 1 main ES");
+
+    const ipadLead = ipad1.T.getLiveEv().isLeader ? ipad1 : ipad2;
+    const ipadFol = ipadLead === ipad1 ? ipad2 : ipad1;
+    ipadLead.setHidden(true);
+    await cIPad.advanceTime(5100);
+    assert.equal(ipadLead.T.getLiveEv().isSuspended, true, label + " [13b]: hidden iPad window suspended after 5s");
+    assert.equal(ipadFol.T.getLiveEv().isLeader, true, label + " [13b]: visible iPad window smoothly took over leadership");
+    assert.equal(cIPad.activeMainES().length, 1, label + " [13b]: still strictly 1 active main ES during iPad handoff");
+    assert.equal(cIPad.lockQueueLen("collie:sse:v1:main"), 0, label + " [13b]: suspended iPad window does not stay queued on WebLock");
+
+    // Bring suspended iPad window back -> rejoins as Follower sharing ipadFol's single connection!
+    ipadLead.setHidden(false);
+    await cIPad.advanceTime(120);
+    assert.equal(ipadLead.T.getLiveEv().isSuspended, false, label + " [13b]: returning iPad window resumed");
+    assert.equal(ipadLead.T.getLiveEv().isSharedFollower, true, label + " [13b]: returning iPad window rejoined as Follower");
+    assert.equal(ipadLead.T.getLiveEv().readyState, 1, label + " [13b]: returning iPad window OPEN via sibling Leader");
+    assert.equal(cIPad.activeMainES().length, 1, label + " [13b]: both iPad windows still share strictly 1 main ES");
+    cIPad.activeMainES()[0].emit("super", {
+      router: { status: "idle" },
+      chat_revision: 4,
+      entries: [{ id: "e4", role: "collie", text: "ipad-shared-4", at: "2026-12-21T08:00:00Z" }],
+      workers: [], topics: [], threads: [], ended_worker_index: [], pending: [], pinned: [], queued: 0,
+    }, '"ipad-4"');
+    await cIPad.flushMicrotasks(20);
+    assert.equal(ipadLead.T.getSup().chat_revision, 4, label + " [13b]: rejoined iPad Follower received live broadcast");
+
+    // 13c) Non-iOS standalone (Desktop PWA) and non-standalone iOS Safari are NOT suspended after 5s.
+    const cDesk = createCluster({ webLocks: true, broadcastChannel: true });
+    const tDeskPWA = cDesk.spawnTab({ src, name: "desk-pwa", platform: "Linux", userAgent: "Linux Chrome", standalone: true });
+    await tDeskPWA.T.boot();
+    await cDesk.advanceTime(80);
+    tDeskPWA.setHidden(true);
+    await cDesk.advanceTime(6000);
+    assert.equal(tDeskPWA.T.getLiveEv().isSuspended, false, label + " [13c]: non-iOS standalone PWA is unaffected");
+    assert.equal(cDesk.hasLockHolder("collie:sse:v1:main"), true, label + " [13c]: non-iOS standalone keeps WebLock");
+    assert.equal(cDesk.activeMainES().length, 1, label + " [13c]: non-iOS standalone keeps main ES");
+
+    const cIOSTab = createCluster({ webLocks: true, broadcastChannel: true });
+    const tIOSTab = cIOSTab.spawnTab({ src, name: "ios-browser-tab", platform: "iPhone", userAgent: IPHONE_UA, standalone: false });
+    await tIOSTab.T.boot();
+    await cIOSTab.advanceTime(80);
+    tIOSTab.setHidden(true);
+    await cIOSTab.advanceTime(6000);
+    assert.equal(tIOSTab.T.getLiveEv().isSuspended, false, label + " [13c]: non-standalone iOS Safari tab is unaffected");
+    assert.equal(cIOSTab.hasLockHolder("collie:sse:v1:main"), true, label + " [13c]: non-standalone iOS Safari keeps WebLock");
+    assert.equal(cIOSTab.activeMainES().length, 1, label + " [13c]: non-standalone iOS Safari keeps main ES");
   }
 }
 
