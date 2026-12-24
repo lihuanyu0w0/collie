@@ -1453,3 +1453,132 @@ func TestSearchFTSTopicColdRecallAndTopicViewIndex(t *testing.T) {
 		t.Fatalf("fast-path superTopicView query plan did not use entries_topic_at:\n%s", plan.String())
 	}
 }
+
+func TestSearchTopicExcludesEventsAndCleansLegacyPseudoTopics(t *testing.T) {
+	t.Parallel()
+	sp, db, call := newPendingTestEnv(t)
+	base := time.Now().UTC().Add(-2 * time.Hour)
+
+	sp.mu.Lock()
+	sp.st.Entries = []*Entry{
+		{
+			ID:     "e1",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "event-only-pseudo",
+			Ref:    "peer:pal-1:event-only-pseudo",
+			Text:   "sent receipt only",
+			At:     base,
+		},
+		{
+			ID:     "e2",
+			Role:   "user",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Text:   "real user question",
+			At:     base.Add(1 * time.Minute),
+		},
+		{
+			ID:     "e3",
+			Role:   "collie",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Text:   "real collie reply",
+			At:     base.Add(2 * time.Minute),
+		},
+		{
+			ID:     "e4",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Ref:    "peer:pal-1:mixed-real-topic",
+			Text:   "newer system receipt",
+			At:     base.Add(10 * time.Minute),
+		},
+	}
+	sp.st.Threads = map[string]*Thread{
+		"peer:pal-1:sync": {ID: "peer:pal-1:sync", Title: "Peer Sync Thread", LastAt: base},
+	}
+	docs := searchDocsForTopics(sp.st)
+	sp.mu.Unlock()
+
+	foundMixed := false
+	for _, d := range docs {
+		if d.DocID == "topic:event-only-pseudo" {
+			t.Fatalf("searchDocsForTopics must exclude event-only pseudo-topic: %+v", d)
+		}
+		if d.DocID == "topic:mixed-real-topic" {
+			foundMixed = true
+			var route struct {
+				Entry string `json:"entry"`
+			}
+			if err := json.Unmarshal([]byte(d.RouteJSON), &route); err != nil {
+				t.Fatalf("decode route_json: %v", err)
+			}
+			if route.Entry != "e3" {
+				t.Fatalf("mixed topic route entry = %q, want e3 (not newer event e4)", route.Entry)
+			}
+		}
+	}
+	if !foundMixed {
+		t.Fatalf("expected mixed-real-topic in searchDocsForTopics")
+	}
+
+	// Simulate an upgraded legacy DB: mark previous v2 complete, clear v3 marker,
+	// and seed a stale event-only pseudo-topic + a valid peer thread doc.
+	sp.mu.Lock()
+	sp.dirty = true
+	sp.mu.Unlock()
+	sp.flush()
+
+	if err := indexSearchDocs(db, []searchDoc{
+		(searchDoc{
+			DocID:     "topic:event-only-pseudo",
+			Kind:      searchKindTopic,
+			Title:     "event-only-pseudo",
+			Body:      "event-only-pseudo",
+			RouteJSON: `{"scope":"topic","topic":"event-only-pseudo","entry":"e1","thread":"chat:main"}`,
+			TS:        base.UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+		searchDocForThread(&Thread{ID: "peer:pal-1:sync", Title: "Peer Sync Thread"}),
+	}); err != nil {
+		t.Fatalf("seed legacy search docs: %v", err)
+	}
+	_, _ = db.Exec(`DELETE FROM kv WHERE k=?`, searchBackfillMarker)
+	_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES('search_index_v2','done') ON CONFLICT(k) DO UPDATE SET v=excluded.v`)
+
+	sp.runSearchBackfill()
+
+	var marker string
+	if err := db.QueryRow(`SELECT v FROM kv WHERE k=?`, searchBackfillMarker).Scan(&marker); err != nil || marker != "done" {
+		t.Fatalf("expected %s=done after backfill, got %q err=%v", searchBackfillMarker, marker, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:event-only-pseudo'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("legacy event-only pseudo-topic should be deleted, count=%d err=%v", count, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:thread:peer:pal-1:sync'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("peer thread topic doc must be preserved, count=%d err=%v", count, err)
+	}
+
+	var mixedRoute string
+	if err := db.QueryRow(`SELECT route_json FROM search_docs WHERE doc_id='topic:mixed-real-topic'`).Scan(&mixedRoute); err != nil {
+		t.Fatalf("query mixed topic route: %v", err)
+	}
+	var route struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.Unmarshal([]byte(mixedRoute), &route); err != nil {
+		t.Fatalf("unmarshal mixedRoute: %v", err)
+	}
+	if route.Entry != "e3" {
+		t.Fatalf("backfilled mixed topic route entry = %q, want e3", route.Entry)
+	}
+
+	// Opening the mixed topic via the route entry succeeds directly with HTTP 200 (no 404).
+	rec := call("GET", "/api/super/topics/view?entry="+url.QueryEscape(route.Entry), nil)
+	if rec.Code != 200 {
+		t.Fatalf("open topic via route entry %s = %d, want 200: %s", route.Entry, rec.Code, rec.Body.String())
+	}
+}

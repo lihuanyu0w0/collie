@@ -324,6 +324,14 @@ type topicAgg struct {
 	ts, entryTS          int64
 }
 
+func isTopicAggRole(role string) bool {
+	return role == "user" || role == "collie"
+}
+
+func isTopicAggEntry(e *Entry) bool {
+	return e != nil && e.ID != "" && isTopicAggRole(e.Role)
+}
+
 func addTopicAgg(aggs map[string]*topicAgg, topic string, at time.Time, thread, entry string) {
 	topic = cleanTopic(topic)
 	if topic == "" {
@@ -383,7 +391,7 @@ func searchDocsForTopics(st *State) []searchDoc {
 	}
 	aggs := map[string]*topicAgg{}
 	for _, e := range st.Entries {
-		if e != nil {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
@@ -564,7 +572,9 @@ func (snap searchStateSnapshot) candidateDocIDs() []string {
 	for i := range snap.entries {
 		e := &snap.entries[i]
 		add("entry:" + e.ID)
-		add(topicDocID(e.Topic))
+		if isTopicAggEntry(e) {
+			add(topicDocID(e.Topic))
+		}
 	}
 	for i := range snap.workers {
 		w := &snap.workers[i]
@@ -729,7 +739,7 @@ func (sp *Super) syncPendingSearchDocs() {
 	aggs := map[string]*topicAgg{}
 	for i := range snap.entries {
 		e := &snap.entries[i]
-		if e.ID != "" {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
@@ -1046,7 +1056,7 @@ type searchFileWatermark struct {
 
 // ---------------------------------------------------------------- backfill
 
-const searchBackfillMarker = "search_index_v2"
+const searchBackfillMarker = "search_index_v3"
 
 func (sp *Super) startSearchBackfill() {
 	if sp == nil || sp.db == nil {
@@ -1228,7 +1238,9 @@ func (sp *Super) backfillEntries(aggs map[string]*topicAgg, pinned map[string]bo
 			if !ok {
 				continue
 			}
-			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
+			if isTopicAggEntry(e) {
+				addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
+			}
 			if !searchEntryIndexable(e) {
 				continue
 			}
@@ -1343,9 +1355,15 @@ func (sp *Super) backfillWorkersAndTopics(aggs map[string]*topicAgg) error {
 	return nil
 }
 
-// backfillTopicDocs indexes the aggregated historical topic vocabulary.
+// backfillTopicDocs indexes the aggregated historical topic vocabulary and
+// removes stale topic:* docs (e.g. legacy event-only pseudo-topics) while
+// preserving peer thread docs (topic:thread:*).
 func (sp *Super) backfillTopicDocs(aggs map[string]*topicAgg) error {
 	docs := topicDocsFromAggs(aggs)
+	keep := make(map[string]bool, len(aggs))
+	for key := range aggs {
+		keep["topic:"+key] = true
+	}
 	for start := 0; start < len(docs); start += 500 {
 		if sp.searchStopped() {
 			return errSearchBackfillStopped
@@ -1358,6 +1376,45 @@ func (sp *Super) backfillTopicDocs(aggs map[string]*topicAgg) error {
 			return err
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	rows, err := sp.db.Query(`SELECT doc_id FROM search_docs WHERE kind=? AND doc_id LIKE 'topic:%' AND doc_id NOT LIKE 'topic:thread:%'`, searchKindTopic)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[id] {
+			stale = append(stale, id)
+		}
+	}
+	rows.Close()
+	for start := 0; start < len(stale); start += 200 {
+		if sp.searchStopped() {
+			return errSearchBackfillStopped
+		}
+		end := start + 200
+		if end > len(stale) {
+			end = len(stale)
+		}
+		tx, err := sp.db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, id := range stale[start:end] {
+			if err := deleteSearchDoc(tx, id); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	return nil
 }

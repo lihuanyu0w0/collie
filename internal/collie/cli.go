@@ -2479,7 +2479,7 @@ func reorderFlagsFirst(args []string, valueFlags map[string]bool) []string {
 func parsePeerSend(args []string, in io.Reader, tty bool) (peerID string, body map[string]any, err error) {
 	fs := newCLIFlagSet("peer send", os.Stdout, os.Stderr, "")
 	to := fs.String("to", "", "target peer id (optional if passed as first positional arg; see `collie peer ls`)")
-	topic := fs.String("topic", "", "topic id or display label (e.g. checkout-timeout; also stamps chat:main receipt topic)")
+	topic := fs.String("topic", "", "topic id or display label (e.g. checkout-timeout; routes the peer thread)")
 	kind := fs.String("kind", "", "message kind: ask | assist | fyi | reply | ack (legacy alias: handoff)")
 	inReplyTo := fs.String("in-reply-to", "", "peer message id this replies to")
 	subject := fs.String("subject", "", "short subject line")
@@ -2530,7 +2530,6 @@ func parsePeerSend(args []string, in io.Reader, tty bool) (peerID string, body m
 	}
 	if v := strings.TrimSpace(*topic); v != "" {
 		payload["topic_id"] = v
-		payload["topic"] = v
 	}
 	if k != "" {
 		payload["kind"] = k

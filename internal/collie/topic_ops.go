@@ -1023,7 +1023,7 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			p.rootID = it.id
 			p.rootAt = it.at
 		}
-		if !req.DryRun {
+		if !req.DryRun && isTopicAggRole(it.role) {
 			addTopicAgg(p.aggs, topic, it.at, it.thread, it.id)
 		}
 	}); err != nil {

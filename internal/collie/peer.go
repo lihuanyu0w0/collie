@@ -4328,7 +4328,6 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		}
 	}
 	topicID = normalizePeerTopicID(topicID, subject)
-	receiptTopic := cleanTopic(req.Topic)
 	if subject == "" {
 		subject = clip(oneLine(bodyText), 80)
 	}
@@ -4434,9 +4433,6 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			}
 			receipt := formatPeerOutboundReceiptWithOptions(kind, p.Name, subject, !online, autoApproved)
 			e := pm.sp.addEntryLocked("event", mainThread, receipt, thread, "done")
-			if receiptTopic != "" {
-				e.Topic = receiptTopic
-			}
 			entryID = e.ID
 			pm.sp.mu.Unlock()
 		}
@@ -4529,9 +4525,6 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 				}
 				receipt := formatPeerOutboundReceiptWithOptions(kind, p.Name, subject, false, autoApproved)
 				e := pm.sp.addEntryLocked("event", mainThread, receipt, thread, "done")
-				if receiptTopic != "" {
-					e.Topic = receiptTopic
-				}
 				entryID = e.ID
 				pm.sp.mu.Unlock()
 			}

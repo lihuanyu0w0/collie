@@ -599,7 +599,7 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State, nextSearch map[string]s
 		if json.Unmarshal([]byte(data), &e) != nil {
 			continue
 		}
-		if stale[topicDocID(e.Topic)] {
+		if stale[topicDocID(e.Topic)] && isTopicAggEntry(&e) {
 			addTopicAgg(topics, e.Topic, e.At, e.Thread, e.ID)
 		}
 		for _, d := range searchDocsForEntryFiles(&e) {

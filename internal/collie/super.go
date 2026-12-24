@@ -1119,7 +1119,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		aggs[k] = &cpAgg
 	}
 	for _, e := range st.Entries {
-		if e != nil {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
