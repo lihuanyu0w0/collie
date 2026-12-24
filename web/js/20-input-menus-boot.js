@@ -4250,6 +4250,11 @@
         title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
         updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
         waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
+        allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+        formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
+        highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
+        normalizeTopicKey, parseTaskStatusPrefix, resolveVisibleEntryId, sepTime,
+        splitUserAttachmentBlock, toValidTs,
       },
       s: {
         get view() { return view; }, set view(v) { view = v; },

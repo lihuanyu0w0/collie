@@ -17,7 +17,7 @@
     const cur = String(todo.current || "").trim() || (done >= total ? tx("worker.todoAllDone") : "");
     const text = cur ? `${ratio} · ${cur}` : ratio;
     const html = cur ? `<span class="sub-todo-ratio">${esc(ratio)}</span> · ${esc(cur)}` : `<span class="sub-todo-ratio">${esc(ratio)}</span>`;
-    return { text, html };
+    return { text, html, ratio, cur };
   }
   function formatSidebarQueueCue(v, supW, effStatus) {
     const note = String(v?.note || supW?.note || "").trim();
@@ -32,6 +32,30 @@
       return { text, html: `<span class="sub-queue">${esc(text)}</span>` };
     }
     return null;
+  }
+  function computeSideEngMode(items, r) {
+    const ck = (k) => { k = String(k || "").trim().toLowerCase(); return KIND_GLYPH_ALIAS[k] || k; };
+    const cm = (x) => { x = String(x?.run?.[0] || x?.model || "").trim().toLowerCase(); return x === "default" ? "" : x; };
+    const rK = ck(r?.kind), rM = cm(r), es = new Set(), ms = new Set();
+    let dE = 0, dM = 0;
+    for (const x of items || []) {
+      const w = x?.pane_id && x.is_agent && x.name !== ROUTER ? findWorkerForAgent(x) : 0;
+      const k = ck((w?.kind && !KIND_LABEL[w.kind] && w.kind !== x?.kind) ? w.kind : (x?.kind || w?.kind));
+      const m = cm(x) || cm(w);
+      if (k && (es.add(k), rK && k !== rK)) dE = 1;
+      if (m && (ms.add(m), rM && m !== rM)) dM = 1;
+    }
+    const showE = es.size > 1 || !!dE, showM = ms.size > 1 || !!dM;
+    return { show: showE || showM, showE, showM };
+  }
+  function sideEngShort(kind, modelName, mode) {
+    if (!mode?.show) return "";
+    const e = engineDisplayName(kind);
+    let m = String(modelName || "").trim();
+    if (e === "Antigravity") m = m.replace(/^Gemini\s+/i, "");
+    else if (e === "Codex") m = m.replace(/\s+Codex$/i, "");
+    else if (e && m.toLowerCase().startsWith(e.toLowerCase() + " ")) m = m.slice(e.length + 1).trim();
+    return mode.showE && mode.showM ? [e, m].filter(Boolean).join(" · ") : mode.showE ? e : (m || e);
   }
   function itemSpec(v, workerThreadMap = null, allEntries = null, opts = null) {
     const isRealAgent = v.is_agent && v.name !== ROUTER;
@@ -108,6 +132,10 @@
     let subCls = sumText ? "sub item-sum" : "sub";
     let subText = isLiveSlim ? "" : (sumText || sub);
     let subTitle = isLiveSlim ? "" : (sumFull || (isRealAgent && !sumText ? tipMeta : ""));
+    const engTag = isRealAgent && opts?.engMode?.show ? sideEngShort(effKind, engBadge.modelName, opts.engMode) : "";
+    const engSep = `<span class="eng-sep" aria-hidden="true"> · </span>`;
+    const engTagHtml = engTag ? `<span class="side-eng">${esc(engTag)}</span>` : "";
+    const joinEng = (h) => engTagHtml ? h + engSep + engTagHtml : h;
     if (isTerminalErr) {
       const errCue = retryCount > 0
         ? (retryCount === 1
@@ -116,15 +144,15 @@
         : tx("side.errInterruptedSub");
       hasSub = true;
       subCls = "sub";
-      subText = errCue;
-      subHtml = `<span class="sub-danger">${esc(errCue)}</span>`;
-      subTitle = lastErr || errCue;
+      subText = engTag ? `${errCue} · ${engTag}` : errCue;
+      subHtml = joinEng(`<span class="sub-danger">${esc(errCue)}</span>`);
+      subTitle = lastErr || subText;
     } else if (herd === "blocked") {
       hasSub = true;
       statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
       const cue = esc(statusTitle);
       const rest = esc((sumText || sub).replace(/^等待确认[：:]\s*/, ""));
-      subHtml = `<span class="sub-attn">${cue}</span> · ${rest}`;
+      subHtml = `${joinEng(`<span class="sub-attn">${cue}</span>`)} · ${rest}`;
       subCls = "sub item-sum";
       subText = sumText || sub;
       subTitle = sumFull || tipMeta;
@@ -133,29 +161,49 @@
       dotCls = "dot unread-done";
       statusTitle = tx("side.herdDoneUnreadTip", "刚完工未读");
       const cue = esc(tx("side.herdDoneUnreadCue", "刚完工"));
-      subHtml = `<span class="sub-done-cue">${cue}</span> · ${esc(sumText || sub)}`;
+      subHtml = `${joinEng(`<span class="sub-done-cue">${cue}</span>`)} · ${esc(sumText || sub)}`;
       subCls = "sub item-sum";
       subText = sumText || sub;
       subTitle = sumFull || tipMeta;
-    } else if (herd === "read-done") {
-      dotCls = "dot read-done";
-      statusTitle = tx("side.herdReadDoneTip", "已完成 · 已读");
     } else if (todoInfo) {
       hasSub = true;
-      subHtml = todoInfo.html;
+      if (todoInfo.ratio && engTagHtml) {
+        const head = joinEng(`<span class="sub-todo-ratio">${esc(todoInfo.ratio)}</span>`);
+        subHtml = todoInfo.cur ? `${head} · ${esc(todoInfo.cur)}` : head;
+        subText = todoInfo.cur ? `${todoInfo.ratio} · ${engTag} · ${todoInfo.cur}` : `${todoInfo.ratio} · ${engTag}`;
+      } else if (engTagHtml) {
+        subHtml = `${engTagHtml}${engSep}${todoInfo.html}`;
+        subText = `${engTag} · ${todoInfo.text}`;
+      } else {
+        subHtml = todoInfo.html;
+        subText = todoInfo.text;
+      }
       subCls = "sub item-sum is-todo";
-      subText = todoInfo.text;
-      subTitle = todoInfo.text;
+      subTitle = subText;
     } else if (queueInfo) {
       hasSub = true;
-      subHtml = queueInfo.html;
+      subHtml = joinEng(queueInfo.html);
       subCls = "sub item-sum is-queue";
-      subText = queueInfo.text;
-      subTitle = queueInfo.text;
+      subText = engTag ? `${queueInfo.text} · ${engTag}` : queueInfo.text;
+      subTitle = subText;
+    } else if (!isLiveSlim && isRealAgent && sumText && engTagHtml) {
+      subHtml = `${engTagHtml}${engSep}${esc(sumText)}`;
+      subText = `${engTag} · ${sumText}`;
     } else if (!isLiveSlim && isRealAgent && !sumText && engBadge.html) {
       const lead = named ? esc(named) : "";
-      const tail = locTail ? `<span class="eng-sep" aria-hidden="true"> · </span>${esc(locTail)}` : "";
+      const tail = locTail ? `${engSep}${esc(locTail)}` : "";
       subHtml = `${lead}${engBadge.html}${tail}`;
+    }
+    if (herd === "read-done") {
+      dotCls = "dot read-done";
+      statusTitle = tx("side.herdReadDoneTip", "已完成 · 已读");
+    }
+    if (isLiveSlim && !hasSub && engTagHtml) {
+      hasSub = true;
+      subCls = "sub";
+      subHtml = engTagHtml;
+      subText = engTag;
+      subTitle = engTip || engTag;
     }
     const line2Html = !hasSub ? ""
       : subHtml != null

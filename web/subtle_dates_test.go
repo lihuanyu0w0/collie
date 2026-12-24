@@ -260,6 +260,7 @@ const hook = [
 ].join("\n");
 vm.runInNewContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" });
 vm.runInNewContext(workerSrc, ctx, { filename: "web/app-worker.js" });
+vm.runInNewContext(fs.readFileSync(path.join(process.cwd(), "..", "docs/demo/app-panels.js"), "utf8"), ctx, { filename: "web/app-panels.js" });
 ctx.__T.mountAppWorkerIfRegistered();
 const T = ctx.__T;
 const I = ctx.CollieI18n;

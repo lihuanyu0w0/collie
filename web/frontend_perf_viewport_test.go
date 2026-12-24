@@ -542,6 +542,7 @@ function createAppHarness(label, appSrc, { narrowMode = false } = {}) {
     "})();",
   ].join("\n");
   vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: label });
+  vm.runInNewContext(require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppPanelsJS(rootDir), ctx, { filename: "web/app-panels.js" });
 
   return {
     T: ctx.__perfVP,

@@ -1042,11 +1042,16 @@
         }
       }
       const isExtBlocked = inLive && e.status === "blocked";
-      const isSlim = inLive && !isExtBlocked;
+      const eTag = inLive && rowOpts?.engMode?.show
+        ? sideEngShort(e.kind, resolveCompactModelAndEffort({ kind: e.kind, model: e.model, allowCatalogDefault: false }).modelName, rowOpts.engMode)
+        : "";
+      const isSlim = inLive && !isExtBlocked && !eTag;
       const subLine = isSlim ? ""
         : isExtBlocked
-          ? `<div class="sub item-sum"><span class="sub-attn">${esc(EXT_STATE.blocked || tx("ext.st.blocked", "等电脑那边确认"))}</span>${where ? ` · ${esc(where)}` : ""}</div>`
-          : `<div class="sub">${esc(where)}</div>`;
+          ? `<div class="sub item-sum"><span class="sub-attn">${esc(EXT_STATE.blocked || tx("ext.st.blocked", "等电脑那边确认"))}</span>${eTag || where ? ` · ${esc(eTag || where)}` : ""}</div>`
+          : inLive && eTag
+            ? `<div class="sub"><span class="side-eng">${esc(eTag)}</span></div>`
+            : `<div class="sub">${esc(where)}</div>`;
       const tip = [name, where, metaTip].filter(Boolean).join(" · ");
       const dot = e.live ? `<span class="dot ${esc(e.status || "unknown")}" title="${esc(EXT_STATE[e.status] || tx("ext.st.running", "正在运行"))}"></span>` : "";
       const cls = `item${e.live ? "" : " ended"}${isSlim ? " is-slim" : ""}${isExtBlocked ? " is-blocked" : ""}${topicMatch ? " is-topic-match" : ""}${metaCls}`;
@@ -1185,10 +1190,11 @@
     const liveShown = liveAll ? live : collapsedShown;
     const collapsedRest = Math.max(0, live.length - collapsedShown.length);
     const liveRest = Math.max(0, live.length - liveShown.length);
-    const liveSpec = (a) => itemSpec(a, wtMap, entries, activeTopic ? { topicMatch: matchTopic(a) } : null);
+    const liveEngMode = computeSideEngMode([...blockedPanes, ...activeErrPanes, ...liveShown], sup.router);
+    const liveSpec = (a) => itemSpec(a, wtMap, entries, activeTopic ? { topicMatch: matchTopic(a), engMode: liveEngMode } : { engMode: liveEngMode });
     const streamItems = liveShown.map((s) => s.pane_id
       ? liveSpec(s)
-      : (() => { const h = extRow(s, { inLive: true, topicMatch: matchTopic(s) }); return { key: "x:" + s.id, sig: h, html: h }; })());
+      : (() => { const h = extRow(s, { inLive: true, topicMatch: matchTopic(s), engMode: liveEngMode }); return { key: "x:" + s.id, sig: h, html: h }; })());
     // Blocked & unread terminal-error rows stay pinned in full above the 8-row cap.
     const blockedItems = blockedPanes.map(liveSpec);
     const activeErrItems = activeErrPanes.map(liveSpec);
@@ -1317,6 +1323,7 @@
       recentSpecs = [];
       const seenRecentDays = new Map();
       let lastRecentDay = "";
+      const recentEngMode = computeSideEngMode(shown.map((x) => x.raw), sup.router);
       for (const x of shown) {
         const dk = localCalendarDayKey(x.t) || "unknown";
         if (dk !== lastRecentDay) {
@@ -1324,7 +1331,7 @@
           pushDayHeaderSpec(recentSpecs, seenRecentDays, "__rday:", x.t);
         }
         const html = x.kind === "pane"
-          ? itemSpec(x.raw, wtMap, entries, { inRecent: true }).html
+          ? itemSpec(x.raw, wtMap, entries, { inRecent: true, engMode: recentEngMode }).html
           : x.kind === "ext"
             ? extRow(x.raw, { grouped: true })
             : histRow(x.raw);

@@ -11,7 +11,17 @@
     if (superSearchOpen) closeSuperSearchFn?.(false);
     closeCollieHeadPop();
   }
+  const SEARCH_TASK_COLLAPSED_N = 3, SEARCH_TOPIC_COLLAPSED_N = 3, SEARCH_OVERVIEW_MINE_N = 5;
   let searchQuery = "", searchHits = [], searchTotal = 0, searchHasMore = false, searchIdx = -1;
+  const _srchP = () => (typeof mountAppPanelsIfRegistered === "function" ? mountAppPanelsIfRegistered() : null);
+  const collectLocalUserTimelineSeed = (...a) => _srchP()?.collectLocalUserTimelineSeed?.(...a) || [];
+  const resolveLocalReplySnippetMap = (...a) => _srchP()?.resolveLocalReplySnippetMap?.(...a) || new Map();
+  const collectLocalTopics = (...a) => _srchP()?.collectLocalTopics?.(...a) || [];
+  const searchTopicsLocal = (...a) => _srchP()?.searchTopicsLocal?.(...a) || [];
+  const mergeTopicSearchResults = (...a) => _srchP()?.mergeTopicSearchResults?.(...a) || (a[1] || []);
+  const buildSearchListParts = (...a) => _srchP()?.buildSearchListParts?.(...a) || { html: "", flat: [], hasMore: false, shownCount: 0, totalCount: 0, hasTimelineHits: false, hasOverviewTopics: false };
+  const buildSearchEmptyView = (...a) => _srchP()?.buildSearchEmptyView?.(...a) || { title: "", sub: "" };
+  const buildSearchHintText = (...a) => _srchP()?.buildSearchHintText?.(...a) || "";
   let searchTasks = [], searchTasksExpanded = false, searchFlat = [];
   let searchTopics = [], searchTopicsExpanded = false, searchScopeMode = "all";
   {
@@ -410,6 +420,11 @@
         if (searchScopeMode !== "topic" && !timeline.loaded) runSuperSearch("");
       }
       ensureHistoryLoaded();
+      if (!_srchP() && typeof ensureAppPanelsLoaded === "function") {
+        ensureAppPanelsLoaded().then(() => {
+          if (superSearchOpen) renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { topics: searchTopics, workers: searchWorkers, memories: searchMemories, pendingRemote: searchPending, nextCursor: searchNextCursor });
+        });
+      }
     };
     const closeSuperSearch = (refocus = false) => {
       if (!wrap || !input || !btn) return;
@@ -485,6 +500,11 @@
         searchSeq++;
         renderSearchResults(q, preloaded.results, preloaded.total || preloaded.results.length, !!preloaded.has_more, { topics: null, workers: null, memories: null, nextCursor: "" });
         ensureHistoryLoaded();
+      if (!_srchP() && typeof ensureAppPanelsLoaded === "function") {
+        ensureAppPanelsLoaded().then(() => {
+          if (superSearchOpen) renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { topics: searchTopics, workers: searchWorkers, memories: searchMemories, pendingRemote: searchPending, nextCursor: searchNextCursor });
+        });
+      }
         return true;
       }
       openSuperSearch(false);

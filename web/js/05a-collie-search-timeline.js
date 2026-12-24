@@ -403,12 +403,14 @@
   }
 
   function resolveLocalReplySnippetMap() {
-    const known = typeof allKnownEntries === "function" ? allKnownEntries() : (Array.isArray(sup?.entries) ? sup.entries : []);
+    const _sup = typeof __S !== "undefined" ? __S.sup : sup;
+    const known = typeof allKnownEntries === "function" ? allKnownEntries() : (Array.isArray(_sup?.entries) ? _sup.entries : []);
     return matchLocalCollieReplyMap(known);
   }
 
   function collectLocalUserTimelineSeed() {
-    const src = Array.isArray(sup?.entries) ? sup.entries : [];
+    const _sup = typeof __S !== "undefined" ? __S.sup : sup;
+    const src = Array.isArray(_sup?.entries) ? _sup.entries : [];
     if (!src.length) return [];
     const known = typeof allKnownEntries === "function" ? allKnownEntries() : src;
     const byId = new Map();
@@ -459,7 +461,8 @@
   }
 
   function collectLocalTopics() {
-    const src = [...(Array.isArray(sup?.topics) ? sup.topics : []), ...(Array.isArray(sup?.threads) ? sup.threads : [])];
+    const _sup = typeof __S !== "undefined" ? __S.sup : sup;
+    const src = [...(Array.isArray(_sup?.topics) ? _sup.topics : []), ...(Array.isArray(_sup?.threads) ? _sup.threads : [])];
     const out = [];
     const seenRoot = new Set();
     for (const t of src) {
