@@ -430,7 +430,7 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
     nowMs = target;
   };
   const parseRows = () => {
-    const html = getEl("#collie-threads-list").innerHTML;
+    const html = (getEl("#collie-threads-list").innerHTML || "") + (getEl("#np-other-topics-list").innerHTML || "");
     return html.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
   };
   const rowOf = (rootId) => parseRows().find((h) => h.includes('data-th-pick="' + rootId + '"')) || "";

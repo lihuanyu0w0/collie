@@ -2984,6 +2984,7 @@ func (sp *Super) notebookSnapshot(ctx context.Context, now time.Time, extraEntry
 			Text:    timer.Text,
 			NextRun: timer.NextRun,
 			Target:  timer.Target,
+			Topic:   timer.Topic,
 			Owner:   timer.Owner,
 			Enabled: true,
 		})

@@ -1439,7 +1439,7 @@ function createEnv() {
   assert.ok(topicNodes[2].querySelector(".silent-ack-slot[data-msg-state='processing'] svg.ms-paw.is-breathing"), "topic-filtered user message shows breathing paw while processing");
 
   // Notebook/Topics list shows soft breathing dot for BOTH in-window and off-window busy topics, NOT solo non-topic message
-  const topicRows = thPopList.querySelectorAll(".th-row-wrap");
+  const topicRows = [...thPopList.querySelectorAll(".th-row-wrap"), ...E.getEl("#np-other-topics-list").querySelectorAll(".th-row-wrap")];
   const pickIdOf = (n) => n.querySelector(".th-pop-item")?.getAttribute("data-th-pick") || "";
   const inWinRow = topicRows.find((n) => pickIdOf(n) === "e1");
   const offWinRow = topicRows.find((n) => pickIdOf(n) === "e500");

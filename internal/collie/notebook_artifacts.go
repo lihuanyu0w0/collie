@@ -465,6 +465,38 @@ func newArtifactCollector() *artifactCollector {
 	}
 }
 
+func mergeArtifactTopicRoot(cur *notebookArtifact, topic, rootID string, isNewer bool) {
+	if cur == nil {
+		return
+	}
+	if isNewer {
+		if topic != "" {
+			if topicsConflict(cur.Topic, topic) {
+				cur.Topic = topic
+				cur.RootID = rootID
+			} else {
+				cur.Topic = topic
+				if rootID != "" {
+					cur.RootID = rootID
+				}
+			}
+		} else if rootID != "" {
+			if cur.RootID != "" && cur.RootID != rootID {
+				cur.Topic = ""
+			}
+			cur.RootID = rootID
+		}
+		return
+	}
+	// Older mention: only backfill a missing half when the known half agrees so two topics never cross-pollinate.
+	if cur.Topic == "" && topic != "" && (cur.RootID == "" || rootID == "" || cur.RootID == rootID) {
+		cur.Topic = topic
+	}
+	if cur.RootID == "" && rootID != "" && (cur.Topic == "" || topic == "" || !topicsConflict(cur.Topic, topic)) {
+		cur.RootID = rootID
+	}
+}
+
 func (c *artifactCollector) addFile(s *Server, rawPath, topic, rootID, entryID string, at time.Time, priority bool) {
 	p := strings.TrimSpace(rawPath)
 	if p == "" || isIgnoredNotebookArtifact(p) {
@@ -486,25 +518,14 @@ func (c *artifactCollector) addFile(s *Server, rawPath, topic, rootID, entryID s
 	}
 	if idx, exists := c.byKey[key]; exists {
 		cur := &c.items[idx]
-		if at.After(cur.At) || (cur.At.IsZero() && !at.IsZero()) {
+		isNewer := at.After(cur.At) || (cur.At.IsZero() && !at.IsZero())
+		if isNewer {
 			cur.At = at
 			if entryID != "" {
 				cur.EntryID = entryID
 			}
-			if topic != "" {
-				cur.Topic = topic
-			}
-			if rootID != "" {
-				cur.RootID = rootID
-			}
-		} else {
-			if cur.Topic == "" && topic != "" {
-				cur.Topic = topic
-			}
-			if cur.RootID == "" && rootID != "" {
-				cur.RootID = rootID
-			}
 		}
+		mergeArtifactTopicRoot(cur, topic, rootID, isNewer)
 		if priority {
 			c.priorityKey[key] = true
 		}
@@ -564,24 +585,11 @@ func (c *artifactCollector) addLink(rawURL, rawTitle string, fromMarkdown bool, 
 				cur.Title = title
 				c.namedTitle[key] = true
 			}
-			if topic != "" {
-				cur.Topic = topic
-			}
-			if rootID != "" {
-				cur.RootID = rootID
-			}
-		} else {
-			if !c.namedTitle[key] && named {
-				cur.Title = title
-				c.namedTitle[key] = true
-			}
-			if cur.Topic == "" && topic != "" {
-				cur.Topic = topic
-			}
-			if cur.RootID == "" && rootID != "" {
-				cur.RootID = rootID
-			}
+		} else if !c.namedTitle[key] && named {
+			cur.Title = title
+			c.namedTitle[key] = true
 		}
+		mergeArtifactTopicRoot(cur, topic, rootID, isNewer)
 		if priority {
 			c.priorityKey[key] = true
 		}
