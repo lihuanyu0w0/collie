@@ -961,6 +961,10 @@ func formatDeliverPromptWithMeter(target string, fresh bool, sessionPreamble str
 }
 
 func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble string, words int, bin string, list []*Trigger, meter routerMeter, midTurn bool) string {
+	return formatDeliverPromptWithHints(target, fresh, sessionPreamble, words, bin, list, meter, midTurn, nil)
+}
+
+func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble string, words int, bin string, list []*Trigger, meter routerMeter, midTurn bool, reuseHints map[int]routerReuseCandidate) string {
 	bin = orStr(strings.TrimSpace(bin), "collie")
 	// Worker agents receive a plain, task-first prompt: the spawn brief is
 	// the task itself followed by local collaboration notes, and later
@@ -992,7 +996,7 @@ func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble stri
 		b.WriteString(line)
 	}
 	b.WriteByte('\n')
-	for _, t := range list {
+	for i, t := range list {
 		fmt.Fprintf(&b, "\n#%s · %s · %s", t.ID, t.Thread, t.Source)
 		if t.From != "" {
 			fmt.Fprintf(&b, " · from %s", t.From)
@@ -1022,6 +1026,13 @@ func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble stri
 		text := formatTriggerBody(target, t, bin)
 		b.WriteString(indent(text, "  "))
 		b.WriteString("\n")
+		if cand, ok := reuseHints[i]; ok {
+			if line := formatRouterReuseCandidate(cand); line != "" {
+				b.WriteString("  ")
+				b.WriteString(line)
+				b.WriteByte('\n')
+			}
+		}
 	}
 	return b.String()
 }
@@ -1391,6 +1402,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	var reservedRouterIDs []string
 	var meter routerMeter
 	var meterWorkingByMachine map[string]int
+	var reuseHints map[int]routerReuseCandidate
 	if target == routerName {
 		if n := len(sp.st.Entries); n > 0 && sp.st.Entries[n-1] != nil {
 			deliverAfterEntryNum = idNum(sp.st.Entries[n-1].ID)
@@ -1439,6 +1451,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		routerKind = normalizeRouterLiveKind(routerKind)
 		meter = sp.snapshotRouterMeterLocked(fresh)
 		meterWorkingByMachine = sp.snapshotActiveWorkersByMachineLocked()
+		reuseHints = sp.snapshotRouterReuseCandidatesLocked(promptList, sp.now())
 	} else {
 		if sp.workerQueueDelivering == nil {
 			sp.workerQueueDelivering = make(map[queueTarget]int)
@@ -1479,6 +1492,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	preRouterUserCnt := 0
 	if target == routerName {
 		sp.populateRouterMeterNodes(&meter, meterWorkingByMachine)
+		sp.resolveRouterReuseCandidateMachines(reuseHints)
 		snap := sp.readRouterTranscriptSnapBounded(ctx, sp.s, routerKind, routerSession, routerPane, routerDir)
 		preRouterUserCnt = snap.userCount
 		if fresh {
@@ -1512,7 +1526,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		preamble = sp.sessionStart()
 	}
 	bin := sp.binForTarget(target)
-	prompt := formatDeliverPromptWithMode(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn)
+	prompt := formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn, reuseHints)
 
 	routerDelivery := routerDeliveryAttempt{
 		PaneID: strings.TrimSpace(routerPane), Kind: routerKind, Session: strings.TrimSpace(routerSession),
@@ -1579,7 +1593,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			directRouterPrompt = true
 			directPrompt := prompt
 			if wasMidTurn {
-				directPrompt = formatDeliverPromptWithMode(target, fresh, preamble, words, bin, promptList, meter, false)
+				directPrompt = formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, false, reuseHints)
 			}
 			if err2 := sp.s.herdr.PromptPaneDirect(pctx, pane, directPrompt); err2 == nil {
 				log.Printf("deliver to %s: recovered from stale working status on %s via direct dispatch", target, pane)
