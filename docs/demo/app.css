@@ -16933,15 +16933,27 @@ dialog.int-sheet[data-modal-kind="peers"][data-peer-view="history"] .int-sheet-f
   min-width: 0;
   max-width: 100%;
 }
-.pm-chat-row.is-in .pm-chat-bubble { border-top-left-radius: 5px; }
+.pm-chat-row.is-in.is-cont {
+  margin-top: 2px;
+}
+.pm-chat-row.is-in .pm-chat-bubble {
+  padding: 2px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .pm-chat-row.is-out .pm-chat-bubble {
   border: 0;
   border-top-right-radius: 5px;
   background: var(--pm-chat-out-bg);
 }
-.pm-chat-row.is-cont .pm-chat-bubble { border-radius: 15px; }
+.pm-chat-row.is-out.is-cont .pm-chat-bubble { border-radius: 15px; }
 .pm-chat-row.is-anchor .pm-chat-bubble {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 38%, transparent);
+}
+.pm-chat-row.is-in.is-anchor .pm-chat-bubble {
+  padding: 6px 10px;
+  border-radius: 10px;
 }
 .pm-chat-head { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 8px; min-width: 0; }
 .pm-chat-head.is-kind-only { margin-bottom: 5px; }
