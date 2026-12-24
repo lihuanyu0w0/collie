@@ -1154,6 +1154,11 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		updateCheckErr = upd.errMsg
 	}
 
+	var cliCmds []LocalPluginCLICommand
+	if !it.meta.Disabled && it.permError == "" && len(it.manifest.CLICommands) > 0 {
+		cliCmds = cloneLocalPluginCLICommands(it.manifest.CLICommands)
+	}
+
 	return LocalPluginView{
 		SchemaVersion:    it.manifest.SchemaVersion,
 		ID:               it.id,
@@ -1171,6 +1176,7 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		WebProxyURL:      webProxyURL,
 		Sidebar:          sidebarView,
 		MessageActions:   m.effectiveMessageActions(it, probe, webProxyURL),
+		CLICommands:      cliCmds,
 		Keywords:         slices.Clone(it.manifest.Keywords),
 		Requires:         it.manifest.Requires,
 		Permissions:      it.manifest.Permissions,

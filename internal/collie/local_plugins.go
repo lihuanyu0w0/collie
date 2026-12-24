@@ -38,18 +38,25 @@ const (
 	localPluginMaxPackCount         = 32
 	localPluginMaxSchemaVersion     = 2
 	localPluginBinProbeTimeout      = 3 * time.Second
+	localPluginMaxCLICommands       = 4
+	localPluginMaxCLISummaryRunes   = 80
+	localPluginDefaultCLITimeoutSec = 15
+	localPluginMinCLITimeoutSec     = 1
+	localPluginMaxCLITimeoutSec     = 60
+	localPluginCLITimeoutExitCode   = 124
 )
 
 var (
-	localPluginIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	localPluginSemverRe   = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$`)
-	localPluginMinVerRe   = regexp.MustCompile(`^v?[0-9]+\.[0-9]+(\.[0-9]+)?([.-][A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$`)
-	localPluginVerExtract = regexp.MustCompile(`v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?`)
-	localPluginScopeRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9:_.-]{0,63}$`)
-	localPluginFieldKey   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
-	localPluginRefRe      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]{1,128}$`)
-	localPluginGitAtRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._/@~+-]+$`)
-	localPluginReserved   = map[string]bool{
+	localPluginIDRe             = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	localPluginCLICommandNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
+	localPluginSemverRe         = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$`)
+	localPluginMinVerRe         = regexp.MustCompile(`^v?[0-9]+\.[0-9]+(\.[0-9]+)?([.-][A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$`)
+	localPluginVerExtract       = regexp.MustCompile(`v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?`)
+	localPluginScopeRe          = regexp.MustCompile(`^[a-z0-9][a-z0-9:_.-]{0,63}$`)
+	localPluginFieldKey         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
+	localPluginRefRe            = regexp.MustCompile(`^[A-Za-z0-9._/@+-]{1,128}$`)
+	localPluginGitAtRe          = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._/@~+-]+$`)
+	localPluginReserved         = map[string]bool{
 		"peers": true, "feishu": true, "github": true, "webhook": true, "lark": true,
 		"install": true, "preview": true, "update": true, "action": true, "config": true, "logs": true,
 		"all": true, "default": true, "none": true, "collie": true, "shell": true, "dream": true,
@@ -195,6 +202,57 @@ type LocalPluginMessageAction struct {
 	Summary bool   `json:"summary,omitempty"`
 }
 
+// LocalPluginCLICommand declares a top-level `collie <name>` subcommand backed
+// by a local plugin executable. As an additive manifest field introduced in
+// manifest v2, `cli_commands` is accepted on both schema_version 1 (or omitted)
+// and schema_version 2, matching existing additive fields like sidebar and
+// message_actions.
+type LocalPluginCLICommand struct {
+	Name       string   `json:"name"`
+	Summary    string   `json:"summary"`
+	SummaryZH  string   `json:"summary_zh,omitempty"`
+	Cmd        []string `json:"cmd"`
+	TimeoutSec int      `json:"timeout_sec,omitempty"` // default 15, allowed 1..60
+	Stdin      *bool    `json:"stdin,omitempty"`       // nil = default true
+}
+
+func (c LocalPluginCLICommand) allowsStdin() bool {
+	return c.Stdin == nil || *c.Stdin
+}
+
+func (c LocalPluginCLICommand) effectiveTimeout() time.Duration {
+	sec := c.TimeoutSec
+	if sec <= 0 {
+		sec = localPluginDefaultCLITimeoutSec
+	}
+	if sec < localPluginMinCLITimeoutSec {
+		sec = localPluginMinCLITimeoutSec
+	}
+	if sec > localPluginMaxCLITimeoutSec {
+		sec = localPluginMaxCLITimeoutSec
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func cloneLocalPluginCLICommands(cmds []LocalPluginCLICommand) []LocalPluginCLICommand {
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := make([]LocalPluginCLICommand, len(cmds))
+	for i, c := range cmds {
+		cp := c
+		if len(c.Cmd) > 0 {
+			cp.Cmd = append([]string(nil), c.Cmd...)
+		}
+		if c.Stdin != nil {
+			b := *c.Stdin
+			cp.Stdin = &b
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 // LocalPluginManifest is the declarative schema loaded from ~/.collie/plugins/<id>/plugin.json.
 type LocalPluginManifest struct {
 	SchemaVersion     int                                     `json:"schema_version,omitempty"` // 0/1 = v1 (default), 2 = v2
@@ -212,6 +270,7 @@ type LocalPluginManifest struct {
 	WebURL            string                                  `json:"web_url,omitempty"`
 	Sidebar           *LocalPluginSidebar                     `json:"sidebar,omitempty"`
 	MessageActions    []LocalPluginMessageAction              `json:"message_actions,omitempty"`
+	CLICommands       []LocalPluginCLICommand                 `json:"cli_commands,omitempty"`
 	Keywords          []string                                `json:"keywords,omitempty"`
 	Requires          *LocalPluginRequires                    `json:"requires,omitempty"`
 	Permissions       *LocalPluginPermissions                 `json:"permissions,omitempty"`
@@ -323,6 +382,7 @@ type LocalPluginView struct {
 	UpdateCheckError string                  `json:"update_check_error,omitempty"`
 
 	MessageActions []LocalPluginMessageAction `json:"message_actions,omitempty"`
+	CLICommands    []LocalPluginCLICommand    `json:"cli_commands,omitempty"`
 }
 
 type LocalPluginLoadError struct {
@@ -456,6 +516,7 @@ type LocalPluginPreviewManifest struct {
 	ExistingVersion  string                  `json:"existing_version,omitempty"`
 	ManifestSHA256   string                  `json:"manifest_sha256"`
 	Commands         map[string][]string     `json:"commands"`
+	CLICommands      []LocalPluginCLICommand `json:"cli_commands,omitempty"`
 	ConfigSchema     []LocalPluginField      `json:"config_schema,omitempty"`
 }
 
