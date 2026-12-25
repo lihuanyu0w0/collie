@@ -120,7 +120,10 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 				msg += "。装上它，或在 自动化 → 设置 → Collie 自己 里换一个 agent"
 			}
 			sp.routerErr = classifyRouterError(kind, msg, 0)
-			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+			e := sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+			if sp.hasQueuedTelegramChatTriggerLocked() {
+				sp.notifyTelegramRouterFailureLocked(e.ID, msg)
+			}
 			return
 		}
 		sp.resetRouterTurnStateLocked()
@@ -213,11 +216,16 @@ func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
 			break
 		}
 	}
+	var errEntryID string
 	if !dup {
-		sp.addEntryLocked("event", mainThread, text, routerName, "error")
-		return
+		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		errEntryID = e.ID
+	} else {
+		sp.changedLocked()
 	}
-	sp.changedLocked()
+	if sp.triggersIncludeTelegramLocked(authFailedIDs) || sp.hasQueuedTelegramChatTriggerLocked() {
+		sp.notifyTelegramRouterFailureLocked(errEntryID, text)
+	}
 }
 
 // handleRouterAuthWall stops a live router pane that is sitting on an
@@ -1475,6 +1483,9 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 				now := sp.now()
 				if len(unansweredIDs) > 0 {
 					sp.markMissedChatTriggersLocked(unansweredIDs, asked, deliverAfter, reason, now)
+					if sp.triggersIncludeTelegramLocked(unansweredIDs) {
+						sp.notifyTelegramRouterFailureLocked("", "")
+					}
 				}
 				sp.settleRunningTimerTriggersLocked(turnTriggers, timerRunStatusFailed, "", now)
 				sp.routerTurnTriggers = nil
@@ -1584,8 +1595,16 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerTurnPreUserCnt = 0
 		guard := sp.takeInstructionsGuardLocked()
 		sp.clearActiveTurnCheckpointLocked()
+		tgAffected := sp.triggersIncludeTelegramLocked(turnTriggers) || sp.triggersIncludeTelegramLocked(unansweredIDs)
 		text := formatRouterErrorNotice(msg, class, attempts)
-		sp.recordRouterErrorNoticeLocked(text, classifiedErr)
+		errEntry := sp.recordRouterErrorNoticeLocked(text, classifiedErr)
+		if tgAffected {
+			errID := ""
+			if errEntry != nil {
+				errID = errEntry.ID
+			}
+			sp.notifyTelegramRouterFailureLocked(errID, text)
+		}
 		sp.mu.Unlock()
 		sp.enforceInstructionsGuard(guard)
 		return
@@ -1901,17 +1920,18 @@ func (sp *Super) scheduleRouterRetryLocked(wait time.Duration, wasChat bool) {
 	sp.broadcastSSELocked()
 }
 
-func (sp *Super) recordRouterErrorNoticeLocked(text string, errView *RouterErrorView) {
+func (sp *Super) recordRouterErrorNoticeLocked(text string, errView *RouterErrorView) *Entry {
 	sp.routerErr = errView
 	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
 		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == routerName && e.Tone == "error" && e.Text == text && time.Since(e.At) < 10*time.Minute {
 			sp.changedLocked()
 			sp.notifyPendingUpdateWakeLocked()
-			return
+			return nil
 		}
 	}
-	sp.addEntryLocked("event", mainThread, text, routerName, "error")
+	errEntry := sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	sp.notifyPendingUpdateWakeLocked()
+	return errEntry
 }
 
 func (sp *Super) surfaceRouterNetRebuildExhaustedLocked(rebuildErr error) {
@@ -1986,6 +2006,9 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 				now := sp.now()
 				sp.markMissedChatTriggersLocked(ids, time.Time{}, da, "error", now)
 				sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+				if sp.triggersIncludeTelegramLocked(ids) {
+					sp.notifyTelegramRouterFailureLocked("", "自动重试时后端不可用")
+				}
 			}
 			sp.broadcastSSELocked()
 			sp.notifyPendingUpdateWakeLocked()
@@ -2052,6 +2075,9 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 				now := sp.now()
 				sp.markMissedChatTriggersLocked(ids, time.Time{}, da, "error", now)
 				sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", now)
+				if sp.triggersIncludeTelegramLocked(ids) {
+					sp.notifyTelegramRouterFailureLocked("", "自动重试发送失败")
+				}
 			}
 			sp.broadcastSSELocked()
 			sp.notifyPendingUpdateWakeLocked()
@@ -3164,8 +3190,13 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 			break
 		}
 	}
+	var errEntryID string
 	if !dup {
-		sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		errEntryID = e.ID
+	}
+	if sp.triggersIncludeTelegramLocked(due.TriggerIDs) {
+		sp.notifyTelegramRouterFailureLocked(errEntryID, text)
 	}
 	sp.mu.Unlock()
 	sp.flush()

@@ -281,27 +281,32 @@ type TelegramAdapter struct {
 	sp  *Super
 	mgr *IntegrationManager
 
-	mu            sync.RWMutex
-	botID         int64
-	botUsername   string
-	botName       string
-	lastInboundAt time.Time
-	inboundSeen   map[string]struct{}
-	inboundOrder  []string
+	mu                sync.RWMutex
+	botID             int64
+	botUsername       string
+	botName           string
+	lastInboundAt     time.Time
+	lastRouterErrAt   time.Time
+	lastRouterErrText string
+	inboundSeen       map[string]struct{}
+	inboundOrder      []string
 
 	dedup *noticeDedupTracker
 
 	// Overridable seams for deterministic unit tests.
-	apiBaseURL     string
-	httpClient     *http.Client
-	pollClient     *http.Client
-	chunkSpacing   time.Duration
-	healthPeriod   time.Duration
-	pollTimeoutSec int
-	pollIdleDelay  time.Duration
-	retryBase      time.Duration
-	nowFn          func() time.Time
-	sleepFn        func(ctx context.Context, d time.Duration) error
+	apiBaseURL      string
+	httpClient      *http.Client
+	pollClient      *http.Client
+	chunkSpacing    time.Duration
+	healthPeriod    time.Duration
+	pollTimeoutSec  int
+	pollIdleDelay   time.Duration
+	retryBase       time.Duration
+	nowFn           func() time.Time
+	sleepFn         func(ctx context.Context, d time.Duration) error
+	quotaFn         func(ctx context.Context) QuotaSnapshot
+	stopWorkerFn    func(ctx context.Context, name string) (int, map[string]any)
+	restartRouterFn func(ctx context.Context) error
 }
 
 func newTelegramAdapter(sp *Super, mgr *IntegrationManager) *TelegramAdapter {
@@ -773,6 +778,8 @@ func (t *TelegramAdapter) recordInboundTime(now time.Time) {
 	if now.After(t.lastInboundAt) {
 		t.lastInboundAt = now
 	}
+	t.lastRouterErrAt = time.Time{}
+	t.lastRouterErrText = ""
 	t.mu.Unlock()
 }
 
@@ -857,7 +864,10 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		}
 		ticker := time.NewTicker(period)
 		defer ticker.Stop()
-		for {
+		var typingWG sync.WaitGroup
+	defer typingWG.Wait()
+
+	for {
 			select {
 			case <-ctx.Done():
 				return nil
@@ -869,7 +879,11 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		}
 	}
 
-	// Bidirectional mode: long-poll getUpdates via the same proxy configuration.
+	// Bidirectional mode: clear stale webhook and register built-in menu
+	// commands before starting getUpdates long-polling.
+	if err := t.prepareBidirectionalPolling(ctx, client, token); err != nil {
+		return err
+	}
 	pollClient, err := t.buildHTTPClient(proxyURL, true)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
@@ -879,6 +893,9 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 	if timeoutSec < 0 {
 		timeoutSec = 0
 	}
+
+	var typingWG sync.WaitGroup
+	defer typingWG.Wait()
 
 	for {
 		if ctx.Err() != nil {
@@ -946,6 +963,9 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 			}
 
 			t.recordInboundTime(t.now())
+			if liveCfg.Bidirectional && t.tryHandleCommand(ctx, client, token, liveCfg, text) {
+				continue
+			}
 			if liveCfg.Bidirectional && sink != nil {
 				chatType := "p2p"
 				if msg.Chat.Type == "group" || msg.Chat.Type == "supergroup" || msg.Chat.Type == "channel" {
@@ -979,7 +999,11 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		}
 		if emittedAny {
 			cfgCopy := liveCfg
-			go t.sendChatActionTyping(ctx, client, token, cfgCopy)
+			typingWG.Add(1)
+			go func() {
+				defer typingWG.Done()
+				t.sendChatActionTyping(ctx, client, token, cfgCopy)
+			}()
 		}
 		if t.pollIdleDelay > 0 {
 			if err := t.sleep(ctx, t.pollIdleDelay); err != nil {

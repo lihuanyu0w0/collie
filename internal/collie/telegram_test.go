@@ -646,3 +646,649 @@ func TestTelegramBidirectionalInboundWhitelistOffsetOptionPickAndTyping(t *testi
 		t.Fatalf("expected 409 conflict diagnostic, got %v", err)
 	}
 }
+
+func TestTelegramCommandParsing(t *testing.T) {
+	cases := []struct {
+		text     string
+		selfBot  string
+		wantCmd  string
+		wantArgs string
+		wantOK   bool
+	}{
+		{"/status", "collie_bot", "status", "", true},
+		{"  /STATUS@collie_bot  ", "collie_bot", "status", "", true},
+		{"/stop@COLLIE_BOT worker-a", "collie_bot", "stop", "worker-a", true},
+		{"/stop worker-b  ", "collie_bot", "stop", "worker-b", true},
+		{"/start@collie_bot welcome", "collie_bot", "start", "welcome", true},
+		{"/status@other_bot", "collie_bot", "", "", false},
+		{"/status@any_bot", "", "status", "", true},
+		{"status", "collie_bot", "", "", false},
+		{"/", "collie_bot", "", "", false},
+		{"/bad-cmd", "collie_bot", "", "", false},
+	}
+	for _, tc := range cases {
+		cmd, args, ok := parseTelegramCommand(tc.text, tc.selfBot)
+		if ok != tc.wantOK || cmd != tc.wantCmd || args != tc.wantArgs {
+			t.Errorf("parseTelegramCommand(%q, %q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.text, tc.selfBot, cmd, args, ok, tc.wantCmd, tc.wantArgs, tc.wantOK)
+		}
+	}
+}
+
+func TestTelegramBidirectionalStartupWebhookAndCommands(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	const token = "555666777:AA_STARTUP_MENU_TOKEN"
+	var (
+		mu             sync.Mutex
+		callOrder      []string
+		deleteWHBody   map[string]any
+		setCommandsReq struct {
+			Commands []telegramBotCommand `json:"commands"`
+		}
+	)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+token+"/")
+		mu.Lock()
+		callOrder = append(callOrder, method)
+		mu.Unlock()
+		switch method {
+		case "getMe":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":777,"is_bot":true,"first_name":"Collie","username":"collie_menu_bot"}}`))
+		case "deleteWebhook":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			deleteWHBody = body
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case "setMyCommands":
+			var body struct {
+				Commands []telegramBotCommand `json:"commands"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			setCommandsReq = body
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case "getUpdates":
+			cancelRun()
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	_, mgr, tg, _ := newTestTelegramEnv(t)
+	tg.apiBaseURL = srv.URL
+
+	enabled := true
+	if _, err := mgr.Save(telegramKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"chat_id":"123456","bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": token},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	sink := &managerSink{mgr: mgr, kind: telegramKind}
+	if err := tg.Run(runCtx, mgr.ConfigSnapshot(telegramKind), sink); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	mu.Lock()
+	order := append([]string(nil), callOrder...)
+	whBody := deleteWHBody
+	cmds := append([]telegramBotCommand(nil), setCommandsReq.Commands...)
+	mu.Unlock()
+
+	if len(order) < 4 || order[0] != "getMe" || order[1] != "deleteWebhook" || order[2] != "setMyCommands" || order[3] != "getUpdates" {
+		t.Fatalf("unexpected startup call order: %+v", order)
+	}
+	dropVal, exists := whBody["drop_pending_updates"]
+	if !exists || dropVal != false {
+		t.Fatalf("expected deleteWebhook drop_pending_updates=false, got %+v", whBody)
+	}
+	wantCmds := []string{"status", "pending", "topics", "quota", "pair", "restart", "stop", "help"}
+	if len(cmds) != len(wantCmds) {
+		t.Fatalf("expected %d menu commands, got %d (%+v)", len(wantCmds), len(cmds), cmds)
+	}
+	for i, name := range wantCmds {
+		if cmds[i].Command != name || strings.TrimSpace(cmds[i].Description) == "" {
+			t.Fatalf("command[%d] = %+v, want %q with non-empty Chinese description", i, cmds[i], name)
+		}
+	}
+
+	// Verify one-way notify mode does not call deleteWebhook/setMyCommands/getUpdates.
+	mu.Lock()
+	callOrder = nil
+	mu.Unlock()
+	oneWayCtx, cancelOneWay := context.WithCancel(context.Background())
+	if _, err := mgr.Save(telegramKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"chat_id":"123456","bidirectional":false}`),
+		Secrets: map[string]string{"bot_token": token},
+	}); err != nil {
+		t.Fatalf("Save one-way: %v", err)
+	}
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancelOneWay()
+	}()
+	if err := tg.Run(oneWayCtx, mgr.ConfigSnapshot(telegramKind), sink); err != nil {
+		t.Fatalf("Run one-way: %v", err)
+	}
+	mu.Lock()
+	oneWayOrder := append([]string(nil), callOrder...)
+	mu.Unlock()
+	if len(oneWayOrder) != 1 || oneWayOrder[0] != "getMe" {
+		t.Fatalf("one-way mode should only call getMe, got %+v", oneWayOrder)
+	}
+}
+
+func TestTelegramBuiltinCommandsEndToEnd(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	const (
+		token       = "888999000:AA_BUILTIN_COMMANDS_TOKEN"
+		masterToken = "MASTER_PERMANENT_SECRET_TOKEN_NEVER_EXPOSE"
+	)
+
+	sp, mgr, tg, _ := newTestTelegramEnv(t)
+	now := time.Date(2026, 12, 25, 22, 0, 0, 0, time.Local)
+	tg.nowFn = func() time.Time { return now }
+
+	// Attach minimal Server with Auth, Herdr machines, and public URLs for /status & /pair.
+	auth := newAuth(sp.db, masterToken)
+	auth.now = func() time.Time { return now }
+	h := &Herdr{
+		local:   &Machine{ID: "", Name: "devbox", Local: true, Online: true},
+		remote:  map[string]*Machine{"nas": {ID: "nas", Name: "home-nas", Online: true}, "off": {ID: "off", Name: "offline-box", Online: false}},
+		aliases: map[string]string{"nas": "NAS节点"},
+	}
+	sp.s = &Server{
+		sup:        sp,
+		auths:      auth,
+		herdr:      h,
+		publicURLs: []string{"https://collie.example.net"},
+		port:       7788,
+	}
+
+	// Populate state: Router settings (with exhausted quota error), workers, timers, pending cards, topics.
+	sp.mu.Lock()
+	sp.st.Settings.RouterKind = "claude"
+	sp.st.Settings.RouterModel = "claude-opus-4-6"
+	sp.routerErr = &RouterErrorView{Code: "quota", Reason: "当前模型额度已用尽"}
+	sp.st.Workers["build-api"] = &Worker{
+		Name:      "build-api",
+		Label:     "修复登录接口",
+		Status:    workerStatusWorking,
+		Machine:   "nas",
+		Topic:     "登录鉴权",
+		CreatedAt: now.Add(-15 * time.Minute),
+	}
+	sp.st.Workers["done-old"] = &Worker{
+		Name:      "done-old",
+		Status:    workerStatusGone,
+		Ended:     true,
+		EndedAt:   now.Add(-time.Hour),
+		CreatedAt: now.Add(-2 * time.Hour),
+	}
+	sp.st.Timers = append(sp.st.Timers,
+		&Timer{
+			ID:      "tm1",
+			Enabled: true,
+			Text:    "巡检服务健康度",
+			NextRun: now.Add(30 * time.Minute),
+		},
+		&Timer{
+			ID:      "tm2",
+			Enabled: false,
+			Text:    "已停用任务",
+		},
+	)
+	sp.st.PinnedTopics = []string{"登录鉴权"}
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{
+			ID:      "e1",
+			Role:    "collie",
+			Thread:  mainThread,
+			Topic:   "上线审批",
+			Text:    "是否立即发布灰度版本？",
+			Options: []string{"发布灰度", "暂缓"},
+			At:      now.Add(-5 * time.Minute),
+		},
+		&Entry{
+			ID:     "e2",
+			Role:   "collie",
+			Thread: mainThread,
+			Topic:  "登录鉴权",
+			Text:   "请确认新证书已同步到边缘节点。",
+			Check:  true,
+			At:     now.Add(-20 * time.Minute),
+		},
+	)
+	sp.mu.Unlock()
+
+	resetStr := now.Add(2 * time.Hour).Format(time.RFC3339)
+	tg.quotaFn = func(ctx context.Context) QuotaSnapshot {
+		return QuotaSnapshot{
+			Agents: []AgentQuota{
+				{
+					Kind:   "claude",
+					Name:   "Claude",
+					Plan:   "Max",
+					Status: "ok",
+					Pools: []QuotaPool{
+						{
+							Group: "5h",
+							Windows: []QuotaWindow{
+								{ID: "session", Label: "5小时窗口", RemainingPct: 0, Over: true, ResetsAt: &resetStr},
+							},
+						},
+					},
+				},
+				{
+					Kind:   "codex",
+					Name:   "Codex",
+					Plan:   "Pro",
+					Status: "ok",
+					Pools: []QuotaPool{
+						{
+							Windows: []QuotaWindow{
+								{ID: "primary", Label: "5小时窗口", RemainingPct: 82},
+							},
+						},
+					},
+				},
+			},
+			TokenUsage: &QuotaTokenUsage{TodayTokens: 125000, WeekTokens: 980000},
+		}
+	}
+
+	var (
+		restarted   atomic.Int32
+		stoppedList []string
+		stopMu      sync.Mutex
+	)
+	tg.restartRouterFn = func(ctx context.Context) error {
+		restarted.Add(1)
+		return nil
+	}
+	tg.stopWorkerFn = func(ctx context.Context, name string) (int, map[string]any) {
+		stopMu.Lock()
+		stoppedList = append(stoppedList, name)
+		stopMu.Unlock()
+		return http.StatusOK, map[string]any{"ok": true}
+	}
+
+	inboundTexts := []string{
+		"/start",
+		"/help@collie_cmd_bot",
+		"/status@collie_cmd_bot",
+		"/pending",
+		"/topics",
+		"/quota",
+		"/pair",
+		"/restart@collie_cmd_bot",
+		"/stop",
+		"/stop no-such-worker",
+		"/stop done-old",
+		"/stop@collie_cmd_bot build-api",
+		"/status@other_bot_ignored",
+		"/unknown_slash hello",
+	}
+
+	var (
+		mu       sync.Mutex
+		sentMsgs []string
+		pollSeq  atomic.Int32
+	)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+token+"/")
+		switch method {
+		case "getMe":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":888,"is_bot":true,"first_name":"Collie","username":"collie_cmd_bot"}}`))
+		case "deleteWebhook", "setMyCommands", "sendChatAction":
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case "getUpdates":
+			if pollSeq.Add(1) == 1 {
+				updates := make([]telegramUpdate, 0, len(inboundTexts))
+				for i, txt := range inboundTexts {
+					updates = append(updates, telegramUpdate{
+						UpdateID: int64(200 + i),
+						Message: &telegramMessage{
+							MessageID: int64(300 + i),
+							From:      &telegramUser{ID: 42, IsBot: false},
+							Chat:      telegramChat{ID: 123456, Type: "private"},
+							Text:      txt,
+						},
+					})
+				}
+				b, _ := json.Marshal(map[string]any{"ok": true, "result": updates})
+				_, _ = w.Write(b)
+				return
+			}
+			cancelRun()
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+		case "sendMessage":
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentMsgs = append(sentMsgs, body.Text)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":901}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	tg.apiBaseURL = srv.URL
+
+	enabled := true
+	if _, err := mgr.Save(telegramKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"chat_id":"123456","bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": token},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	sink := &managerSink{mgr: mgr, kind: telegramKind}
+	if err := tg.Run(runCtx, mgr.ConfigSnapshot(telegramKind), sink); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	mu.Lock()
+	replies := append([]string(nil), sentMsgs...)
+	mu.Unlock()
+
+	// 12 built-in commands replied locally; the last 2 (/status@other_bot_ignored and /unknown_slash) passed through.
+	if len(replies) != 12 {
+		t.Fatalf("expected 12 local command replies, got %d:\n%s", len(replies), strings.Join(replies, "\n---\n"))
+	}
+
+	// 0: /start
+	if !strings.Contains(replies[0], "Collie") || !strings.Contains(replies[0], "/status") || !strings.Contains(replies[0], "/help") {
+		t.Errorf("/start reply unexpected: %q", replies[0])
+	}
+	// 1: /help@collie_cmd_bot
+	for _, cmd := range []string{"/status", "/pending", "/topics", "/quota", "/pair", "/restart", "/stop", "/help"} {
+		if !strings.Contains(replies[1], cmd) {
+			t.Errorf("/help missing %s: %q", cmd, replies[1])
+		}
+	}
+	// 2: /status@collie_cmd_bot
+	for _, want := range []string{"2/3", "devbox（本机）", "NAS节点", "build-api", "活跃定时任务：1", "待处理项：2"} {
+		if !strings.Contains(replies[2], want) {
+			t.Errorf("/status missing %q: %q", want, replies[2])
+		}
+	}
+	if strings.Contains(replies[2], "done-old") {
+		t.Errorf("/status should not list ended worker done-old: %q", replies[2])
+	}
+	// 3: /pending
+	for _, want := range []string{"待处理项（2）", "上线审批", "1. 发布灰度", "2. 暂缓", "[待确认]", "登录鉴权"} {
+		if !strings.Contains(replies[3], want) {
+			t.Errorf("/pending missing %q: %q", want, replies[3])
+		}
+	}
+	// 4: /topics
+	for _, want := range []string{"上线审批", "登录鉴权", "[置顶]"} {
+		if !strings.Contains(replies[4], want) {
+			t.Errorf("/topics missing %q: %q", want, replies[4])
+		}
+	}
+	// 5: /quota (works even when Router is in quota-exhausted error state!)
+	for _, want := range []string{"claude-opus-4-6", "当前模型额度已用尽", "Claude", "剩余 0%", "[已用尽]", "Codex", "剩余 82%", "125.0K"} {
+		if !strings.Contains(replies[5], want) {
+			t.Errorf("/quota missing %q: %q", want, replies[5])
+		}
+	}
+	// 6: /pair (10-minute code + link, NEVER exposes permanent master token)
+	pairReply := replies[6]
+	if strings.Contains(pairReply, masterToken) {
+		t.Fatalf("/pair leaked permanent master token: %q", pairReply)
+	}
+	if !strings.Contains(pairReply, "10 分钟内有效") || !strings.Contains(pairReply, "https://collie.example.net/?pair=") {
+		t.Errorf("/pair reply missing expected code/link: %q", pairReply)
+	}
+	// Extract generated code and verify it redeems via Hub Auth.
+	idx := strings.Index(pairReply, "?pair=")
+	if idx < 0 {
+		t.Fatalf("/pair reply missing ?pair= query: %q", pairReply)
+	}
+	codePart := pairReply[idx+len("?pair="):]
+	if nl := strings.IndexAny(codePart, "\n \t<"); nl >= 0 {
+		codePart = codePart[:nl]
+	}
+	if dev, devTok, err := auth.redeem(codePart, "browser", "My Phone", "iOS"); err != nil || dev == nil || devTok == "" {
+		t.Fatalf("generated /pair code %q failed to redeem: dev=%+v err=%v", codePart, dev, err)
+	}
+	// 7: /restart@collie_cmd_bot
+	if restarted.Load() != 1 || !strings.Contains(replies[7], "重启") && !strings.Contains(replies[7], "拉起新会话") {
+		t.Errorf("/restart failed: count=%d reply=%q", restarted.Load(), replies[7])
+	}
+	// 8: /stop (list running without killing)
+	if !strings.Contains(replies[8], "build-api") || !strings.Contains(replies[8], "/stop &lt;任务名&gt;") {
+		t.Errorf("/stop (no args) unexpected: %q", replies[8])
+	}
+	// 9: /stop no-such-worker
+	if !strings.Contains(replies[9], "未找到") || !strings.Contains(replies[9], "build-api") {
+		t.Errorf("/stop unknown unexpected: %q", replies[9])
+	}
+	// 10: /stop done-old
+	if !strings.Contains(replies[10], "已结束或已停止") {
+		t.Errorf("/stop ended worker unexpected: %q", replies[10])
+	}
+	// 11: /stop@collie_cmd_bot build-api
+	stopMu.Lock()
+	gotStopped := append([]string(nil), stoppedList...)
+	stopMu.Unlock()
+	if len(gotStopped) != 1 || gotStopped[0] != "build-api" || !strings.Contains(replies[11], "已停止任务：build-api") {
+		t.Errorf("/stop exact match unexpected: stopped=%+v reply=%q", gotStopped, replies[11])
+	}
+
+	// Verify built-in commands never entered chat:main; only the 2 non-built-in messages did.
+	sp.mu.Lock()
+	var userTexts []string
+	for _, e := range sp.st.Entries {
+		if e.Role == "user" {
+			userTexts = append(userTexts, e.Text)
+		}
+	}
+	sp.mu.Unlock()
+	if len(userTexts) != 2 || userTexts[0] != "/status@other_bot_ignored" || userTexts[1] != "/unknown_slash hello" {
+		t.Fatalf("expected only non-built-in messages to enter chat:main, got %+v", userTexts)
+	}
+}
+
+func TestTelegramRouterFailureFallbackAndDedup(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	const token = "333444555:AA_ROUTER_FAILURE_FALLBACK_TOKEN"
+	var (
+		mu       sync.Mutex
+		sentMsgs []string
+	)
+	sentCh := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+token+"/")
+		switch method {
+		case "sendMessage":
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentMsgs = append(sentMsgs, body.Text)
+			mu.Unlock()
+			sentCh <- body.Text
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":777}}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	sp, mgr, tg, dir := newTestTelegramEnv(t)
+	tg.apiBaseURL = srv.URL
+
+	enabled := true
+	if _, err := mgr.Save(telegramKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"chat_id":"123456","bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": token},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// Wire fake Herdr RPC server so routerSettled can exercise both error-exhaustion and pane-crash paths.
+	var readMode atomic.Value
+	readMode.Store("api_error")
+	sock := filepath.Join(dir, "herdr.sock")
+	startFakeHerdrSocket(t, sock, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		switch method {
+		case "pane.read":
+			switch readMode.Load().(string) {
+			case "api_error":
+				return map[string]any{"read": map[string]any{
+					"text": "Reply with `collie reply`.\nAPI Error: 500 Internal Server Error\n\n❯ ",
+				}}, nil, false
+			case "not_found":
+				return nil, &HerdrError{Code: "not_found", Message: "pane not found"}, false
+			}
+		}
+		return map[string]any{}, nil, false
+	})
+	sp.s = &Server{sup: sp, herdr: newHerdr(sock, "hub", dir), home: dir}
+
+	// 1. Telegram inbound message -> Router retries exhausted -> immediate fallback notice with /restart.
+	sink := &managerSink{mgr: mgr, kind: telegramKind}
+	if err := sink.EmitHuman(context.Background(), HumanEvent{
+		Source:   telegramKind,
+		DedupKey: "tg-fail-1",
+		Thread:   mainThread,
+		From:     telegramKind,
+		Text:     "帮我跑一下回归测试",
+		ChatID:   "123456",
+		ChatType: "p2p",
+	}); err != nil {
+		t.Fatalf("EmitHuman: %v", err)
+	}
+
+	sp.mu.Lock()
+	var tgTrigID string
+	for _, tr := range sp.st.Triggers {
+		if tr.Channel == telegramKind {
+			tr.Status = "delivered"
+			tgTrigID = tr.ID
+		}
+	}
+	if tgTrigID == "" {
+		sp.mu.Unlock()
+		t.Fatal("expected telegram trigger in state")
+	}
+	sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{tgTrigID}
+	sp.routerRetries = 10 // already exhausted retry budget
+	sp.routerRetryWaits = []time.Duration{time.Millisecond}
+	sp.mu.Unlock()
+
+	sp.routerSettled(context.Background(), "pane-1")
+
+	select {
+	case msg := <-sentCh:
+		if !strings.Contains(msg, "/restart") || !strings.Contains(msg, "Collie 异常") {
+			t.Fatalf("unexpected router error fallback message: %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Telegram router error fallback notice")
+	}
+
+	// Subsequent outbox tick must NOT double-send the same error entry.
+	sp.mu.Lock()
+	sp.st.Settings.AlwaysNotify = true
+	sp.notifyAt = time.Time{}
+	sp.mu.Unlock()
+	sp.sendNotifications()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	afterOutbox := len(sentMsgs)
+	mu.Unlock()
+	if afterOutbox != 1 {
+		t.Fatalf("expected zero duplicate outbox send for router error, got %d total sends", afterOutbox)
+	}
+
+	// 2. Fresh Telegram inbound resets throttle; Router pane crash (not_found) triggers fallback hint.
+	tg.recordInboundTime(time.Now())
+	readMode.Store("not_found")
+	if err := sink.EmitHuman(context.Background(), HumanEvent{
+		Source:   telegramKind,
+		DedupKey: "tg-fail-2",
+		Thread:   mainThread,
+		From:     telegramKind,
+		Text:     "再查一下状态",
+		ChatID:   "123456",
+		ChatType: "p2p",
+	}); err != nil {
+		t.Fatalf("EmitHuman 2: %v", err)
+	}
+	sp.mu.Lock()
+	var tgTrigID2 string
+	for _, tr := range sp.st.Triggers {
+		if tr.Channel == telegramKind && tr.ID != tgTrigID {
+			tr.Status = "delivered"
+			tgTrigID2 = tr.ID
+		}
+	}
+	sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{tgTrigID2}
+	sp.mu.Unlock()
+
+	sp.routerSettled(context.Background(), "pane-1")
+
+	select {
+	case msg := <-sentCh:
+		if !strings.Contains(msg, "/restart") || !strings.Contains(msg, "异常中断") {
+			t.Fatalf("unexpected crash fallback message: %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Telegram router crash fallback notice")
+	}
+
+	// 3. Pure Web-originated turn crash must NOT fire Telegram fallback notice.
+	sp.mu.Lock()
+	webEntry := sp.addEntryLocked("user", mainThread, "web message", "", "")
+	webTrig := sp.ingestLocked("chat", mainThread, "you", "web message", "", routerName, webEntry.ID)
+	webTrig.Entry = webEntry.ID
+	webTrig.Status = "delivered"
+	sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{webTrig.ID}
+	sp.mu.Unlock()
+
+	sp.routerSettled(context.Background(), "pane-1")
+	select {
+	case unexpected := <-sentCh:
+		t.Fatalf("web-only turn failure must not trigger Telegram fallback alert, got: %q", unexpected)
+	case <-time.After(150 * time.Millisecond):
+	}
+}

@@ -1455,7 +1455,10 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	sp.lastScreen[routerName] = m
 	mins := int(now.Sub(m.since).Minutes())
 	if sp.routerNudged {
-		sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 又卡住了（%d 分钟没有动静，自动打断过一次没好）；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
+		e := sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 又卡住了（%d 分钟没有动静，自动打断过一次没好）；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
+		if sp.triggersIncludeTelegramLocked(sp.routerTurnTriggers) {
+			sp.notifyTelegramRouterFailureLocked(e.ID, fmt.Sprintf("Collie 卡住了 %d 分钟无响应", mins))
+		}
 		sp.mu.Unlock()
 		return
 	}
@@ -1519,7 +1522,10 @@ func (sp *Super) runRouterNudge(parent context.Context, attempt *liveAgent, mins
 	if err != nil {
 		log.Printf("router nudge: %v", err)
 		if !manual {
-			sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
+			e := sp.addEntryLocked("event", mainThread, fmt.Sprintf("Collie 卡住了 %d 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Collie 换一个 agent", mins), routerName, "error")
+			if sp.triggersIncludeTelegramLocked(sp.routerTurnTriggers) {
+				sp.notifyTelegramRouterFailureLocked(e.ID, fmt.Sprintf("Collie 卡住了 %d 分钟且自动续跑失败", mins))
+			}
 		}
 		sp.changedLocked()
 		return err
