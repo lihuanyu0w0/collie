@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,9 +27,14 @@ const (
 	telegramMaxRetryAfter       = 15 * time.Second
 	telegramDefaultChunkSpacing = 350 * time.Millisecond
 	telegramDefaultHealthPeriod = 10 * time.Minute
+	telegramDefaultPollTimeout  = 30 // seconds for Bot API getUpdates long-polling
+	telegramPollHTTPTimeout     = 45 * time.Second
+	telegramInstantSyncWindow   = 15 * time.Minute
+	telegramTypingTimeout       = 5 * time.Second
 	telegramDedupTTL            = 5 * time.Minute
 	telegramDedupMaxEntries     = 256
-	telegramMaxRespBytes        = 1 << 20
+	telegramInboundDedupMax     = 512
+	telegramMaxRespBytes        = 2 << 20
 )
 
 var (
@@ -37,22 +43,30 @@ var (
 	urlUserinfoRe          = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
 )
 
-// TelegramConfig holds non-sensitive settings for the Telegram Bot notification
-// channel. BotToken (and optional authenticated ProxyURL with credentials) are
-// strictly stored in SecretStore (~/.collie/secrets.json, 0600) and never
-// persisted in SQLite.
+// TelegramConfig holds non-sensitive settings for the Telegram Bot channel.
+// BotToken (and optional authenticated ProxyURL with credentials) are strictly
+// stored in SecretStore (~/.collie/secrets.json, 0600) and never persisted in
+// SQLite.
 type TelegramConfig struct {
 	ChatID              string `json:"chat_id"`
 	MessageThreadID     int64  `json:"message_thread_id,omitempty"`
 	ProxyURL            string `json:"proxy_url,omitempty"`
+	Bidirectional       bool   `json:"bidirectional"`
 	DisableNotification bool   `json:"disable_notification,omitempty"`
 	DisableLinkPreview  bool   `json:"disable_link_preview"`
 	BotUsername         string `json:"bot_username,omitempty"`
 	BotName             string `json:"bot_name,omitempty"`
 }
 
+// TelegramCursor persists the getUpdates offset in SQLite's integrations.cursor
+// so Hub restarts do not replay previously processed updates.
+type TelegramCursor struct {
+	NextUpdateID int64 `json:"next_update_id,omitempty"`
+}
+
 func defaultTelegramConfig() TelegramConfig {
 	return TelegramConfig{
+		Bidirectional:      true,
 		DisableLinkPreview: true,
 	}
 }
@@ -66,6 +80,7 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 		ChatID              *string         `json:"chat_id"`
 		MessageThreadID     json.RawMessage `json:"message_thread_id"`
 		ProxyURL            *string         `json:"proxy_url"`
+		Bidirectional       *bool           `json:"bidirectional"`
 		DisableNotification *bool           `json:"disable_notification"`
 		DisableLinkPreview  *bool           `json:"disable_link_preview"`
 		BotUsername         *string         `json:"bot_username"`
@@ -93,6 +108,9 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 	if wire.ProxyURL != nil {
 		cfg.ProxyURL = strings.TrimSpace(*wire.ProxyURL)
 	}
+	if wire.Bidirectional != nil {
+		cfg.Bidirectional = *wire.Bidirectional
+	}
 	if wire.DisableNotification != nil {
 		cfg.DisableNotification = *wire.DisableNotification
 	}
@@ -106,6 +124,15 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 		cfg.BotName = strings.TrimSpace(*wire.BotName)
 	}
 	return cfg
+}
+
+func parseTelegramCursor(raw json.RawMessage) TelegramCursor {
+	var cur TelegramCursor
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return cur
+	}
+	_ = json.Unmarshal(raw, &cur)
+	return cur
 }
 
 func validateTelegramProxyURL(raw string, allowCredentials bool) (string, error) {
@@ -247,37 +274,48 @@ func (d *noticeDedupTracker) pruneLocked(now time.Time) {
 	d.order = keep
 }
 
-// TelegramAdapter implements Integration, IntegrationDescriptor, and
-// NoticeIntegration for Telegram Bot outbound notifications.
+// TelegramAdapter implements Integration, IntegrationDescriptor,
+// OutboundIntegration, and NoticeIntegration for Telegram Bot two-way chat and
+// outbound notifications.
 type TelegramAdapter struct {
 	sp  *Super
 	mgr *IntegrationManager
 
-	mu          sync.RWMutex
-	botUsername string
-	botName     string
+	mu            sync.RWMutex
+	botID         int64
+	botUsername   string
+	botName       string
+	lastInboundAt time.Time
+	inboundSeen   map[string]struct{}
+	inboundOrder  []string
 
 	dedup *noticeDedupTracker
 
 	// Overridable seams for deterministic unit tests.
-	apiBaseURL   string
-	httpClient   *http.Client
-	chunkSpacing time.Duration
-	healthPeriod time.Duration
-	retryBase    time.Duration
-	nowFn        func() time.Time
-	sleepFn      func(ctx context.Context, d time.Duration) error
+	apiBaseURL     string
+	httpClient     *http.Client
+	pollClient     *http.Client
+	chunkSpacing   time.Duration
+	healthPeriod   time.Duration
+	pollTimeoutSec int
+	pollIdleDelay  time.Duration
+	retryBase      time.Duration
+	nowFn          func() time.Time
+	sleepFn        func(ctx context.Context, d time.Duration) error
 }
 
 func newTelegramAdapter(sp *Super, mgr *IntegrationManager) *TelegramAdapter {
 	return &TelegramAdapter{
-		sp:           sp,
-		mgr:          mgr,
-		dedup:        newNoticeDedupTracker(telegramDedupTTL, telegramDedupMaxEntries),
-		chunkSpacing: telegramDefaultChunkSpacing,
-		healthPeriod: telegramDefaultHealthPeriod,
-		retryBase:    500 * time.Millisecond,
-		nowFn:        time.Now,
+		sp:             sp,
+		mgr:            mgr,
+		inboundSeen:    make(map[string]struct{}),
+		dedup:          newNoticeDedupTracker(telegramDedupTTL, telegramDedupMaxEntries),
+		chunkSpacing:   telegramDefaultChunkSpacing,
+		healthPeriod:   telegramDefaultHealthPeriod,
+		pollTimeoutSec: telegramDefaultPollTimeout,
+		pollIdleDelay:  300 * time.Millisecond,
+		retryBase:      500 * time.Millisecond,
+		nowFn:          time.Now,
 	}
 }
 
@@ -311,8 +349,8 @@ func (t *TelegramAdapter) Meta() IntegrationMeta {
 	return IntegrationMeta{
 		Kind:        telegramKind,
 		Name:        "Telegram 机器人",
-		Subtitle:    "Bot API 通知推送 · 支持单聊/群组/Topic 与代理",
-		Description: "通过 Telegram Bot 推送待拍板、任务完成与异常提醒；原生遵循网页在线静默、始终推送与免打扰级别，凭据 0600 隔离保存。",
+		Subtitle:    "双向对话与通知推送 · 支持单聊/群组/Topic 与代理",
+		Description: "通过 Telegram Bot 与 Collie 双向对话或接收通知：发消息即可派活并实时回发回复，回复序号即可拍板；支持代理与 0600 凭据隔离。",
 		Order:       12,
 	}
 }
@@ -345,6 +383,7 @@ func (t *TelegramAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 		"message_thread_id":    tc.MessageThreadID,
 		"proxy_url":            proxyDisplay,
 		"proxy_secret_set":     proxySecretSet,
+		"bidirectional":        tc.Bidirectional,
 		"disable_notification": tc.DisableNotification,
 		"disable_link_preview": tc.DisableLinkPreview,
 		"bot_username":         botUser,
@@ -354,7 +393,6 @@ func (t *TelegramAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 
 func (t *TelegramAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
 	tc := parseTelegramConfig(raw)
-	// Allow clearing config completely (e.g. reset).
 	if tc.ChatID != "" && !telegramChatIDRe.MatchString(tc.ChatID) {
 		return nil, errors.New("Chat ID 格式无效，请填写数字 ID（如 123456789 / -1001234567890）或 @channel_name")
 	}
@@ -383,10 +421,19 @@ func (t *TelegramAdapter) ExtraView() map[string]any {
 	botUser := t.botUsername
 	botName := t.botName
 	t.mu.RUnlock()
+	bidir := true
+	if t.mgr != nil {
+		bidir = parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config).Bidirectional
+	}
+	chType := "notify"
+	if bidir {
+		chType = "chat"
+	}
 	return map[string]any{
-		"channel_type": "notify",
-		"bot_username": botUser,
-		"bot_name":     botName,
+		"channel_type":  chType,
+		"bidirectional": bidir,
+		"bot_username":  botUser,
+		"bot_name":      botName,
 	}
 }
 
@@ -414,7 +461,6 @@ func proxySecretMatchesHost(secretRaw, cfgProxy string) bool {
 func (t *TelegramAdapter) effectiveProxyURL(tc TelegramConfig, secrets map[string]string) (string, error) {
 	cfgProxy := strings.TrimSpace(tc.ProxyURL)
 	if cfgProxy == "" {
-		// Explicit empty proxy_url disables proxying even if an older secret exists.
 		return "", nil
 	}
 	if secProxy := strings.TrimSpace(secrets["proxy_url"]); secProxy != "" && proxySecretMatchesHost(secProxy, cfgProxy) {
@@ -423,8 +469,11 @@ func (t *TelegramAdapter) effectiveProxyURL(tc TelegramConfig, secrets map[strin
 	return validateTelegramProxyURL(cfgProxy, false)
 }
 
-func (t *TelegramAdapter) buildHTTPClient(proxyRaw string) (*http.Client, error) {
-	if t.httpClient != nil && strings.TrimSpace(proxyRaw) == "" {
+func (t *TelegramAdapter) buildHTTPClient(proxyRaw string, forPoll bool) (*http.Client, error) {
+	if forPoll && t.pollClient != nil && strings.TrimSpace(proxyRaw) == "" {
+		return t.pollClient, nil
+	}
+	if !forPoll && t.httpClient != nil && strings.TrimSpace(proxyRaw) == "" {
 		return t.httpClient, nil
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -435,9 +484,13 @@ func (t *TelegramAdapter) buildHTTPClient(proxyRaw string) (*http.Client, error)
 		}
 		tr.Proxy = http.ProxyURL(u)
 	}
+	timeout := 20 * time.Second
+	if forPoll {
+		timeout = telegramPollHTTPTimeout
+	}
 	return &http.Client{
 		Transport: tr,
-		Timeout:   20 * time.Second,
+		Timeout:   timeout,
 	}, nil
 }
 
@@ -458,6 +511,37 @@ type telegramBotInfo struct {
 	Username  string `json:"username"`
 }
 
+type telegramSentMsgResult struct {
+	MessageID int64 `json:"message_id"`
+}
+
+type telegramUser struct {
+	ID       int64  `json:"id"`
+	IsBot    bool   `json:"is_bot"`
+	Username string `json:"username"`
+}
+
+type telegramChat struct {
+	ID       int64  `json:"id"`
+	Type     string `json:"type"` // "private" | "group" | "supergroup" | "channel"
+	Username string `json:"username"`
+}
+
+type telegramMessage struct {
+	MessageID       int64         `json:"message_id"`
+	MessageThreadID int64         `json:"message_thread_id"`
+	From            *telegramUser `json:"from"`
+	Chat            telegramChat  `json:"chat"`
+	Date            int64         `json:"date"`
+	Text            string        `json:"text"`
+	Caption         string        `json:"caption"`
+}
+
+type telegramUpdate struct {
+	UpdateID int64            `json:"update_id"`
+	Message  *telegramMessage `json:"message"`
+}
+
 type telegramHTTPError struct {
 	statusCode  int
 	errorCode   int
@@ -474,6 +558,10 @@ func (e *telegramHTTPError) Error() string {
 
 func (e *telegramHTTPError) isAuthError() bool {
 	return e.statusCode == http.StatusUnauthorized || e.errorCode == http.StatusUnauthorized
+}
+
+func (e *telegramHTTPError) isConflictError() bool {
+	return e.statusCode == http.StatusConflict || e.errorCode == http.StatusConflict
 }
 
 func (e *telegramHTTPError) isParseError() bool {
@@ -551,12 +639,44 @@ func (t *TelegramAdapter) getMe(ctx context.Context, client *http.Client, token 
 	return info, nil
 }
 
-func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string) error {
+func (t *TelegramAdapter) getUpdates(ctx context.Context, client *http.Client, token string, offset int64, timeoutSec int) ([]telegramUpdate, error) {
+	body := map[string]any{
+		"timeout":         timeoutSec,
+		"allowed_updates": []string{"message"},
+	}
+	if offset > 0 {
+		body["offset"] = offset
+	}
+	raw, err := t.callAPI(ctx, client, token, "getUpdates", body)
+	if err != nil {
+		return nil, err
+	}
+	var updates []telegramUpdate
+	if err := json.Unmarshal(raw, &updates); err != nil {
+		return nil, fmt.Errorf("解析 Telegram getUpdates 响应失败：%w", err)
+	}
+	return updates, nil
+}
+
+func (t *TelegramAdapter) sendChatActionTyping(ctx context.Context, client *http.Client, token string, tc TelegramConfig) {
+	tctx, cancel := context.WithTimeout(ctx, telegramTypingTimeout)
+	defer cancel()
+	body := map[string]any{
+		"chat_id": tc.ChatID,
+		"action":  "typing",
+	}
+	if tc.MessageThreadID > 0 {
+		body["message_thread_id"] = tc.MessageThreadID
+	}
+	_, _ = t.callAPI(tctx, client, token, "sendChatAction", body)
+}
+
+func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string) (string, error) {
 	useHTML := strings.TrimSpace(htmlText) != ""
 	var lastErr error
 	for attempt := 0; attempt < telegramMaxRetryAttempts; attempt++ {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		body := map[string]any{
 			"chat_id":              tc.ChatID,
@@ -574,22 +694,25 @@ func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http
 		} else {
 			body["text"] = plainText
 		}
-		_, err := t.callAPI(ctx, client, token, "sendMessage", body)
+		resRaw, err := t.callAPI(ctx, client, token, "sendMessage", body)
 		if err == nil {
-			return nil
+			var res telegramSentMsgResult
+			if json.Unmarshal(resRaw, &res) == nil && res.MessageID > 0 {
+				return strconv.FormatInt(res.MessageID, 10), nil
+			}
+			return "tg-sent", nil
 		}
 		var tgErr *telegramHTTPError
 		if errors.As(err, &tgErr) {
 			if tgErr.isParseError() && useHTML && strings.TrimSpace(plainText) != "" {
-				// Immediate safe downgrade to plain text without counting against transient retries.
 				useHTML = false
 				continue
 			}
 			if tgErr.isAuthError() {
-				return fmt.Errorf("%w: Telegram Bot Token 无效或已失效，请检查 @BotFather 令牌", ErrAuthFailed)
+				return "", fmt.Errorf("%w: Telegram Bot Token 无效或已失效，请检查 @BotFather 令牌", ErrAuthFailed)
 			}
 			if !tgErr.isRetryable() {
-				return tgErr
+				return "", tgErr
 			}
 			lastErr = tgErr
 			wait := tgErr.retryAfter
@@ -598,24 +721,87 @@ func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http
 			}
 			if attempt+1 < telegramMaxRetryAttempts {
 				if serr := t.sleep(ctx, wait); serr != nil {
-					return serr
+					return "", serr
 				}
 			}
 			continue
 		}
-		// Network / timeout error: retry with backoff.
 		lastErr = err
 		if attempt+1 < telegramMaxRetryAttempts {
 			wait := t.retryBase * time.Duration(1<<attempt)
 			if serr := t.sleep(ctx, wait); serr != nil {
-				return serr
+				return "", serr
 			}
 		}
 	}
-	return lastErr
+	return "", lastErr
 }
 
-// Run verifies Telegram Bot Token via getMe and keeps periodic health checks alive.
+func (t *TelegramAdapter) saveCursor(cur TelegramCursor) {
+	if t.mgr == nil {
+		return
+	}
+	if b, err := json.Marshal(cur); err == nil {
+		_ = t.mgr.SaveCursor(telegramKind, b)
+	}
+}
+
+func (t *TelegramAdapter) claimInboundDedup(key string) bool {
+	if key == "" {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.inboundSeen == nil {
+		t.inboundSeen = make(map[string]struct{})
+	}
+	if _, dup := t.inboundSeen[key]; dup {
+		return false
+	}
+	t.inboundSeen[key] = struct{}{}
+	t.inboundOrder = append(t.inboundOrder, key)
+	for len(t.inboundOrder) > telegramInboundDedupMax {
+		drop := t.inboundOrder[0]
+		t.inboundOrder = t.inboundOrder[1:]
+		delete(t.inboundSeen, drop)
+	}
+	return true
+}
+
+func (t *TelegramAdapter) recordInboundTime(now time.Time) {
+	t.mu.Lock()
+	if now.After(t.lastInboundAt) {
+		t.lastInboundAt = now
+	}
+	t.mu.Unlock()
+}
+
+func telegramMatchesTargetChat(tc TelegramConfig, msg *telegramMessage) bool {
+	if msg == nil {
+		return false
+	}
+	wantChat := strings.TrimSpace(tc.ChatID)
+	if wantChat == "" {
+		return false
+	}
+	if strings.HasPrefix(wantChat, "@") {
+		if msg.Chat.Username == "" || !strings.EqualFold("@"+strings.TrimPrefix(msg.Chat.Username, "@"), wantChat) {
+			return false
+		}
+	} else {
+		if strconv.FormatInt(msg.Chat.ID, 10) != wantChat {
+			return false
+		}
+	}
+	if tc.MessageThreadID > 0 && msg.MessageThreadID != tc.MessageThreadID {
+		return false
+	}
+	return true
+}
+
+// Run verifies the Telegram Bot Token via getMe and, when Bidirectional is
+// enabled, runs the getUpdates long-polling loop to route configured-chat
+// messages into Collie's chat:main pipeline.
 func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink EventSink) error {
 	tc := parseTelegramConfig(cfg.Config)
 	token := strings.TrimSpace(cfg.Secrets["bot_token"])
@@ -626,12 +812,12 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
 	}
-	client, err := t.buildHTTPClient(proxyURL)
+	client, err := t.buildHTTPClient(proxyURL, false)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
 	}
 
-	check := func() error {
+	verifyBot := func(bidirectional bool) error {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		info, err := t.getMe(cctx, client, token)
@@ -643,37 +829,262 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 			return err
 		}
 		t.mu.Lock()
+		t.botID = info.ID
 		t.botUsername = strings.TrimPrefix(strings.TrimSpace(info.Username), "@")
 		t.botName = strings.TrimSpace(info.FirstName)
 		t.mu.Unlock()
-		detail := "通知通路就绪"
+		modeLabel := "单向通知就绪"
+		if bidirectional {
+			modeLabel = "双向对话就绪"
+		}
+		detail := modeLabel
 		if info.Username != "" {
-			detail = fmt.Sprintf("已连通 @%s · 通知通路就绪", info.Username)
+			detail = fmt.Sprintf("已连通 @%s · %s", info.Username, modeLabel)
 		}
 		sink.ReportHealth(HealthConnected, detail)
 		return nil
 	}
 
-	if err := check(); err != nil {
+	if err := verifyBot(tc.Bidirectional); err != nil {
 		return err
 	}
 
-	period := t.healthPeriod
-	if period <= 0 {
-		period = telegramDefaultHealthPeriod
-	}
-	ticker := time.NewTicker(period)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if err := check(); err != nil {
-				return err
+	// One-way notify mode: periodic getMe health check only (no getUpdates polling).
+	if !tc.Bidirectional {
+		period := t.healthPeriod
+		if period <= 0 {
+			period = telegramDefaultHealthPeriod
+		}
+		ticker := time.NewTicker(period)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				if err := verifyBot(false); err != nil {
+					return err
+				}
 			}
 		}
 	}
+
+	// Bidirectional mode: long-poll getUpdates via the same proxy configuration.
+	pollClient, err := t.buildHTTPClient(proxyURL, true)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+	}
+	cur := parseTelegramCursor(cfg.Cursor)
+	timeoutSec := t.pollTimeoutSec
+	if timeoutSec < 0 {
+		timeoutSec = 0
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		updates, err := t.getUpdates(ctx, pollClient, token, cur.NextUpdateID, timeoutSec)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			var tgErr *telegramHTTPError
+			if errors.As(err, &tgErr) {
+				if tgErr.isAuthError() {
+					return fmt.Errorf("%w: Bot Token 无效或已被吊销", ErrAuthFailed)
+				}
+				if tgErr.isConflictError() {
+					return errors.New("Telegram getUpdates 冲突（409）：可能存在另一套进程在拉取同一机器人，或机器人已配置 Webhook")
+				}
+			}
+			return err
+		}
+
+		// Reload latest config flags in case user updated chat_id / thread_id.
+		liveCfg := tc
+		if t.mgr != nil {
+			liveCfg = parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config)
+		}
+
+		t.mu.RLock()
+		selfBotID := t.botID
+		t.mu.RUnlock()
+
+		cursorDirty := false
+		emittedAny := false
+		for _, upd := range updates {
+			if upd.UpdateID+1 > cur.NextUpdateID {
+				cur.NextUpdateID = upd.UpdateID + 1
+				cursorDirty = true
+			}
+			msg := upd.Message
+			if msg == nil {
+				continue
+			}
+			// Ignore messages from bots (including self echoes).
+			if msg.From != nil && (msg.From.IsBot || (selfBotID > 0 && msg.From.ID == selfBotID)) {
+				continue
+			}
+			// Strict whitelist: only allow configured chat_id (+ message_thread_id if set).
+			if !telegramMatchesTargetChat(liveCfg, msg) {
+				continue
+			}
+			text := strings.TrimSpace(msg.Text)
+			if text == "" {
+				text = strings.TrimSpace(msg.Caption)
+			}
+			if text == "" {
+				continue
+			}
+			dedupKey := fmt.Sprintf("upd:%d", upd.UpdateID)
+			if msg.MessageID > 0 {
+				dedupKey = fmt.Sprintf("msg:%d:%d", msg.Chat.ID, msg.MessageID)
+			}
+			if !t.claimInboundDedup(dedupKey) {
+				continue
+			}
+
+			t.recordInboundTime(t.now())
+			if liveCfg.Bidirectional && sink != nil {
+				chatType := "p2p"
+				if msg.Chat.Type == "group" || msg.Chat.Type == "supergroup" || msg.Chat.Type == "channel" {
+					chatType = "group"
+				}
+				ev := HumanEvent{
+					Source:    telegramKind,
+					DedupKey:  dedupKey,
+					Thread:    mainThread,
+					From:      telegramKind,
+					Text:      text,
+					ChatID:    strconv.FormatInt(msg.Chat.ID, 10),
+					MessageID: strconv.FormatInt(msg.MessageID, 10),
+					ChatType:  chatType,
+				}
+				if reID, optText, picked := matchPendingOptionForSuper(t.sp, t.now(), text); picked {
+					ev.Pick = true
+					ev.ReEntryID = reID
+					ev.Text = optText
+				}
+				if err := sink.EmitHuman(ctx, ev); err != nil {
+					log.Printf("telegram emit human: %s", scrubTelegramSecrets(err.Error(), token))
+				} else {
+					emittedAny = true
+				}
+			}
+		}
+
+		if cursorDirty {
+			t.saveCursor(cur)
+		}
+		if emittedAny {
+			cfgCopy := liveCfg
+			go t.sendChatActionTyping(ctx, client, token, cfgCopy)
+		}
+		if t.pollIdleDelay > 0 {
+			if err := t.sleep(ctx, t.pollIdleDelay); err != nil {
+				return nil
+			}
+		}
+	}
+}
+
+// ShouldInstantSync reports whether Collie's reply should be forwarded
+// immediately to Telegram (bypassing the 20s notification batch and 75s
+// Web-active silence), mirroring Feishu/WeChat bidirectional chat sync.
+func (t *TelegramAdapter) ShouldInstantSync(e *Entry, reFromTelegram bool) bool {
+	if t == nil || e == nil || t.mgr == nil {
+		return false
+	}
+	snap := t.mgr.ConfigSnapshot(telegramKind)
+	if !snap.Enabled || !t.IsConfigured(snap) {
+		return false
+	}
+	tc := parseTelegramConfig(snap.Config)
+	if !tc.Bidirectional {
+		return false
+	}
+	if reFromTelegram || e.telegramOrigin {
+		return true
+	}
+	t.mu.RLock()
+	lastIn := t.lastInboundAt
+	t.mu.RUnlock()
+	return !lastIn.IsZero() && t.now().Sub(lastIn) <= telegramInstantSyncWindow
+}
+
+// CanInstantSend reports whether Telegram bidirectional chat is enabled and
+// configured for immediate urgent system events.
+func (t *TelegramAdapter) CanInstantSend() bool {
+	if t == nil || t.mgr == nil {
+		return false
+	}
+	snap := t.mgr.ConfigSnapshot(telegramKind)
+	if !snap.Enabled || !t.IsConfigured(snap) {
+		return false
+	}
+	return parseTelegramConfig(snap.Config).Bidirectional
+}
+
+// SendReply implements OutboundIntegration, forwarding Collie's reply and
+// decision options immediately to Telegram in minimalist format without
+// duplicating into the batched SendNotices path.
+func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
+	if t == nil || e == nil || t.mgr == nil {
+		return OutboundReceipt{}, nil
+	}
+	if !t.ShouldInstantSync(e, e.telegramOrigin) {
+		return OutboundReceipt{}, nil
+	}
+	snap := t.mgr.ConfigSnapshot(telegramKind)
+	now := t.now()
+	nProbe := []notice{{entryID: e.ID}}
+	if e.ID != "" && len(t.dedup.filter(nProbe, now)) == 0 {
+		return OutboundReceipt{}, nil
+	}
+	tc := parseTelegramConfig(snap.Config)
+	token := strings.TrimSpace(snap.Secrets["bot_token"])
+	proxyURL, err := t.effectiveProxyURL(tc, snap.Secrets)
+	if err != nil {
+		return OutboundReceipt{}, err
+	}
+	client, err := t.buildHTTPClient(proxyURL, false)
+	if err != nil {
+		return OutboundReceipt{}, err
+	}
+	chunks := formatTelegramEntryChunks(e, telegramMaxMessageRunes)
+	if len(chunks) == 0 {
+		return OutboundReceipt{}, nil
+	}
+	var lastMsgID string
+	for i, ch := range chunks {
+		if i > 0 && t.chunkSpacing > 0 {
+			if err := t.sleep(ctx, t.chunkSpacing); err != nil {
+				return OutboundReceipt{}, err
+			}
+		}
+		mid, err := t.sendMessageWithRetry(ctx, client, token, tc, ch.html, ch.plain)
+		if err != nil {
+			if errors.Is(err, ErrAuthFailed) {
+				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
+			}
+			return OutboundReceipt{}, err
+		}
+		lastMsgID = mid
+	}
+	if e.ID != "" {
+		t.dedup.markSent(nProbe, now)
+	}
+	return OutboundReceipt{
+		Kind:       telegramKind,
+		ChatID:     tc.ChatID,
+		ExternalID: lastMsgID,
+	}, nil
+}
+
+// SyncResolved implements OutboundIntegration (no-op to avoid extra chat noise).
+func (t *TelegramAdapter) SyncResolved(_ context.Context, _ OutboundReceipt, _ string) error {
+	return nil
 }
 
 // Test verifies the Bot Token via getMe and sends a harmless test message to
@@ -692,7 +1103,7 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 	if err != nil {
 		return TestResult{OK: false, Message: err.Error()}
 	}
-	client, err := t.buildHTTPClient(proxyURL)
+	client, err := t.buildHTTPClient(proxyURL, false)
 	if err != nil {
 		return TestResult{OK: false, Message: err.Error()}
 	}
@@ -706,9 +1117,12 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 		return TestResult{OK: false, Message: "连接 Telegram 失败：" + scrubTelegramSecrets(err.Error(), token)}
 	}
 
-	testHTML := "<b>Collie · 测试提醒</b>\nTelegram 通知通路正常。"
-	testPlain := "Collie · 测试提醒：Telegram 通知通路正常。"
-	if err := t.sendMessageWithRetry(ctx, client, token, tc, testHTML, testPlain); err != nil {
+	testPlain := "Telegram 通知通路正常。"
+	if tc.Bidirectional {
+		testPlain = "Telegram 双向对话与通知通路正常。"
+	}
+	testHTML := html.EscapeString(testPlain)
+	if _, err := t.sendMessageWithRetry(ctx, client, token, tc, testHTML, testPlain); err != nil {
 		msg := scrubTelegramSecrets(err.Error(), token)
 		if strings.Contains(strings.ToLower(msg), "chat not found") || strings.Contains(strings.ToLower(msg), "bot was blocked") {
 			msg += "（请确认已向机器人发送 /start 或已将机器人加入目标群组）"
@@ -717,6 +1131,7 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 	}
 
 	t.mu.Lock()
+	t.botID = info.ID
 	t.botUsername = strings.TrimPrefix(strings.TrimSpace(info.Username), "@")
 	t.botName = strings.TrimSpace(info.FirstName)
 	t.mu.Unlock()
@@ -749,7 +1164,7 @@ func (t *TelegramAdapter) CanSendNotices() bool {
 }
 
 // SendNotices formats, chunks, and delivers batched Collie notices to Telegram.
-func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, link string) error {
+func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string) error {
 	if t == nil || t.mgr == nil || len(ns) == 0 {
 		return nil
 	}
@@ -768,19 +1183,19 @@ func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, link str
 	if err != nil {
 		return err
 	}
-	client, err := t.buildHTTPClient(proxyURL)
+	client, err := t.buildHTTPClient(proxyURL, false)
 	if err != nil {
 		return err
 	}
 
-	chunks := formatTelegramNoticeChunks(fresh, link, telegramMaxMessageRunes)
+	chunks := formatTelegramNoticeChunks(fresh, telegramMaxMessageRunes)
 	for i, ch := range chunks {
 		if i > 0 && t.chunkSpacing > 0 {
 			if err := t.sleep(ctx, t.chunkSpacing); err != nil {
 				return err
 			}
 		}
-		if err := t.sendMessageWithRetry(ctx, client, token, tc, ch.html, ch.plain); err != nil {
+		if _, err := t.sendMessageWithRetry(ctx, client, token, tc, ch.html, ch.plain); err != nil {
 			if errors.Is(err, ErrAuthFailed) {
 				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
 			}
@@ -801,14 +1216,33 @@ type telegramNoticePiece struct {
 	plain string
 }
 
-// formatTelegramNoticeChunks formats notices into HTML and plain-text chunks
-// strictly bounded by maxRunes, preserving valid balanced HTML tags in every
-// chunk.
-func formatTelegramNoticeChunks(ns []notice, link string, maxRunes int) []telegramFormattedChunk {
+// formatTelegramEntryChunks converts a single Collie Entry into clean,
+// minimalist Telegram HTML + plain chunks (reply body + numbered choices only,
+// omitting user quote echoes, "Collie:" prefixes, and jump links).
+func formatTelegramEntryChunks(e *Entry, maxRunes int) []telegramFormattedChunk {
+	if e == nil {
+		return nil
+	}
+	n := notice{
+		tone:    e.Tone,
+		text:    e.Text,
+		options: cleanOptions(e.Options),
+		check:   e.Check,
+		entryID: e.ID,
+	}
+	if strings.TrimSpace(n.text) == "" && len(n.options) == 0 {
+		return nil
+	}
+	return formatTelegramNoticeChunks([]notice{n}, maxRunes)
+}
+
+// formatTelegramNoticeChunks formats notices into minimalist HTML and
+// plain-text chunks strictly bounded by maxRunes, preserving valid balanced
+// HTML tags in every chunk (no quote echoes, no "Collie:" prefix, no links).
+func formatTelegramNoticeChunks(ns []notice, maxRunes int) []telegramFormattedChunk {
 	if maxRunes < 200 {
 		maxRunes = 200
 	}
-	cleanLink := sanitizeExternalLink(link)
 
 	var pieces []telegramNoticePiece
 	for _, n := range ns {
@@ -855,21 +1289,6 @@ func formatTelegramNoticeChunks(ns []notice, link string, maxRunes int) []telegr
 	}
 	flush()
 
-	if cleanLink != "" && len(chunks) > 0 {
-		last := &chunks[len(chunks)-1]
-		linkPlain := "\n\n打开 Collie：" + cleanLink
-		linkHTML := "\n\n<a href=\"" + html.EscapeString(cleanLink) + "\">打开 Collie</a>"
-		if utf8.RuneCountInString(last.plain)+utf8.RuneCountInString(linkPlain) <= maxRunes+120 {
-			last.plain += linkPlain
-			last.html += linkHTML
-		} else {
-			chunks = append(chunks, telegramFormattedChunk{
-				html:  "<a href=\"" + html.EscapeString(cleanLink) + "\">打开 Collie</a>",
-				plain: "打开 Collie：" + cleanLink,
-			})
-		}
-	}
-
 	if len(chunks) > 1 {
 		total := len(chunks)
 		for i := range chunks {
@@ -885,30 +1304,6 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 	if maxBodyRunes < 120 {
 		maxBodyRunes = 120
 	}
-	headerPlain := n.label()
-	headerHTML := "<b>" + html.EscapeString(n.label()) + "</b>"
-	var tags []string
-	if tp := cleanTopic(n.topic); tp != "" {
-		tags = append(tags, "#"+tp)
-	}
-	if wl := strings.TrimSpace(n.workerLabel); wl != "" {
-		tags = append(tags, wl)
-	}
-	if len(tags) > 0 {
-		tagText := strings.Join(tags, " · ")
-		headerPlain += " [" + tagText + "]"
-		headerHTML += " <code>" + html.EscapeString(tagText) + "</code>"
-	}
-
-	var quotePlain, quoteHTML string
-	if n.re != nil {
-		ql := strings.TrimSpace(n.re.line())
-		if ql != "" {
-			quotePlain = "↩ " + ql + "\n"
-			quoteHTML = "↩ <i>" + html.EscapeString(ql) + "</i>\n"
-		}
-	}
-
 	var optsPlain, optsHTML string
 	if len(n.options) > 0 {
 		cleanOpts := make([]string, 0, len(n.options))
@@ -919,13 +1314,17 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 			}
 		}
 		if len(cleanOpts) > 0 {
-			optsPlain = "\n可选：\n" + strings.Join(cleanOpts, "\n")
-			optsHTML = "\n<b>可选：</b>\n" + html.EscapeString(strings.Join(cleanOpts, "\n"))
+			optsText := strings.Join(cleanOpts, "\n") + "\n（回复序号即可拍板）"
+			optsPlain = optsText
+			optsHTML = html.EscapeString(optsText)
 		}
 	}
 
 	body := strings.TrimSpace(n.text)
-	overhead := utf8.RuneCountInString(quotePlain) + utf8.RuneCountInString(headerPlain) + utf8.RuneCountInString(optsPlain) + 4
+	if body == "" && optsPlain == "" {
+		return nil
+	}
+	overhead := utf8.RuneCountInString(optsPlain) + 4
 	bodyLimit := maxBodyRunes - overhead
 	if bodyLimit < 120 {
 		bodyLimit = 120
@@ -937,29 +1336,24 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 	out := make([]telegramNoticePiece, 0, len(parts))
 	for i, part := range parts {
 		var pHTML, pPlain strings.Builder
-		if i == 0 {
-			pHTML.WriteString(quoteHTML)
-			pPlain.WriteString(quotePlain)
-			pHTML.WriteString(headerHTML)
-			pPlain.WriteString(headerPlain)
-		} else {
-			pHTML.WriteString("<b>" + html.EscapeString(n.label()+"（续）") + "</b>")
-			pPlain.WriteString(n.label() + "（续）")
-		}
 		if part != "" {
-			pHTML.WriteString("\n")
 			pHTML.WriteString(html.EscapeString(part))
-			pPlain.WriteString("\n")
 			pPlain.WriteString(part)
 		}
 		if i == len(parts)-1 && optsPlain != "" {
+			if pPlain.Len() > 0 {
+				pHTML.WriteString("\n\n")
+				pPlain.WriteString("\n\n")
+			}
 			pHTML.WriteString(optsHTML)
 			pPlain.WriteString(optsPlain)
 		}
-		out = append(out, telegramNoticePiece{
-			html:  pHTML.String(),
-			plain: pPlain.String(),
-		})
+		if pPlain.Len() > 0 {
+			out = append(out, telegramNoticePiece{
+				html:  pHTML.String(),
+				plain: pPlain.String(),
+			})
+		}
 	}
 	return out
 }
@@ -1002,7 +1396,6 @@ func splitTextByRunes(text string, maxRunes int) []string {
 		}
 		cut := maxRunes
 		minBreak := maxRunes / 2
-		// Prefer double-newline paragraph break.
 		found := -1
 		for i := cut; i > minBreak; i-- {
 			if i >= 2 && runes[i-1] == '\n' && runes[i-2] == '\n' {

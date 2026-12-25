@@ -354,9 +354,11 @@ type Entry struct {
 	// feishuOriginChain carries pre-resolved candidate origin entry IDs for
 	// ShouldInstantSync (which runs while sp.mu is held and must not re-lock sp.mu).
 	feishuOriginChain []string
-	// wechatOrigin marks entries originating from or explicitly routed to WeChat
-	// ClawBot bidirectional chat so WeChatAdapter.SendReply can deliver immediately.
-	wechatOrigin bool
+	// wechatOrigin / telegramOrigin mark entries originating from or explicitly
+	// routed to WeChat ClawBot or Telegram bidirectional chat so their
+	// OutboundIntegration.SendReply can deliver immediately.
+	wechatOrigin   bool
+	telegramOrigin bool
 	// feishuWorkerLabel carries an optional pre-resolved readable worker label
 	// for Feishu card header subtitle synthesis (never persisted).
 	feishuWorkerLabel string

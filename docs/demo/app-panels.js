@@ -918,7 +918,7 @@ window.__collieRegisterPanels = function(__H) {
       if (ss === "expiring_soon") return tx("wx.cardExpiring", "会话即将过期 · 请发消息保活");
     }
     if (item.health?.last_active_at) return tx("int.activeAgo", "{ago}活跃", { ago: ago(item.health.last_active_at) });
-    if ((item.extra?.channel_type === "notify" || item.kind === "wechat") && item.health?.detail) return locInt(item.health.detail);
+    if ((item.extra?.channel_type === "notify" || item.kind === "wechat" || item.kind === "telegram") && item.health?.detail) return locInt(item.health.detail);
     if (item.health?.last_ok_at) return tx("int.okAgo", "{ago}连通", { ago: ago(item.health.last_ok_at) });
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
@@ -1523,6 +1523,7 @@ window.__collieRegisterPanels = function(__H) {
         message_thread_id: cfg.message_thread_id ? String(cfg.message_thread_id) : "",
         proxy_url: cfg.proxy_url || "",
         proxy_secret_set: !!cfg.proxy_secret_set,
+        bidirectional: cfg.bidirectional !== false,
         disable_notification: !!cfg.disable_notification,
         disable_link_preview: cfg.disable_link_preview !== false,
         bot_username: cfg.bot_username || item.extra?.bot_username || "",
@@ -3061,7 +3062,7 @@ window.__collieRegisterPanels = function(__H) {
 
     $("#int-modal-icon").innerHTML = INT_ICONS.telegram || INT_ICONS.chat;
     $("#int-modal-title").textContent = item?.name ? locInt(item.name) : tx("tg.title", "Telegram 机器人");
-    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("tg.sub", "Bot API 通知推送 · 支持单聊/群组/Topic 与代理");
+    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("tg.sub", "双向对话与通知推送 · 支持单聊/群组/Topic 与代理");
     $("#int-modal-state").innerHTML = `<span class="sdot ${esc(st)}" aria-hidden="true"></span><span>${esc(INT_STATUS_TEXT[st] || st)}</span>`;
 
     const testRow = () => {
@@ -3108,7 +3109,14 @@ window.__collieRegisterPanels = function(__H) {
       </section>
 
       <section class="int-sec">
-        <h3 class="int-sec-title">${esc(tx("tg.secOpts", "推送选项"))}</h3>
+        <h3 class="int-sec-title">${esc(tx("tg.secOpts", "双向对话与推送选项"))}</h3>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("tg.bidirTitle", "双向对话（在 Telegram 直接给 Collie 派活）"))}</b>
+            <small>${esc(tx("tg.bidirDesc", "开启后，你在配置的 Chat（及可选 Topic）发给机器人的消息会直接进入 Collie 主对话并实时回发回复；遇到待拍板选项时可直接回复序号（如 1 / 2）拍板。关闭则仅作单向通知。"))}</small>
+          </div>
+          <button type="button" class="switch" id="tg-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("tg.bidirTitle", "双向对话（在 Telegram 直接给 Collie 派活）"))}"></button>
+        </div>
         <div class="int-toggle-row">
           <div class="tl">
             <b>${esc(tx("tg.silentTitle", "静音推送（Disable Notification）"))}</b>
@@ -3154,6 +3162,7 @@ window.__collieRegisterPanels = function(__H) {
         chat_id: String(d.chat_id || "").trim(),
         message_thread_id: Number.isFinite(tid) && tid > 0 ? tid : 0,
         proxy_url: configProxy,
+        bidirectional: !!d.bidirectional,
         disable_notification: !!d.disable_notification,
         disable_link_preview: !!d.disable_link_preview,
       };
@@ -3167,6 +3176,7 @@ window.__collieRegisterPanels = function(__H) {
     $("#tg-chat-id")?.addEventListener("input", (ev) => { d.chat_id = ev.target.value; });
     $("#tg-thread-id")?.addEventListener("input", (ev) => { d.message_thread_id = ev.target.value; });
     $("#tg-proxy-url")?.addEventListener("input", (ev) => { d.proxy_url = ev.target.value; });
+    $("#tg-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
     $("#tg-silent-sw")?.addEventListener("click", () => { d.disable_notification = !d.disable_notification; renderIntModal(item); });
     $("#tg-preview-sw")?.addEventListener("click", () => { d.disable_link_preview = !d.disable_link_preview; renderIntModal(item); });
 
@@ -3210,7 +3220,7 @@ window.__collieRegisterPanels = function(__H) {
             enabled: false,
             clear_secret: true,
             reset_cursor: true,
-            config: { chat_id: "", message_thread_id: 0, proxy_url: "", disable_notification: false, disable_link_preview: true },
+            config: { chat_id: "", message_thread_id: 0, proxy_url: "", bidirectional: true, disable_notification: false, disable_link_preview: true },
           },
         });
         toast(tx("tg.clearedToast", "已清空 Telegram 机器人配置"));

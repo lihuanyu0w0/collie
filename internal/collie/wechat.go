@@ -907,24 +907,31 @@ func (w *WeChatAdapter) recordInboundTime(now time.Time) {
 	w.mu.Unlock()
 }
 
-// matchPendingOption checks whether text selects an option on the latest
-// unresolved --opt decision card in chat:main (by 1-based number such as "1"
-// or exact option text). Returns (entryID, optionText, true) on match.
 func (w *WeChatAdapter) matchPendingOption(text string) (string, string, bool) {
-	if w == nil || w.sp == nil {
+	if w == nil {
+		return "", "", false
+	}
+	return matchPendingOptionForSuper(w.sp, w.now(), text)
+}
+
+// matchPendingOptionForSuper checks whether text selects an option on the
+// latest unresolved --opt decision card in chat:main (by 1-based number such as
+// "1" or exact option text). Shared by WeChat and Telegram bidirectional chats.
+func matchPendingOptionForSuper(sp *Super, now time.Time, text string) (string, string, bool) {
+	if sp == nil {
 		return "", "", false
 	}
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", "", false
 	}
-	w.sp.mu.Lock()
-	if w.sp.st == nil {
-		w.sp.mu.Unlock()
+	sp.mu.Lock()
+	if sp.st == nil {
+		sp.mu.Unlock()
 		return "", "", false
 	}
-	pending := w.sp.pendingLocked(w.now())
-	w.sp.mu.Unlock()
+	pending := sp.pendingLocked(now)
+	sp.mu.Unlock()
 
 	var latest *PendingItem
 	for i := range pending {
@@ -1213,7 +1220,7 @@ func (w *WeChatAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 	ctxTok := strings.TrimSpace(snap.Secrets["context_token"])
 	baseURL := w.effectiveBaseURL(wc)
 
-	chunks := formatWeChatEntryChunks(e, link, wechatMaxMessageRunes)
+	chunks := formatWeChatEntryChunks(e, wechatMaxMessageRunes)
 	if len(chunks) == 0 {
 		return OutboundReceipt{}, nil
 	}
@@ -1354,7 +1361,7 @@ func (w *WeChatAdapter) SendNotices(ctx context.Context, ns []notice, link strin
 	ctxTok := strings.TrimSpace(snap.Secrets["context_token"])
 	baseURL := w.effectiveBaseURL(wc)
 
-	chunks := formatWeChatNoticeChunks(fresh, link, wechatMaxMessageRunes)
+	chunks := formatWeChatNoticeChunks(fresh, wechatMaxMessageRunes)
 	for i, text := range chunks {
 		if i > 0 && w.chunkSpacing > 0 {
 			if err := w.sleep(ctx, w.chunkSpacing); err != nil {
@@ -1373,60 +1380,38 @@ func (w *WeChatAdapter) SendNotices(ctx context.Context, ns []notice, link strin
 }
 
 // formatWeChatEntryChunks converts a single Collie Entry (reply, decision card,
-// or urgent event) into readable WeChat plain-text chunks with option numbering.
-func formatWeChatEntryChunks(e *Entry, link string, maxRunes int) []string {
+// or urgent event) into clean WeChat plain-text chunks with optional numbered
+// choices, omitting user quote echoes, "Collie:" prefixes, and jump links.
+func formatWeChatEntryChunks(e *Entry, maxRunes int) []string {
 	if e == nil {
 		return nil
 	}
 	n := notice{
-		tone:        e.Tone,
-		text:        e.Text,
-		topic:       e.Topic,
-		workerLabel: e.feishuWorkerLabel,
-		re:          e.Re,
-		options:     cleanOptions(e.Options),
-		check:       e.Check,
-		entryID:     e.ID,
+		tone:    e.Tone,
+		text:    e.Text,
+		options: cleanOptions(e.Options),
+		check:   e.Check,
+		entryID: e.ID,
 	}
 	if strings.TrimSpace(n.text) == "" && len(n.options) == 0 {
 		return nil
 	}
-	return formatWeChatNoticeChunks([]notice{n}, link, maxRunes)
+	return formatWeChatNoticeChunks([]notice{n}, maxRunes)
 }
 
-// formatWeChatNoticeChunks builds concise plain-text notification chunks for
-// WeChat iLink sendmessage.
-func formatWeChatNoticeChunks(ns []notice, link string, maxRunes int) []string {
+// formatWeChatNoticeChunks builds clean plain-text message chunks for WeChat
+// iLink sendmessage (body + optional numbered choices only, no quote echoes,
+// no "Collie:" prefix, and no browser jump links).
+func formatWeChatNoticeChunks(ns []notice, maxRunes int) []string {
 	if maxRunes < 200 {
 		maxRunes = 200
 	}
-	cleanLink := sanitizeExternalLink(link)
 
 	var blocks []string
 	for _, n := range ns {
 		var sb strings.Builder
-		if n.re != nil {
-			if ql := strings.TrimSpace(n.re.line()); ql != "" {
-				sb.WriteString("↩ ")
-				sb.WriteString(ql)
-				sb.WriteString("\n")
-			}
-		}
-		sb.WriteString(n.label())
-		var tags []string
-		if tp := cleanTopic(n.topic); tp != "" {
-			tags = append(tags, "#"+tp)
-		}
-		if wl := strings.TrimSpace(n.workerLabel); wl != "" {
-			tags = append(tags, wl)
-		}
-		if len(tags) > 0 {
-			sb.WriteString(" [")
-			sb.WriteString(strings.Join(tags, " · "))
-			sb.WriteString("]")
-		}
-		if body := strings.TrimSpace(n.text); body != "" {
-			sb.WriteString("：\n")
+		body := strings.TrimSpace(n.text)
+		if body != "" {
 			sb.WriteString(body)
 		}
 		if len(n.options) > 0 {
@@ -1438,12 +1423,16 @@ func formatWeChatNoticeChunks(ns []notice, link string, maxRunes int) []string {
 				}
 			}
 			if len(opts) > 0 {
-				sb.WriteString("\n\n可选：\n")
+				if sb.Len() > 0 {
+					sb.WriteString("\n\n")
+				}
 				sb.WriteString(strings.Join(opts, "\n"))
-				sb.WriteString("\n（直接回复序号如 1 / 2 即可拍板）")
+				sb.WriteString("\n（回复序号即可拍板）")
 			}
 		}
-		blocks = append(blocks, splitTextByRunes(sb.String(), maxRunes-40)...)
+		if sb.Len() > 0 {
+			blocks = append(blocks, splitTextByRunes(sb.String(), maxRunes-40)...)
+		}
 	}
 	if len(blocks) == 0 {
 		return nil
@@ -1477,16 +1466,6 @@ func formatWeChatNoticeChunks(ns []notice, link string, maxRunes int) []string {
 		curRunes += r
 	}
 	flush()
-
-	if cleanLink != "" && len(chunks) > 0 {
-		suffix := "\n\n打开 Collie：" + cleanLink
-		last := &chunks[len(chunks)-1]
-		if utf8.RuneCountInString(*last)+utf8.RuneCountInString(suffix) <= maxRunes+120 {
-			*last += suffix
-		} else {
-			chunks = append(chunks, "打开 Collie："+cleanLink)
-		}
-	}
 
 	if len(chunks) > 1 {
 		total := len(chunks)

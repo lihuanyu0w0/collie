@@ -503,7 +503,8 @@ func TestWeChatSessionWindow24hStaleTokenAndOutboxIntegration(t *testing.T) {
 	}
 
 	mu.Lock()
-	if len(sentMsgs) != 2 || !strings.Contains(sentMsgs[1], "wx-decision-push") || !strings.Contains(sentMsgs[1], "方案A") {
+	if len(sentMsgs) != 2 || !strings.Contains(sentMsgs[1], "wx-decision-push") || !strings.Contains(sentMsgs[1], "1. 方案A") ||
+		strings.Contains(sentMsgs[1], "打开 Collie") || strings.Contains(sentMsgs[1], "Collie：") || strings.Contains(sentMsgs[1], "↩") {
 		mu.Unlock()
 		t.Fatalf("unexpected sentMsgs after outbox delivery: %+v", sentMsgs)
 	}
@@ -796,6 +797,21 @@ func TestWeChatBidirectionalInboundWhitelistDedupOptionPickAndTyping(t *testing.
 	joined := strings.Join(allChunks, "\n")
 	if !strings.Contains(allChunks[0], "(1/") || !strings.Contains(joined, "1. 清理旧快照") || !strings.Contains(joined, "2. 暂不处理") || !strings.Contains(joined, "回复序号") {
 		t.Fatalf("unexpected formatted bidirectional reply chunks: %+v", allChunks)
+	}
+	for _, forbidden := range []string{"↩", "Collie：", "Collie ·", "打开 Collie", "lk_mobile_jump_to_browser", "https://collie.example.com"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("WeChat reply must not include %q; got: %s", forbidden, joined)
+		}
+	}
+	// Also verify a short plain reply outputs strictly the reply text only.
+	plainChunks := formatWeChatEntryChunks(&Entry{
+		ID:   "e-plain",
+		Role: "collie",
+		Text: "在的，收到啦！有什么我可以帮你的？",
+		Re:   &Quote{Who: "你", Text: "哈哈"},
+	}, wechatMaxMessageRunes)
+	if len(plainChunks) != 1 || plainChunks[0] != "在的，收到啦！有什么我可以帮你的？" {
+		t.Fatalf("expected pure reply text only, got %q", plainChunks)
 	}
 	if len(gotTypingStatuses) < 2 || gotTypingStatuses[len(gotTypingStatuses)-1] != wechatTypingStatusOff {
 		t.Fatalf("expected typing status=2 cancel after reply, got %+v", gotTypingStatuses)

@@ -22,6 +22,7 @@ func TestTelegramAndWeChatIntegrationsUIContracts(t *testing.T) {
 		"function renderTelegramIntModal(",
 		"function renderWeChatIntModal(",
 		"function splitProxyForSave(",
+		"tg-bidir-sw",
 		"wx-bidir-sw",
 		"/api/super/integrations/telegram/test",
 		"/api/super/integrations/wechat/onboard",

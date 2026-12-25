@@ -28,10 +28,15 @@ func newTestTelegramEnv(t *testing.T) (*Super, *IntegrationManager, *TelegramAda
 	if err != nil {
 		t.Fatalf("openSecretStore: %v", err)
 	}
+	st, err := loadState(db, dir)
+	if err != nil {
+		t.Fatalf("loadState: %v", err)
+	}
+	st.Settings.NotifyLevel = "normal"
 	sp := &Super{
 		db:      db,
 		dir:     dir,
-		st:      &State{Settings: Settings{NotifyLevel: "normal"}},
+		st:      st,
 		secrets: sec,
 	}
 	mgr := newIntegrationManager(sp, db, sec)
@@ -43,6 +48,8 @@ func newTestTelegramEnv(t *testing.T) (*Super, *IntegrationManager, *TelegramAda
 	tg.chunkSpacing = 0
 	tg.retryBase = time.Millisecond
 	tg.healthPeriod = time.Hour
+	tg.pollTimeoutSec = 0
+	tg.pollIdleDelay = 5 * time.Millisecond
 	tg.sleepFn = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
 	sp.telegram = tg
 	mgr.Register(tg)
@@ -136,7 +143,7 @@ func TestTelegramFormattingEscapingAndChunking(t *testing.T) {
 			options:     []string{"继续 <deploy>", "先暂停 & 回滚"},
 		},
 	}
-	chunks := formatTelegramNoticeChunks(ns, "https://hub.example.com/collie?a=1&b=2", 600)
+	chunks := formatTelegramNoticeChunks(ns, 600)
 	if len(chunks) < 2 {
 		t.Fatalf("expected multi-chunk split, got %d chunk(s)", len(chunks))
 	}
@@ -150,19 +157,26 @@ func TestTelegramFormattingEscapingAndChunking(t *testing.T) {
 		if !strings.HasPrefix(ch.plain, "(") {
 			t.Fatalf("chunk %d missing (i/N) header: %q", i, ch.plain[:min(20, len(ch.plain))])
 		}
+		for _, forbidden := range []string{"↩", "Collie：", "Collie ·", "打开 Collie"} {
+			if strings.Contains(ch.plain, forbidden) || strings.Contains(ch.html, forbidden) {
+				t.Fatalf("chunk %d must stay minimalist and omit %q: %s", i, forbidden, ch.plain)
+			}
+		}
 	}
 	last := chunks[len(chunks)-1]
-	if !strings.Contains(last.html, `href="https://hub.example.com/collie?a=1&amp;b=2"`) {
-		t.Fatalf("last chunk missing escaped jump link: %s", last.html)
-	}
-	if !strings.Contains(last.html, "继续 &lt;deploy&gt;") {
+	if !strings.Contains(last.html, "1. 继续 &lt;deploy&gt;") || !strings.Contains(last.html, "回复序号") {
 		t.Fatalf("last chunk missing escaped options: %s", last.html)
 	}
 
-	// Non-http(s) links must be dropped.
-	badChunks := formatTelegramNoticeChunks([]notice{{text: "hello"}}, "javascript:alert(1)", 600)
-	if len(badChunks) != 1 || strings.Contains(badChunks[0].html, "javascript:") {
-		t.Fatalf("unsafe link was not stripped: %+v", badChunks)
+	// Short plain reply must contain strictly the reply body only.
+	plain := formatTelegramEntryChunks(&Entry{
+		ID:   "e-short",
+		Role: "collie",
+		Text: "在的，收到啦！有什么我可以帮你的？",
+		Re:   &Quote{Who: "你", Text: "哈哈"},
+	}, telegramMaxMessageRunes)
+	if len(plain) != 1 || plain[0].plain != "在的，收到啦！有什么我可以帮你的？" || plain[0].html != "在的，收到啦！有什么我可以帮你的？" {
+		t.Fatalf("expected pure reply text only, got %+v", plain)
 	}
 }
 
@@ -258,7 +272,7 @@ func TestTelegramMockAPITestFallbackRetryAndAuthFailure(t *testing.T) {
 	sendBodies = nil
 	sendAttempts.Store(0)
 	mode.Store("html_fallback")
-	if err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>bad", "plain fallback"); err != nil {
+	if _, err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>bad", "plain fallback"); err != nil {
 		t.Fatalf("expected HTML fallback to succeed, got %v", err)
 	}
 	mu.Lock()
@@ -271,7 +285,7 @@ func TestTelegramMockAPITestFallbackRetryAndAuthFailure(t *testing.T) {
 	// 3. 429 retry_after succeeds on second attempt.
 	sendAttempts.Store(0)
 	mode.Store("retry_429_then_ok")
-	if err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>ok</b>", "ok"); err != nil {
+	if _, err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>ok</b>", "ok"); err != nil {
 		t.Fatalf("expected 429 retry to succeed, got %v", err)
 	}
 	if sendAttempts.Load() != 2 {
@@ -281,7 +295,7 @@ func TestTelegramMockAPITestFallbackRetryAndAuthFailure(t *testing.T) {
 	// 4. 502 retry succeeds on second attempt.
 	sendAttempts.Store(0)
 	mode.Store("retry_502_then_ok")
-	if err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>ok</b>", "ok"); err != nil {
+	if _, err := tg.sendMessageWithRetry(context.Background(), srv.Client(), token, parseTelegramConfig(cfg.Config), "<b>ok</b>", "ok"); err != nil {
 		t.Fatalf("expected 502 retry to succeed, got %v", err)
 	}
 	if sendAttempts.Load() != 2 {
@@ -408,4 +422,227 @@ func TestTelegramSuperOutboxPolicyAndDedup(t *testing.T) {
 		t.Fatalf("expected urgent-error to be sent in quiet mode, got %+v", sent)
 	}
 	mu.Unlock()
+}
+
+func TestTelegramBidirectionalInboundWhitelistOffsetOptionPickAndTyping(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	const token = "777888999:AA_BIDIR_TELEGRAM_TOKEN"
+	var (
+		mu          sync.Mutex
+		pollSeq     atomic.Int32
+		seenOffsets []int64
+		chatActions []map[string]any
+		sentBodies  []map[string]any
+	)
+	typingCh := make(chan struct{}, 1)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+token+"/")
+		switch method {
+		case "getMe":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"first_name":"Collie","username":"collie_bidir_bot"}}`))
+		case "getUpdates":
+			var req struct {
+				Offset int64 `json:"offset"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			seenOffsets = append(seenOffsets, req.Offset)
+			mu.Unlock()
+			switch pollSeq.Add(1) {
+			case 1:
+				// Stranger chat, wrong topic thread, bot echo, valid topic message, and duplicate message.
+				_, _ = w.Write([]byte(`{"ok":true,"result":[
+					{"update_id":100,"message":{"message_id":1,"message_thread_id":77,"from":{"id":11,"is_bot":false},"chat":{"id":-100111,"type":"supergroup"},"text":"stranger chat"}},
+					{"update_id":101,"message":{"message_id":2,"message_thread_id":88,"from":{"id":12,"is_bot":false},"chat":{"id":-100999888,"type":"supergroup"},"text":"wrong topic"}},
+					{"update_id":102,"message":{"message_id":3,"message_thread_id":77,"from":{"id":999,"is_bot":true},"chat":{"id":-100999888,"type":"supergroup"},"text":"bot echo"}},
+					{"update_id":103,"message":{"message_id":4,"message_thread_id":77,"from":{"id":12,"is_bot":false},"chat":{"id":-100999888,"type":"supergroup"},"text":"帮我看看服务器负载"}},
+					{"update_id":104,"message":{"message_id":4,"message_thread_id":77,"from":{"id":12,"is_bot":false},"chat":{"id":-100999888,"type":"supergroup"},"text":"帮我看看服务器负载"}}
+				]}`))
+			default:
+				select {
+				case <-typingCh:
+				case <-time.After(time.Second):
+				}
+				cancelRun()
+				_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+			}
+		case "sendChatAction":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			chatActions = append(chatActions, body)
+			mu.Unlock()
+			select {
+			case typingCh <- struct{}{}:
+			default:
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case "sendMessage":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentBodies = append(sentBodies, body)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":555}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sp, mgr, tg, _ := newTestTelegramEnv(t)
+	tg.apiBaseURL = srv.URL
+
+	enabled := true
+	if _, err := mgr.Save(telegramKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"chat_id":"-100999888","message_thread_id":77,"bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": token},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	sink := &managerSink{mgr: mgr, kind: telegramKind}
+	if err := tg.Run(runCtx, mgr.ConfigSnapshot(telegramKind), sink); err != nil {
+		t.Fatalf("Run batch 1: %v", err)
+	}
+
+	// Verify offset advanced to 105 and persisted in SQLite cursor.
+	mu.Lock()
+	offsets := append([]int64(nil), seenOffsets...)
+	actions := append([]map[string]any(nil), chatActions...)
+	mu.Unlock()
+	if len(offsets) < 2 || offsets[0] != 0 || offsets[1] != 105 {
+		t.Fatalf("expected offset progression [0, 105, ...], got %+v", offsets)
+	}
+	if cur := parseTelegramCursor(mgr.Cursor(telegramKind)); cur.NextUpdateID != 105 {
+		t.Fatalf("expected persisted cursor next_update_id=105, got %+v", cur)
+	}
+	if len(actions) == 0 || actions[0]["action"] != "typing" || actions[0]["chat_id"] != "-100999888" {
+		t.Fatalf("expected sendChatAction(typing), got %+v", actions)
+	}
+
+	// Verify only the single allowed message entered chat:main.
+	sp.mu.Lock()
+	var userEntries []*Entry
+	for _, e := range sp.st.Entries {
+		if e.Role == "user" {
+			userEntries = append(userEntries, e)
+		}
+	}
+	sp.mu.Unlock()
+	if len(userEntries) != 1 || userEntries[0].Channel != telegramKind || userEntries[0].Text != "帮我看看服务器负载" {
+		t.Fatalf("expected 1 allowed Telegram user entry, got %+v", userEntries)
+	}
+
+	// Collie replies with options while Web UI is active (<75s, AlwaysNotify=false).
+	// Bidirectional Telegram must deliver immediately in minimalist format without duplicating in SendNotices.
+	sp.Seen("https://collie.example.com")
+	sp.mu.Lock()
+	sp.st.Settings.AlwaysNotify = false
+	sp.mu.Unlock()
+
+	replyEntry, _ := sp.Reply(mainThread, "当前负载 0.42，运行稳定 <ok>。", userEntries[0].ID, []string{"重启服务", "保持现状"})
+	if replyEntry == nil {
+		t.Fatal("sp.Reply returned nil")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(sentBodies)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(sentBodies) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 instant Telegram reply, got %d", len(sentBodies))
+	}
+	gotText, _ := sentBodies[0]["text"].(string)
+	mu.Unlock()
+	if !strings.Contains(gotText, "当前负载 0.42，运行稳定 &lt;ok&gt;。") || !strings.Contains(gotText, "1. 重启服务") || !strings.Contains(gotText, "2. 保持现状") {
+		t.Fatalf("unexpected minimalist Telegram reply: %q", gotText)
+	}
+	for _, forbidden := range []string{"↩", "Collie：", "Collie ·", "打开 Collie", "https://collie.example.com"} {
+		if strings.Contains(gotText, forbidden) {
+			t.Fatalf("Telegram reply must not include %q, got %q", forbidden, gotText)
+		}
+	}
+
+	// Subsequent outbox tick must not double-send replyEntry.
+	sp.mu.Lock()
+	sp.st.Settings.AlwaysNotify = true
+	sp.notifyAt = time.Time{}
+	sp.mu.Unlock()
+	sp.sendNotifications()
+	mu.Lock()
+	if len(sentBodies) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected zero duplicate sends in sendNotifications, got %d", len(sentBodies))
+	}
+	mu.Unlock()
+
+	// User replies "2" in Telegram -> directly picks option 2 ("保持现状") on replyEntry!
+	pickCtx, cancelPick := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelPick()
+	var pickPolls atomic.Int32
+	pickSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+token+"/")
+		switch method {
+		case "getMe":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"first_name":"Collie","username":"collie_bidir_bot"}}`))
+		case "getUpdates":
+			if pickPolls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":105,"message":{"message_id":5,"message_thread_id":77,"from":{"id":12,"is_bot":false},"chat":{"id":-100999888,"type":"supergroup"},"text":"2"}}]}`))
+			} else {
+				cancelPick()
+				_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+			}
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		}
+	}))
+	defer pickSrv.Close()
+	tg.apiBaseURL = pickSrv.URL
+	_ = tg.Run(pickCtx, mgr.ConfigSnapshot(telegramKind), sink)
+
+	sp.mu.Lock()
+	pickedEntry := sp.findEntryLocked(replyEntry.ID)
+	var pickState, pickText string
+	if pickedEntry != nil && pickedEntry.Pick != nil {
+		pickState = pickedEntry.Pick.State
+		pickText = pickedEntry.Pick.Text
+	}
+	pendingAfter := sp.pendingLocked(time.Now())
+	sp.mu.Unlock()
+	if pickState != "picked" || pickText != "保持现状" || len(pendingAfter) != 0 {
+		t.Fatalf("expected Telegram reply '2' to pick '保持现状' and clear pending, got state=%q text=%q pending=%+v", pickState, pickText, pendingAfter)
+	}
+
+	// Verify 409 Conflict returns clear diagnostic.
+	conflictSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/getMe") {
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"first_name":"Collie","username":"collie_bidir_bot"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`))
+	}))
+	defer conflictSrv.Close()
+	tg.apiBaseURL = conflictSrv.URL
+	if err := tg.Run(context.Background(), mgr.ConfigSnapshot(telegramKind), sink); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("expected 409 conflict diagnostic, got %v", err)
+	}
 }

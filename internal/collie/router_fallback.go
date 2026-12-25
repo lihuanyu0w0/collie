@@ -1005,13 +1005,17 @@ func (sp *Super) executeAutoQuotaFallback(
 	}
 	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
 	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend()
-	instant := sp.integrations != nil && (instantFeishu || instantWeChat)
+	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend()
+	instant := sp.integrations != nil && (instantFeishu || instantWeChat || instantTelegram)
 	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
 	if instantWeChat {
 		eCopy.wechatOrigin = true
+	}
+	if instantTelegram {
+		eCopy.telegramOrigin = true
 	}
 	mgr := sp.integrations
 	sp.mu.Unlock()
@@ -1119,7 +1123,8 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 
 	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
 	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend()
-	instant := sp.integrations != nil && (instantFeishu || instantWeChat)
+	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend()
+	instant := sp.integrations != nil && (instantFeishu || instantWeChat || instantTelegram)
 	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
@@ -1127,6 +1132,9 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	eCopy.SwitchOptions = slices.Clone(e.SwitchOptions)
 	if instantWeChat {
 		eCopy.wechatOrigin = true
+	}
+	if instantTelegram {
+		eCopy.telegramOrigin = true
 	}
 	mgr := sp.integrations
 	sp.mu.Unlock()
