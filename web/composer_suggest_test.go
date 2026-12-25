@@ -208,12 +208,27 @@ function makeEl(id = "", tagName = "DIV") {
     },
     remove() { if (el.parentNode) el.parentNode.removeChild(el); },
     matches(sel) {
-      const s = sel.trim();
-      const idMatch = /^\.msg(?:\.assistant)?\[data-id="([^"]+)"\]$/.exec(s);
-      if (idMatch) return el.classList.contains("msg") && (!s.includes(".assistant") || el.classList.contains("assistant")) && el.dataset.id === idMatch[1];
-      if (s === ".msg-suggest-row") return el.classList.contains("msg-suggest-row");
-      if (s === ".msg-suggest") return el.classList.contains("msg-suggest");
-      if (s === ".msg-acts") return el.classList.contains("msg-acts");
+      for (const raw of String(sel || "").split(",")) {
+        const s = raw.trim();
+        if (!s) continue;
+        const idMatch = /^\.msg(?:\.assistant)?\[data-id="([^"]+)"\]$/.exec(s);
+        if (idMatch) {
+          if (el.classList.contains("msg") && (!s.includes(".assistant") || el.classList.contains("assistant")) && el.dataset.id === idMatch[1]) return true;
+          continue;
+        }
+        if (s.startsWith("#")) {
+          if (el.id === s.slice(1)) return true;
+          continue;
+        }
+        if (s.startsWith(".")) {
+          const classes = s.split(".").filter(Boolean);
+          if (classes.length && classes.every((c) => el.classList.contains(c))) return true;
+          continue;
+        }
+        if (s === "a[href]") { if (el.tagName === "A" && el.hasAttribute("href")) return true; continue; }
+        if (s === "[tabindex]") { if (el.hasAttribute("tabindex")) return true; continue; }
+        if (/^[a-z]+$/i.test(s) && el.tagName === s.toUpperCase()) return true;
+      }
       return false;
     },
     querySelector(sel) {
@@ -299,6 +314,7 @@ async function runSuite(label, appSrc) {
   const bySel = new Map();
   const docListeners = new Map();
   const storage = new Map();
+  let openDialog = null;
   const doc = {
     documentElement: makeEl("html", "HTML"),
     body: makeEl("body", "BODY"),
@@ -310,7 +326,7 @@ async function runSuite(label, appSrc) {
     createDocumentFragment: () => makeEl("frag", "FRAGMENT"),
     getElementById: (id) => getEl("#" + id),
     querySelector: (sel) => {
-      if (sel === "dialog[open]") return null;
+      if (sel === "dialog[open]") return openDialog;
       if (sel === "#re-draft button") return reCloseBtn;
       return getEl(sel);
     },
@@ -318,6 +334,19 @@ async function runSuite(label, appSrc) {
     addEventListener(type, fn) {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
+    },
+    dispatch(type, ev = {}) {
+      const target = ev.target || doc.activeElement || doc.body;
+      const e = {
+        type, target, currentTarget: doc, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+        stopImmediatePropagation() {},
+        composedPath: () => [target, doc],
+        ...ev,
+      };
+      for (const fn of [...(docListeners.get(type) || [])]) fn(e);
+      return e;
     },
     removeEventListener() {},
   };
@@ -540,6 +569,7 @@ async function runSuite(label, appSrc) {
   assert.equal(reDraft.hidden, true, label + ": #re-draft stays hidden for tail");
   assert.ok(sgRowOf(dom1.get("e103").msg), label + ": picked row stays in DOM (zero CLS)");
   assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), true, label + ": picked button dims via .is-picked");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).innerHTML.includes("ms-kbd"), false, label + ": Tab badge hides once input is non-empty");
   assert.equal(sgBtnOf(dom1.get("e102").msg).classList.contains("is-picked"), false, label + ": other suggest unaffected");
   // Second Tab must not trap focus.
   assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": second Tab never traps focus");
@@ -548,6 +578,7 @@ async function runSuite(label, appSrc) {
   inp.value = "";
   inp.dispatch("input");
   assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), false, label + ": clearing input restores e103 suggest opacity");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).innerHTML.includes("ms-kbd"), true, label + ": clearing input restores Tab badge");
   assert.ok(inp.getAttribute("aria-description").includes("先出个视觉草图对比看看"), label + ": aria-description restored on empty");
 
   // ── Case 2: Clicking non-tail e102 auto-attaches #re-draft, never sends, switching click to tail clears quote, failed-send rolls back ──
@@ -696,18 +727,28 @@ async function runSuite(label, appSrc) {
   T.setReply(pClean, { mode: "quote", focus: false });
   assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": manual replyTo conflict disables Tab intercept");
   assert.ok(sgBtnOf(dom5.get("p2").msg), label + ": inline suggest remains visible even when replyTo disables Tab");
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), false, label + ": Tab badge hides when replyTo disables Tab");
   T.setReply(null);
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), true, label + ": Tab badge restores when replyTo cleared");
 
-  // Open #cite-suggest / #pending-wrap / attached files block Tab without unmounting inline row.
+  // Open #cite-suggest / #pending-wrap / attached files block Tab AND hide Tab badge without unmounting inline row.
   getEl("#cite-suggest").hidden = false;
+  T.sync({ ui: 1 });
   assert.equal(T.tabTarget(), null, label + ": open #cite-suggest disables Tab target");
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), false, label + ": open #cite-suggest hides Tab badge");
   getEl("#cite-suggest").hidden = true;
   getEl("#pending-wrap").classList.add("open");
+  T.sync({ ui: 1 });
   assert.equal(T.tabTarget(), null, label + ": open #pending-wrap disables Tab target");
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), false, label + ": open #pending-wrap hides Tab badge");
   getEl("#pending-wrap").classList.remove("open");
   form._files = [{ name: "a.png" }];
+  T.sync({ ui: 1 });
   assert.equal(T.tabTarget(), null, label + ": attached files disable Tab target");
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), false, label + ": attached files hide Tab badge");
   form._files = [];
+  T.sync({ ui: 1 });
+  assert.equal(sgBtnOf(dom5.get("p2").msg).innerHTML.includes("ms-kbd"), true, label + ": clearing blockers restores Tab badge");
 
   // Esc permanently suppresses latest suggest and removes its inline row.
   const escEv = inp.dispatch("keydown", { key: "Escape" });
@@ -735,11 +776,90 @@ async function runSuite(label, appSrc) {
   inp.dispatch("input");
   assert.equal(sgBtnOf(dom6.get("t2").msg).classList.contains("is-picked"), false, label + ": clearing topic draft restores opacity");
 
+  // Topic view: global Tab when focus is on body or topic switcher pill (.tc-pin-item) fills & focuses composer at end.
+  doc.activeElement = doc.body;
+  const topicBodyTab = doc.dispatch("keydown", { key: "Tab", target: doc.body });
+  assert.equal(topicBodyTab.defaultPrevented, true, label + ": topic view body Tab accepts t2 suggest");
+  assert.equal(inp.value, "导出 Alpha 摘要", label + ": topic view body Tab fills composer");
+  assert.equal(doc.activeElement, inp, label + ": topic view body Tab focuses #super-input");
+  assert.equal(inp.selectionStart, inp.value.length, label + ": topic view body Tab moves caret to end");
+  assert.equal(T.getReply(), null, label + ": topic view tail Tab does not attach quote bar");
+  assert.equal(sgBtnOf(dom6.get("t2").msg).innerHTML.includes("ms-kbd"), false, label + ": topic Tab hides badge after fill");
+  inp.value = "";
+  inp.dispatch("input");
+
+  const tsb = getEl("#topic-crumb");
+  const pinBtn = makeEl("pin-alpha", "BUTTON");
+  pinBtn.className = "tc-pin-item is-selected";
+  tsb.appendChild(pinBtn);
+  doc.activeElement = pinBtn;
+  const topicPillTab = doc.dispatch("keydown", { key: "Tab", target: pinBtn });
+  assert.equal(topicPillTab.defaultPrevented, true, label + ": topic bar pill Tab accepts t2 suggest");
+  assert.equal(inp.value, "导出 Alpha 摘要", label + ": topic bar pill Tab fills composer");
+  assert.equal(doc.activeElement, inp, label + ": topic bar pill Tab focuses #super-input");
+  inp.value = "";
+  inp.dispatch("input");
+
   // User replies at tail of topic -> topic view hides suggest.
   const uT = { id: "uT", role: "user", text: "收到", topic: "Alpha", at: "2026-12-25T10:43:00Z" };
   T.sync({ entries: [t1, t2, uT], knownEntries: [t1, t2, tB, uT], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
   assert.equal(sgRowOf(dom6.get("t2").msg), null, label + ": replied topic tail hides suggest");
   T.setActiveThread("");
+
+  // ── Case 7: Main view global Tab (body/thread/pill) vs form controls/modals/unmounted DOM parity ──
+  T.clearSup();
+  const g1 = { id: "g1", role: "collie", text: "Task A update.", topic: "GA", suggest: "按 R8 口径继续", at: "2026-12-25T10:50:00Z" };
+  const g2 = { id: "g2", role: "collie", text: "Task B update.", topic: "GB", suggest: "合并并回归", at: "2026-12-25T10:51:00Z" };
+  const dom7 = mountCollieDOM([g1, g2]);
+  T.setSup({ entries: [g1, g2], pending: [] });
+  T.sync({ entries: [g1, g2], knownEntries: [g1, g2], onbActiveNow: false });
+
+  // Focus inside message text in #super-thread -> global Tab accepts latest g2.
+  const msgPara = dom7.get("g2").msg.children[0];
+  doc.activeElement = msgPara;
+  const msgTab = doc.dispatch("keydown", { key: "Tab", target: msgPara });
+  assert.equal(msgTab.defaultPrevented, true, label + ": message stream Tab accepts latest g2");
+  assert.equal(inp.value, "合并并回归", label + ": message stream Tab fills g2");
+  assert.equal(doc.activeElement, inp, label + ": message stream Tab focuses #super-input");
+  inp.value = "";
+  inp.dispatch("input");
+
+  // Shift+Tab never intercepted globally.
+  doc.activeElement = doc.body;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", shiftKey: true, target: doc.body }).defaultPrevented, false, label + ": Shift+Tab ignored on body");
+
+  // Other form controls / drawers / open dialog / search NEVER intercepted.
+  const otherInp = makeEl("other-inp", "INPUT");
+  doc.activeElement = otherInp;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: otherInp }).defaultPrevented, false, label + ": Tab in other input ignored");
+  const ceDiv = makeEl("ce-div", "DIV");
+  ceDiv.isContentEditable = true;
+  doc.activeElement = ceDiv;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: ceDiv }).defaultPrevented, false, label + ": Tab in contenteditable ignored");
+  const wdBox = getEl("#worker-drawer");
+  const wdBtn = makeEl("wd-btn", "BUTTON");
+  wdBox.appendChild(wdBtn);
+  doc.activeElement = wdBtn;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: wdBtn }).defaultPrevented, false, label + ": Tab inside #worker-drawer ignored");
+  const compBtn = makeEl("comp-attach", "BUTTON");
+  form.appendChild(compBtn);
+  doc.activeElement = compBtn;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: compBtn }).defaultPrevented, false, label + ": Tab on composer button ignored");
+
+  openDialog = makeEl("dlg", "DIALOG");
+  doc.activeElement = doc.body;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: doc.body }).defaultPrevented, false, label + ": Tab blocked while dialog[open]");
+  openDialog = null;
+
+  getEl("#super-search").hidden = false;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: doc.body }).defaultPrevented, false, label + ": Tab blocked while #super-search visible");
+  getEl("#super-search").hidden = true;
+
+  // Unmounted tail entry must not steal Tab badge from visible mounted entry.
+  const dom7partial = mountCollieDOM([g1]);
+  T.sync({ entries: [g1, g2], knownEntries: [g1, g2], onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "g1", label + ": unmounted g2 promotes mounted g1 to Tab target");
+  assert.equal(sgBtnOf(dom7partial.get("g1").msg)?.innerHTML.includes("ms-kbd"), true, label + ": visible g1 gets Tab badge when g2 unmounted");
 }
 
 (async () => {

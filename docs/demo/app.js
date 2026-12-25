@@ -31498,17 +31498,45 @@
   });
 
   const sg = { a: null, items: [], sup: new Set(), pend: "", list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
+  const SG_POPS = ["#quota-popover", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu", "#hub-switch-pop", "#side-plugins-pop"];
+
+  function hasSuggestBlock() {
+    return !!(isLoginVisible() || isMainOverlayBlocked() || superSearchOpen || ($("#super-search") && !$("#super-search").hidden)
+      || pickOpen || dirCtx || collieMenuOpen || chpOpen || openInlineDecisionId || drawerShell()?.sidebarOverlayOpen
+      || $("#lightbox")?.open || document.querySelector?.("dialog[open]")
+      || SG_POPS.some((s) => { const el = $(s); return el && !el.hidden && (isPopoverOpen(el) || el.classList?.contains?.("is-open")); }));
+  }
 
   function resolveTabSuggest() {
     const it = sg.items[sg.items.length - 1] || null, inp = $("#super-input");
-    return it && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") ? it : null;
+    return it && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() ? it : null;
+  }
+
+  function paintSgBtn(b, it, isTab, pk, lang) {
+    const key = `${it.text}\0${+it.isLatest}\0${+isTab}\0${lang}`;
+    if (b._sgK !== key) {
+      b.className = `msg-suggest${it.isLatest ? " is-latest" : ""}${isTab ? " is-tab" : ""}${pk ? " is-picked" : ""}`;
+      b.dataset.msgSuggest = it.entryId;
+      b.title = it.text;
+      b.setAttribute("aria-label", `${tx("collie.suggestFillAria", "填入建议")}：${it.text}`);
+      b.innerHTML = `<svg class="ms-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.5a2 2 0 0 0 2 2h6.5M9.5 7.5L12 10l-2.5 2.5"/></svg><span class="ms-text">${esc(it.text)}</span>${isTab ? '<kbd class="ms-kbd" aria-hidden="true">Tab</kbd>' : ""}`;
+      b._sgK = key;
+    } else b.classList.toggle("is-picked", pk);
   }
 
   function syncComposerSuggest(ctx = null) {
     const inp = $("#super-input"), box = $("#super-thread");
     let changed = false;
     if (ctx?.ui) {
-      if (sg.dom) for (const b of box?.querySelectorAll?.(".msg-suggest") || []) b.classList.toggle("is-picked", !!sg.pend && b.dataset.msgSuggest === sg.pend);
+      sg.a = resolveTabSuggest();
+      const tabId = sg.a?.entryId || "";
+      if (sg.dom) {
+        const byId = new Map(sg.items.map((x) => [x.entryId, x])), lang = curLang();
+        for (const b of box?.querySelectorAll?.(".msg-suggest") || []) {
+          const id = b.dataset.msgSuggest, it = byId.get(id);
+          if (it) paintSgBtn(b, it, id === tabId, !!sg.pend && id === sg.pend, lang);
+        }
+      }
     } else {
       if (ctx) {
         if (ctx.entries) sg.list = ctx.entries;
@@ -31516,7 +31544,10 @@
         if ("activeTopicTh" in ctx) sg.th = ctx.activeTopicTh;
         if (typeof ctx.onbActiveNow === "boolean") sg.onb = ctx.onbActiveNow;
       }
-      if (ctx?.clear) { sg.a = null; sg.items = []; sg.desc = ""; inp?.removeAttribute?.("aria-description"); return false; }
+      if (ctx?.clear) {
+        if (sg.dom && box) for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) r.remove();
+        sg.a = null; sg.items = []; sg.dom = 0; sg.desc = ""; inp?.removeAttribute?.("aria-description"); return false;
+      }
       const out = [];
       if (view === "collie" && !cachePreAuth && !sg.onb && !anchorWin && !sg.th?.hasNewer) {
         const alive = (e) => e && (e.id || e._localId) && !(e.id && isPendingChatDelete(e.id));
@@ -31558,24 +31589,30 @@
             out.push({ entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id });
           }
           out.reverse();
-          if (out.length) out[out.length - 1].isLatest = true;
         }
       }
-      sg.items = out;
-      if (sg.pend && !out.some((x) => x.entryId === sg.pend)) sg.pend = "";
+      const mounted = [];
+      if (box) {
+        for (const it of out) {
+          const msg = box.querySelector?.(`.msg.assistant[data-id="${CSS.escape(it.entryId)}"]`);
+          if (msg) mounted.push([it, msg]);
+        }
+      } else for (const it of out) mounted.push([it, null]);
+      sg.items = mounted.map(([it]) => it);
+      if (sg.items.length) sg.items[sg.items.length - 1].isLatest = true;
+      if (sg.pend && !sg.items.some((x) => x.entryId === sg.pend)) sg.pend = "";
+      sg.a = resolveTabSuggest();
+      const tabId = sg.a?.entryId || "";
       let dom = 0;
       if (box) {
-        const want = new Map(out.map((it) => [it.entryId, it])), lang = curLang();
-        if (sg.dom || out.length) {
+        const want = new Map(sg.items.map((it) => [it.entryId, it])), lang = curLang();
+        if (sg.dom || sg.items.length) {
           for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) {
             if (!want.has(r.firstElementChild?.dataset?.msgSuggest)) { r.remove(); changed = true; }
           }
         }
-        for (const it of out) {
-          const msg = box.querySelector?.(`.msg.assistant[data-id="${CSS.escape(it.entryId)}"]`);
-          if (!msg) continue;
+        for (const [it, msg] of mounted) {
           dom++;
-          const pk = sg.pend === it.entryId, key = `${it.text}\0${+it.isLatest}\0${lang}`;
           let row = msg.querySelector?.(":scope > .msg-suggest-row"), b = row?.parentNode === msg ? row.firstElementChild : null;
           if (!b) {
             row = document.createElement("div"); row.className = "msg-suggest-row";
@@ -31585,19 +31622,11 @@
             foot?.parentNode === msg ? msg.insertBefore(row, foot) : msg.appendChild(row);
             changed = true;
           }
-          if (b._sgK !== key) {
-            b.className = `msg-suggest${it.isLatest ? " is-latest" : ""}${pk ? " is-picked" : ""}`;
-            b.dataset.msgSuggest = it.entryId;
-            b.title = it.text;
-            b.setAttribute("aria-label", `${tx("collie.suggestFillAria", "填入建议")}：${it.text}`);
-            b.innerHTML = `<svg class="ms-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.5a2 2 0 0 0 2 2h6.5M9.5 7.5L12 10l-2.5 2.5"/></svg><span class="ms-text">${esc(it.text)}</span>${it.isLatest ? '<kbd class="ms-kbd" aria-hidden="true">Tab</kbd>' : ""}`;
-            b._sgK = key;
-          } else b.classList.toggle("is-picked", pk);
+          paintSgBtn(b, it, it.entryId === tabId, sg.pend === it.entryId, lang);
         }
       }
       sg.dom = dom;
     }
-    sg.a = resolveTabSuggest();
     const desc = sg.a ? `${tx("collie.suggestHintSr", "按 Tab 填入建议：")}${sg.a.text}` : "";
     if (desc !== sg.desc) { sg.desc = desc; desc ? inp?.setAttribute?.("aria-description", desc) : inp?.removeAttribute?.("aria-description"); }
     return changed;
@@ -31627,7 +31656,30 @@
     return false;
   }
 
-  $("#super-input")?.addEventListener("compositionstart", () => { sg.a = null; sg.desc = ""; $("#super-input")?.removeAttribute?.("aria-description"); });
+  function canGlobalSuggestTab(t, inp) {
+    if (!t || t === document || t === document.body || t === document.documentElement || t === $("#app") || t === $("#v-collie")) return true;
+    if (t === inp || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || "") || t.isContentEditable) return false;
+    if (t.closest?.("input,textarea,select,dialog,[role=dialog],[role=menu],[role=listbox],#super-composer,#worker-drawer,#file-view,#notes-pane,#side-full,#pending-wrap,#super-search,#collie-head-pop,#quota-popover,#collie-menu")) return false;
+    if (t.closest?.("#super-thread,#v-collie > .viewer,#topic-crumb")) {
+      const inter = t.closest?.("a[href],button,summary,[tabindex]");
+      return !inter || !!inter.matches?.(".msg-suggest,.tc-pin-item,.tc-main-item,.re.is-topic-bar,#super-thread,.viewer");
+    }
+    return false;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    const inp = $("#super-input"), t = e.target && e.target !== document ? e.target : document.activeElement;
+    if (!canGlobalSuggestTab(t, inp) || isIMEComposing(e, trackIME(inp))) return;
+    const a = resolveTabSuggest();
+    if (!a) return;
+    e.preventDefault();
+    acceptComposerSuggest(a.entryId);
+  });
+
+  $("#super-input")?.addEventListener("compositionstart", () => syncComposerSuggest({ ui: 1 }));
+  $("#super-input")?.addEventListener("compositionend", () => syncComposerSuggest({ ui: 1 }));
+  $("#super-input")?.addEventListener("blur", () => { if (sg.dom && !sg.a) syncComposerSuggest({ ui: 1 }); });
 
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
