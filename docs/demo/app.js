@@ -10461,6 +10461,7 @@
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
       if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
+      if (typeof clearPendingTopicSwitch === "function") clearPendingTopicSwitch({ cancel: true });
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
@@ -27992,6 +27993,7 @@
   }
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
+    if (pendingTopicSwitch?.skelEl) { pendingTopicSwitch.dirty = true; return; }
     const force = opts === true || !!opts?.force;
     const forceBottom = !!opts?.scrollBottom;
     if (forceBottom && opts?.scrollSeq !== ScrollController.progSeq) {
@@ -28229,7 +28231,7 @@
     };
 
     const isTopicStageAnimating = (el) => !!(el?.classList && (
-      el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap")
+      el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap") || el.classList.contains("is-tf-pending")
     ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
       if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;
@@ -56224,7 +56226,7 @@
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
   var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0;
-  const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 120, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
+  const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
   var _topicSliceLRU = new Map(), _topicScrollPos = new Map();
@@ -56338,18 +56340,39 @@
       if (!r1 && _tfA === st) st.r = id1;
     } else go();
   }
-  function clearPendingTopicSwitch() {
-    if (pendingTopicSwitch?.softTimer) clearTimeout(pendingTopicSwitch.softTimer);
+  function clearPendingTopicSwitch(opts) {
+    const sw = pendingTopicSwitch, box = $("#super-thread");
+    if (sw?.softTimer) clearTimeout(sw.softTimer);
     pendingTopicSwitch = null;
-    $("#super-thread")?.classList?.remove?.("is-tf-pending");
+    if (opts?.cancel && sw) tdOpenSeq++;
+    sw?.skelEl?.remove?.();
+    box?.classList?.remove?.("is-tf-pending");
+    if (sw?.st >= 0 && box?.parentElement) box.parentElement.scrollTop = sw.st;
     setNbLoading();
+    if (opts?.resync && sw?.dirty && view === "collie") renderSuper({ noEnterAnim: true });
   }
   function armPendingTopicSwitch(seq, rootId, fallbackTopic, prev) {
-    const sw = { seq, rootId, fallbackTopic, prevRoot: prev, softTimer: 0 };
+    const sw = { seq, rootId, fallbackTopic, prevRoot: prev, softTimer: 0, st: -1 };
     pendingTopicSwitch = sw;
     setNbLoading(rootId, fallbackTopic);
     sw.softTimer = setTimeout(() => {
-      if (pendingTopicSwitch === sw && seq === tdOpenSeq) { sw.softTimer = 0; if (view === "collie") $("#super-thread")?.classList?.add("is-tf-pending"); }
+      if (pendingTopicSwitch !== sw || seq !== tdOpenSeq) return;
+      sw.softTimer = 0;
+      const box = view === "collie" && !$("#v-collie")?.classList?.contains?.("is-parked") ? $("#super-thread") : null;
+      if (!box) return;
+      if (box.parentElement?.clientHeight > 0) sw.st = box.parentElement.scrollTop;
+      const sk = mkTopicEl("div", "thread-skel tf-skel", "", { role: "status", "aria-busy": "true", "aria-label": tx("topic.loadingSlice") });
+      for (const g of [[28, 86, 72, 54], [38, 80, 48], [22, 68, 36]]) {
+        const row = mkTopicEl("div", "tf-skel-g");
+        g.forEach((w, i) => {
+          const b = mkTopicEl("div", i ? "sk a" : "sk user");
+          b.style?.setProperty?.("width", w + "%");
+          row.appendChild(b);
+        });
+        sk.appendChild(row);
+      }
+      box.appendChild(sw.skelEl = sk);
+      box.classList?.add?.("is-tf-pending");
     }, TOPIC_PENDING_SOFT_MS);
     return () => seq === tdOpenSeq && pendingTopicSwitch === sw;
   }
@@ -57182,7 +57205,7 @@
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = prev ? 180 : 220;
+    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 135;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -57256,12 +57279,12 @@
         const req = fetchKey ? fetchThreadTopic("entry", fetchKey, stillCur, "", fo) : fetchThreadTopic("topic", effFallback, stillCur, "", fo);
         req.then((staged) => {
           if (!stillCur()) return;
-          clearPendingTopicSwitch();
+          clearPendingTopicSwitch(staged?.topic?.root_id || resolved?.list?.length ? null : { resync: true });
           if (staged?.topic?.root_id) commitStagedTopic(staged, focusMsgId, effAnchor, effFallback, opts, prev);
           else if (resolved?.list?.length) { if (prev && prev !== canonRoot) tsLRUSaveActive(); resetTopicPaging(); commitTopicFilter(canonRoot, focusMsgId, effAnchor, { ...opts, _loaded: true }, computeReplyThreads(allKnownEntries()), prev); }
         }).catch((err) => {
           if (!stillCur()) return;
-          clearPendingTopicSwitch(); tdRootFetchTried.delete(triedKey);
+          clearPendingTopicSwitch({ resync: true }); tdRootFetchTried.delete(triedKey);
           if (err?.status === 404 && effFallback && fetchKey) openTopicByTitle(effFallback, { fromSearch: !!opts.fromSearch, skipHash: !!opts.skipHash, ...(fetchKey === savedAnchorId ? { ignoreSavedPos: true } : {}) });
           else if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
         });
@@ -57303,7 +57326,7 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 170);
+      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 135);
       else cancelTfAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
@@ -57333,14 +57356,15 @@
         catch (err) { if (!stillCur()) return; if (err?.status !== 404) throw err; if (savedRec?.rootId) _topicScrollPos.delete(savedRec.rootId); }
       }
       if (!staged) staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
-      if (!stillCur() || !staged?.topic?.root_id) { clearPendingTopicSwitch(); return; }
+      if (!stillCur()) return;
+      if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); return; }
       clearPendingTopicSwitch();
       if (superSearchOpen) closeSuperSearchFn?.(false);
       if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
       commitStagedTopic(staged, "", staged.topic.latest_id, topic, { defaultBottom: true, skipHash: !!opts.skipHash }, prev);
     } catch (err) {
       if (!stillCur()) return;
-      clearPendingTopicSwitch();
+      clearPendingTopicSwitch({ resync: true });
       if (superSearchOpen) closeSuperSearchFn?.(false);
       const nf = err?.status === 404;
       toast(nf ? tx(opts.fromSearch ? "search.topicNotFound" : "notes.pinnedTopicNotFound", "", { topic }) : err.message, "attn", nf ? null : (err?.toastOpts || null));

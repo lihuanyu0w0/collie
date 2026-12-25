@@ -123,16 +123,22 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			".tc-sep {",
 			".tc-head-acts {",
 			".app #v-collie.has-notes.notes-left .topic-crumb",
-			"#super-thread.is-tf-enter",
-			"#super-thread.is-tf-exit",
-			"#super-thread.is-tf-swap",
-			"#super-thread.is-tf-pending",
+			"#super-thread.is-tf-pending { pointer-events: none; }",
+			"#super-thread.is-tf-pending > :not(.tf-skel) { display: none; }",
+			".tf-skel { margin-top: 0; gap: 38px; }",
+			".tf-skel-g { display: grid; gap: 14px; }",
+			".tf-skel-g:nth-child(2) { opacity: .72; }",
+			".tf-skel-g:nth-child(3) { opacity: .44; }",
+			".tf-skel .sk { height: 13px; border-radius: 6.5px; opacity: .66; animation: none; }",
+			".tf-skel .sk { animation: wd-sk-breathe 1.6s ease-in-out infinite; }",
 			"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }",
-			"#super-thread.is-tf-prep[data-tf=\"is-tf-enter\"] { opacity: .42; translate: 8px 0 0; }",
-			"#super-thread.is-tf-prep[data-tf=\"is-tf-swap\"] { opacity: .48; translate: 6px 0 0; }",
-			"@keyframes tf-enter { from { opacity: .42; translate: 8px 0 0; }",
-			"@keyframes tf-exit { from { opacity: .48; translate: -7px 0 0; }",
-			"@keyframes tf-swap { from { opacity: .48; translate: 6px 0 0; }",
+			"#super-thread.is-tf-prep { transition: none; opacity: .72; translate: 0 4px 0; }",
+			"#super-thread:is(.is-tf-enter, .is-tf-exit, .is-tf-swap) { animation: tf-enter 135ms var(--ease-out-expo) both; }",
+			"#super-thread.is-tf-exit { animation-name: tf-exit; }",
+			"#super-thread.is-tf-swap { animation-name: tf-swap; }",
+			"@keyframes tf-enter { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }",
+			"@keyframes tf-exit { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }",
+			"@keyframes tf-swap { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }",
 			"transition: opacity 90ms ease-out 0ms",
 			"transition: opacity 150ms var(--ease-out-expo) 65ms",
 			".nav-collie.active.is-topic-sub",
@@ -152,9 +158,38 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			".tc-active {",
 			"--tc-tray-bg",
 			".tsb-pin-btn",
+			"translate: 8px 0 0",
+			"translate: 6px 0 0",
+			"translate: -7px 0 0",
+			"#super-thread.is-tf-prep[data-tf=",
+			"#super-thread.is-tf-pending { opacity: .68;",
+			"rv-skel-sweep",
 		} {
+			if forbidden == "rv-skel-sweep" {
+				if idx := strings.Index(src, ".tf-skel"); idx >= 0 {
+					tail := src[idx:]
+					if strings.Contains(tail, "rv-skel-sweep") {
+						t.Fatalf("%s .tf-skel must not use bright shimmer sweep animation", label)
+					}
+				}
+				continue
+			}
 			if strings.Contains(src, forbidden) {
-				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain legacy right-aligned/active-capsule rule (%q)", label, forbidden)
+				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain legacy right-aligned/active-capsule/horizontal-shift rule (%q)", label, forbidden)
+			}
+		}
+		for _, kf := range []string{"@keyframes tf-enter", "@keyframes tf-exit", "@keyframes tf-swap"} {
+			idx := strings.Index(src, kf)
+			if idx < 0 {
+				t.Fatalf("%s missing %s", label, kf)
+			}
+			lineEnd := strings.IndexByte(src[idx:], '\n')
+			line := src[idx:]
+			if lineEnd > 0 {
+				line = src[idx : idx+lineEnd]
+			}
+			if strings.Contains(line, "translateX") || !strings.Contains(line, "translate: 0 4px 0") {
+				t.Fatalf("%s %s must use vertical-only translate: 0 4px 0 (zero horizontal translateX), got: %s", label, kf, line)
 			}
 		}
 	}
@@ -1006,8 +1041,33 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(superBody.scrollTop, 420, "main stream scrollTop must restore to snapshotted 420px");
   assert.ok(superThread.innerHTML.includes('<span class="re-topic">v0.5.0 发版</span><span class="re-snip">准备 v0.5.0 发布清单</span>'), "exiting topic filter back to main stream must restore leading topic name on quote tags");
 
-  // ── E. Atomic pendingTopicSwitch (>120ms soft dim, zero premature clear/SSE leak) + 8-topic LRU + 20-row tail window ──
-  // E1: Slow cold fetch (>120ms): keeps activeThreadRoot untouched, SSE renders keep old view, dims at 120ms, commits atomically on resolve
+  // ── E. Atomic pendingTopicSwitch (<150ms zero skeleton flash, >150ms minimalist 3-bar skeleton, race cancel, 8-topic LRU, 20-row tail window) ──
+  // E0: Fast cold fetch (<150ms): resolves before 150ms timer fires -> ZERO skeleton ever mounted, cancels timer, commits with 135ms enter animation
+  {
+    let releaseFast = null;
+    coldViewGate = new Promise((r) => { releaseFast = r; });
+    pendingTimers.length = 0;
+    apiCalls.length = 0;
+    superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap", "is-tf-pending");
+    T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
+    const fast150 = pendingTimers.find((t) => t.active && t.ms === 150);
+    assert.ok(fast150, "cold topic fetch must arm 150ms skeleton delay timer");
+    assert.equal(superThread.classList.contains("is-tf-pending"), false, "within 150ms window, must NOT add .is-tf-pending");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "within 150ms window, must NOT mount skeleton");
+    releaseFast();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fast150.active, false, "fast cold arrival (<150ms) must cancel 150ms skeleton timer");
+    assert.equal(superThread.classList.contains("is-tf-pending"), false, "fast cold arrival must never enter .is-tf-pending");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "fast cold arrival must leave zero skeleton");
+    assert.equal(T.getState().activeThreadRoot, "e5", "fast cold arrival must commit activeThreadRoot");
+    assert.equal(superThread.classList.contains("is-tf-enter"), true, "fast cold arrival must play .is-tf-enter");
+    T.exitTopicFilter({ immediate: true });
+    T.clearTopicSliceLRU();
+  }
+
+  // E1: Slow cold fetch (>150ms): keeps activeThreadRoot untouched, SSE renders keep old view before 150ms, mounts 3-bar .thread-skel.tf-skel at 150ms, preserves scrollTop across clamping, commits atomically on resolve
+  superBody.scrollTop = 420;
   let releaseCold = null;
   coldViewGate = new Promise((r) => { releaseCold = r; });
   pendingTimers.length = 0;
@@ -1017,28 +1077,47 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(T.getState().activeThreadRoot, null, "atomic switch must NOT mutate activeThreadRoot before cold slice arrives");
   assert.equal(topicCrumb.hidden, true, "atomic switch must NOT reveal #topic-crumb before cold slice arrives");
   assert.equal(T.getState().tdLoadingRoot, false, "atomic switch must NOT flash blank loading state");
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "within 120ms pending window, must NOT play premature enter transition");
-  assert.equal(superThread.classList.contains("is-tf-pending"), false, "within 120ms pending window, must NOT dim screen yet");
-  // Simulate mid-flight SSE renderSuper: must preserve old main stream content cleanly
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "within 150ms pending window, must NOT play premature enter transition");
+  assert.equal(superThread.classList.contains("is-tf-pending"), false, "within 150ms pending window, must NOT show skeleton yet");
+  assert.equal(superThread.querySelector(".tf-skel"), null, "within 150ms pending window, must NOT mount .tf-skel");
+  // Simulate mid-flight SSE renderSuper before 150ms: must preserve old main stream content cleanly
   T.renderSuper({ force: true });
-  assert.ok(superThread.innerHTML.includes("准备 v0.5.0 发布清单"), "SSE render during pendingTopicSwitch must keep previous view intact");
-  const soft120 = pendingTimers.find((t) => t.active && t.ms === 120);
-  assert.ok(soft120, "cold topic fetch must arm 120ms soft-dim timer");
-  soft120.fn();
-  assert.equal(superThread.classList.contains("is-tf-pending"), true, "after 120ms pending timeout, must apply .is-tf-pending soft dim");
-  assert.equal(T.getState().activeThreadRoot, null, "after 120ms pending timeout, activeThreadRoot must still remain unchanged");
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "pending dim must NOT prematurely consume .is-tf-enter");
+  assert.ok(superThread.innerHTML.includes("准备 v0.5.0 发布清单"), "SSE render during <150ms pendingTopicSwitch must keep previous view intact");
+  const soft150 = pendingTimers.find((t) => t.active && t.ms === 150);
+  assert.ok(soft150, "cold topic fetch must arm 150ms skeleton timer");
+  soft150.fn();
+  assert.equal(superThread.classList.contains("is-tf-pending"), true, "after 150ms pending timeout, must apply .is-tf-pending");
+  const skelNode = superThread.querySelector(".tf-skel");
+  assert.ok(skelNode && skelNode.classList.contains("thread-skel"), "after 150ms pending timeout, must mount .thread-skel.tf-skel inside #super-thread");
+  assert.equal(skelNode.children.length, 3, "skeleton must render 3 alternating conversation turn groups");
+  assert.deepEqual(
+    skelNode.children.map((g) => g.children.map((b) => b.style.getPropertyValue("width"))),
+    [["28%", "86%", "72%", "54%"], ["38%", "80%", "48%"], ["22%", "68%", "36%"]],
+    "skeleton groups must match staggered 3-turn widths",
+  );
+  assert.equal(skelNode.children.every((g) => g.classList.contains("tf-skel-g") && g.children[0].classList.contains("user")), true, "each skeleton group must start with right-aligned user pill");
+  assert.equal(skelNode.getAttribute("role"), "status", "skeleton must expose role=status");
+  assert.equal(skelNode.getAttribute("aria-busy"), "true", "skeleton must expose aria-busy=true");
+  assert.equal(T.getState().activeThreadRoot, null, "after 150ms pending timeout, activeThreadRoot must still remain unchanged");
+  assert.equal(superThread.classList.contains("is-tf-enter"), false, "pending skeleton must NOT prematurely consume .is-tf-enter");
+  // Simulate scroll clamping while old rows are display:none and mid-flight SSE renderSuper: skeleton must stay undisturbed
+  superBody.scrollTop = 0;
+  T.renderSuper({ force: true });
+  assert.equal(superThread.querySelector(".tf-skel"), skelNode, "SSE render while skeleton is visible must NOT clobber .tf-skel");
   releaseCold();
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.equal(superThread.classList.contains("is-tf-pending"), false, "arrival must clear .is-tf-pending immediately");
+  assert.equal(superThread.querySelector(".tf-skel"), null, "arrival must unmount .tf-skel cleanly with zero residue");
   assert.equal(T.getState().activeThreadRoot, "e5", "arrival must atomically commit activeThreadRoot");
+  assert.equal(T.getState().savedMainPos?.scrollTop, 420, "arrival must restore pre-skeleton scrollTop before snapshotting departure scroll position");
   assert.equal(topicCrumb.hidden, false, "arrival must atomically reveal #topic-crumb in same frame");
   assert.equal(superThread.classList.contains("is-tf-enter"), true, "atomic arrival must play single .is-tf-enter transition");
+  assert.ok(pendingTimers.some((t) => t.active && t.ms === 175), "atomic arrival must arm 175ms (135 + 40) cleanup timer");
   assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold slice must render cleanly on atomic commit");
   assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 1, "first cold open must fetch once");
 
-  // E1b: Exit & revisit hits 8-topic frontend LRU cache with 0 network latency
+  // E1b: Exit & revisit hits 8-topic frontend LRU cache with 0 network latency & 0 skeleton
   T.exitTopicFilter();
   assert.equal(T.getState().tdEntriesLen, 0, "exiting topic filter must clear active tdEntries buffer");
   assert.ok(T.getState().lruSize >= 1, "exiting loaded cold topic must keep it in frontend LRU cache");
@@ -1046,15 +1125,66 @@ assert.ok(T, "test hooks must be exposed");
   superThread.classList.remove("is-tf-enter", "is-tf-pending");
   T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
   assert.equal(T.getState().activeThreadRoot, "e5", "LRU cache hit must commit synchronously with 0ms delay");
+  assert.equal(superThread.querySelector(".tf-skel"), null, "LRU cache hit must never mount skeleton");
   assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 0, "LRU cache hit must issue 0 network fetches");
   assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "LRU cache hit must render cached slice immediately");
   T.exitTopicFilter();
 
-  // E2: Reduced-motion guard skips GPU transition classes completely
+  // E1c: Race cancellation mid-skeleton: switching to another topic or parking Collie leaves ZERO residual skeleton and ignores stale resolution
+  {
+    T.clearTopicSliceLRU();
+    superBody.scrollTop = 310;
+    let releaseStale = null;
+    coldViewGate = new Promise((r) => { releaseStale = r; });
+    pendingTimers.length = 0;
+    T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
+    const stale150 = pendingTimers.find((t) => t.active && t.ms === 150);
+    assert.ok(stale150, "race test: must arm 150ms skeleton timer");
+    stale150.fn();
+    assert.ok(superThread.querySelector(".tf-skel"), "race test: skeleton mounted past 150ms");
+    superBody.scrollTop = 0;
+    // User rapidly switches to cached topic e10 while e5 cold fetch is still in flight
+    T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
+    assert.equal(superThread.classList.contains("is-tf-pending"), false, "race switch must immediately clear .is-tf-pending");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "race switch must immediately remove .tf-skel");
+    assert.equal(T.getState().activeThreadRoot, "e10", "race switch must commit new target e10");
+    assert.equal(T.getState().savedMainPos?.scrollTop, 310, "race switch must restore pre-skeleton scrollTop before saving departure pos");
+    // Late stale e5 response resolves: must be dropped with zero hijack and zero skeleton
+    releaseStale();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(T.getState().activeThreadRoot, "e10", "stale cold response must NOT hijack active topic e10");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "stale cold response must leave zero skeleton");
+    assert.equal(superThread.classList.contains("is-tf-pending"), false, "stale cold response must keep .is-tf-pending cleared");
+    T.exitTopicFilter({ immediate: true });
+
+    // Parking Collie view while skeleton is visible cancels in-flight switch and removes skeleton cleanly
+    T.clearTopicSliceLRU();
+    let releaseParked = null;
+    coldViewGate = new Promise((r) => { releaseParked = r; });
+    pendingTimers.length = 0;
+    T.enterTopicFilter("e5", "", "e6", { defaultBottom: true, fallbackTopic: "冷启动历史话题" });
+    const park150 = pendingTimers.find((t) => t.active && t.ms === 150);
+    park150.fn();
+    assert.ok(superThread.querySelector(".tf-skel"), "park test: skeleton mounted");
+    T.setCollieParked(true);
+    assert.equal(superThread.classList.contains("is-tf-pending"), false, "setCollieParked(true) must clear .is-tf-pending");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "setCollieParked(true) must remove .tf-skel");
+    releaseParked();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(T.getState().activeThreadRoot, null, "park-canceled cold fetch must NOT commit after parking");
+    assert.equal(superThread.querySelector(".tf-skel"), null, "park-canceled cold fetch must leave zero skeleton");
+    T.setCollieParked(false);
+  }
+
+  // E2: Reduced-motion guard skips GPU transition classes completely (enter, swap, exit)
   mockReducedMotion = true;
   superThread.classList.remove("is-tf-enter", "is-tf-exit", "is-tf-swap");
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
   assert.equal(superThread.classList.contains("is-tf-enter"), false, "prefers-reduced-motion: reduce must skip .is-tf-enter");
+  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
+  assert.equal(superThread.classList.contains("is-tf-swap"), false, "prefers-reduced-motion: reduce must skip .is-tf-swap");
   T.exitTopicFilter();
   assert.equal(superThread.classList.contains("is-tf-exit"), false, "prefers-reduced-motion: reduce must skip .is-tf-exit");
   mockReducedMotion = false;
@@ -1202,8 +1332,8 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(superThread.dataset.tf, undefined, "after Hop 2 rAF, data-tf must be deleted");
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "after Hop 2 rAF, #super-thread must replay .is-tf-swap");
       assert.equal(gmProbe.classList.contains("is-gm-in"), true, "after Hop 2 rAF, gmIn same-class replay must replay .is-gm-in");
-      const swapClean = pendingTimers.find((t) => t.active && t.ms === 220);
-      assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (180 + 40 = 220ms)");
+      const swapClean = pendingTimers.find((t) => t.active && t.ms === 175);
+      assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (135 + 40 = 175ms)");
 
       // 4) Rapid interruption between Hop 1 and Hop 2 cancels Hop 2 rAF cleanly and still replays without getting stuck in .is-tf-prep
       rafQueue.clear();
@@ -1256,12 +1386,12 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(gmProbe.classList.contains("is-gm-in"), false, "reduced motion before Hop 2 must prevent gmIn from adding .is-gm-in");
       mockReducedMotion = false;
 
-      // 7) Cleanup timer (dur + 40 = 220ms) removes .is-tf-swap cleanly
+      // 7) Cleanup timer (dur + 40 = 175ms) removes .is-tf-swap cleanly
       pendingTimers.length = 0;
       T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "fresh swap after reduced-motion recovery starts synchronously");
-      const finalClean = pendingTimers.find((t) => t.active && t.ms === 220);
-      assert.ok(finalClean, "fresh swap must arm 220ms (dur + 40) cleanup timer");
+      const finalClean = pendingTimers.find((t) => t.active && t.ms === 175);
+      assert.ok(finalClean, "fresh swap must arm 175ms (dur + 40) cleanup timer");
       finalClean.fn();
       assert.equal(superThread.classList.contains("is-tf-swap"), false, "cleanup timer must clear .is-tf-swap");
       T.exitTopicFilter({ immediate: true });

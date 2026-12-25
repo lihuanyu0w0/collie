@@ -2605,6 +2605,7 @@
   }
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
+    if (pendingTopicSwitch?.skelEl) { pendingTopicSwitch.dirty = true; return; }
     const force = opts === true || !!opts?.force;
     const forceBottom = !!opts?.scrollBottom;
     if (forceBottom && opts?.scrollSeq !== ScrollController.progSeq) {
