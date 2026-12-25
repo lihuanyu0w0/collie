@@ -893,6 +893,141 @@ for (const lang of ["zh", "en"]) {
 	}
 }
 
+func TestStripServedHTMLI18nAttrsEquivalence(t *testing.T) {
+	t.Parallel()
+	i18nRaw, err := rawFS.ReadFile("i18n.js")
+	if err != nil {
+		t.Fatalf("read i18n.js: %v", err)
+	}
+	zhMap := parseI18nDuplicateZhMap(i18nRaw)
+	if len(zhMap) < 500 {
+		t.Fatalf("expected >= 500 dual-locale keys in i18n.js, got %d", len(zhMap))
+	}
+	sample := strings.Join([]string{
+		`<button type="button" data-i18n-title="common.retry" title="重试" data-i18n-aria="common.retry" aria-label="重试">x</button>`,
+		`<textarea id="super-input" data-i18n-placeholder="collie.inputPlaceholder" placeholder="告诉 Collie 你要做什么…">  keep body  </textarea>`,
+		`<button data-i18n-title="common.retry" title="自定义不同提示" data-i18n-aria="unknown.key" aria-label="保留未知键">y</button>`,
+		`<div title="a > b" data-i18n-title="common.retry">z</div>`,
+		`<template><button data-i18n-title="common.retry" title="重试">tpl</button></template>`,
+		`<script>const s = '<button data-i18n-title="common.retry" title="重试"></button>';</script>`,
+	}, "\n")
+	got := string(stripServedHTMLI18nAttrs([]byte(sample), zhMap))
+	for _, want := range []string{
+		`<button type="button" data-i18n-title="common.retry" data-i18n-aria="common.retry">x</button>`,
+		`<textarea id="super-input" data-i18n-placeholder="collie.inputPlaceholder">  keep body  </textarea>`,
+		`<button data-i18n-title="common.retry" title="自定义不同提示" data-i18n-aria="unknown.key" aria-label="保留未知键">y</button>`,
+		`<div title="a > b" data-i18n-title="common.retry">z</div>`,
+		`<template><button data-i18n-title="common.retry" title="重试">tpl</button></template>`,
+		`<script>const s = '<button data-i18n-title="common.retry" title="重试"></button>';</script>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("stripServedHTMLI18nAttrs missing %q in:\n%s", want, got)
+		}
+	}
+
+	// Verify real served index.html shrinks and CollieI18n.applyDOM() restores every elided attribute identically in both zh and en.
+	rawHTML, err := rawFS.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	servedHTML, err := FS.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("FS.ReadFile(index.html): %v", err)
+	}
+	if len(servedHTML) >= len(stripServedHTML(rawHTML)) {
+		t.Fatalf("expected served index.html (%d B) < whitespace-only stripped (%d B)", len(servedHTML), len(stripServedHTML(rawHTML)))
+	}
+
+	tmpDir := t.TempDir()
+	rawPath := filepath.Join(tmpDir, "raw.html")
+	srvPath := filepath.Join(tmpDir, "served.html")
+	if err := os.WriteFile(rawPath, rawHTML, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srvPath, servedHTML, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evalScript := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("node:assert/strict");
+const i18nSrc = fs.readFileSync(process.argv[1], "utf8");
+const rawHtml = fs.readFileSync(process.argv[2], "utf8");
+const srvHtml = fs.readFileSync(process.argv[3], "utf8");
+
+function parseElements(html) {
+  const els = [];
+  const clean = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|pre|textarea)\b([^>]*)>[\s\S]*?<\/\1>/gi, (m, t, attrs) => "<" + t + attrs + ">");
+  const tagRe = /<([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+  let m;
+  while ((m = tagRe.exec(clean))) {
+    const attrs = new Map();
+    const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+)))?/g;
+    let am;
+    while ((am = attrRe.exec(m[2]))) {
+      attrs.set(am[1].toLowerCase(), am[2] ?? am[3] ?? am[4] ?? "");
+    }
+    if (attrs.has("data-i18n-title") || attrs.has("data-i18n-aria") || attrs.has("data-i18n-placeholder")) {
+      const el = {
+        tagName: m[1].toUpperCase(),
+        _attrs: attrs,
+        get title() { return attrs.get("title") || ""; },
+        set title(v) { attrs.set("title", String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        dataset: {},
+      };
+      els.push(el);
+    }
+  }
+  return els;
+}
+
+function hydrate(html, lang) {
+  const els = parseElements(html);
+  const doc = {
+    documentElement: { lang: "", dataset: {} },
+    body: {},
+    title: "Collie",
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      const m = /^\[([a-z0-9-]+)\]$/.exec(sel);
+      if (!m) return [];
+      return els.filter((e) => e._attrs.has(m[1]));
+    },
+  };
+  const ctx = {
+    document: doc,
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: lang, languages: [lang] },
+    addEventListener() {},
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(i18nSrc, ctx);
+  ctx.CollieI18n.setLang(lang, { persist: false });
+  return els.map((e) => ({
+    tag: e.tagName,
+    id: e.getAttribute("id") || "",
+    title: e.getAttribute("title") || "",
+    aria: e.getAttribute("aria-label") || "",
+    placeholder: e.getAttribute("placeholder") || "",
+  }));
+}
+
+for (const lang of ["zh", "en"]) {
+  const a = hydrate(rawHtml, lang);
+  const b = hydrate(srvHtml, lang);
+  assert.ok(a.length >= 100, "expected >= 100 i18n-attributed elements, got " + a.length);
+  assert.deepEqual(b, a, "hydrated i18n attributes diverged for lang=" + lang);
+}
+`
+	if out, err := runNodeScript(t, "", evalScript, "i18n.js", rawPath, srvPath); err != nil {
+		t.Fatalf("HTML i18n attr equivalence failed: %v\n%s", err, string(out))
+	}
+}
+
 func TestAppPanelsLazySearchTimelineBridge(t *testing.T) {
 	t.Parallel()
 	panelsJS, err := FS.ReadFile("app-panels.js")

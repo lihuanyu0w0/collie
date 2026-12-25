@@ -2003,6 +2003,268 @@ func stripServedHTML(src []byte) []byte {
 	return out
 }
 
+// stripServedHTMLI18nAttrs elides redundant static title, aria-label, and
+// placeholder attributes from served HTML opening tags when the same tag
+// carries a matching data-i18n-title, data-i18n-aria, or data-i18n-placeholder
+// key present in both locales of i18n.js with the exact same Chinese string.
+// Synchronous /i18n.js executes CollieI18n.applyDOM(document) before /app.js
+// reveals #login or #app, repopulating every elided attribute identically.
+// Raw-text bodies (<script>, <style>, <pre>, <textarea>) and <template>
+// subtrees are preserved verbatim.
+func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
+	if len(src) == 0 || len(zhMap) == 0 {
+		return src
+	}
+	n := len(src)
+	out := make([]byte, 0, n)
+
+	isSpace := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+	}
+	isNameChar := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ':'
+	}
+	matchTagName := func(pos int, tag string) bool {
+		if pos+len(tag) > n {
+			return false
+		}
+		for k := 0; k < len(tag); k++ {
+			b := src[pos+k]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != tag[k] {
+				return false
+			}
+		}
+		if pos+len(tag) == n {
+			return true
+		}
+		sep := src[pos+len(tag)]
+		return sep == '>' || isSpace(sep) || sep == '/'
+	}
+
+	type htmlAttr struct {
+		wsStart int // start of preceding whitespace (for clean removal)
+		end     int // exclusive end of attribute
+		name    []byte
+		val     []byte
+		quoted  bool
+	}
+
+	rawTag := ""
+	tplDepth := 0
+	i := 0
+	for i < n {
+		if rawTag != "" {
+			if src[i] == '<' && i+2 < n && src[i+1] == '/' && matchTagName(i+2, rawTag) {
+				start := i
+				for i < n && src[i] != '>' {
+					i++
+				}
+				if i < n {
+					i++
+				}
+				out = append(out, src[start:i]...)
+				rawTag = ""
+				continue
+			}
+			out = append(out, src[i])
+			i++
+			continue
+		}
+
+		if src[i] != '<' {
+			out = append(out, src[i])
+			i++
+			continue
+		}
+
+		// Preserve HTML comments verbatim.
+		if i+4 <= n && src[i+1] == '!' && src[i+2] == '-' && src[i+3] == '-' {
+			end := bytes.Index(src[i+4:], []byte("-->"))
+			if end >= 0 {
+				next := i + 4 + end + 3
+				out = append(out, src[i:next]...)
+				i = next
+				continue
+			}
+			out = append(out, src[i:]...)
+			break
+		}
+
+		// Closing tag: track </template> depth and copy verbatim.
+		if i+1 < n && src[i+1] == '/' {
+			if tplDepth > 0 && matchTagName(i+2, "template") {
+				tplDepth--
+			}
+			start := i
+			for i < n && src[i] != '>' {
+				i++
+			}
+			if i < n {
+				i++
+			}
+			out = append(out, src[start:i]...)
+			continue
+		}
+
+		// Non-element markup (<!DOCTYPE ...>, <?...>, stray '<').
+		if i+1 >= n || !((src[i+1] >= 'a' && src[i+1] <= 'z') || (src[i+1] >= 'A' && src[i+1] <= 'Z')) {
+			out = append(out, src[i])
+			i++
+			continue
+		}
+
+		tagStart := i
+		p := i + 1
+		for p < n && isNameChar(src[p]) {
+			p++
+		}
+		tagName := src[tagStart+1 : p]
+
+		// Parse attributes until unquoted '>'.
+		var attrs []htmlAttr
+		var titleKey, ariaKey, phKey string
+		validTag := false
+		selfClosing := false
+		for p < n {
+			wsStart := p
+			for p < n && isSpace(src[p]) {
+				p++
+			}
+			if p >= n {
+				break
+			}
+			if src[p] == '>' {
+				validTag = true
+				p++
+				break
+			}
+			if src[p] == '/' && p+1 < n && src[p+1] == '>' {
+				selfClosing = true
+				validTag = true
+				p += 2
+				break
+			}
+			nameStart := p
+			for p < n && !isSpace(src[p]) && src[p] != '=' && src[p] != '>' && src[p] != '/' {
+				p++
+			}
+			if p == nameStart {
+				p++
+				continue
+			}
+			name := src[nameStart:p]
+			q := p
+			for q < n && isSpace(src[q]) {
+				q++
+			}
+			var val []byte
+			quoted := false
+			if q < n && src[q] == '=' {
+				q++
+				for q < n && isSpace(src[q]) {
+					q++
+				}
+				if q < n && (src[q] == '"' || src[q] == '\'') {
+					quote := src[q]
+					q++
+					vStart := q
+					for q < n && src[q] != quote {
+						q++
+					}
+					val = src[vStart:q]
+					if q < n {
+						q++
+					}
+					quoted = true
+				} else {
+					vStart := q
+					for q < n && !isSpace(src[q]) && src[q] != '>' {
+						q++
+					}
+					val = src[vStart:q]
+				}
+				p = q
+			}
+			attrs = append(attrs, htmlAttr{wsStart: wsStart, end: p, name: name, val: val, quoted: quoted})
+			if quoted && len(val) > 0 {
+				if bytes.EqualFold(name, []byte("data-i18n-title")) {
+					titleKey = string(val)
+				} else if bytes.EqualFold(name, []byte("data-i18n-aria")) {
+					ariaKey = string(val)
+				} else if bytes.EqualFold(name, []byte("data-i18n-placeholder")) {
+					phKey = string(val)
+				}
+			}
+		}
+
+		if !validTag {
+			out = append(out, src[tagStart:]...)
+			break
+		}
+
+		tagEnd := p
+		isTemplate := bytes.EqualFold(tagName, []byte("template"))
+		if isTemplate && !selfClosing {
+			tplDepth++
+		}
+
+		eligible := func(key string) (string, bool) {
+			if key == "" {
+				return "", false
+			}
+			want, ok := zhMap[key]
+			if !ok || want == "" || bytes.IndexByte([]byte(want), '\\') >= 0 {
+				return "", false
+			}
+			return want, true
+		}
+
+		if tplDepth == 0 && !isTemplate && (titleKey != "" || ariaKey != "" || phKey != "") {
+			wantTitle, okTitle := eligible(titleKey)
+			wantAria, okAria := eligible(ariaKey)
+			wantPh, okPh := eligible(phKey)
+			if okTitle || okAria || okPh {
+				cursor := tagStart
+				for _, a := range attrs {
+					drop := false
+					if a.quoted && bytes.IndexByte(a.val, '&') < 0 {
+						if okTitle && bytes.EqualFold(a.name, []byte("title")) && string(a.val) == wantTitle {
+							drop = true
+						} else if okAria && bytes.EqualFold(a.name, []byte("aria-label")) && string(a.val) == wantAria {
+							drop = true
+						} else if okPh && bytes.EqualFold(a.name, []byte("placeholder")) && string(a.val) == wantPh {
+							drop = true
+						}
+					}
+					if drop {
+						out = append(out, src[cursor:a.wsStart]...)
+						cursor = a.end
+					}
+				}
+				out = append(out, src[cursor:tagEnd]...)
+			} else {
+				out = append(out, src[tagStart:tagEnd]...)
+			}
+		} else {
+			out = append(out, src[tagStart:tagEnd]...)
+		}
+
+		if !selfClosing {
+			for _, rt := range []string{"script", "style", "pre", "textarea"} {
+				if bytes.EqualFold(tagName, []byte(rt)) {
+					rawTag = rt
+					break
+				}
+			}
+		}
+		i = tagEnd
+	}
+	return out
+}
+
 // AppJS returns the assembled embedded /app.js bytes.
 func AppJS() []byte {
 	b, err := AssembleAppJS(rawFS)
@@ -2159,6 +2421,11 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 		return nil, err
 	}
 	out := stripServedHTML(raw)
+	if i18nRaw, err := b.raw.ReadFile("i18n.js"); err == nil {
+		if zhMap := parseI18nDuplicateZhMap(i18nRaw); len(zhMap) > 0 {
+			out = stripServedHTMLI18nAttrs(out, zhMap)
+		}
+	}
 	h := AssetBuildHash(b)
 	if h == "" {
 		return out, nil
