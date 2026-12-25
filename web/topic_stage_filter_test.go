@@ -131,14 +131,14 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			".tf-skel-g:nth-child(3) { opacity: .44; }",
 			".tf-skel .sk { height: 13px; border-radius: 6.5px; opacity: .66; animation: none; }",
 			".tf-skel .sk { animation: wd-sk-breathe 1.6s ease-in-out infinite; }",
-			"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }",
-			"#super-thread.is-tf-prep { transition: none; opacity: .22; translate: 0 7px 0; }",
-			"#super-thread:is(.is-tf-enter, .is-tf-exit, .is-tf-swap) { animation: tf-enter 180ms cubic-bezier(.22, .61, .36, 1) both; }",
+			"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity; }",
+			"#super-thread.is-tf-prep { transition: none; opacity: .55; }",
+			"#super-thread:is(.is-tf-enter, .is-tf-exit, .is-tf-swap) { animation: tf-enter 140ms ease-out both; }",
 			"#super-thread.is-tf-exit { animation-name: tf-exit; }",
 			"#super-thread.is-tf-swap { animation-name: tf-swap; }",
-			"@keyframes tf-enter { from { opacity: .18; translate: 0 10px 0; } to { opacity: 1; translate: 0 0 0; } }",
-			"@keyframes tf-exit { from { opacity: .22; translate: 0 -6px 0; } to { opacity: 1; translate: 0 0 0; } }",
-			"@keyframes tf-swap { from { opacity: .22; translate: 0 7px 0; } to { opacity: 1; translate: 0 0 0; } }",
+			"@keyframes tf-enter { from { opacity: .45; } to { opacity: 1; } }",
+			"@keyframes tf-exit { from { opacity: .45; } to { opacity: 1; } }",
+			"@keyframes tf-swap { from { opacity: .45; } to { opacity: 1; } }",
 			"transition: opacity 90ms ease-out 0ms",
 			"transition: opacity 150ms var(--ease-out-expo) 65ms",
 			".nav-collie.active.is-topic-sub",
@@ -178,22 +178,18 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 				t.Fatalf("%s must not alter header fade, thread padding-top, left Collie title, or retain legacy right-aligned/active-capsule/horizontal-shift rule (%q)", label, forbidden)
 			}
 		}
-		for _, kf := range []struct{ name, want string }{
-			{"@keyframes tf-enter", "translate: 0 10px 0"},
-			{"@keyframes tf-exit", "translate: 0 -6px 0"},
-			{"@keyframes tf-swap", "translate: 0 7px 0"},
-		} {
-			idx := strings.Index(src, kf.name)
+		for _, kf := range []string{"@keyframes tf-enter", "@keyframes tf-exit", "@keyframes tf-swap"} {
+			idx := strings.Index(src, kf)
 			if idx < 0 {
-				t.Fatalf("%s missing %s", label, kf.name)
+				t.Fatalf("%s missing %s", label, kf)
 			}
 			lineEnd := strings.IndexByte(src[idx:], '\n')
 			line := src[idx:]
 			if lineEnd > 0 {
 				line = src[idx : idx+lineEnd]
 			}
-			if strings.Contains(line, "translateX") || !strings.Contains(line, kf.want) {
-				t.Fatalf("%s %s must use vertical-only %s (zero horizontal translateX), got: %s", label, kf.name, kf.want, line)
+			if strings.Contains(line, "translate") || strings.Contains(line, "transform") || !strings.Contains(line, "opacity:") {
+				t.Fatalf("%s %s must use pure opacity settle without translate/transform to prevent vertical text jump, got: %s", label, kf, line)
 			}
 		}
 	}
@@ -1046,7 +1042,7 @@ assert.ok(T, "test hooks must be exposed");
   assert.ok(superThread.innerHTML.includes('<span class="re-topic">v0.5.0 发版</span><span class="re-snip">准备 v0.5.0 发布清单</span>'), "exiting topic filter back to main stream must restore leading topic name on quote tags");
 
   // ── E. Atomic pendingTopicSwitch (<150ms zero skeleton flash, >150ms minimalist 3-bar skeleton, race cancel, 8-topic LRU, 20-row tail window) ──
-  // E0: Fast cold fetch (<150ms): resolves before 150ms timer fires -> ZERO skeleton ever mounted, cancels timer, commits with 180ms enter animation
+  // E0: Fast cold fetch (<150ms): resolves before 150ms timer fires -> ZERO skeleton ever mounted, cancels timer, commits with 140ms enter animation
   {
     let releaseFast = null;
     coldViewGate = new Promise((r) => { releaseFast = r; });
@@ -1117,7 +1113,7 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(T.getState().savedMainPos?.scrollTop, 420, "arrival must restore pre-skeleton scrollTop before snapshotting departure scroll position");
   assert.equal(topicCrumb.hidden, false, "arrival must atomically reveal #topic-crumb in same frame");
   assert.equal(superThread.classList.contains("is-tf-enter"), true, "atomic arrival must play single .is-tf-enter transition");
-  assert.ok(pendingTimers.some((t) => t.active && t.ms === 220), "atomic arrival must arm 220ms (180 + 40) cleanup timer");
+  assert.ok(pendingTimers.some((t) => t.active && t.ms === 180), "atomic arrival must arm 180ms (140 + 40) cleanup timer");
   assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold slice must render cleanly on atomic commit");
   assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 1, "first cold open must fetch once");
 
@@ -1336,8 +1332,8 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(superThread.dataset.tf, undefined, "after Hop 2 rAF, data-tf must be deleted");
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "after Hop 2 rAF, #super-thread must replay .is-tf-swap");
       assert.equal(gmProbe.classList.contains("is-gm-in"), true, "after Hop 2 rAF, gmIn same-class replay must replay .is-gm-in");
-      const swapClean = pendingTimers.find((t) => t.active && t.ms === 220);
-      assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (180 + 40 = 220ms)");
+      const swapClean = pendingTimers.find((t) => t.active && t.ms === 180);
+      assert.ok(swapClean, "playTfAnim cleanup buffer must be dur + 40 (140 + 40 = 180ms)");
 
       // 4) Rapid interruption between Hop 1 and Hop 2 cancels Hop 2 rAF cleanly and still replays without getting stuck in .is-tf-prep
       rafQueue.clear();
@@ -1390,12 +1386,12 @@ assert.ok(T, "test hooks must be exposed");
       assert.equal(gmProbe.classList.contains("is-gm-in"), false, "reduced motion before Hop 2 must prevent gmIn from adding .is-gm-in");
       mockReducedMotion = false;
 
-      // 7) Cleanup timer (dur + 40 = 220ms) removes .is-tf-swap cleanly
+      // 7) Cleanup timer (dur + 40 = 180ms) removes .is-tf-swap cleanly
       pendingTimers.length = 0;
       T.enterTopicFilter("e30", "", "e30", { defaultBottom: true });
       assert.equal(superThread.classList.contains("is-tf-swap"), true, "fresh swap after reduced-motion recovery starts synchronously");
-      const finalClean = pendingTimers.find((t) => t.active && t.ms === 220);
-      assert.ok(finalClean, "fresh swap must arm 220ms (dur + 40) cleanup timer");
+      const finalClean = pendingTimers.find((t) => t.active && t.ms === 180);
+      assert.ok(finalClean, "fresh swap must arm 180ms (dur + 40) cleanup timer");
       finalClean.fn();
       assert.equal(superThread.classList.contains("is-tf-swap"), false, "cleanup timer must clear .is-tf-swap");
       T.exitTopicFilter({ immediate: true });

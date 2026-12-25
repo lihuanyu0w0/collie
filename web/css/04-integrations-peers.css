@@ -1041,13 +1041,13 @@ dialog.int-sheet:not([data-modal-kind="peers"]) .peer-tabs {
   position: relative; flex: none;
   display: inline-flex; align-items: center; gap: 5px;
   border: 0; background: transparent;
-  padding: 7px 0 10px; font-size: 13px; font-weight: 480;
+  padding: 7px 0 10px; font-size: 13px; font-weight: 500;
   color: var(--pm-fg-3, var(--fg-3)); cursor: pointer; white-space: nowrap;
   transition: color .14s ease;
   -webkit-tap-highlight-color: transparent;
 }
 .peer-tabs [role="tab"]:hover { color: var(--pm-fg-2, var(--fg-2)); }
-.peer-tabs [role="tab"][aria-selected="true"] { color: var(--pm-fg, var(--fg)); font-weight: 500; }
+.peer-tabs [role="tab"][aria-selected="true"] { color: var(--pm-fg, var(--fg)); }
 .peer-tabs [role="tab"][aria-selected="true"]::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0;
   height: 1.5px; background: var(--pm-fg, var(--fg));

@@ -1745,7 +1745,6 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 }
 .nav-item:hover, .item:hover { background: var(--st-tint); }
 .nav-item.active, .item.active { background: var(--st-tint-strong); color: var(--fg); box-shadow: none; }
-.nav-item.active .name, .item.active .name { font-weight: 550; }
 .nav-ico { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); color: var(--fg-2); }
 .nav-ico img { width: 22px; height: 22px; }
 .nav-ico svg { width: 16px; height: 16px; }
@@ -2095,9 +2094,9 @@ html.is-idle .working-row .wk-t {
 @media (max-width: 700px) { #d-model { display: none; } }
 
 .seg { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); flex: none; }
-.seg button { display: inline-flex; align-items: center; height: 26px; border: 0; background: transparent; padding: 0 11px; border-radius: 6px; font-size: 13px; color: var(--fg-2); white-space: nowrap; transition: background-color .12s ease, color .12s ease; }
+.seg button { display: inline-flex; align-items: center; height: 26px; border: 0; background: transparent; padding: 0 11px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--fg-2); white-space: nowrap; transition: background-color .12s ease, color .12s ease; }
 .seg button:hover { background: var(--st-tint); color: var(--fg); }
-.seg button.on { background: var(--st-tint-strong); color: var(--fg); font-weight: 550; box-shadow: none; }
+.seg button.on { background: var(--st-tint-strong); color: var(--fg); box-shadow: none; }
 
 .menu-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
 .menu {

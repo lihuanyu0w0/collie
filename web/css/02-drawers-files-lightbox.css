@@ -5,9 +5,9 @@
 #v-prefs .d-head .d-name { font-size: 13.5px; font-weight: 500; }
 .tabs { display: flex; flex: none; gap: 4px; padding: 9px max(16px, env(safe-area-inset-right, 0px)) 9px 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-.tabs button { flex: none; border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; color: var(--fg-2); font-size: 13px; white-space: nowrap; }
+.tabs button { flex: none; border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; color: var(--fg-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .tabs button:hover { background: var(--st-tint); color: var(--fg); }
-.tabs button.on { background: var(--st-tint-strong); color: var(--fg); font-weight: 550; }
+.tabs button.on { background: var(--st-tint-strong); color: var(--fg); }
 .auto-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; padding: 20px max(16px, calc((100% - 820px) / 2), env(safe-area-inset-right, 0px)) 40px max(16px, calc((100% - 820px) / 2)); }
 .panel-intro { margin: 0 0 16px; color: var(--fg-3); font-size: 13px; line-height: 1.7; }
 .card { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; margin-bottom: 16px; }
@@ -983,14 +983,14 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
 .wd-mode-tabs button {
   position: relative; display: inline-flex; align-items: center;
   height: 30px; padding: 0 1px 6px; border: 0; background: transparent;
-  font-family: inherit; font-size: 12.5px; font-weight: 450; line-height: 1;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; line-height: 1;
   color: var(--fg-3); cursor: pointer; white-space: nowrap;
   transition: color 130ms ease-out;
 }
 .wd-mode-tabs button:hover { color: var(--fg-2); }
 .wd-mode-tabs button.on,
 .wd-mode-tabs button[aria-pressed="true"] {
-  color: var(--fg); font-weight: 550;
+  color: var(--fg);
 }
 .wd-mode-tabs button.on::after,
 .wd-mode-tabs button[aria-pressed="true"]::after {
