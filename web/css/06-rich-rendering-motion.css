@@ -4721,8 +4721,8 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   .tf-skel { animation: cm-inline-open 120ms ease-out both; }
   .tf-skel .sk { animation: wd-sk-breathe 1.6s ease-in-out infinite; }
   #super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity, translate; }
-  #super-thread.is-tf-prep { transition: none; opacity: .72; translate: 0 4px 0; }
-  #super-thread:is(.is-tf-enter, .is-tf-exit, .is-tf-swap) { animation: tf-enter 135ms var(--ease-out-expo) both; }
+  #super-thread.is-tf-prep { transition: none; opacity: .22; translate: 0 7px 0; }
+  #super-thread:is(.is-tf-enter, .is-tf-exit, .is-tf-swap) { animation: tf-enter 180ms cubic-bezier(.22, .61, .36, 1) both; }
   #super-thread.is-tf-exit { animation-name: tf-exit; }
   #super-thread.is-tf-swap { animation-name: tf-swap; }
   .th-pop-item.is-loading .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
@@ -4730,9 +4730,9 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
 @keyframes gm-in { from { opacity: 0; transform: translate3d(0, var(--gm-y, 4px), 0); } }
 @keyframes gm-swap { from { opacity: .5; } }
-@keyframes tf-enter { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }
-@keyframes tf-exit { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }
-@keyframes tf-swap { from { opacity: .72; translate: 0 4px 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes tf-enter { from { opacity: .18; translate: 0 10px 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes tf-exit { from { opacity: .22; translate: 0 -6px 0; } to { opacity: 1; translate: 0 0 0; } }
+@keyframes tf-swap { from { opacity: .22; translate: 0 7px 0; } to { opacity: 1; translate: 0 0 0; } }
 @keyframes th-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .32; } }
 
 

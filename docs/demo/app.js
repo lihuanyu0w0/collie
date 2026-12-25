@@ -57277,7 +57277,7 @@
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 135;
+    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 180;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -57398,7 +57398,7 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 135);
+      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 180);
       else cancelTfAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
