@@ -910,6 +910,71 @@ async function runSuite(label, appSrc) {
   // No-suggest Tab on #topic-crumb button is NOT hijacked.
   doc.activeElement = pinBtn;
   assert.equal(doc.dispatch("keydown", { key: "Tab", target: pinBtn }).defaultPrevented, false, label + ": no-suggest Tab on topbar pill stays native");
+
+  // ── Case 10: Viewport-visible Tab gate (scroll out disables blind-fill & hides [Tab], scroll back restores) ──
+  T.clearSup();
+  const v1 = { id: "v1", role: "collie", text: "Older note.", topic: "Old", suggest: "旧建议", at: "2026-12-25T14:20:00Z" };
+  const v2 = { id: "v2", role: "collie", text: "Tail note.", topic: "Tail", suggest: "屏内按 Tab 上屏", at: "2026-12-25T14:21:00Z" };
+  const dom10 = mountCollieDOM([v1, v2]);
+  scroller._rect = { top: 0, bottom: 600, left: 0, right: 400, width: 400, height: 600 };
+  T.setSup({ entries: [v1, v2], pending: [] });
+  T.sync({ entries: [v1, v2], knownEntries: [v1, v2], onbActiveNow: false });
+  const btnV2 = sgBtnOf(dom10.get("v2").msg);
+  assert.ok(btnV2, label + ": v2 mounts suggest");
+
+  // In viewport -> [Tab] badge visible & Tab fills.
+  btnV2._rect = { top: 520, bottom: 544, left: 20, right: 260, width: 240, height: 24 };
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget()?.entryId, "v2", label + ": visible v2 is active Tab target");
+  assert.equal(btnV2.innerHTML.includes("ms-kbd"), true, label + ": visible v2 renders Tab badge");
+  doc.activeElement = scroller;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: scroller }).defaultPrevented, true, label + ": visible v2 accepts Tab");
+  assert.equal(inp.value, "屏内按 Tab 上屏", label + ": visible v2 fills composer");
+  inp.value = "";
+  inp.dispatch("input");
+
+  // Scrolled below viewport (user scrolled up to read history) -> [Tab] badge hides & Tab does NOT blind-fill, focuses #super-input empty.
+  btnV2._rect = { top: 640, bottom: 664, left: 20, right: 260, width: 240, height: 24 };
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget(), null, label + ": offscreen-below v2 is NOT Tab target");
+  assert.equal(btnV2.innerHTML.includes("ms-kbd"), false, label + ": offscreen-below v2 hides Tab badge");
+  assert.equal(inp.getAttribute("aria-description"), "", label + ": offscreen-below v2 clears composer aria-description");
+  doc.activeElement = scroller;
+  const offTab = doc.dispatch("keydown", { key: "Tab", target: scroller });
+  assert.equal(offTab.defaultPrevented, true, label + ": offscreen Tab falls back to canvas focus");
+  assert.equal(inp.value, "", label + ": offscreen Tab MUST NOT blind-fill");
+  assert.equal(doc.activeElement, inp, label + ": offscreen Tab focuses #super-input");
+  // Tab inside empty #super-input when suggest is offscreen also must NOT blind-fill.
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": offscreen Tab inside #super-input does not blind-fill");
+
+  // Scrolled above viewport -> also blocked.
+  btnV2._rect = { top: -60, bottom: -36, left: 20, right: 260, width: 240, height: 24 };
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget(), null, label + ": offscreen-above v2 is NOT Tab target");
+  assert.equal(btnV2.innerHTML.includes("ms-kbd"), false, label + ": offscreen-above v2 hides Tab badge");
+
+  // Parked offscreen row (.is-layout-parked) -> blocked even with zero rect.
+  dom10.get("v2").say.classList.add("is-layout-parked");
+  btnV2._rect = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget(), null, label + ": parked offscreen v2 is NOT Tab target");
+  dom10.get("v2").say.classList.remove("is-layout-parked");
+
+  // Fake-DOM zero-rect fallback (not parked) still allows Tab so unit mocks do not break.
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget()?.entryId, "v2", label + ": non-parked zero-rect fallback keeps v2 eligible");
+
+  // Scrolled back into viewport -> [Tab] badge restores & Tab fills again.
+  btnV2._rect = { top: 480, bottom: 504, left: 20, right: 260, width: 240, height: 24 };
+  scroller.dispatch("scroll");
+  assert.equal(T.tabTarget()?.entryId, "v2", label + ": scrolled-back v2 restores Tab target");
+  assert.equal(btnV2.innerHTML.includes("ms-kbd"), true, label + ": scrolled-back v2 restores Tab badge");
+  doc.activeElement = scroller;
+  const backTab = doc.dispatch("keydown", { key: "Tab", target: scroller });
+  assert.equal(backTab.defaultPrevented, true, label + ": scrolled-back v2 accepts Tab");
+  assert.equal(inp.value, "屏内按 Tab 上屏", label + ": scrolled-back v2 fills composer again");
+  inp.value = "";
+  inp.dispatch("input");
 }
 
 (async () => {
