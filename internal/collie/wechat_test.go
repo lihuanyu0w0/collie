@@ -28,10 +28,15 @@ func newTestWeChatEnv(t *testing.T) (*Super, *IntegrationManager, *WeChatAdapter
 	if err != nil {
 		t.Fatalf("openSecretStore: %v", err)
 	}
+	st, err := loadState(db, dir)
+	if err != nil {
+		t.Fatalf("loadState: %v", err)
+	}
+	st.Settings.NotifyLevel = "normal"
 	sp := &Super{
 		db:      db,
 		dir:     dir,
-		st:      &State{Settings: Settings{NotifyLevel: "normal"}},
+		st:      st,
 		secrets: sec,
 	}
 	mgr := newIntegrationManager(sp, db, sec)
@@ -284,8 +289,8 @@ func TestWeChatLongPollActivationRenewalAndConflict(t *testing.T) {
 					Ret:           0,
 					GetUpdatesBuf: "cursor-buf-1",
 					Msgs: []ilinkInboundMessage{
-						{FromUserID: "stranger@im.wechat", ContextToken: "stranger-ctx", ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "hi"}}}},
-						{FromUserID: userID, ContextToken: ctxTok1, MessageType: 1, ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "你好"}}}},
+						{MessageID: "m-stranger", FromUserID: "stranger@im.wechat", ContextToken: "stranger-ctx", MessageType: 1, ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "hi"}}}},
+						{MessageID: "m-activate-1", FromUserID: userID, ContextToken: ctxTok1, MessageType: 1, ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "你好"}}}},
 					},
 				})
 			case 2:
@@ -294,7 +299,7 @@ func TestWeChatLongPollActivationRenewalAndConflict(t *testing.T) {
 					Ret:           0,
 					GetUpdatesBuf: "cursor-buf-2",
 					Msgs: []ilinkInboundMessage{
-						{FromUserID: userID, ContextToken: ctxTok2, MessageType: 1, ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "保活"}}}},
+						{MessageID: "m-renew-2", FromUserID: userID, ContextToken: ctxTok2, MessageType: 1, ItemList: []ilinkMsgItem{{Type: 1, TextItem: &ilinkTextItem{Text: "保活"}}}},
 					},
 				})
 			default:
@@ -320,7 +325,7 @@ func TestWeChatLongPollActivationRenewalAndConflict(t *testing.T) {
 	enabled := true
 	if _, err := mgr.Save(wechatKind, SaveRequest{
 		Enabled: &enabled,
-		Config:  json.RawMessage(`{"ilink_bot_id":"` + botID + `","ilink_user_id":"` + userID + `","ack_on_activate":true}`),
+		Config:  json.RawMessage(`{"ilink_bot_id":"` + botID + `","ilink_user_id":"` + userID + `","bidirectional":false,"ack_on_activate":true}`),
 		Secrets: map[string]string{"bot_token": botToken},
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -436,7 +441,7 @@ func TestWeChatSessionWindow24hStaleTokenAndOutboxIntegration(t *testing.T) {
 	enabled := true
 	if _, err := mgr.Save(wechatKind, SaveRequest{
 		Enabled: &enabled,
-		Config:  json.RawMessage(`{"ilink_bot_id":"` + botID + `","ilink_user_id":"` + userID + `","ack_on_activate":true}`),
+		Config:  json.RawMessage(`{"ilink_bot_id":"` + botID + `","ilink_user_id":"` + userID + `","bidirectional":false,"ack_on_activate":true}`),
 		Secrets: map[string]string{"bot_token": botToken},
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -596,5 +601,272 @@ func TestWeChatOnboardHTTPHandlers(t *testing.T) {
 	}
 	if ob.Status().State != wechatOnboardStateIdle {
 		t.Fatalf("expected idle after cancel, got %+v", ob.Status())
+	}
+}
+
+func TestWeChatBidirectionalInboundWhitelistDedupOptionPickAndTyping(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	const (
+		botToken = "wx-bidir-token-88888"
+		botID    = "bot888@im.bot"
+		userID   = "owner888@im.wechat"
+		ctxTok1  = "ctx-bidir-001"
+		ctxTok2  = "ctx-bidir-002"
+		ticket   = "typing-ticket-base64-abc"
+	)
+
+	var (
+		mu             sync.Mutex
+		pollSeq        atomic.Int32
+		getConfigCalls atomic.Int32
+		typingStatuses []int
+		sentMsgs       []ilinkSendMessageReq
+	)
+	typingOnCh := make(chan struct{}, 1)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/ilink/bot/getupdates":
+			n := pollSeq.Add(1)
+			switch n {
+			case 1:
+				// Mix of stranger, bot echo, numeric message_id, and duplicate message_id.
+				_, _ = w.Write([]byte(`{
+					"ret": 0,
+					"get_updates_buf": "bidir-buf-1",
+					"msgs": [
+						{"seq": 10, "message_id": 1001, "from_user_id": "stranger@im.wechat", "message_type": 1, "context_token": "stranger-ctx", "item_list": [{"type": 1, "text_item": {"text": "hack"}}]},
+						{"seq": 11, "message_id": 1002, "from_user_id": "` + userID + `", "message_type": 2, "context_token": "bot-echo-ctx", "item_list": [{"type": 1, "text_item": {"text": "bot echo"}}]},
+						{"seq": 12, "message_id": 9812451782375, "from_user_id": "` + userID + `", "message_type": 1, "context_token": "` + ctxTok1 + `", "item_list": [{"type": 1, "text_item": {"text": "帮我检查 NAS 磁盘空间"}}]},
+						{"seq": 12, "message_id": "9812451782375", "from_user_id": "` + userID + `", "message_type": 1, "context_token": "` + ctxTok1 + `", "item_list": [{"type": 1, "text_item": {"text": "帮我检查 NAS 磁盘空间"}}]}
+					]
+				}`))
+			default:
+				select {
+				case <-typingOnCh:
+				case <-time.After(time.Second):
+				}
+				cancelRun()
+				_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"bidir-buf-1"}`))
+			}
+		case "/ilink/bot/getconfig":
+			var req ilinkGetConfigReq
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.ILinkUserID != userID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			getConfigCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(ilinkGetConfigResp{Ret: 0, TypingTicket: ticket})
+		case "/ilink/bot/sendtyping":
+			var req ilinkSendTypingReq
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.ILinkUserID == userID && req.TypingTicket == ticket {
+				mu.Lock()
+				typingStatuses = append(typingStatuses, req.Status)
+				mu.Unlock()
+				if req.Status == wechatTypingStatusOn {
+					select {
+					case typingOnCh <- struct{}{}:
+					default:
+					}
+				}
+			}
+			_, _ = w.Write([]byte(`{"ret":0}`))
+		case "/ilink/bot/sendmessage":
+			var req ilinkSendMessageReq
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			sentMsgs = append(sentMsgs, req)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ret":0}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sp, mgr, wx, _ := newTestWeChatEnv(t)
+	wx.baseURLOverride = srv.URL
+
+	enabled := true
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"ilink_bot_id":"` + botID + `","ilink_user_id":"` + userID + `","bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": botToken},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// 1. Run long-poll batch 1: bound user text enters chat:main once; stranger, bot echo, and dup message_id dropped.
+	sink := &managerSink{mgr: mgr, kind: wechatKind}
+	if err := wx.Run(runCtx, mgr.ConfigSnapshot(wechatKind), sink); err != nil {
+		t.Fatalf("Run batch 1: %v", err)
+	}
+
+	sp.mu.Lock()
+	var userEntries []*Entry
+	for _, e := range sp.st.Entries {
+		if e.Role == "user" {
+			userEntries = append(userEntries, e)
+		}
+	}
+	var chatTriggers []*Trigger
+	for _, tr := range sp.st.Triggers {
+		if tr.Source == "chat" {
+			chatTriggers = append(chatTriggers, tr)
+		}
+	}
+	sp.mu.Unlock()
+
+	if len(userEntries) != 1 || userEntries[0].Channel != wechatKind || userEntries[0].Text != "帮我检查 NAS 磁盘空间" {
+		t.Fatalf("expected 1 bound WeChat user entry, got %+v", userEntries)
+	}
+	if len(chatTriggers) != 1 || chatTriggers[0].From != wechatKind || chatTriggers[0].Thread != mainThread {
+		t.Fatalf("expected 1 WeChat chat trigger, got %+v", chatTriggers)
+	}
+
+	// Wait briefly for async typing(status=1) to complete.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		gotTyping := len(typingStatuses) > 0
+		mu.Unlock()
+		if gotTyping {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(typingStatuses) == 0 || typingStatuses[0] != wechatTypingStatusOn {
+		mu.Unlock()
+		t.Fatalf("expected typing status=1 on inbound message, got %+v", typingStatuses)
+	}
+	mu.Unlock()
+
+	// 2. Collie replies with a long message + decision options while Web UI is active (<75s, AlwaysNotify=false).
+	// Bidirectional WeChat must forward immediately in chunks, cancel typing(status=2), and not duplicate in SendNotices.
+	sp.Seen("https://collie.example.com")
+	sp.mu.Lock()
+	sp.st.Settings.AlwaysNotify = false
+	sp.mu.Unlock()
+
+	longReply := "NAS 磁盘检查结果如下：\n\n" + strings.Repeat("卷 /volume1 使用率 78%，建议清理旧快照与 Docker 构建缓存。\n", 70)
+	replyEntry, _ := sp.Reply(mainThread, longReply, userEntries[0].ID, []string{"清理旧快照", "暂不处理"})
+	if replyEntry == nil {
+		t.Fatal("sp.Reply returned nil entry")
+	}
+
+	// Wait for async sendInstantReply goroutine to deliver all chunks.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		nSent := len(sentMsgs)
+		hasOff := len(typingStatuses) >= 2 && typingStatuses[len(typingStatuses)-1] == wechatTypingStatusOff
+		mu.Unlock()
+		if nSent >= 2 && hasOff {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	mu.Lock()
+	sentCountAfterInstant := len(sentMsgs)
+	allChunks := make([]string, 0, len(sentMsgs))
+	for _, req := range sentMsgs {
+		if req.Msg.ContextToken != ctxTok1 || req.Msg.ToUserID != userID {
+			mu.Unlock()
+			t.Fatalf("unexpected outbound target/context_token: %+v", req.Msg)
+		}
+		if len(req.Msg.ItemList) > 0 && req.Msg.ItemList[0].TextItem != nil {
+			allChunks = append(allChunks, req.Msg.ItemList[0].TextItem.Text)
+		}
+	}
+	gotTypingStatuses := append([]int(nil), typingStatuses...)
+	mu.Unlock()
+
+	if sentCountAfterInstant < 2 {
+		t.Fatalf("expected long reply to be chunked into >=2 WeChat messages, got %d", sentCountAfterInstant)
+	}
+	joined := strings.Join(allChunks, "\n")
+	if !strings.Contains(allChunks[0], "(1/") || !strings.Contains(joined, "1. 清理旧快照") || !strings.Contains(joined, "2. 暂不处理") || !strings.Contains(joined, "回复序号") {
+		t.Fatalf("unexpected formatted bidirectional reply chunks: %+v", allChunks)
+	}
+	if len(gotTypingStatuses) < 2 || gotTypingStatuses[len(gotTypingStatuses)-1] != wechatTypingStatusOff {
+		t.Fatalf("expected typing status=2 cancel after reply, got %+v", gotTypingStatuses)
+	}
+	if getConfigCalls.Load() != 1 {
+		t.Fatalf("expected typing_ticket cache hit (1 getconfig call), got %d", getConfigCalls.Load())
+	}
+
+	// Subsequent batched outbox tick must NOT double-send replyEntry.
+	sp.mu.Lock()
+	sp.st.Settings.AlwaysNotify = true
+	sp.notifyAt = time.Time{}
+	sp.mu.Unlock()
+	sp.sendNotifications()
+	mu.Lock()
+	if len(sentMsgs) != sentCountAfterInstant {
+		mu.Unlock()
+		t.Fatalf("expected zero duplicate sends in sendNotifications, got %d -> %d", sentCountAfterInstant, len(sentMsgs))
+	}
+	mu.Unlock()
+
+	// 3. User replies "1" in WeChat -> selects option 1 ("清理旧快照") directly on replyEntry!
+	pickCtx, cancelPick := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelPick()
+	var pickPolls atomic.Int32
+	pickSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/ilink/bot/getupdates":
+			if pickPolls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{
+					"ret": 0,
+					"get_updates_buf": "bidir-buf-2",
+					"msgs": [
+						{"seq": 13, "message_id": "m-pick-1", "from_user_id": "` + userID + `", "message_type": 1, "context_token": "` + ctxTok2 + `", "item_list": [{"type": 1, "text_item": {"text": "1"}}]}
+					]
+				}`))
+			} else {
+				cancelPick()
+				_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"bidir-buf-2"}`))
+			}
+		case "/ilink/bot/getconfig":
+			_ = json.NewEncoder(w).Encode(ilinkGetConfigResp{Ret: 0, TypingTicket: ticket})
+		case "/ilink/bot/sendtyping":
+			_, _ = w.Write([]byte(`{"ret":0}`))
+		default:
+			_, _ = w.Write([]byte(`{"ret":0}`))
+		}
+	}))
+	defer pickSrv.Close()
+
+	wx.baseURLOverride = pickSrv.URL
+	_ = wx.Run(pickCtx, mgr.ConfigSnapshot(wechatKind), sink)
+
+	sp.mu.Lock()
+	pickedEntry := sp.findEntryLocked(replyEntry.ID)
+	var pickState, pickText string
+	if pickedEntry != nil && pickedEntry.Pick != nil {
+		pickState = pickedEntry.Pick.State
+		pickText = pickedEntry.Pick.Text
+	}
+	pendingAfter := sp.pendingLocked(time.Now())
+	sp.mu.Unlock()
+
+	if pickState != "picked" || pickText != "清理旧快照" {
+		t.Fatalf("expected WeChat reply '1' to pick option 1 ('清理旧快照'), got state=%q text=%q", pickState, pickText)
+	}
+	if len(pendingAfter) != 0 {
+		t.Fatalf("expected pending decision card resolved after WeChat pick, remaining=%+v", pendingAfter)
+	}
+	if mgr.ConfigSnapshot(wechatKind).Secrets["context_token"] != ctxTok2 {
+		t.Fatalf("expected context_token refreshed to %q", ctxTok2)
 	}
 }

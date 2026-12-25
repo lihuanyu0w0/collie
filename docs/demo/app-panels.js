@@ -918,7 +918,7 @@ window.__collieRegisterPanels = function(__H) {
       if (ss === "expiring_soon") return tx("wx.cardExpiring", "会话即将过期 · 请发消息保活");
     }
     if (item.health?.last_active_at) return tx("int.activeAgo", "{ago}活跃", { ago: ago(item.health.last_active_at) });
-    if (item.extra?.channel_type === "notify" && item.health?.detail) return locInt(item.health.detail);
+    if ((item.extra?.channel_type === "notify" || item.kind === "wechat") && item.health?.detail) return locInt(item.health.detail);
     if (item.health?.last_ok_at) return tx("int.okAgo", "{ago}连通", { ago: ago(item.health.last_ok_at) });
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
@@ -1544,6 +1544,7 @@ window.__collieRegisterPanels = function(__H) {
         secret_set: !!item.secret_set,
         health: item.health || { state: "unconfigured" },
         extra: item.extra || {},
+        bidirectional: cfg.bidirectional !== false,
         ack_on_activate: cfg.ack_on_activate !== false,
         onboard: null,
         onboardStarting: false,
@@ -3345,7 +3346,7 @@ window.__collieRegisterPanels = function(__H) {
 
     $("#int-modal-icon").innerHTML = INT_ICONS.wechat || INT_ICONS.chat;
     $("#int-modal-title").textContent = item?.name ? locInt(item.name) : tx("wx.title", "微信 ClawBot");
-    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("wx.sub", "个人微信 AI 机器人（iLink 协议）· 扫码直绑");
+    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("wx.sub", "个人微信双向对话与通知（iLink 协议）· 扫码直绑");
     $("#int-modal-state").innerHTML = `<span class="sdot ${esc(st)}" aria-hidden="true"></span><span>${esc(INT_STATUS_TEXT[st] || st)}</span>`;
 
     const sessionDot = sessState === "active" ? "connected" : sessState === "expiring_soon" ? "connecting" : sessState === "expired" ? "error" : "unconfigured";
@@ -3438,15 +3439,22 @@ window.__collieRegisterPanels = function(__H) {
       </section>
 
       <section class="int-sec">
-        <h3 class="int-sec-title">${esc(tx("wx.secOpts", "会话保活与通知选项"))}</h3>
+        <h3 class="int-sec-title">${esc(tx("wx.secOpts", "双向对话与保活选项"))}</h3>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("wx.ackTitle", "激活或续期时自动回复确认消息"))}</b>
-            <small>${esc(tx("wx.ackDesc", "当你在微信向 ClawBot 发消息激活或续期 24h 会话窗口时，自动回一条简短确认，方便确认保活生效。"))}</small>
+            <b>${esc(tx("wx.bidirTitle", "双向对话（微信直接给 Collie 派活）"))}</b>
+            <small>${esc(tx("wx.bidirDesc", "开启后，你在微信发给 ClawBot 的消息会直接进入 Collie 主对话并实时回发回复；遇到待拍板选项时可直接回复序号（如 1 / 2）拍板。关闭则仅作单向通知与保活。"))}</small>
           </div>
-          <button type="button" class="switch" id="wx-ack-sw" role="switch" aria-checked="${d.ack_on_activate ? "true" : "false"}" aria-label="${esc(tx("wx.ackTitle", "激活或续期时自动回复确认消息"))}"></button>
+          <button type="button" class="switch" id="wx-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("wx.bidirTitle", "双向对话（微信直接给 Collie 派活）"))}"></button>
         </div>
-        <p class="int-field-help">${esc(tx("wx.policyHint", "通知触发严格复用 Collie 原生策略：网页 75 秒内在线自动静默（可开启「始终推送」例外）、自动遵守通知级别。"))}</p>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("wx.ackTitle", "单向模式下激活/续期自动回复确认"))}</b>
+            <small>${esc(tx("wx.ackDesc", "仅在关闭「双向对话」时生效：向 ClawBot 发消息激活或续期 24h 会话窗口时，自动回一条简短确认。"))}</small>
+          </div>
+          <button type="button" class="switch" id="wx-ack-sw" role="switch" aria-checked="${d.ack_on_activate ? "true" : "false"}" aria-label="${esc(tx("wx.ackTitle", "单向模式下激活/续期自动回复确认"))}"></button>
+        </div>
+        <p class="int-field-help">${esc(tx("wx.policyHint", "双向对话中回复立即同步到微信；异步通知复用 Collie 原生策略（网页 75 秒内在线自动静默，可开启「始终推送」例外），仅响应本人绑定的微信号。"))}</p>
       </section>
 
       <section class="int-sec">
@@ -3521,6 +3529,7 @@ window.__collieRegisterPanels = function(__H) {
       }
     });
 
+    $("#wx-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
     $("#wx-ack-sw")?.addEventListener("click", () => { d.ack_on_activate = !d.ack_on_activate; renderIntModal(item); });
 
     $("#wx-test-btn")?.addEventListener("click", async () => {
@@ -3529,7 +3538,7 @@ window.__collieRegisterPanels = function(__H) {
       renderIntModal(item);
       try {
         const res = await api("/api/super/integrations/wechat/test", {
-          body: { config: { ack_on_activate: !!d.ack_on_activate } },
+          body: { config: { bidirectional: !!d.bidirectional, ack_on_activate: !!d.ack_on_activate } },
         });
         if (!intModal.open || __S.intModalKind !== "wechat") return;
         d.testState = res.ok ? "ok" : "err";
@@ -3557,7 +3566,7 @@ window.__collieRegisterPanels = function(__H) {
             enabled: false,
             clear_secret: true,
             reset_cursor: true,
-            config: { clear_binding: true, ack_on_activate: true },
+            config: { clear_binding: true, bidirectional: true, ack_on_activate: true },
           },
         });
         toast(tx("wx.clearedToast", "已解绑并清空微信 ClawBot 配置"));
@@ -3579,7 +3588,7 @@ window.__collieRegisterPanels = function(__H) {
         await api("/api/super/integrations/wechat", {
           body: {
             enabled: true,
-            config: { ack_on_activate: !!d.ack_on_activate },
+            config: { bidirectional: !!d.bidirectional, ack_on_activate: !!d.ack_on_activate },
           },
         });
         toast(tx("wx.savedToast", "微信 ClawBot 配置已保存并热重载"));

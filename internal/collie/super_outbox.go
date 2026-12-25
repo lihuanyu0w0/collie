@@ -106,7 +106,16 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 	}
 	// Quiet mode can skip the original queue entry for a plain reply that
 	// still qualified for direct chat sync. Queue it if that send failed.
-	if result == instantNoticeFailed && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
+	anySent := result == instantNoticeSent
+	if !anySent {
+		for _, receipt := range receipts {
+			if receipt.ExternalID != "" || receipt.skippedResolved {
+				anySent = true
+				break
+			}
+		}
+	}
+	if !anySent && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
 		n.instant = result
