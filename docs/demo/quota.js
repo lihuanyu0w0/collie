@@ -71,7 +71,7 @@
   function normalizeTokenModelKey(raw) {
     let s = String(raw ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
     if (!s) return TOKEN_MODEL_UNKNOWN;
-    if (s.startsWith("<") && s.endsWith(">")) return TOKEN_MODEL_UNKNOWN;
+    if ((s.startsWith("<") && s.endsWith(">")) || /^n\/a$/i.test(s)) return TOKEN_MODEL_UNKNOWN;
     const slash = s.lastIndexOf("/");
     if (slash >= 0) {
       const tail = s.slice(slash + 1).trim();

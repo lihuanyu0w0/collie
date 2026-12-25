@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Local token usage aggregation & generic usage-plugin discovery for the
@@ -82,14 +84,14 @@ type QuotaUsageLink struct {
 }
 
 var (
-	tokenModelBracketRe      = regexp.MustCompile(`\[[^\]]*\]`)
-	tokenModelParenEffortRe  = regexp.MustCompile(`(?i)\s*\(\s*(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*\)\s*$`)
-	tokenModelColonEffortRe  = regexp.MustCompile(`(?i):(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*$`)
-	tokenModelDateDashRe     = regexp.MustCompile(`-(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$`)
-	tokenModelDateCompactRe  = regexp.MustCompile(`-(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$`)
-	tokenModelClaude4DotRe   = regexp.MustCompile(`^(claude-(?:opus|sonnet|haiku)-)(\d+)\.(\d+)(.*)$`)
-	tokenModelClaude3DotRe   = regexp.MustCompile(`^(claude-)(\d+)\.(\d+)(-(?:opus|sonnet|haiku).*)$`)
-	tokenModelMultiDashRe    = regexp.MustCompile(`-+`)
+	tokenModelBracketRe     = regexp.MustCompile(`\[[^\]]*\]`)
+	tokenModelParenEffortRe = regexp.MustCompile(`(?i)\s*\(\s*(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*\)\s*$`)
+	tokenModelColonEffortRe = regexp.MustCompile(`(?i):(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*$`)
+	tokenModelDateDashRe    = regexp.MustCompile(`-(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$`)
+	tokenModelDateCompactRe = regexp.MustCompile(`-(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$`)
+	tokenModelClaude4DotRe  = regexp.MustCompile(`^(claude-(?:opus|sonnet|haiku)-)(\d+)\.(\d+)(.*)$`)
+	tokenModelClaude3DotRe  = regexp.MustCompile(`^(claude-)(\d+)\.(\d+)(-(?:opus|sonnet|haiku).*)$`)
+	tokenModelMultiDashRe   = regexp.MustCompile(`-+`)
 )
 
 // normalizeTokenModelName canonicalizes model identifiers across Claude Code,
@@ -125,8 +127,9 @@ func normalizeTokenModelName(raw string) string {
 		}
 	}
 
-	// Reject synthetic / sentinel tokens such as "<synthetic>".
-	if strings.HasPrefix(s, "<") && strings.HasSuffix(s, ">") {
+	// Reject synthetic / sentinel tokens such as "<synthetic>" and "n/a"
+	// before stripping "/" provider prefixes (otherwise "n/a" becomes "a").
+	if (strings.HasPrefix(s, "<") && strings.HasSuffix(s, ">")) || strings.EqualFold(s, "n/a") {
 		return tokenModelUnknown
 	}
 
@@ -223,6 +226,8 @@ func sortQuotaModelTokenUsage(models []QuotaModelTokenUsage) {
 }
 
 func buildNormalizedModelList(raw map[string][2]int64, todayTotal, weekTotal int64) (int64, int64, []QuotaModelTokenUsage) {
+	todayTotal = maxInt64(0, todayTotal)
+	weekTotal = maxInt64(0, weekTotal)
 	if len(raw) == 0 {
 		return todayTotal, weekTotal, nil
 	}
@@ -531,11 +536,12 @@ type tokenUsageCollector struct {
 	scanTimeout    time.Duration
 	workerDebounce time.Duration
 
-	loaded       bool
-	files        map[string]tokenFileCacheEntry
-	computedAt   time.Time
-	inFlight     *tokenScanFlight
-	lastWorkerAt time.Time
+	loaded           bool
+	files            map[string]tokenFileCacheEntry
+	computedAt       time.Time
+	inFlight         *tokenScanFlight
+	lastWorkerAt     time.Time
+	legacyBackfillAt time.Time
 }
 
 func newTokenUsageCollector(rootsFn func() tokenUsageRoots, nowFn func() time.Time) *tokenUsageCollector {
@@ -641,11 +647,24 @@ func (c *tokenUsageCollector) saveDiskLocked(roots tokenUsageRoots, now time.Tim
 	if err != nil {
 		return
 	}
-	tmp := fp + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(fp), ".token-usage-*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, fp)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, fp); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 func tokenUsageDayBounds(now time.Time) (loc *time.Location, todayStart time.Time, weekStart time.Time, todayKey string, weekStartKey string) {
@@ -791,8 +810,13 @@ func (c *tokenUsageCollector) GetNonBlocking(now time.Time, onUpdated func()) *Q
 	c.mu.Lock()
 	c.ensureLoadedLocked(roots)
 	cur := c.summarizeLocked(now)
-	stale := c.computedAt.IsZero() || now.Sub(c.computedAt) >= c.effectiveTTL() || c.hasLegacyUnmodeledEntriesLocked(now)
+	legacyStale := c.hasLegacyUnmodeledEntriesLocked(now) &&
+		(c.legacyBackfillAt.IsZero() || now.Sub(c.legacyBackfillAt) >= c.effectiveWorkerDebounce())
+	stale := c.computedAt.IsZero() || now.Sub(c.computedAt) >= c.effectiveTTL() || legacyStale
 	if stale && c.inFlight == nil {
+		if legacyStale {
+			c.legacyBackfillAt = now
+		}
 		fl := &tokenScanFlight{done: make(chan struct{})}
 		c.inFlight = fl
 		go func() {
@@ -976,6 +1000,9 @@ func (c *tokenUsageCollector) executeScan(ctx context.Context, fl *tokenScanFlig
 			continue
 		}
 		models := scanTokenCandidate(ctx, cand, loc, weekStartKey, todayKey)
+		if ctx.Err() != nil {
+			break
+		}
 		nextFiles[key] = tokenFileCacheEntry{
 			Size:        cand.size,
 			ModUnixNano: modNano,
@@ -1700,7 +1727,7 @@ func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx in
 	for _, f1 := range pbBytes(b, 1) {
 		var modelSlug, modelDisplay, kvModel, kvModelEnum string
 		pbFields(f1, func(n, w int, _ uint64, sub []byte) {
-			if w != 2 || len(sub) == 0 || len(sub) > 160 {
+			if w != 2 || len(sub) == 0 || len(sub) > 160 || !utf8.Valid(sub) {
 				return
 			}
 			switch n {
@@ -1715,16 +1742,17 @@ func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx in
 			}
 		})
 		for _, f4 := range pbBytes(f1, 4) {
+			const maxSaneFieldTokens = uint64(math.MaxInt64 / 4)
 			var inTok, outTok, cachedTok int64
 			pbFields(f4, func(n, w int, v uint64, sub []byte) {
 				switch {
-				case n == 2 && w == 0:
+				case n == 2 && w == 0 && v <= maxSaneFieldTokens:
 					inTok = int64(v)
-				case n == 3 && w == 0:
+				case n == 3 && w == 0 && v <= maxSaneFieldTokens:
 					outTok = int64(v)
-				case n == 5 && w == 0:
+				case n == 5 && w == 0 && v <= maxSaneFieldTokens:
 					cachedTok = int64(v)
-				case n == 7 && w == 2 && reqID == "" && len(sub) > 0 && len(sub) <= 128:
+				case n == 7 && w == 2 && reqID == "" && len(sub) > 0 && len(sub) <= 128 && utf8.Valid(sub):
 					reqID = string(sub)
 				}
 			})
@@ -1754,11 +1782,11 @@ func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx in
 					reqID = v
 				}
 			case "model", "model_id", "model_name":
-				if kvModel == "" && strings.TrimSpace(v) != "" {
+				if kvModel == "" && utf8.ValidString(v) && strings.TrimSpace(v) != "" {
 					kvModel = strings.TrimSpace(v)
 				}
 			case "model_enum":
-				if kvModelEnum == "" && strings.TrimSpace(v) != "" {
+				if kvModelEnum == "" && utf8.ValidString(v) && strings.TrimSpace(v) != "" {
 					kvModelEnum = strings.TrimSpace(v)
 				}
 			}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -521,6 +522,8 @@ func TestTokenUsageByModelExtractionNormalizationAndConservation(t *testing.T) {
 		{"<synthetic>", tokenModelUnknown},
 		{"unknown", tokenModelUnknown},
 		{"Other", tokenModelUnknown},
+		{"N/A", tokenModelUnknown},
+		{"n/a", tokenModelUnknown},
 		{"MODEL_PLACEHOLDER_M18", tokenModelUnknown},
 		{"MODEL_CLAUDE_SONNET_4_5", "claude-sonnet-4-5"},
 		{"claude-sonnet-4-5-20250929", "claude-sonnet-4-5"},
@@ -861,6 +864,110 @@ func TestTokenUsageLegacyDiskCacheCompatAndUpgrade(t *testing.T) {
 	reloaded := colReload.Cached(now)
 	if reloaded == nil || reloaded.TodayTokens != 1500 || len(reloaded.Models) != 1 || reloaded.Models[0].Model != "claude-sonnet-4-5" {
 		t.Fatalf("reloaded Cached() = %+v, want persisted model breakdown", reloaded)
+	}
+
+	// 4. Atomic disk write leaves zero orphan .tmp files in cacheDir
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("unexpected leftover temp file in cacheDir: %s", e.Name())
+		}
+	}
+}
+
+func TestTokenUsageConcurrencyTimeoutAndMalformedInputGuards(t *testing.T) {
+	// 1. Malformed protobuf: non-UTF8 model bytes and uint64 overflow varints must never corrupt output
+	var badF4 []byte
+	badF4 = append(badF4, pbTestFieldVarint(2, ^uint64(0))...) // MaxUint64 -> ignored
+	badF4 = append(badF4, pbTestFieldVarint(3, 1<<62)...)      // > MaxInt64/4 -> ignored
+	badF4 = append(badF4, pbTestFieldVarint(5, 420)...)        // valid cached tokens
+	var badF1 []byte
+	badF1 = append(badF1, pbTestFieldBytes(4, badF4)...)
+	badF1 = append(badF1, pbTestFieldBytes(19, []byte{0xff, 0xfe, 0xfd})...) // invalid UTF-8
+	badF1 = append(badF1, pbTestFieldBytes(21, []byte("gpt-5.4"))...)        // valid UTF-8 fallback
+	blob := pbTestFieldBytes(1, badF1)
+	tok, _, _, model := parseAgyGenMetadataTokens(blob)
+	if tok != 420 || model != "gpt-5.4" {
+		t.Fatalf("parseAgyGenMetadataTokens(malformed) = (tok=%d, model=%q), want (420, gpt-5.4)", tok, model)
+	}
+
+	// 2. Cancelled scan must not poison cache with partial/zero entry and must preserve prior totals
+	home := t.TempDir()
+	collieDir := filepath.Join(home, ".collie")
+	cacheDir := filepath.Join(collieDir, "cache")
+	claudeProj := filepath.Join(home, ".claude", "projects", "demo")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(claudeProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 25, 16, 30, 0, 0, time.UTC)
+	todayKey := now.Format("2006-01-02")
+	claudeFile := filepath.Join(claudeProj, "race.jsonl")
+	line := `{"type":"assistant","timestamp":"` + now.Add(-5*time.Minute).Format(time.RFC3339) + `","requestId":"r1","message":{"id":"m1","model":"gpt-5.4","usage":{"input_tokens":800,"output_tokens":200}}}` + "\n"
+	if err := os.WriteFile(claudeFile, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(claudeFile, now, now)
+	fi, err := os.Stat(claudeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{
+		"version":    1,
+		"updated_at": now.Add(-10 * time.Second).UTC().Format(time.RFC3339),
+		"files": map[string]any{
+			tokenFileCacheKey("claude", claudeFile): map[string]any{
+				"size": fi.Size(),
+				"mod":  fi.ModTime().UnixNano(),
+				"days": map[string]int64{todayKey: 1000},
+			},
+		},
+	}
+	raw, _ := json.Marshal(legacy)
+	if err := os.WriteFile(filepath.Join(cacheDir, "token-usage.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	roots := tokenUsageRoots{
+		home:            home,
+		collieDir:       collieDir,
+		cacheDir:        cacheDir,
+		claudeConfigDir: filepath.Join(home, ".claude"),
+	}
+	col := newTokenUsageCollector(func() tokenUsageRoots { return roots }, func() time.Time { return now })
+
+	// Pre-cancelled context should preserve legacy entry rather than caching empty models
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fl := &tokenScanFlight{done: make(chan struct{})}
+	col.mu.Lock()
+	col.inFlight = fl
+	col.mu.Unlock()
+	col.executeScan(canceledCtx, fl)
+	afterCancel := col.Cached(now)
+	if afterCancel == nil || afterCancel.TodayTokens != 1000 || len(afterCancel.Models) != 0 {
+		t.Fatalf("after canceled scan: got %+v, want preserved legacy today=1000 models=nil", afterCancel)
+	}
+
+	// Concurrent GetNonBlocking + Cached + Refresh under -race must stay consistent and backfill cleanly
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = col.GetNonBlocking(now, nil)
+			_ = col.Cached(now)
+		}()
+	}
+	wg.Wait()
+	final := col.Refresh(context.Background())
+	if final == nil || final.TodayTokens != 1000 || len(final.Models) != 1 || final.Models[0].Model != "gpt-5.4" {
+		t.Fatalf("after concurrent backfill: got %+v, want today=1000 gpt-5.4", final)
 	}
 }
 
@@ -1244,6 +1351,28 @@ assert.strictEqual(getEl("#qp-usage-tab-week").getAttribute("aria-selected"), "t
 assert.ok(getEl("#qp-usage-models").innerHTML.includes("gpt-5.4"));
 getEl("#qp-usage-tab-today").dispatch("click");
 assert.ok(getEl("#qp-usage-models").innerHTML.includes("今日暂无用量"));
+
+// State 10: XSS & malformed model name defense ("N/A" -> unknown, HTML/quote chars escaped)
+Q.close();
+Q.open(getEl("#nav-quota"));
+const xssModel = 'evil<img src=x onerror=alert(1)>"\'';
+Q.onEvent({
+  updated_at: "2026-12-06T10:05:00Z",
+  agents: [baseAgent],
+  token_usage: {
+    today_tokens: 3000,
+    week_tokens: 3000,
+    models: [
+      { model: xssModel, today_tokens: 2000, week_tokens: 2000 },
+      { model: "N/A", today_tokens: 1000, week_tokens: 1000 },
+    ],
+  },
+});
+getEl("#qp-usage-toggle").dispatch("click");
+const modelsHTML = getEl("#qp-usage-models").innerHTML;
+assert.ok(!modelsHTML.includes("<img"), "model names must be HTML-escaped to prevent XSS");
+assert.ok(modelsHTML.includes("&lt;img") && modelsHTML.includes("&quot;") && modelsHTML.includes("&#39;"), "escaped XSS characters expected");
+assert.ok(modelsHTML.includes("未知模型"), "N/A model name must collapse to unknown");
 `
 	runNodeScript(t, script)
 }
