@@ -4,6 +4,75 @@ All notable changes to Collie are documented in this file. Each release includes
 
 ---
 
+## v0.5.0 (2026-12-25)
+
+### Highlights
+
+- **In-Place Topic Stage Filter, Centered Topbar Pinned Switcher & Two-Zone Notebook Workbench (`web/{index.html,js/*,css/*}`, `internal/collie/{super_topics.go,superapi_chat.go,notebook.go}`, `docs/demo/`)**:
+  - Replaced the slide-over topic drawer with a native in-place topic stage filter (`#topic-crumb` centered over the conversation column), retiring `/app-thread.js` while keeping atomic topic switching, frame-0 motion sync, 3-group fade skeletons, per-topic read cursors, and per-view reading position memory.
+  - Redesigned the topbar pinned-topic switcher into a centered, zero-shift frameless soft-pill segmented control with drag-to-reorder persistence, right-click pin/rename menus, and iPad/iOS responsive fallback.
+  - Upgraded the Notebook into a two-zone topic workbench that hoists the active topic with expanded workers, linked artifacts/timers, strict artifact topic isolation, keyed FLIP thread list animations, and a streamlined 5-action message bar plus overflow menu.
+- **Inline Follow-Up Predictions (`--suggest`) & Persistent `--check` Todos (`internal/collie/{cli.go,superapi_chat.go,super_timers.go}`, `web/js/{06-collie-asks-compose.js,06-super-render.js}`, `web/css/01-conversation-composer.css`, `docs/demo/`)**:
+  - Added optional `--suggest` follow-up predictions rendered inline directly below unreplied assistant messages (`↳ ... [Tab]`), with global `Tab` acceptance gated to viewport-visible suggestions (from empty composer, message stream, `body`, or topbar topic pills), lightweight scroll/resize rAF sync keeping the `[Tab]` badge 1:1 with keyboard eligibility (scroll-out disables blind fill; scroll-back restores), non-tail auto-quoting, and recent-12 main-window retention across unrelated untopic turns.
+  - Kept open `--check` items persistent as dedicated todos with linked `--remind` timers (`todos[]` & `Timer.for`) and a unified hollow-ring Notebook Todos section deduplicated from topic threads.
+- **Harness Resilience, One-Shot Retirement & Network/VPN Recovery (`internal/collie/{worker_process.go,worker_oneshot.go,worker_gc.go,super_worker_runtime.go,super_router.go,bridge_common.go,memory_git.go,token_usage.go}`, `web/{quota.js,quota.css}`)**:
+  - Merged PR `#53` (thanks `@MarvelXXX`!): classified persistent helper/sidecar processes (including bin shims and relative helpers), made local process probes fail-closed on uncertainty, and cleanly retired opted-in oneshot workers that settle through `waiting`.
+  - Added multi-engine concurrency caps (`engine_max_concurrent`), jittered `429` retry, `collie send --interrupt`, live local transcript inspection (`show --source transcript`), timestamp-anchored post-report work detection, unified plugin effort inheritance, 64-char Herdr name folding, and lossless Router/Worker recovery across network and VPN switches (plus `collie service sync-env --clear`).
+  - Added zero-dependency hidden local Git snapshots around Handover & Dream (`router/.memory-history.git`), a code-level `instructions.md` anti-tamper guard on pure external turns, runtime-only soft volume guardrails, and collapsible per-model token usage breakdowns in the Quota view.
+- **Visual Polish, iOS Standalone PWA Stability & First-Screen Performance (`web/{bundle.go,share-card.js,js/*,css/*}`, `docs/demo/`)**:
+  - Upgraded message bookmarks to warm amber favorite stars, polished 1-on-1 peer chat into a clean monochrome layout, upgraded share cards to Collie-native 3x HD dual-width output with an inline light/dark export toggle, and enabled direct right-click image copy on thumbnails.
+  - Hardened iOS/iPadOS Standalone PWA resume against blank-screen deadlocks by cleanly suspending shared SSE and Web Locks after the 5 s background grace window and guarding hidden update watchdogs.
+  - Eliminated text jumps across view, tab, and topic switches by replacing vertical `translate`/`translate3d` entry jolts with pure-opacity settles, unifying active/inactive `font-weight: 500` across tabs/segments/topbar topic pills/sidebar items, and anchoring `#open-notes-btn` on both desktop and mobile (`fe1bad8d`).
+  - Elided duplicate static i18n attributes and text in served `index.html` while holding first-screen 5-file gzip at `844.57 KiB` gzBest under the unified `960 KiB` budget gate.
+
+### Features
+
+- **In-Place Topic Stage Filter & Topbar Pinned Switcher**: replace the topic drawer with in-place topic filtering (`bf1591ef`, `b72efe9e`, `16fb36c5`, `d5a6f1ca`), add atomic topic switching with tail-window mounting (`666f61f8`), coaxially center the desktop topic topbar as a zero-shift frameless soft-pill segmented control with persisted drag-reorder (`428e882b`, `4464dcd7`, `91da6376`, `51662ddf`, `aaac6a30`, `af368894`, `e6e93742`), and refine topic switch and sidebar glide motion (`6d9145d5`, `9fe74041`).
+- **Two-Zone Topic Notebook, Slim Working Sidebar & Favorite Stars**: upgrade Notebook to a two-zone topic workbench hoisting the active topic with expanded workers and strict artifact isolation (`af416a2a`, `d02da225`, `58f4f557`); slim the sidebar working list with conditional signals, topic linkage, subtle multi-engine meta, and `>8` soft fold (`19699e77`, `ffd89af3`); upgrade message bookmarks to favorite stars with subtle pop motion (`f9c9b082`, `86d1ab6c`); simplify the message action bar to 5 keys plus an overflow menu (`3a91d452`, `3ab5ef7e`).
+- **Inline Follow-Up Predictions (`--suggest`)**: add optional `--suggest` predictions on plain replies (`6d520649`), move suggestions inline below unreplied assistant messages (`fa74ba07`, `496730d6`, `8f871f1f`), handle global `Tab` from `body`/message stream/topic pills with 1:1 `[Tab]` badge parity (`450d27a6`), enforce reply-chain causality plus canvas `Tab`-to-composer focus (`b269c1e8`), and gate `Tab` acceptance + `[Tab]` badge visibility to suggestions currently intersecting the chat viewport via passive scroll/resize rAF sync so offscreen suggestions never blind-fill (`e5472743`).
+- **Persistent `--check` Todos & Linked Reminders**: keep open `--check` cards persistent with `--remind` timer linkage (`e1fb21f9`) and unify hollow check rings while deduplicating todos from Notebook threads (`18743e14`).
+- **Multi-Engine Concurrency, Interrupts, Live Transcript & Plugin Effort**: add `engine_max_concurrent`, jittered `429` retry, `collie send --interrupt`, live transcript `show`, and 2 m oneshot GC backstop (`17951dad`); anchor post-report tool checks on server `reportAt`, inherit unified plugin default efforts, fold 64-char Herdr names, and fast-fail deterministic startup errors (`9f4d9c92`, `82021ea8`); surface compact same-topic hibernated worker candidates on inbound events (`83103008`).
+- **Memory Reliability Guardrails & Per-Model Token Breakdown**: add hidden local Git snapshots (`router/.memory-history.git`), pure-external `instructions.md` anti-tamper rollback, and runtime-only soft volume reminders (`1ada6d09`, `11f61489`); add collapsible per-model token usage breakdowns with hardened backfill and atomic cache writes (`d822308b`, `556ae69d`).
+- **Collie-Native 3x HD Share Cards, Peer Chat Polish & Router Guidance**: upgrade share cards to 3x HD dual-width layout with light/dark export toggle (`527e299b`, `3276c12a`); polish 1-on-1 peer chat into monochrome frameless incoming prose (`1bd428cc`, `4af07e53`, `7091215d`); refine `ROUTER.md` guidance for `--topic`, semantic status tags, trade-off `--opt`, and user-defined term notes (`b86cd1ad`, `1ca0c0ca`, `f2950462`, `2a98d2a3`).
+
+### Bug Fixes
+
+- **Waiting Oneshot Retirement & Fail-Closed Local Process Probe (PR `#53` by `@MarvelXXX`)**: classify persistent sidecars (including bin shims and relative helpers), fail closed on uncertain local process probes, and retire waiting oneshots cleanly without timer re-arm loops (`7131fd3f`, `4646f8c2`).
+- **Network/VPN Recovery & Bridge Cancel Watchdog**: add tiered Router/Worker network retry and lossless `--resume` rebuilds, shared inactivity cancel watchdog and clean child teardown in `bridge_common.go`, explicit `collie service sync-env --clear`, and calm reconnect UI (`386960e3`).
+- **iOS/iPadOS Standalone PWA Suspend & Resume**: cleanly suspend shared SSE and Web Locks after the 5 s background grace period, guard hidden resume/update watchdogs, and eliminate blank-screen deadlocks (`a59bd785`, `cc63a0a6`, `2a00899c`).
+- **Topic Reading Cursors, Quote Continuity & Scroll Stability**: track per-topic read cursors, guard topic bottom read, and dereference worker report quotes (`5de1019e`, `32f9eb15`), keep in-topic quote clicks inside topic view and remember per-view reading positions (`cdce1cbd`), eliminate blank main chat from stranded `.is-layout-parked` rows (`cd973c4e`), fix topic-view send jump (`2d862769`), post-drawer vertical jitter (`6c9359be`), topbar pin/unpin animation twitching (`5d0381a7`), bottom-left thinking indicator anchoring and topic scoping (`97e50cc1`, `0b028733`), and Notebook collapse/expand motion in topic view (`d89aa37b`).
+- **Router/Worker Reliability, Multi-Hub Switch-Back & Search/Peer Isolation**: harden high-context handover and transcript-backed stall detection (`bd7611bf`), prevent silent trigger drops on dialogs/herdr reconnects (`876ba264`), ensure reliable multi-hub switch-back across topologies and bfcache (`2d391aa8`), exclude event entries from topic index and decouple peer send receipts with `v2->v3` topic-only upgrade (`fa5dee1d`, `3f105309`), and harden isolated socket/tmux flags, report probe guards, `timer --`, and preview cleanup (`8ac1c9c1`).
+- **Media, Markdown & UI Polish**: eliminate view, sub-tab, and topic-switch text jumps with pure-opacity settles, constant `font-weight: 500` across active/inactive tabs/pills/nav items, and anchored desktop/mobile `#open-notes-btn` (`fe1bad8d`), stop preview media on drawer close/switch with polished MP4 cinema stage (`709d3fbf`), allow direct right-click image copy on thumbnails (`630ab1ed`), allow CSS custom properties in SVG sanitizer for dark mode (`e0ba6ccc`), keep original options clickable in text-replied receipts (`fadca81e`), clear dismissed state when repicking custom options (`e57f9457`), remove topic auto-recede and highlight delegate picks (`9bf2cb0b`), prevent orphan punctuation after inline status badges and optically align `.md-status` (`4e4bf8e1`, `011aac61`), enable wheel scroll chaining from fold bodies (`c3b55352`, `55899bab`), and fix model/engine tooltip labels and `ICON_TOPIC_PIN_FILLED` bridge (`3da5f92b`, `c57fbe7b`, `5b5bc21b`).
+
+### Performance & Refactors
+
+- **Served HTML i18n Elision, Render Cuts & Unified Budget Gate**: elide duplicate static `title`/`aria-label`/`placeholder` attributes and text in served `index.html` (`4b3ca048`, `b506a057`, `32f9eb15`), eliminate topic view transition reflow and first-frame flash (`573a1b92`, `c1214965`, `666f61f8`), defer topic-switch rich layout sync and cut desktop theme-switch reflow (`bf39a4ca`), and unify first-screen 5-file gzip budget gates at `960 KiB` while holding current payload at `844.57 KiB` gzBest (`6ef08fae`, `ff3d7490`, `913516c2`, `5827e839`).
+
+### Client / API Changes
+
+- **Removed retired frontend bundle (`GET /app-thread.js`) — web client cleanup**: in-place topic stage filtering now runs natively inside `/app.js`; `GET /app-thread.js` returns `404`. All backend topic HTTP/SSE endpoints remain backward compatible.
+- **Follow-up predictions (`POST /api/super/reply`, `Entry`, `collie reply --suggest`) — additive, backward compatible**:
+  - `POST /api/super/reply` accepts optional `suggest` (`string`, plain replies only; ignored with a soft warning when `options` or `check` is set).
+  - `Entry` JSON adds optional `suggest` (`omitempty`); excluded from pending items, `messages.md`, and external channels.
+- **Persistent `--check` todos & linked reminders (`GET /api/super`, `POST /api/super/reply`, `Timer`) — additive, backward compatible**:
+  - `GET /api/super` adds optional `todos[]` (`PendingItem` with optional RFC3339 `remind_at`).
+  - `POST /api/super/reply` accepts optional `remind` schedule spec (when `check` or `options` is set) and returns optional `timer_id`.
+  - `Timer` JSON adds optional `for` entry ID (`POST /api/super/timers` and `PATCH /api/super/timers/{id}` accept and validate `for`).
+- **Per-topic read cursors & pinned-topic ordering (`POST /api/chat/read`, `GET /api/super`, SSE `super`, `POST /api/super/topics/pin`) — additive, backward compatible**:
+  - `POST /api/chat/read` accepts optional `topic_key`, `topic_keys`, `timeline_only`, and `advance_global`, returning `topic_read_floor` and `topic_read_cursors` (also emitted optionally on `GET /api/super` and SSE `super` frames).
+  - `POST /api/super/topics/pin` accepts optional `order: string[]` (when `topic` is omitted) to persist pinned-topic display order.
+- **Multi-engine concurrency, interrupts, live transcript & model metadata (`GET/POST /api/super/settings`, `POST /api/super/spawn`, `POST /api/super/send`, `GET /api/super/show/{id}`, `GET /api/models`, `QuotaTokenUsage`) — additive, backward compatible**:
+  - Settings add optional `engine_max_concurrent: map[string]int` (`0`/omitted = unlimited; negative returns HTTP `400` `invalid_engine_max_concurrent`).
+  - `POST /api/super/spawn` adds optional `waiting_slot: true` in `202` responses when queued behind `engine_max_concurrent`.
+  - `POST /api/super/send` accepts optional `interrupt: bool` and returns `interrupted` / `interrupt_mode` (`"acp_cancel"` | `"soft_esc"`).
+  - `GET /api/super/show/{id}` supports `?source=transcript` for live local workers (owner-only, `128 KiB` tail cap).
+  - `GET /api/models?kind=pi` populates `context_window`; standalone plugin `default_effort` and router `effort` respect `engine_default_efforts` and emit `""` when `supports_effort=false`.
+  - `Trigger.Meta` adds optional internal `"report_done": "1"` on `--done` reports.
+  - `QuotaTokenUsage` adds optional `models[]` (`model`, `today_tokens`, `week_tokens`) for per-model breakdown.
+- **Breaking changes**: None for backend HTTP/SSE/CLI APIs (only the retired internal web chunk `/app-thread.js` was removed).
+
+---
+
 ## v0.4.17 (2026-12-23)
 
 ### Highlights
