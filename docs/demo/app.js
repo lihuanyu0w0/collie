@@ -31490,7 +31490,7 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
-  const sg = { a: null, sup: "", list: [], known: null, th: null, busy: false, onb: false, key: "", vp: "", scope: "", ime: false };
+  const sg = { a: null, sup: new Set(), pend: "", list: [], known: null, th: null, busy: false, onb: false, key: "", vp: "", scope: "" };
 
   function pickViewportSuggest(visible, sc, box) {
     const sr = sc?.getBoundingClientRect?.(), h = sr ? sr.bottom - sr.top : 0;
@@ -31521,7 +31521,7 @@
   function resolveActiveSuggest(ctx) {
     if (view !== "collie" || cachePreAuth || (typeof ctx?.onbActiveNow === "boolean" ? ctx.onbActiveNow : sg.onb)) return null;
     const inp = $("#super-input"), wk = $("#super-working");
-    if (!inp || inp.disabled || inp.dataset?.onbGated === "1" || inp.value !== "" || superComposing || sg.ime) return null;
+    if (!inp || inp.disabled || inp.dataset?.onbGated === "1" || inp.value !== "" || superComposing) return null;
     if ($("#super-composer")?._files?.length || replyTo || !$("#cite-suggest")?.hidden || $("#pending-wrap")?.classList?.contains?.("open")) return null;
     const busy = typeof ctx?.busy === "boolean" ? ctx.busy : (sg.busy || !!(wk && !wk.hidden && !wk.classList?.contains?.("is-ack-leaving") && !wk.classList?.contains?.("is-ack-flash")));
     if (busy || pendingSays.length) return null;
@@ -31532,7 +31532,7 @@
     const target = nearBot ? (sg.vp = "", last) : pickViewportSuggest(visible, sc, $("#super-thread"));
     if (!target || target.role !== "collie" || target.check || entryConfirmOptions(target).length) return null;
     const text = String(target.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim();
-    if (!text || target.id === sg.sup) return null;
+    if (!text || sg.sup.has(target.id)) return null;
     const opts = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) === "opt") : [];
     if (opts.length) {
       const known = Array.isArray(ctx?.knownEntries) ? ctx.knownEntries : sg.known;
@@ -31578,7 +31578,7 @@
   function acceptComposerSuggest() {
     const a = sg.a, inp = $("#super-input");
     if (!a || !inp || inp.disabled || inp.value !== "") return false;
-    sg.sup = a.entryId;
+    sg.pend = a.entryId;
     sg.a = null;
     renderSuggestUI(null);
     if (!a.isLatest && a.entry) setReply(findChatEntryById(a.entryId) || a.entry, { mode: "quote", focus: false });
@@ -31597,12 +31597,11 @@
       e.preventDefault();
       return acceptComposerSuggest();
     }
-    if (e.key === "Escape") { e.preventDefault(); sg.sup = a.entryId; sg.a = null; renderSuggestUI(null); return true; }
+    if (e.key === "Escape") { e.preventDefault(); sg.sup.add(a.entryId); sg.a = null; renderSuggestUI(null); return true; }
     return false;
   }
 
-  $("#super-input")?.addEventListener("compositionstart", () => { sg.ime = true; if (sg.a) sg.sup = sg.a.entryId; sg.a = null; renderSuggestUI(null); });
-  $("#super-input")?.addEventListener("compositionend", () => { sg.ime = false; syncComposerSuggest(); });
+  $("#super-input")?.addEventListener("compositionstart", () => { sg.a = null; renderSuggestUI(null); });
   $("#super-suggest-fill")?.addEventListener("mousedown", (ev) => ev.preventDefault());
   $("#super-suggest-fill")?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); acceptComposerSuggest(); });
 
@@ -31644,16 +31643,21 @@
     fallbackToHubOnOffline: true,
     routerTyping: true,
     keepFocusOnSend: true,
-    onDraftChange: (val) => {
+    onDraftChange: (val, ctx) => {
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, val);
       else setMainComposerDraft(val);
-      if (String(val || "") !== "" && sg.a) sg.sup = sg.a.entryId;
-      syncComposerSuggest();
+      if (!ctx) {
+        if (!val) sg.pend = "";
+        syncComposerSuggest();
+      }
     },
     onFilesChange: () => syncComposerSuggest(),
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
+      const sgId = sg.pend;
+      sg.pend = "";
+      if (sgId) sg.sup.add(sgId);
       syncComposerSuggest({ clear: true });
       const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
@@ -31673,9 +31677,10 @@
         }
       }
       setReply(null);
-      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap };
+      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId };
     },
     onError: (ctx) => {
+      if (ctx?.sgId) { sg.sup.delete(ctx.sgId); sg.pend = ctx.sgId; }
       const re = ctx?.explicitRe;
       if (re && !replyTo) {
         setReply(findChatEntryById(re.entry), {

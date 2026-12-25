@@ -248,13 +248,15 @@ async function runSuite(label, appSrc) {
   scroller._rect = { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 };
 
   let snapData = {
-    entries: [],
+    entries: [{ id: "e0", role: "user", text: "Hello", at: "2026-12-25T09:59:00Z" }],
     pending: [],
     router: { status: "idle", alive: true },
     topics: [],
     threads: [],
   };
   let sayCount = 0;
+  let failNextSay = false;
+  const flushMicrotasks = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
   const ctx = {
     console, Map, Set, Date, Math, RegExp, JSON, Array, Object, Number, String, Boolean, Promise, URL, URLSearchParams, Error, TypeError,
@@ -293,7 +295,14 @@ async function runSuite(label, appSrc) {
     fetch: async (url) => {
       const u = String(url);
       if (u.includes("/api/state")) return { ok: true, status: 200, json: async () => ({ agents: [], history: [] }), text: async () => '{"agents":[],"history":[]}' };
-      if (u.includes("/api/super/say")) { sayCount++; return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{"ok":true}' }; }
+      if (u.includes("/api/super/say")) {
+        if (failNextSay) {
+          failNextSay = false;
+          return { ok: false, status: 500, json: async () => ({ error: "boom" }), text: async () => '{"error":"boom"}' };
+        }
+        sayCount++;
+        return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
+      }
       if (u.includes("/api/super")) return { ok: true, status: 200, json: async () => snapData, text: async () => JSON.stringify(snapData) };
       return { ok: true, status: 200, json: async () => ({ agents: [], history: [], hubs: [] }), text: async () => '{"agents":[],"history":[],"hubs":[]}' };
     },
@@ -323,13 +332,17 @@ async function runSuite(label, appSrc) {
       " resolve: (c) => resolveActiveSuggest(c)," +
       " accept: () => acceptComposerSuggest()," +
       " renderSuper: (o) => renderSuper(o)," +
+      " settleIdle: () => { clearSuperLocalSend(); $('#super-working').hidden = true; sg.busy = false; }," +
       " };\n})();\n",
   );
 
   vm.createContext(ctx);
   vm.runInContext(instrumented, ctx);
+  await flushMicrotasks();
   const T = ctx.__sgTest;
   assert.ok(T, label + ": test hook mounted");
+  const origSetSup = T.setSup;
+  T.setSup = (next) => { snapData = { ...snapData, ...next }; origSetSup(next); };
 
   const inp = getEl("#super-input");
   const wrap = getEl("#super-input-wrap");
@@ -380,20 +393,38 @@ async function runSuite(label, appSrc) {
   const tab2 = inp.dispatch("keydown", { key: "Tab" });
   assert.equal(tab2.defaultPrevented, false, label + ": second Tab must not trap focus");
 
-  // Deleting all text must NOT flash suppressed e2 suggest back.
+  // Deleting all text WITHOUT sending MUST let e2 suggest reappear naturally.
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, true, label + ": suppressed entry must not flash back after clearing input");
+  assert.equal(sgOverlay.hidden, false, label + ": clearing Tab-filled unsent text must restore e2 suggest");
+  assert.equal(sgText.textContent, "顺便看下覆盖率", label + ": restored e2 suggest text matches");
 
-  // ── Case 2: Empty-box ArrowRight & Escape ──
+  // Adopting e2 via Tab and ACTUALLY sending permanently suppresses e2.
+  const form = getEl("#super-composer");
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": re-Tab fills e2");
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(sayCount, 1, label + ": submit actually sent e2 suggest");
+  T.settleIdle();
+  T.sync({ entries: [e1, e2], knownEntries: [e1, e2], busy: false, nearBottom: true });
+  assert.equal(sgOverlay.hidden, true, label + ": adopted-and-sent e2 must stay permanently suppressed even when idle");
+
+  // ── Case 2: Escape permanent suppression & ArrowRight + send-error rollback ──
   const e3 = { id: "e3", role: "collie", text: "Benchmarks ready.", topic: "Perf", suggest: "把热点函数列出来", at: "2026-12-25T10:01:00Z" };
   T.setSup({ entries: [e1, e2, e3], pending: [] });
-  T.sync({ entries: [e1, e2, e3], knownEntries: [e1, e2, e3], nearBottom: true });
+  T.sync({ entries: [e1, e2, e3], knownEntries: [e1, e2, e3], busy: false, nearBottom: true });
   assert.equal(sgOverlay.hidden, false, label + ": new entry e3 activates suggest");
 
   const escEv = inp.dispatch("keydown", { key: "Escape" });
   assert.equal(escEv.defaultPrevented, true, label + ": Escape handled");
-  assert.equal(sgOverlay.hidden, true, label + ": Escape hides & suppresses e3");
+  assert.equal(sgOverlay.hidden, true, label + ": Escape hides & permanently suppresses e3");
+  // Typing & clearing or re-syncing must NOT bring back Esc-rejected e3.
+  inp.value = "temp";
+  inp.dispatch("input");
+  inp.value = "";
+  inp.dispatch("input");
+  T.sync({ entries: [e1, e2, e3], knownEntries: [e1, e2, e3], nearBottom: true });
+  assert.equal(sgOverlay.hidden, true, label + ": Esc-rejected e3 stays suppressed after clear & re-sync");
 
   const e4 = { id: "e4", role: "collie", text: "Preview server built.", topic: "UI", suggest: "截一张移动端预览图", at: "2026-12-25T10:02:00Z" };
   T.setSup({ entries: [e1, e2, e3, e4], pending: [] });
@@ -402,20 +433,36 @@ async function runSuite(label, appSrc) {
   const arEv = inp.dispatch("keydown", { key: "ArrowRight" });
   assert.equal(arEv.defaultPrevented, true, label + ": empty-box ArrowRight accepted");
   assert.equal(inp.value, "截一张移动端预览图", label + ": ArrowRight filled e4 suggest");
+  // Failed send rolls back suppression so clearing restored draft lets e4 reappear.
+  failNextSay = true;
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(sayCount, 1, label + ": failed submit did not increment sayCount");
+  assert.equal(inp.value, "截一张移动端预览图", label + ": failed submit restored draft");
   inp.value = "";
   inp.dispatch("input");
+  assert.equal(sgOverlay.hidden, false, label + ": failed-send rollback keeps e4 suggest restorable on clear");
+  // Now send succeeds -> e4 becomes permanently suppressed.
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": Tab re-fills e4");
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(sayCount, 2, label + ": retry submit succeeded for e4");
+  T.settleIdle();
+  T.sync({ entries: [e1, e2, e3, e4], knownEntries: [e1, e2, e3, e4], busy: false, nearBottom: true });
+  assert.equal(sgOverlay.hidden, true, label + ": e4 stays permanently suppressed after real send");
 
-  // ── Case 3: Type 1 char then backspace must NOT flash back ──
+  // ── Case 3: Typing then clearing back to empty MUST naturally restore suggest ──
   const e5 = { id: "e5", role: "collie", text: "Schema migrated.", topic: "DB", suggest: "验证下回滚脚本", at: "2026-12-25T10:03:00Z" };
   T.setSup({ entries: [e1, e2, e3, e4, e5], pending: [] });
-  T.sync({ entries: [e1, e2, e3, e4, e5], knownEntries: [e1, e2, e3, e4, e5], nearBottom: true });
+  T.sync({ entries: [e1, e2, e3, e4, e5], knownEntries: [e1, e2, e3, e4, e5], busy: false, nearBottom: true });
   assert.equal(sgOverlay.hidden, false, label + ": e5 suggest active");
   inp.value = "x";
   inp.dispatch("input");
   assert.equal(sgOverlay.hidden, true, label + ": typing hides suggest");
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, true, label + ": backspacing to empty must NOT flash back");
+  assert.equal(sgOverlay.hidden, false, label + ": backspacing to empty MUST restore suggest");
+  assert.equal(sgText.textContent, "验证下回滚脚本", label + ": restored e5 suggest text matches");
 
   // ── Case 4: Viewport-following (read which message, show which suggest) + Auto-quote on non-tail accept ──
   const m1 = { id: "e10", role: "user", text: "Check pipeline", at: "2026-12-25T10:10:00Z" };
@@ -515,6 +562,82 @@ async function runSuite(label, appSrc) {
   assert.ok(rep && rep.entry === "e11", label + ": accepting non-tail suggest MUST auto-attach setReply(e11), got " + JSON.stringify(rep));
   assert.equal(reDraft.hidden, false, label + ": #re-draft visible after non-tail suggest accept");
 
+  // Clearing non-tail accepted draft + quote WITHOUT sending lets e11 reappear!
+  T.setReply(null);
+  inp.value = "";
+  inp.dispatch("input");
+  assert.equal(sgOverlay.hidden, false, label + ": unsent non-tail e11 suggest reappears after clearing draft & quote");
+  assert.equal(sgText.textContent, "顺便跑一下类型检查", label + ": e11 suggest text restored");
+
+  // Accepting e11 and ACTUALLY sending permanently suppresses e11 even when scrolled away & back,
+  // while unconsumed historical message e12 still reappears when scrolled back into view.
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": re-Tab accepts e11");
+  const prevSay = sayCount;
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(sayCount, prevSay + 1, label + ": e11 adopted suggest actually sent");
+  T.settleIdle();
+  // Scroll away to e12 -> unconsumed e12 reappears cleanly.
+  scroller.scrollTop = 360;
+  thread._qsa[".msg[data-id], .event[data-id]"] = [
+    mkNode("e10", -40, 120),
+    mkNode("e11", 140, 320),
+    mkNode("e12", 340, 540),
+    mkNode("e13", 560, 740),
+    mkNode("e14", 760, 880),
+    mkNode("e15", 900, 1060),
+  ];
+  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
+  assert.equal(sgOverlay.hidden, false, label + ": unconsumed historical e12 reappears on scroll back");
+  assert.equal(sgText.textContent, "看下产物体积变化", label + ": e12 suggest text matches");
+  // Scroll back to consumed e11 -> MUST remain permanently suppressed.
+  scroller.scrollTop = 0;
+  thread._qsa[".msg[data-id], .event[data-id]"] = [
+    mkNode("e11", 20, 200),
+    mkNode("e12", 220, 420),
+    mkNode("e13", 440, 620),
+    mkNode("e14", 640, 760),
+    mkNode("e15", 780, 940),
+  ];
+  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
+  assert.equal(sgOverlay.hidden, true, label + ": consumed e11 stays permanently suppressed on scroll back");
+
+  // Scroll to unconsumed e12, reject via Esc, scroll away & back -> BOTH e11 and e12 stay suppressed.
+  scroller.scrollTop = 360;
+  thread._qsa[".msg[data-id], .event[data-id]"] = [
+    mkNode("e10", -40, 120),
+    mkNode("e11", 140, 320),
+    mkNode("e12", 340, 540),
+    mkNode("e13", 560, 740),
+    mkNode("e14", 760, 880),
+    mkNode("e15", 900, 1060),
+  ];
+  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
+  assert.equal(sgOverlay.hidden, false, label + ": unconsumed e12 visible before Esc");
+  assert.equal(inp.dispatch("keydown", { key: "Escape" }).defaultPrevented, true, label + ": Esc rejects e12");
+  assert.equal(sgOverlay.hidden, true, label + ": e12 hidden after Esc");
+  scroller.scrollTop = 0;
+  thread._qsa[".msg[data-id], .event[data-id]"] = [
+    mkNode("e11", 20, 200),
+    mkNode("e12", 220, 420),
+    mkNode("e13", 440, 620),
+    mkNode("e14", 640, 760),
+    mkNode("e15", 780, 940),
+  ];
+  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
+  assert.equal(sgOverlay.hidden, true, label + ": e11 still suppressed after Esc on e12");
+  scroller.scrollTop = 360;
+  thread._qsa[".msg[data-id], .event[data-id]"] = [
+    mkNode("e10", -40, 120),
+    mkNode("e11", 140, 320),
+    mkNode("e12", 340, 540),
+    mkNode("e13", 560, 740),
+    mkNode("e14", 760, 880),
+    mkNode("e15", 900, 1060),
+  ];
+  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
+  assert.equal(sgOverlay.hidden, true, label + ": Esc-rejected e12 stays suppressed on scroll back");
+
   // Clean up composer & quote and scroll back to bottom for Case 5.
   T.setReply(null);
   inp.value = "";
@@ -555,14 +678,18 @@ async function runSuite(label, appSrc) {
   assert.equal(sgText.textContent, "导出 Alpha 摘要", label + ": Topic B never leaks into Topic A view");
 
   // Click #super-suggest-fill fills without sending and without extra quote bar (tail of Topic A).
+  const beforeClickSay = sayCount;
   sgBtn.click();
   assert.equal(inp.value, "导出 Alpha 摘要", label + ": clicking fill button fills input");
   assert.equal(T.getReply(), null, label + ": tail of topic does not add redundant quote bar");
-  assert.equal(sayCount, 0, label + ": clicking fill button does not send");
-
-  // ── Case 7: Busy router / files / compositionstart hide suggest ──
+  assert.equal(sayCount, beforeClickSay, label + ": clicking fill button does not send");
+  // Clearing click-filled input without sending restores topA suggest.
   inp.value = "";
   inp.dispatch("input");
+  assert.equal(sgOverlay.hidden, false, label + ": clearing click-filled unsent text restores Topic A suggest");
+  assert.equal(sgText.textContent, "导出 Alpha 摘要", label + ": restored Topic A suggest matches");
+
+  // ── Case 7: Busy router / files / IME composition hide while active & restore on empty ──
   const e40 = { id: "e40", role: "collie", text: "Done", topic: "Alpha", suggest: "下一步验证", at: "2026-12-25T10:40:00Z" };
   T.setSup({ entries: [topA, e40], pending: [] });
   T.sync({ entries: [topA, e40], knownEntries: [topA, e40], busy: true, nearBottom: true });
@@ -584,10 +711,23 @@ async function runSuite(label, appSrc) {
   T.sync();
   assert.equal(sgOverlay.hidden, false, label + ": closing #cite-suggest restores suggest");
 
+  // IME canceled with empty input -> restores suggest immediately on compositionend.
   inp.dispatch("compositionstart");
-  assert.equal(sgOverlay.hidden, true, label + ": compositionstart hides and suppresses suggest");
+  assert.equal(sgOverlay.hidden, true, label + ": compositionstart hides suggest during IME");
   inp.dispatch("compositionend");
-  assert.equal(sgOverlay.hidden, true, label + ": compositionend does not flash suppressed suggest back");
+  assert.equal(sgOverlay.hidden, false, label + ": canceled empty IME restores suggest on compositionend");
+  assert.equal(sgText.textContent, "下一步验证", label + ": IME-restored suggest text matches");
+
+  // IME commits text, then user deletes back to empty -> restores suggest naturally.
+  inp.dispatch("compositionstart");
+  assert.equal(sgOverlay.hidden, true, label + ": compositionstart hides suggest again");
+  inp.value = "中文";
+  inp.dispatch("compositionend");
+  assert.equal(sgOverlay.hidden, true, label + ": committed IME text keeps suggest hidden");
+  inp.value = "";
+  inp.dispatch("input");
+  assert.equal(sgOverlay.hidden, false, label + ": deleting committed IME text back to empty restores suggest");
+  assert.equal(sgText.textContent, "下一步验证", label + ": suggest text matches after clearing IME text");
 }
 
 (async () => {
