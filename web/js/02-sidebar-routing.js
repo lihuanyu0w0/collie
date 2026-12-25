@@ -1778,7 +1778,7 @@
   function captureColliePos(sc = viewScroller("collie"), opts = null) {
     if (!sc || sc.clientHeight <= 0) return null;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    const atBottom = !anchorWin && dist <= AT_BOTTOM_PX;
+    const atBottom = !anchorWin && dist <= (opts?.exactBottom ? 2 : AT_BOTTOM_PX);
     const anc = !atBottom ? captureCollieAnchor(sc) : null;
     return {
       atBottom,

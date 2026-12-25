@@ -665,6 +665,7 @@ html.is-idle .np-skel-bar { animation: none; }
 @media (min-width: 1001px) {
   .app:is(.is-side-opening, .is-side-closing) #v-collie .viewer.chatbg,
   .app:is(.is-side-opening, .is-side-closing) #v-collie .composer,
+  .app:is(.is-side-opening, .is-side-closing) #v-collie .topic-crumb,
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-collie .viewer.chatbg,
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-collie .composer,
   #v-collie.is-collie-gliding .thread,
@@ -729,7 +730,7 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
   .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer),
-  .app.side-collapsed:not(.is-side-closing) #v-collie .topic-crumb {
+  .app.side-collapsed #v-collie .topic-crumb {
     --side-w: 54px;
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
