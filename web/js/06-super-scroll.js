@@ -432,9 +432,6 @@
         }
         // Write phase: update floating jump button using pre-read dist (zero post-write layout reads).
         updateSuperJump({ dist: distNow });
-        if (typeof syncComposerSuggest === "function") {
-          syncComposerSuggest({ nearBottom: !anchorWin && (ch <= 0 || distNow <= AT_BOTTOM_PX) });
-        }
       };
       if (typeof requestAnimationFrame === "function") {
         let ranSync = false;
@@ -463,7 +460,6 @@
         }
         maybePrefetchOlder();
         maybePrefetchNewer();
-        if (typeof syncComposerSuggest === "function") syncComposerSuggest();
       }, { passive: true });
     }
     const onScrollKey = (e) => {

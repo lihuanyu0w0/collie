@@ -2059,10 +2059,6 @@ dialog::backdrop {
     line-height: 1.4;
     border-radius: 12px;
   }
-  .app.is-kb-open #super-composer .cbox > .cbox-field > .suggest-overlay {
-    padding: 6px 4px 4px 8px;
-    line-height: 1.4;
-  }
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
     order: 3;
     flex: 0 1 auto;
@@ -2181,10 +2177,6 @@ dialog::backdrop {
     min-height: 32px;
     max-height: min(56px, 22dvh);
     padding: 5px 6px;
-    line-height: 1.35;
-  }
-  .app.is-kb-open #super-composer .cbox > .cbox-field > .suggest-overlay {
-    padding: 5px 4px 3px 6px;
     line-height: 1.35;
   }
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {

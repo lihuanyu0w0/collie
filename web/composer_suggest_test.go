@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-func TestComposerSuggestContractsAndViewportUX(t *testing.T) {
+func TestComposerSuggestContractsAndInlineUX(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..")
 
-	// 1. Static HTML/CSS/i18n parity across web/ and docs/demo/.
+	// 1. Static HTML / CSS / share-card parity across web/ and docs/demo/.
 	webHTML, err := rawFS.ReadFile("index.html")
 	if err != nil {
 		t.Fatalf("read web/index.html: %v", err)
@@ -20,19 +20,20 @@ func TestComposerSuggestContractsAndViewportUX(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read docs/demo/index.html: %v", err)
 	}
-	for _, want := range []string{
-		`class="cbox-field" id="super-input-wrap"`,
-		`class="suggest-overlay" id="super-suggest" hidden`,
-		`id="super-suggest-text"`,
-		`id="super-suggest-fill"`,
-		`class="sg-kbd"`,
-		`class="sg-ico"`,
+	for _, pair := range []struct {
+		label string
+		src   string
+	}{
+		{"web/index.html", string(webHTML)},
+		{"docs/demo/index.html", string(demoHTML)},
 	} {
-		if !strings.Contains(string(webHTML), want) {
-			t.Fatalf("web/index.html missing %q", want)
+		if !strings.Contains(pair.src, `class="cbox-field" id="super-input-wrap"`) {
+			t.Fatalf("%s missing #super-input-wrap container", pair.label)
 		}
-		if !strings.Contains(string(demoHTML), want) {
-			t.Fatalf("docs/demo/index.html out of sync: missing %q", want)
+		for _, obsolete := range []string{`id="super-suggest"`, `id="super-suggest-text"`, `id="super-suggest-fill"`, `class="suggest-overlay"`} {
+			if strings.Contains(pair.src, obsolete) {
+				t.Fatalf("%s still contains removed composer ghost overlay %q", pair.label, obsolete)
+			}
 		}
 	}
 
@@ -48,20 +49,52 @@ func TestComposerSuggestContractsAndViewportUX(t *testing.T) {
 		{"web/app.css", webCSS},
 		{"docs/demo/app.css", string(demoCSSBytes)},
 	} {
+		for _, obsolete := range []string{".suggest-overlay", ".cbox-field.has-suggest"} {
+			if strings.Contains(pair.src, obsolete) {
+				t.Fatalf("%s still contains removed CSS rule %q", pair.label, obsolete)
+			}
+		}
 		for _, want := range []string{
-			".cbox-field.has-suggest > textarea::placeholder { color: transparent; }",
-			".suggest-overlay {",
-			"inset: 0 0 auto 0;",
-			"align-items: center;",
-			"z-index: 1;",
-			".suggest-overlay[hidden] { display: none; }",
-			"height: 18px; padding: 0 5px;",
-			".suggest-overlay .sg-act::after { content: \"\"; position: absolute; inset: -6px -4px -4px -8px; }",
-			".app.is-kb-open #super-composer .cbox > .cbox-field > .suggest-overlay",
+			"--sg-fg:",
+			".msg.assistant > :has(+ :is(.msg-acts, .msg-suggest-row)) { margin-bottom: 0; }",
+			".msg-suggest-row { display: flex; align-items: center; margin-top: 11px;",
+			".msg-suggest {",
+			"border: 0; border-radius: 6px; background: transparent; box-shadow: none;",
+			"font: 400 13px/1.45 var(--sans);",
+			"stroke-width: 1.65;",
+			".msg-suggest .ms-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".msg-suggest .ms-kbd {",
+			".msg-suggest.is-picked { opacity: .37; }",
+			"@media (hover: hover) {",
+			".msg-suggest:hover { color: var(--fg); background: var(--tc-hover-bg); }",
+			".msg-suggest-row { margin-top: 10px; }",
+			".msg-suggest { font-size: 13.5px; line-height: 1.45;",
+			".msg-suggest::after { content: \"\"; position: absolute; inset: -10px -8px; }",
+			".msg-suggest .ms-kbd { display: none; }",
 		} {
 			if !strings.Contains(pair.src, want) {
 				t.Fatalf("%s missing CSS contract %q", pair.label, want)
 			}
+		}
+	}
+
+	webShare, err := rawFS.ReadFile("share-card.js")
+	if err != nil {
+		t.Fatalf("read web/share-card.js: %v", err)
+	}
+	demoShare, err := os.ReadFile(filepath.Join(root, "docs", "demo", "share-card.js"))
+	if err != nil {
+		t.Fatalf("read docs/demo/share-card.js: %v", err)
+	}
+	for _, pair := range []struct {
+		label string
+		src   string
+	}{
+		{"web/share-card.js", string(webShare)},
+		{"docs/demo/share-card.js", string(demoShare)},
+	} {
+		if !strings.Contains(pair.src, `".msg-suggest-row"`) {
+			t.Fatalf("%s missing .msg-suggest-row strip selector", pair.label)
 		}
 	}
 
@@ -76,9 +109,14 @@ const { readWebAppJS } = require(path.resolve("scripts/web-bundle.cjs"));
 const webJS = readWebAppJS(process.cwd());
 const demoJS = fs.readFileSync(path.resolve("docs/demo/app.js"), "utf8");
 
-function makeClassList() {
+function makeClassList(owner) {
   const set = new Set();
+  const syncFromStr = (s) => {
+    set.clear();
+    for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c);
+  };
   return {
+    _sync: syncFromStr,
     add: (...cs) => cs.forEach((c) => c && set.add(c)),
     remove: (...cs) => cs.forEach((c) => set.delete(c)),
     toggle: (c, f) => {
@@ -95,9 +133,11 @@ function makeEl(id = "", tagName = "DIV") {
   const listeners = new Map();
   const attrs = new Map();
   const styles = new Map();
+  const children = [];
+  let cls = "";
   const el = {
     id, tagName, value: "", textContent: "", innerHTML: "",
-    hidden: false, disabled: false, checked: false, open: false, className: "", title: "",
+    hidden: false, disabled: false, checked: false, open: false, title: "",
     selectionStart: 0, selectionEnd: 0,
     _files: [],
     style: {
@@ -106,8 +146,7 @@ function makeEl(id = "", tagName = "DIV") {
       removeProperty(k) { styles.delete(k); },
     },
     dataset: {},
-    classList: makeClassList(),
-    children: [],
+    children,
     selectedOptions: [],
     options: [],
     scrollTop: 0, scrollHeight: 600, clientHeight: 600,
@@ -126,41 +165,131 @@ function makeEl(id = "", tagName = "DIV") {
       if (i >= 0) l.splice(i, 1);
     },
     dispatch(type, ev = {}) {
+      const target = ev.target || el;
       const e = {
-        type, target: el, currentTarget: el, defaultPrevented: false,
+        type, target, currentTarget: el, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; },
         stopPropagation() {},
         stopImmediatePropagation() {},
-        composedPath: () => [el],
+        composedPath: () => [target, el],
         ...ev,
       };
       for (const fn of [...(listeners.get(type) || [])]) fn(e);
       return e;
     },
     requestSubmit() { return el.dispatch("submit"); },
+    appendChild(child) {
+      if (child.parentNode && child.parentNode !== el) child.parentNode.removeChild(child);
+      const old = children.indexOf(child);
+      if (old >= 0) children.splice(old, 1);
+      children.push(child);
+      child.parentNode = el;
+      child.parentElement = el;
+      return child;
+    },
+    insertBefore(child, ref) {
+      if (!ref) return el.appendChild(child);
+      if (child.parentNode && child.parentNode !== el) child.parentNode.removeChild(child);
+      const old = children.indexOf(child);
+      if (old >= 0) children.splice(old, 1);
+      const idx = children.indexOf(ref);
+      if (idx < 0) children.push(child);
+      else children.splice(idx, 0, child);
+      child.parentNode = el;
+      child.parentElement = el;
+      return child;
+    },
+    removeChild(child) {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      child.parentNode = null;
+      child.parentElement = null;
+      return child;
+    },
+    remove() { if (el.parentNode) el.parentNode.removeChild(el); },
+    matches(sel) {
+      const s = sel.trim();
+      const idMatch = /^\.msg(?:\.assistant)?\[data-id="([^"]+)"\]$/.exec(s);
+      if (idMatch) return el.classList.contains("msg") && (!s.includes(".assistant") || el.classList.contains("assistant")) && el.dataset.id === idMatch[1];
+      if (s === ".msg-suggest-row") return el.classList.contains("msg-suggest-row");
+      if (s === ".msg-suggest") return el.classList.contains("msg-suggest");
+      if (s === ".msg-acts") return el.classList.contains("msg-acts");
+      return false;
+    },
     querySelector(sel) {
       if (el._qs[sel]) return el._qs[sel];
+      if (sel.startsWith(":scope > ")) {
+        const sub = sel.slice(9).trim();
+        return children.find((c) => c.matches(sub)) || null;
+      }
+      const stack = [...children];
+      while (stack.length) {
+        const cur = stack.shift();
+        if (cur.matches(sel)) return cur;
+        if (cur.children?.length) stack.push(...cur.children);
+      }
+      if (sel.startsWith(".msg.assistant[data-id=") || sel === ".msg-suggest-row" || sel === ".msg-acts" || sel === ".msg-suggest") return null;
       const c = makeEl(id + ":" + sel);
       el._qs[sel] = c;
       return c;
     },
-    querySelectorAll(sel) { return el._qsa[sel] || []; },
+    querySelectorAll(sel) {
+      if (el._qsa[sel]) return el._qsa[sel];
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.children || []) {
+          if (c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(el);
+      return out;
+    },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? ""; },
     removeAttribute(k) { attrs.delete(k); },
     hasAttribute(k) { return attrs.has(k); },
     setSelectionRange(s, e) { el.selectionStart = s; el.selectionEnd = e; },
-    closest() { return null; },
-    contains() { return false; },
-    append() {}, replaceChildren() {}, remove() {}, after() {},
+    closest(sel) {
+      let cur = el;
+      while (cur) {
+        if (cur.matches?.(sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    contains(n) {
+      let cur = n;
+      while (cur) { if (cur === el) return true; cur = cur.parentNode; }
+      return false;
+    },
+    append(...ns) { ns.forEach((n) => el.appendChild(n)); },
+    replaceChildren(...ns) { children.length = 0; ns.forEach((n) => el.appendChild(n)); },
+    after() {},
     focus() { el._ownerDoc && (el._ownerDoc.activeElement = el); },
     blur() { if (el._ownerDoc && el._ownerDoc.activeElement === el) el._ownerDoc.activeElement = null; },
-    click() { el.dispatch("click"); },
+    click() {
+      let cur = el;
+      while (cur) {
+        cur.dispatch("click", { target: el });
+        cur = cur.parentNode;
+      }
+    },
     scrollIntoView() {},
     showModal() { el.open = true; },
     close() { el.open = false; },
     getBoundingClientRect() { return el._rect; },
   };
+  el.classList = makeClassList(el);
+  Object.defineProperty(el, "className", {
+    get: () => el.classList.toString(),
+    set: (v) => { cls = String(v || ""); el.classList._sync(cls); },
+    enumerable: true, configurable: true,
+  });
+  Object.defineProperty(el, "firstElementChild", {
+    get: () => children[0] || null,
+    enumerable: true, configurable: true,
+  });
   Object.defineProperty(el, "parentElement", { value: null, writable: true, enumerable: false, configurable: true });
   Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
   return el;
@@ -229,8 +358,6 @@ async function runSuite(label, appSrc) {
   reDraft._qs[".re-t"] = reT;
   reDraft._qs["button"] = reCloseBtn;
 
-  const sgOverlay = getEl("#super-suggest");
-  sgOverlay.hidden = true;
   getEl("#cite-suggest").hidden = true;
   getEl("#super-working").hidden = true;
   getEl("#pending-wrap").hidden = true;
@@ -245,7 +372,6 @@ async function runSuite(label, appSrc) {
   scroller.clientHeight = 600;
   scroller.scrollHeight = 600;
   scroller.scrollTop = 0;
-  scroller._rect = { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 };
 
   let snapData = {
     entries: [{ id: "e0", role: "user", text: "Hello", at: "2026-12-25T09:59:00Z" }],
@@ -256,7 +382,7 @@ async function runSuite(label, appSrc) {
   };
   let sayCount = 0;
   let failNextSay = false;
-  const flushMicrotasks = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const flushMicrotasks = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
   const ctx = {
     console, Map, Set, Date, Math, RegExp, JSON, Array, Object, Number, String, Boolean, Promise, URL, URLSearchParams, Error, TypeError,
@@ -319,7 +445,6 @@ async function runSuite(label, appSrc) {
   ctx.self = ctx;
   ctx.globalThis = ctx;
 
-  // Expose internal hooks for deterministic assertions without altering runtime behavior.
   const instrumented = appSrc.replace(
     /\}\)\(\);\s*$/,
     "  window.__sgTest = {" +
@@ -329,10 +454,13 @@ async function runSuite(label, appSrc) {
       " setReply: (e, o) => setReply(e, o)," +
       " getReply: () => replyTo," +
       " sync: (c) => syncComposerSuggest(c)," +
-      " resolve: (c) => resolveActiveSuggest(c)," +
-      " accept: () => acceptComposerSuggest()," +
-      " renderSuper: (o) => renderSuper(o)," +
-      " settleIdle: () => { clearSuperLocalSend(); $('#super-working').hidden = true; sg.busy = false; }," +
+      " items: () => sg.items," +
+      " tabTarget: () => resolveTabSuggest()," +
+      " accept: (id) => acceptComposerSuggest(id)," +
+      " pushPendingSay: (m) => { pendingSays.push(m); }," +
+      " clearPendingSays: () => { pendingSays.length = 0; }," +
+      " clearSup: () => { sg.sup.clear(); sg.pend = ''; }," +
+      " settleIdle: () => { clearSuperLocalSend(); $('#super-working').hidden = true; }," +
       " };\n})();\n",
   );
 
@@ -345,401 +473,256 @@ async function runSuite(label, appSrc) {
   T.setSup = (next) => { snapData = { ...snapData, ...next }; origSetSup(next); };
 
   const inp = getEl("#super-input");
-  const wrap = getEl("#super-input-wrap");
-  const sgText = getEl("#super-suggest-text");
-  const sgBtn = getEl("#super-suggest-fill");
+  const form = getEl("#super-composer");
   const thread = getEl("#super-thread");
 
-  const mkNode = (id, top, bottom) => {
-    const n = makeEl("msg-" + id);
-    n.dataset.id = id;
-    n.setAttribute("data-id", id);
-    n._rect = { top, bottom, left: 0, right: 600, width: 600, height: bottom - top };
-    return n;
-  };
+  function mountCollieDOM(entries) {
+    thread.replaceChildren();
+    const map = new Map();
+    for (const e of entries) {
+      if (e.role !== "collie" || !e.id) continue;
+      const say = makeEl("say-" + e.id, "DIV");
+      say.className = "say";
+      const msg = makeEl("msg-" + e.id, "DIV");
+      msg.className = "msg assistant";
+      msg.dataset.id = e.id;
+      const body = makeEl("body-" + e.id, "P");
+      body.textContent = e.text;
+      const acts = makeEl("acts-" + e.id, "DIV");
+      acts.className = "msg-acts";
+      msg.appendChild(body);
+      msg.appendChild(acts);
+      say.appendChild(msg);
+      thread.appendChild(say);
+      map.set(e.id, { say, msg, acts });
+    }
+    return map;
+  }
+
+  const sgRowOf = (msgEl) => msgEl.querySelector(":scope > .msg-suggest-row");
+  const sgBtnOf = (msgEl) => sgRowOf(msgEl)?.firstElementChild || null;
 
   T.setView("collie");
 
-  // ── Case 1: Tail suggest displays, Tab fills without sending or adding quote bar ──
-  const e1 = { id: "e1", role: "user", text: "Run unit tests", at: "2026-12-25T10:00:00Z" };
-  const e2 = { id: "e2", role: "collie", text: "All 42 unit tests passed.", topic: "Tests", suggest: "顺便看下覆盖率", at: "2026-12-25T10:00:05Z" };
-  T.setSup({ entries: [e1, e2], pending: [], router: { status: "idle" } });
-  T.sync({ entries: [e1, e2], knownEntries: [e1, e2], busy: false, onbActiveNow: false, nearBottom: true });
+  // ── Case 1: Mockup layout (replied hidden, unreplied visible, latest gets Tab), Tab adopt + zero-CLS receded + clear restore + send consume ──
+  const e101 = { id: "e101", role: "collie", text: "Bench done.", topic: "Cache", suggest: "补进 README", at: "2026-12-25T10:00:00Z" };
+  const u101 = { id: "u101", role: "user", text: "Nice, update README.", at: "2026-12-25T10:00:10Z" };
+  const e102 = { id: "e102", role: "collie", text: "Linux CI failed.", topic: "CI", suggest: "看看构建日志报错", at: "2026-12-25T10:01:00Z" };
+  const e103 = { id: "e103", role: "collie", text: "Inline suggest ready.", topic: "UX", suggest: "先出个视觉草图对比看看", at: "2026-12-25T10:02:00Z" };
+  const feed1 = [e101, u101, e102, e103];
+  const dom1 = mountCollieDOM(feed1);
+  T.setSup({ entries: feed1, pending: [], router: { status: "idle" } });
+  T.sync({ entries: feed1, knownEntries: feed1, onbActiveNow: false });
 
-  assert.equal(sgOverlay.hidden, false, label + ": overlay visible on tail suggest");
-  assert.equal(wrap.classList.contains("has-suggest"), true, label + ": .has-suggest class set");
-  assert.equal(sgText.textContent, "顺便看下覆盖率", label + ": ghost text matches");
-  assert.ok(inp.getAttribute("aria-description").includes("顺便看下覆盖率"), label + ": aria-description set");
+  assert.equal(sgRowOf(dom1.get("e101").msg), null, label + ": already-replied e101 hides suggest");
+  const btn102 = sgBtnOf(dom1.get("e102").msg);
+  const btn103 = sgBtnOf(dom1.get("e103").msg);
+  assert.ok(btn102, label + ": unreplied e102 mounts inline suggest");
+  assert.ok(btn103, label + ": latest unreplied e103 mounts inline suggest");
+  assert.equal(dom1.get("e102").msg.children[1], sgRowOf(dom1.get("e102").msg), label + ": .msg-suggest-row inserted before .msg-acts");
+  assert.equal(dom1.get("e102").msg.children[2], dom1.get("e102").acts, label + ": .msg-acts stays immediately after .msg-suggest-row");
+  assert.equal(btn102.classList.contains("is-latest"), false, label + ": non-latest e102 omits .is-latest");
+  assert.equal(btn102.innerHTML.includes("ms-kbd"), false, label + ": non-latest e102 omits Tab micro-badge");
+  assert.equal(btn103.classList.contains("is-latest"), true, label + ": latest e103 has .is-latest");
+  assert.equal(btn103.innerHTML.includes('<kbd class="ms-kbd" aria-hidden="true">Tab</kbd>'), true, label + ": latest e103 renders Tab micro-badge");
+  assert.ok(inp.getAttribute("aria-description").includes("先出个视觉草图对比看看"), label + ": composer aria-description tracks latest suggest");
 
-  // IME composing must NOT intercept Tab.
-  const imeTab = inp.dispatch("keydown", { key: "Tab", isComposing: true });
-  assert.equal(imeTab.defaultPrevented, false, label + ": IME Tab must not be intercepted");
-  assert.equal(inp.value, "", label + ": input unchanged during IME");
+  // IME Tab & Shift+Tab must NOT be intercepted.
+  assert.equal(inp.dispatch("keydown", { key: "Tab", isComposing: true }).defaultPrevented, false, label + ": IME Tab ignored");
+  assert.equal(inp.dispatch("keydown", { key: "Tab", shiftKey: true }).defaultPrevented, false, label + ": Shift+Tab ignored");
 
-  // Shift+Tab must NOT be intercepted (WCAG 2.1.2).
-  const shiftTab = inp.dispatch("keydown", { key: "Tab", shiftKey: true });
-  assert.equal(shiftTab.defaultPrevented, false, label + ": Shift+Tab must preserve native focus traversal");
-
-  // Plain Tab fills tail suggest, no send, no quote bar.
+  // Plain Tab adopts latest tail e103: fills without sending, no quote bar, keeps row mounted with .is-picked (zero CLS).
   const tabEv = inp.dispatch("keydown", { key: "Tab" });
-  assert.equal(tabEv.defaultPrevented, true, label + ": Tab prevented default");
-  assert.equal(inp.value, "顺便看下覆盖率", label + ": Tab filled suggest text");
-  assert.equal(sayCount, 0, label + ": Tab must NOT auto-send");
-  assert.equal(T.getReply(), null, label + ": tail suggest must NOT attach redundant quote bar");
-  assert.equal(reDraft.hidden, true, label + ": #re-draft stays hidden for tail suggest");
-  assert.equal(sgOverlay.hidden, true, label + ": overlay hides after accept");
+  assert.equal(tabEv.defaultPrevented, true, label + ": Tab accepts latest suggest");
+  assert.equal(inp.value, "先出个视觉草图对比看看", label + ": Tab fills composer");
+  assert.equal(sayCount, 0, label + ": Tab never auto-sends");
+  assert.equal(T.getReply(), null, label + ": tail suggest does not attach redundant quote bar");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft stays hidden for tail");
+  assert.ok(sgRowOf(dom1.get("e103").msg), label + ": picked row stays in DOM (zero CLS)");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), true, label + ": picked button dims via .is-picked");
+  assert.equal(sgBtnOf(dom1.get("e102").msg).classList.contains("is-picked"), false, label + ": other suggest unaffected");
+  // Second Tab must not trap focus.
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": second Tab never traps focus");
 
-  // Second Tab does NOT trap focus.
-  const tab2 = inp.dispatch("keydown", { key: "Tab" });
-  assert.equal(tab2.defaultPrevented, false, label + ": second Tab must not trap focus");
-
-  // Deleting all text WITHOUT sending MUST let e2 suggest reappear naturally.
+  // Clearing input restores full visibility without CLS and re-arms Tab.
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": clearing Tab-filled unsent text must restore e2 suggest");
-  assert.equal(sgText.textContent, "顺便看下覆盖率", label + ": restored e2 suggest text matches");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), false, label + ": clearing input restores e103 suggest opacity");
+  assert.ok(inp.getAttribute("aria-description").includes("先出个视觉草图对比看看"), label + ": aria-description restored on empty");
 
-  // Adopting e2 via Tab and ACTUALLY sending permanently suppresses e2.
-  const form = getEl("#super-composer");
-  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": re-Tab fills e2");
-  form.requestSubmit();
-  await flushMicrotasks();
-  assert.equal(sayCount, 1, label + ": submit actually sent e2 suggest");
-  T.settleIdle();
-  T.sync({ entries: [e1, e2], knownEntries: [e1, e2], busy: false, nearBottom: true });
-  assert.equal(sgOverlay.hidden, true, label + ": adopted-and-sent e2 must stay permanently suppressed even when idle");
+  // ── Case 2: Clicking non-tail e102 auto-attaches #re-draft, never sends, switching click to tail clears quote, failed-send rolls back ──
+  btn102.click();
+  assert.equal(inp.value, "看看构建日志报错", label + ": clicking e102 fills composer");
+  assert.equal(sayCount, 0, label + ": clicking never auto-sends");
+  assert.equal(T.getReply()?.entry, "e102", label + ": non-tail click auto-attaches setReply(e102)");
+  assert.equal(reDraft.hidden, false, label + ": #re-draft visible for non-tail e102");
+  assert.equal(sgBtnOf(dom1.get("e102").msg).classList.contains("is-picked"), true, label + ": e102 marked .is-picked");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), false, label + ": e103 not picked");
 
-  // ── Case 2: Escape permanent suppression & ArrowRight + send-error rollback ──
-  const e3 = { id: "e3", role: "collie", text: "Benchmarks ready.", topic: "Perf", suggest: "把热点函数列出来", at: "2026-12-25T10:01:00Z" };
-  T.setSup({ entries: [e1, e2, e3], pending: [] });
-  T.sync({ entries: [e1, e2, e3], knownEntries: [e1, e2, e3], busy: false, nearBottom: true });
-  assert.equal(sgOverlay.hidden, false, label + ": new entry e3 activates suggest");
+  // Switching click directly to tail e103 clears stale quote and swaps .is-picked.
+  btn103.click();
+  assert.equal(inp.value, "先出个视觉草图对比看看", label + ": clicking e103 replaces composer text");
+  assert.equal(T.getReply(), null, label + ": clicking tail e103 clears non-tail quote bar");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft hidden again for tail");
+  assert.equal(sgBtnOf(dom1.get("e103").msg).classList.contains("is-picked"), true, label + ": e103 now .is-picked");
+  assert.equal(sgBtnOf(dom1.get("e102").msg).classList.contains("is-picked"), false, label + ": e102 no longer .is-picked");
 
-  const escEv = inp.dispatch("keydown", { key: "Escape" });
-  assert.equal(escEv.defaultPrevented, true, label + ": Escape handled");
-  assert.equal(sgOverlay.hidden, true, label + ": Escape hides & permanently suppresses e3");
-  // Typing & clearing or re-syncing must NOT bring back Esc-rejected e3.
-  inp.value = "temp";
-  inp.dispatch("input");
-  inp.value = "";
-  inp.dispatch("input");
-  T.sync({ entries: [e1, e2, e3], knownEntries: [e1, e2, e3], nearBottom: true });
-  assert.equal(sgOverlay.hidden, true, label + ": Esc-rejected e3 stays suppressed after clear & re-sync");
-
-  const e4 = { id: "e4", role: "collie", text: "Preview server built.", topic: "UI", suggest: "截一张移动端预览图", at: "2026-12-25T10:02:00Z" };
-  T.setSup({ entries: [e1, e2, e3, e4], pending: [] });
-  T.sync({ entries: [e1, e2, e3, e4], knownEntries: [e1, e2, e3, e4], nearBottom: true });
-  inp.selectionStart = 0; inp.selectionEnd = 0;
-  const arEv = inp.dispatch("keydown", { key: "ArrowRight" });
-  assert.equal(arEv.defaultPrevented, true, label + ": empty-box ArrowRight accepted");
-  assert.equal(inp.value, "截一张移动端预览图", label + ": ArrowRight filled e4 suggest");
-  // Failed send rolls back suppression so clearing restored draft lets e4 reappear.
+  // Failed send rolls back suppression so e103 stays restorable on clear.
   failNextSay = true;
   form.requestSubmit();
   await flushMicrotasks();
-  assert.equal(sayCount, 1, label + ": failed submit did not increment sayCount");
-  assert.equal(inp.value, "截一张移动端预览图", label + ": failed submit restored draft");
+  assert.equal(sayCount, 0, label + ": failed submit did not send");
+  assert.equal(inp.value, "先出个视觉草图对比看看", label + ": failed submit restored draft");
+  assert.equal(sgBtnOf(dom1.get("e103").msg)?.classList.contains("is-picked"), true, label + ": failed send restores .is-picked");
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": failed-send rollback keeps e4 suggest restorable on clear");
-  // Now send succeeds -> e4 becomes permanently suppressed.
-  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": Tab re-fills e4");
+  assert.equal(sgBtnOf(dom1.get("e103").msg)?.classList.contains("is-picked"), false, label + ": clearing after failed send restores e103");
+
+  // Real submit on e103 consumes & hides e103 while keeping unreplied e102 visible (and promotes e102 to latest Tab!).
+  sgBtnOf(dom1.get("e103").msg).click();
   form.requestSubmit();
   await flushMicrotasks();
-  assert.equal(sayCount, 2, label + ": retry submit succeeded for e4");
+  assert.equal(sayCount, 1, label + ": real submit sent e103");
+  assert.equal(sgRowOf(dom1.get("e103").msg), null, label + ": consumed e103 suggest hidden after send");
+  const promoted102 = sgBtnOf(dom1.get("e102").msg);
+  assert.ok(promoted102, label + ": unrelated unreplied e102 remains visible after replying to e103");
+  assert.equal(promoted102.classList.contains("is-latest"), true, label + ": e102 promoted to latest unreplied");
+  assert.equal(promoted102.innerHTML.includes("ms-kbd"), true, label + ": promoted e102 shows Tab badge");
   T.settleIdle();
-  T.sync({ entries: [e1, e2, e3, e4], knownEntries: [e1, e2, e3, e4], busy: false, nearBottom: true });
-  assert.equal(sgOverlay.hidden, true, label + ": e4 stays permanently suppressed after real send");
+  T.clearPendingSays();
 
-  // ── Case 3: Typing then clearing back to empty MUST naturally restore suggest ──
-  const e5 = { id: "e5", role: "collie", text: "Schema migrated.", topic: "DB", suggest: "验证下回滚脚本", at: "2026-12-25T10:03:00Z" };
-  T.setSup({ entries: [e1, e2, e3, e4, e5], pending: [] });
-  T.sync({ entries: [e1, e2, e3, e4, e5], knownEntries: [e1, e2, e3, e4, e5], busy: false, nearBottom: true });
-  assert.equal(sgOverlay.hidden, false, label + ": e5 suggest active");
-  inp.value = "x";
-  inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, true, label + ": typing hides suggest");
+  // ── Case 3: Router busy does NOT hide unreplied suggests; replying to one topic leaves other topic's suggest active ──
+  T.clearSup();
+  const b1 = { id: "b1", role: "collie", text: "Topic A ready.", topic: "Alpha", suggest: "导出 Alpha 报表", at: "2026-12-25T10:10:00Z" };
+  const b2 = { id: "b2", role: "collie", text: "Topic B ready.", topic: "Beta", suggest: "复跑 Beta 回归", at: "2026-12-25T10:11:00Z" };
+  const dom3 = mountCollieDOM([b1, b2]);
+  getEl("#super-working").hidden = false;
+  T.setSup({ entries: [b1, b2], pending: [], router: { status: "working", alive: true } });
+  T.sync({ entries: [b1, b2], knownEntries: [b1, b2], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": busy router must NOT hide unreplied b1 suggest");
+  assert.ok(sgBtnOf(dom3.get("b2").msg), label + ": busy router must NOT hide unreplied b2 suggest");
+
+  // Optimistic plain user reply after b2 hides b2 while keeping b1 visible & Tab-acceptable (auto-quoting b1 since b1 is non-tail!).
+  const optU = { id: "", _localId: "_p1", role: "user", text: "好，复跑 Beta", at: "2026-12-25T10:11:05Z" };
+  T.pushPendingSay(optU);
+  T.sync({ entries: [b1, b2, optU], knownEntries: [b1, b2, optU], onbActiveNow: false });
+  assert.equal(sgRowOf(dom3.get("b2").msg), null, label + ": plain reply hides immediately preceding b2");
+  assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": different-topic unreplied b1 survives busy + reply to b2");
+  assert.equal(sgBtnOf(dom3.get("b1").msg).classList.contains("is-latest"), true, label + ": b1 becomes latest unreplied");
+  const b1Tab = inp.dispatch("keydown", { key: "Tab" });
+  assert.equal(b1Tab.defaultPrevented, true, label + ": Tab accepts b1 while router is busy");
+  assert.equal(inp.value, "导出 Alpha 报表", label + ": Tab fills b1 text");
+  assert.equal(T.getReply()?.entry, "b1", label + ": Tab on non-tail b1 auto-attaches #re-draft");
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": backspacing to empty MUST restore suggest");
-  assert.equal(sgText.textContent, "验证下回滚脚本", label + ": restored e5 suggest text matches");
-
-  // ── Case 4: Viewport-following (read which message, show which suggest) + Auto-quote on non-tail accept ──
-  const m1 = { id: "e10", role: "user", text: "Check pipeline", at: "2026-12-25T10:10:00Z" };
-  const m2 = { id: "e11", role: "collie", text: "Lint passed cleanly.", topic: "Lint", suggest: "顺便跑一下类型检查", at: "2026-12-25T10:11:00Z" };
-  const m3 = { id: "e12", role: "collie", text: "Build succeeded (1.2s).", topic: "Build", suggest: "看下产物体积变化", at: "2026-12-25T10:12:00Z" };
-  const m4 = { id: "e13", role: "collie", text: "Deploy to staging?", topic: "Deploy", options: ["Deploy", "Hold"], suggest: "Should be blocked", at: "2026-12-25T10:13:00Z" };
-  const m5 = { id: "e14", role: "collie", text: "Noted.", topic: "Misc", at: "2026-12-25T10:14:00Z" };
-  const m6 = { id: "e15", role: "collie", text: "Docs regenerated.", topic: "Docs", suggest: "检查新增章节目录", at: "2026-12-25T10:15:00Z" };
-  const feed = [m1, m2, m3, m4, m5, m6];
-  T.setSup({ entries: feed, pending: [] });
-
-  // Scroller is 600px tall (top=0, bottom=600 -> lower main reading focal line focusY = round(600 * 0.74) = 444 when scrollTop >= 150).
-  scroller.scrollHeight = 1600;
-  scroller.clientHeight = 600;
-
-  // Position A: Scrolled so m2 sits in the lower main reading zone spanning focusY=444 (top=340, bottom=520).
-  scroller.scrollTop = 300;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", 160, 320),
-    mkNode("e11", 340, 520),
-    mkNode("e12", 540, 740),
-    mkNode("e13", 760, 940),
-    mkNode("e14", 960, 1080),
-    mkNode("e15", 1100, 1260),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, false, label + ": scrolled to e11 in lower reading zone shows e11 suggest");
-  assert.equal(sgText.textContent, "顺便跑一下类型检查", label + ": viewport target is e11");
-
-  // Position B: Scroll down so m3 spans focusY=444 while m2 sits near the upper half.
-  scroller.scrollTop = 360;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -40, 120),
-    mkNode("e11", 140, 320),
-    mkNode("e12", 340, 540),
-    mkNode("e13", 560, 740),
-    mkNode("e14", 760, 880),
-    mkNode("e15", 900, 1060),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgText.textContent, "看下产物体积变化", label + ": viewport target smoothly switches to e12 near composer");
-
-  // Position C: m4 (--opt card) rests in the lower main reading zone (spanning focusY=444) while m2 & m3 (with suggest) sit above it -> MUST HIDE!
-  scroller.scrollTop = 520;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -240, -80),
-    mkNode("e11", -40, 140),
-    mkNode("e12", 160, 360),
-    mkNode("e13", 380, 560),
-    mkNode("e14", 580, 700),
-    mkNode("e15", 720, 880),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, true, label + ": lower-zone --opt message e13 must hide suggest even when upper messages have suggest");
-
-  // Position D: Scroll down so m5 (plain without suggest) spans focusY=444 -> stays hidden.
-  scroller.scrollTop = 700;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -420, -260),
-    mkNode("e11", -240, -60),
-    mkNode("e12", -40, 160),
-    mkNode("e13", 180, 360),
-    mkNode("e14", 380, 500),
-    mkNode("e15", 520, 680),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, true, label + ": viewport on non-suggest message e14 stays hidden");
-
-  // Position D2: Mid-top ramp (scrollTop=75 -> t=0.5, focusY=240) smoothly interpolates upward so upper message e11 becomes selectable as user approaches top.
-  scroller.scrollTop = 75;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -40, 120),
-    mkNode("e11", 140, 320),
-    mkNode("e12", 340, 520),
-    mkNode("e13", 540, 700),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, false, label + ": near-top smooth ramp selects e11");
-  assert.equal(sgText.textContent, "顺便跑一下类型检查", label + ": near-top ramp target is e11");
-
-  // Position E: Scroll all the way to the top (scrollTop=0 -> focusY eases to top=36px) so top-most m2 is reachable,
-  // and press Tab -> MUST auto-attach setReply(e11)!
-  scroller.scrollTop = 0;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e11", 20, 200),
-    mkNode("e12", 220, 420),
-    mkNode("e13", 440, 620),
-    mkNode("e14", 640, 760),
-    mkNode("e15", 780, 940),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgText.textContent, "顺便跑一下类型检查", label + ": top-most scrollTop=0 eases anchor to e11");
-  const vpTab = inp.dispatch("keydown", { key: "Tab" });
-  assert.equal(vpTab.defaultPrevented, true, label + ": Tab accepts viewport non-tail suggest");
-  assert.equal(inp.value, "顺便跑一下类型检查", label + ": input filled with e11 suggest");
-  const rep = T.getReply();
-  assert.ok(rep && rep.entry === "e11", label + ": accepting non-tail suggest MUST auto-attach setReply(e11), got " + JSON.stringify(rep));
-  assert.equal(reDraft.hidden, false, label + ": #re-draft visible after non-tail suggest accept");
-
-  // Clearing non-tail accepted draft + quote WITHOUT sending lets e11 reappear!
   T.setReply(null);
-  inp.value = "";
-  inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": unsent non-tail e11 suggest reappears after clearing draft & quote");
-  assert.equal(sgText.textContent, "顺便跑一下类型检查", label + ": e11 suggest text restored");
+  T.clearPendingSays();
 
-  // Accepting e11 and ACTUALLY sending permanently suppresses e11 even when scrolled away & back,
-  // while unconsumed historical message e12 still reappears when scrolled back into view.
-  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": re-Tab accepts e11");
-  const prevSay = sayCount;
-  form.requestSubmit();
-  await flushMicrotasks();
-  assert.equal(sayCount, prevSay + 1, label + ": e11 adopted suggest actually sent");
-  T.settleIdle();
-  // Scroll away to e12 -> unconsumed e12 reappears cleanly.
-  scroller.scrollTop = 360;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -40, 120),
-    mkNode("e11", 140, 320),
-    mkNode("e12", 340, 540),
-    mkNode("e13", 560, 740),
-    mkNode("e14", 760, 880),
-    mkNode("e15", 900, 1060),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, false, label + ": unconsumed historical e12 reappears on scroll back");
-  assert.equal(sgText.textContent, "看下产物体积变化", label + ": e12 suggest text matches");
-  // Scroll back to consumed e11 -> MUST remain permanently suppressed.
-  scroller.scrollTop = 0;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e11", 20, 200),
-    mkNode("e12", 220, 420),
-    mkNode("e13", 440, 620),
-    mkNode("e14", 640, 760),
-    mkNode("e15", 780, 940),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, true, label + ": consumed e11 stays permanently suppressed on scroll back");
+  // In-place user comment on b1 hides b1 immediately.
+  const inPlaceU = { id: "u_ip", role: "user", in_place: true, re: { entry: "b1" }, text: "评论一下", at: "2026-12-25T10:11:10Z" };
+  T.sync({ entries: [b1, b2], knownEntries: [b1, b2, inPlaceU], onbActiveNow: false });
+  assert.equal(sgRowOf(dom3.get("b1").msg), null, label + ": in-place reply hides b1 suggest");
+  assert.ok(sgBtnOf(dom3.get("b2").msg), label + ": b2 unaffected by in-place comment on b1");
+  getEl("#super-working").hidden = true;
 
-  // Scroll to unconsumed e12, reject via Esc, scroll away & back -> BOTH e11 and e12 stay suppressed.
-  scroller.scrollTop = 360;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -40, 120),
-    mkNode("e11", 140, 320),
-    mkNode("e12", 340, 540),
-    mkNode("e13", 560, 740),
-    mkNode("e14", 760, 880),
-    mkNode("e15", 900, 1060),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, false, label + ": unconsumed e12 visible before Esc");
-  assert.equal(inp.dispatch("keydown", { key: "Escape" }).defaultPrevented, true, label + ": Esc rejects e12");
-  assert.equal(sgOverlay.hidden, true, label + ": e12 hidden after Esc");
-  scroller.scrollTop = 0;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e11", 20, 200),
-    mkNode("e12", 220, 420),
-    mkNode("e13", 440, 620),
-    mkNode("e14", 640, 760),
-    mkNode("e15", 780, 940),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, true, label + ": e11 still suppressed after Esc on e12");
-  scroller.scrollTop = 360;
-  thread._qsa[".msg[data-id], .event[data-id]"] = [
-    mkNode("e10", -40, 120),
-    mkNode("e11", 140, 320),
-    mkNode("e12", 340, 540),
-    mkNode("e13", 560, 740),
-    mkNode("e14", 760, 880),
-    mkNode("e15", 900, 1060),
-  ];
-  T.sync({ entries: feed, knownEntries: feed, nearBottom: false });
-  assert.equal(sgOverlay.hidden, true, label + ": Esc-rejected e12 stays suppressed on scroll back");
+  // ── Case 4: Main chat recent-5 message window cap + same-topic dedup ──
+  T.clearSup();
+  const w1 = { id: "w1", role: "collie", text: "Old 1", topic: "T1", suggest: "太老不显示", at: "2026-12-25T10:20:00Z" };
+  const w2 = { id: "w2", role: "collie", text: "In window 5", topic: "T2", suggest: "窗口内第 5 条", at: "2026-12-25T10:21:00Z" };
+  const w3 = { id: "w3", role: "collie", text: "Same topic old", topic: "T3", suggest: "同话题旧建议", at: "2026-12-25T10:22:00Z" };
+  const w4 = { id: "w4", role: "collie", text: "Same topic new", topic: "T3", suggest: "同话题新建议", at: "2026-12-25T10:23:00Z" };
+  const w5 = { id: "w5", role: "collie", text: "Plain no suggest", topic: "T5", at: "2026-12-25T10:24:00Z" };
+  const w6 = { id: "w6", role: "collie", text: "Latest msg", topic: "T6", suggest: "最新一条建议", at: "2026-12-25T10:25:00Z" };
+  const feed4 = [w1, w2, w3, w4, w5, w6];
+  const dom4 = mountCollieDOM(feed4);
+  T.setSup({ entries: feed4, pending: [] });
+  T.sync({ entries: feed4, knownEntries: feed4, onbActiveNow: false });
+  assert.equal(sgRowOf(dom4.get("w1").msg), null, label + ": 6th-from-end w1 is outside recent-5 window");
+  assert.ok(sgBtnOf(dom4.get("w2").msg), label + ": 5th-from-end w2 is inside recent-5 window");
+  assert.equal(sgRowOf(dom4.get("w3").msg), null, label + ": older same-topic w3 superseded by w4");
+  assert.ok(sgBtnOf(dom4.get("w4").msg), label + ": newer same-topic w4 visible");
+  assert.equal(sgRowOf(dom4.get("w5").msg), null, label + ": plain message w5 without suggest has no row");
+  assert.equal(sgBtnOf(dom4.get("w6").msg)?.classList.contains("is-latest"), true, label + ": w6 is latest with Tab");
 
-  // Clean up composer & quote and scroll back to bottom for Case 5.
+  // ── Case 5: --opt / --check blocking, replyTo Tab conflict guard, Esc suppression ──
+  T.clearSup();
+  const pOptOther = { id: "p1", role: "collie", text: "Deploy?", topic: "Other", options: ["Go", "Hold"], suggest: "Blocked self", at: "2026-12-25T10:30:00Z" };
+  const pClean = { id: "p2", role: "collie", text: "Tests ok.", topic: "Clean", suggest: "看覆盖率", at: "2026-12-25T10:31:00Z" };
+  const dom5 = mountCollieDOM([pOptOther, pClean]);
+  T.setSup({ entries: [pOptOther, pClean], pending: [{ id: "p1", kind: "opt", topic: "Other", options: ["Go", "Hold"] }] });
+  T.sync({ entries: [pOptOther, pClean], knownEntries: [pOptOther, pClean], onbActiveNow: false });
+  assert.equal(sgRowOf(dom5.get("p1").msg), null, label + ": --opt message never shows suggest");
+  assert.ok(sgBtnOf(dom5.get("p2").msg), label + ": unrelated-topic pending --opt does not block Clean suggest");
+
+  // Same-topic pending --opt / --check MUST block suggest.
+  const pSameChk = { id: "p0", role: "collie", text: "Confirm checklist", topic: "Clean", check: true, at: "2026-12-25T10:29:00Z" };
+  T.setSup({ entries: [pSameChk, pClean], pending: [{ id: "p0", kind: "check", topic: "Clean" }] });
+  T.sync({ entries: [pSameChk, pClean], knownEntries: [pSameChk, pClean], onbActiveNow: false });
+  assert.equal(sgRowOf(dom5.get("p2").msg), null, label + ": same-topic pending --check blocks Clean suggest");
+
+  // Restore Clean without pending -> test replyTo Tab conflict + Esc suppression.
+  T.setSup({ entries: [pClean], pending: [] });
+  T.sync({ entries: [pClean], knownEntries: [pClean], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom5.get("p2").msg), label + ": p2 suggest restored when pending cleared");
+  T.setReply(pClean, { mode: "quote", focus: false });
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": manual replyTo conflict disables Tab intercept");
+  assert.ok(sgBtnOf(dom5.get("p2").msg), label + ": inline suggest remains visible even when replyTo disables Tab");
   T.setReply(null);
-  inp.value = "";
-  inp.dispatch("input");
-  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
 
-  // ── Case 5: Same-topic pending --opt blocks suggest; unrelated-topic pending --opt does NOT block ──
-  const tA1 = { id: "e20", role: "collie", text: "Topic A report", topic: "TopicA", suggest: "继续看 TopicA 详情", at: "2026-12-25T10:20:00Z" };
-  const tB1 = { id: "e21", role: "collie", text: "Topic B decision?", topic: "TopicB", options: ["Yes", "No"], at: "2026-12-25T10:21:00Z" };
-  // Unrelated topic B pending opt should NOT suppress Topic A's suggest in main chat.
-  T.setSup({ entries: [tB1, tA1], pending: [{ id: "e21", kind: "opt", topic: "TopicB", options: ["Yes", "No"] }] });
-  T.sync({ entries: [tB1, tA1], knownEntries: [tB1, tA1], nearBottom: true });
-  assert.equal(sgOverlay.hidden, false, label + ": unrelated-topic pending opt must not block TopicA suggest");
-  assert.equal(sgText.textContent, "继续看 TopicA 详情", label + ": TopicA suggest shown");
-
-  // Open #pending-wrap must hide suggest.
-  getEl("#pending-wrap").classList.add("open");
-  T.sync();
-  assert.equal(sgOverlay.hidden, true, label + ": open #pending-wrap hides suggest");
-  getEl("#pending-wrap").classList.remove("open");
-  T.sync();
-  assert.equal(sgOverlay.hidden, false, label + ": closing #pending-wrap restores suggest");
-
-  // Same-topic pending opt MUST hide suggest.
-  const tAOpt = { id: "e19", role: "collie", text: "Topic A choice?", topic: "TopicA", options: ["Go", "Wait"], at: "2026-12-25T10:19:00Z" };
-  T.setSup({ entries: [tAOpt, tA1], pending: [{ id: "e19", kind: "opt", topic: "TopicA", options: ["Go", "Wait"] }] });
-  T.sync({ entries: [tAOpt, tA1], knownEntries: [tAOpt, tA1], nearBottom: true });
-  assert.equal(sgOverlay.hidden, true, label + ": same-topic pending opt must block suggest");
-
-  // ── Case 6: Topic view isolation & click-button fill ──
-  const topA = { id: "e30", role: "collie", text: "Topic A done", topic: "Alpha", suggest: "导出 Alpha 摘要", at: "2026-12-25T10:30:00Z" };
-  const topB = { id: "e31", role: "collie", text: "Topic B arrived", topic: "Beta", suggest: "Beta 追问", at: "2026-12-25T10:31:00Z" };
-  T.setSup({ entries: [topA, topB], pending: [] });
-  T.setActiveThread("e30");
-  // In Topic A view, filtered entries contain only topA.
-  T.sync({ entries: [topA], knownEntries: [topA, topB], activeTopicTh: { hasNewer: false }, nearBottom: true });
-  assert.equal(sgOverlay.hidden, false, label + ": Topic A view shows Topic A suggest");
-  assert.equal(sgText.textContent, "导出 Alpha 摘要", label + ": Topic B never leaks into Topic A view");
-
-  // Click #super-suggest-fill fills without sending and without extra quote bar (tail of Topic A).
-  const beforeClickSay = sayCount;
-  sgBtn.click();
-  assert.equal(inp.value, "导出 Alpha 摘要", label + ": clicking fill button fills input");
-  assert.equal(T.getReply(), null, label + ": tail of topic does not add redundant quote bar");
-  assert.equal(sayCount, beforeClickSay, label + ": clicking fill button does not send");
-  // Clearing click-filled input without sending restores topA suggest.
-  inp.value = "";
-  inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": clearing click-filled unsent text restores Topic A suggest");
-  assert.equal(sgText.textContent, "导出 Alpha 摘要", label + ": restored Topic A suggest matches");
-
-  // ── Case 7: Busy router / files / IME composition hide while active & restore on empty ──
-  const e40 = { id: "e40", role: "collie", text: "Done", topic: "Alpha", suggest: "下一步验证", at: "2026-12-25T10:40:00Z" };
-  T.setSup({ entries: [topA, e40], pending: [] });
-  T.sync({ entries: [topA, e40], knownEntries: [topA, e40], busy: true, nearBottom: true });
-  assert.equal(sgOverlay.hidden, true, label + ": busy router hides suggest");
-  T.sync({ entries: [topA, e40], knownEntries: [topA, e40], busy: false, nearBottom: true });
-  assert.equal(sgOverlay.hidden, false, label + ": idle router shows suggest");
-
-  getEl("#super-composer")._files = [{ name: "a.png", path: "/tmp/a.png" }];
-  T.sync();
-  assert.equal(sgOverlay.hidden, true, label + ": attached files hide suggest");
-  getEl("#super-composer")._files = [];
-  T.sync();
-  assert.equal(sgOverlay.hidden, false, label + ": removing files restores suggest");
-
+  // Open #cite-suggest / #pending-wrap / attached files block Tab without unmounting inline row.
   getEl("#cite-suggest").hidden = false;
-  T.sync();
-  assert.equal(sgOverlay.hidden, true, label + ": open #cite-suggest hides suggest");
+  assert.equal(T.tabTarget(), null, label + ": open #cite-suggest disables Tab target");
   getEl("#cite-suggest").hidden = true;
-  T.sync();
-  assert.equal(sgOverlay.hidden, false, label + ": closing #cite-suggest restores suggest");
+  getEl("#pending-wrap").classList.add("open");
+  assert.equal(T.tabTarget(), null, label + ": open #pending-wrap disables Tab target");
+  getEl("#pending-wrap").classList.remove("open");
+  form._files = [{ name: "a.png" }];
+  assert.equal(T.tabTarget(), null, label + ": attached files disable Tab target");
+  form._files = [];
 
-  // IME canceled with empty input -> restores suggest immediately on compositionend.
-  inp.dispatch("compositionstart");
-  assert.equal(sgOverlay.hidden, true, label + ": compositionstart hides suggest during IME");
-  inp.dispatch("compositionend");
-  assert.equal(sgOverlay.hidden, false, label + ": canceled empty IME restores suggest on compositionend");
-  assert.equal(sgText.textContent, "下一步验证", label + ": IME-restored suggest text matches");
+  // Esc permanently suppresses latest suggest and removes its inline row.
+  const escEv = inp.dispatch("keydown", { key: "Escape" });
+  assert.equal(escEv.defaultPrevented, true, label + ": Escape handled");
+  assert.equal(sgRowOf(dom5.get("p2").msg), null, label + ": Escape removes inline suggest row");
+  T.sync({ entries: [pClean], knownEntries: [pClean], onbActiveNow: false });
+  assert.equal(sgRowOf(dom5.get("p2").msg), null, label + ": Esc-suppressed p2 stays hidden after re-sync");
 
-  // IME commits text, then user deletes back to empty -> restores suggest naturally.
-  inp.dispatch("compositionstart");
-  assert.equal(sgOverlay.hidden, true, label + ": compositionstart hides suggest again");
-  inp.value = "中文";
-  inp.dispatch("compositionend");
-  assert.equal(sgOverlay.hidden, true, label + ": committed IME text keeps suggest hidden");
+  // ── Case 6: Topic single view shows ONLY latest unreplied message of that topic ──
+  T.clearSup();
+  const t1 = { id: "t1", role: "collie", text: "Alpha step 1", topic: "Alpha", suggest: "旧步骤建议", at: "2026-12-25T10:40:00Z" };
+  const t2 = { id: "t2", role: "collie", text: "Alpha step 2", topic: "Alpha", suggest: "导出 Alpha 摘要", at: "2026-12-25T10:41:00Z" };
+  const tB = { id: "tB", role: "collie", text: "Beta unrelated", topic: "Beta", suggest: "Beta 追问", at: "2026-12-25T10:42:00Z" };
+  const dom6 = mountCollieDOM([t1, t2]);
+  T.setSup({ entries: [t1, t2, tB], pending: [] });
+  T.setActiveThread("t1");
+  T.sync({ entries: [t1, t2], knownEntries: [t1, t2, tB], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.equal(sgRowOf(dom6.get("t1").msg), null, label + ": topic view omits older unreplied message t1");
+  assert.ok(sgBtnOf(dom6.get("t2").msg), label + ": topic view shows only latest unreplied t2");
+  assert.equal(sgBtnOf(dom6.get("t2").msg).classList.contains("is-latest"), true, label + ": t2 marked latest");
+  sgBtnOf(dom6.get("t2").msg).click();
+  assert.equal(inp.value, "导出 Alpha 摘要", label + ": clicking topic tail fills input");
+  assert.equal(T.getReply(), null, label + ": topic tail click does not attach redundant quote");
   inp.value = "";
   inp.dispatch("input");
-  assert.equal(sgOverlay.hidden, false, label + ": deleting committed IME text back to empty restores suggest");
-  assert.equal(sgText.textContent, "下一步验证", label + ": suggest text matches after clearing IME text");
+  assert.equal(sgBtnOf(dom6.get("t2").msg).classList.contains("is-picked"), false, label + ": clearing topic draft restores opacity");
+
+  // User replies at tail of topic -> topic view hides suggest.
+  const uT = { id: "uT", role: "user", text: "收到", topic: "Alpha", at: "2026-12-25T10:43:00Z" };
+  T.sync({ entries: [t1, t2, uT], knownEntries: [t1, t2, tB, uT], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.equal(sgRowOf(dom6.get("t2").msg), null, label + ": replied topic tail hides suggest");
+  T.setActiveThread("");
 }
 
 (async () => {
   await runSuite("web/app.js", webJS);
   await runSuite("docs/demo/app.js", demoJS);
-  console.log("ALL_SUGGEST_VM_TESTS_PASSED");
+  console.log("ALL_INLINE_SUGGEST_VM_TESTS_PASSED");
 })().catch((err) => {
   console.error(err);
   process.exit(1);
 });
 `
 	if out, err := runNodeScript(t, root, script); err != nil {
-		t.Fatalf("composer suggest VM test failed: %v\n%s", err, string(out))
+		t.Fatalf("inline message suggest VM test failed: %v\n%s", err, string(out))
 	}
 }
