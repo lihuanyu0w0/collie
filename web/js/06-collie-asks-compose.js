@@ -78,7 +78,9 @@
     const target = extractWorkerTargetFromEl(a);
     if (!target) return false;
     ev.preventDefault();
-    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot });
+    const inSuper = !!(a.closest?.("#super-thread") || $("#super-thread")?.contains?.(a));
+    const anchorEntryId = inSuper ? (a.closest?.(".msg[data-id], .event[data-id]")?.dataset?.id || "") : "";
+    openWorkerDrawer({ worker: target.worker, paneId: target.paneId, histId: target.histId, archiveOnly: !!target.archiveOnly, fromThreadRoot, anchorEntryId });
     return true;
   }
 

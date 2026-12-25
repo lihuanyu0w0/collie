@@ -186,95 +186,124 @@
     const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie";
     _inUnparkSuperRows = true;
     try {
-    let shBefore = 0;
-    let stBefore = 0;
-    let anchorEl = null;
-    let anchorTopBefore = 0;
-    if (adjustScroll) {
-      shBefore = sc.scrollHeight;
-      stBefore = sc.scrollTop;
       const superThread = $("#super-thread");
-      const sr = sc.getBoundingClientRect?.();
-      const readingPos = ScrollController.readingPosition;
-      const readingId = readingPos?.anchorId || "";
-      if (readingId && superThread && sr) {
-        const cand = superThread.querySelector?.(`.msg[data-id="${CSS.escape(readingId)}"], .event[data-id="${CSS.escape(readingId)}"]`);
-        const row = cand?.closest?.(".say, .mine") || cand;
-        if (cand && (!row || !row.classList?.contains?.("is-layout-parked")) && typeof cand.getBoundingClientRect === "function") {
-          const cr = cand.getBoundingClientRect();
-          if (cr.height > 0 && cr.bottom > sr.top && cr.top < sr.bottom) {
-            anchorEl = cand;
-            anchorTopBefore = (typeof readingPos.anchorOffset === "number" && typeof readingPos.blockOffset !== "number")
-              ? (sr.top + readingPos.anchorOffset)
-              : cr.top;
+      const wasAtBottom = adjustScroll && !anchorWin && (
+        ScrollController.readingPosition?.atBottom
+        || (!ScrollController.readingPosition && ScrollController.isStickyBottom() && isCollieNearBottom(sc))
+      );
+      let shBefore = 0;
+      let stBefore = 0;
+      let anchorEl = null;
+      let anchorTopBefore = 0;
+      if (adjustScroll && !wasAtBottom) {
+        shBefore = sc.scrollHeight;
+        stBefore = sc.scrollTop;
+        const sr = sc.getBoundingClientRect?.();
+        const readingPos = ScrollController.readingPosition;
+        const readingId = readingPos?.anchorId || "";
+        if (readingId && superThread && sr) {
+          const cand = superThread.querySelector?.(`.msg[data-id="${CSS.escape(readingId)}"], .event[data-id="${CSS.escape(readingId)}"]`);
+          const row = cand?.closest?.(".say, .mine") || cand;
+          if (cand && (!row || !row.classList?.contains?.("is-layout-parked")) && typeof cand.getBoundingClientRect === "function") {
+            const blk = typeof resolveCollieAnchorBlock === "function" ? resolveCollieAnchorBlock(cand, readingPos) : null;
+            const probe = (blk && typeof blk.getBoundingClientRect === "function") ? blk : cand;
+            const pr = probe.getBoundingClientRect();
+            if (pr && pr.height > 0 && pr.bottom > sr.top && pr.top < sr.bottom) {
+              anchorEl = probe;
+              anchorTopBefore = pr.top;
+            }
           }
         }
-      }
-      const kids = !anchorEl ? superThread?.children : null;
-      if (kids && kids.length && sr) {
-        let lo = 0, hi = kids.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          const r = kids[mid]?.getBoundingClientRect?.();
-          if (r && r.bottom < sr.top) lo = mid + 1;
-          else hi = mid;
-        }
-        for (let i = lo; i < Math.min(kids.length, lo + 12); i++) {
-          const c = kids[i];
-          if (c && !c.classList?.contains?.("is-layout-parked") && typeof c.getBoundingClientRect === "function") {
-            const r = c.getBoundingClientRect();
-            if (r.height > 0 && r.bottom > sr.top && r.top < sr.bottom) {
-              anchorEl = c;
-              anchorTopBefore = r.top;
-              break;
+        const kids = !anchorEl ? superThread?.children : null;
+        if (kids && kids.length && sr) {
+          let lo = 0, hi = kids.length - 1;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            const r = kids[mid]?.getBoundingClientRect?.();
+            if (r && r.bottom < sr.top) lo = mid + 1;
+            else hi = mid;
+          }
+          for (let i = lo; i < Math.min(kids.length, lo + 12); i++) {
+            const c = kids[i];
+            if (c && !c.classList?.contains?.("is-layout-parked") && typeof c.getBoundingClientRect === "function") {
+              const r = c.getBoundingClientRect();
+              if (r.height > 0 && r.bottom > sr.top && r.top < sr.bottom) {
+                anchorEl = c;
+                anchorTopBefore = r.top;
+                break;
+              }
             }
           }
         }
       }
-    }
-    if (adjustScroll) markProgrammaticScroll(120);
-    const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
-    for (let i = 0; i < valid.length; i++) {
-      const el = valid[i];
-      if (settleTheme) el.classList.add("is-theme-settle");
-      el.classList.remove("is-layout-parked");
-      if (el.style) el.style.containIntrinsicBlockSize = "";
-    }
-    if (settleTheme && valid.length) {
-      void valid[0].offsetHeight;
-      const clearSettle = () => {
-        for (let i = 0; i < valid.length; i++) valid[i].classList?.remove?.("is-theme-settle");
-      };
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
-      else clearSettle();
-    }
-    if (adjustScroll) {
-      if (anchorEl && anchorEl.isConnected !== false) {
-        const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
-        if (Math.abs(delta) > 0.5) {
-          markProgrammaticScroll(80);
-          sc.scrollTop = Math.max(0, Math.round(sc.scrollTop + delta));
-        }
-      } else {
-        const delta = sc.scrollHeight - shBefore;
-        if (Math.abs(delta) > 0.5) {
-          const target = Math.max(0, Math.round(stBefore + delta));
-          if (Math.abs(sc.scrollTop - target) > 0.5) {
-            markProgrammaticScroll(80);
-            sc.scrollTop = target;
+      if (adjustScroll) markProgrammaticScroll(120);
+      const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
+      for (let i = 0; i < valid.length; i++) {
+        const el = valid[i];
+        if (settleTheme) el.classList.add("is-theme-settle");
+        el.classList.remove("is-layout-parked");
+        if (el.style) el.style.containIntrinsicBlockSize = "";
+      }
+      if (adjustScroll && superThread && typeof syncVisibleRichLayoutInSuperThread === "function") {
+        syncVisibleRichLayoutInSuperThread(superThread, sc, false, valid);
+      }
+      if (settleTheme && valid.length) {
+        void valid[0].offsetHeight;
+        const clearSettle = () => {
+          for (let i = 0; i < valid.length; i++) valid[i].classList?.remove?.("is-theme-settle");
+        };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
+        else clearSettle();
+      }
+      if (adjustScroll) {
+        let scrollChanged = false;
+        if (wasAtBottom) {
+          const shAfter = sc.scrollHeight;
+          const chAfter = sc.clientHeight;
+          const maxTop = Math.max(0, shAfter - chAfter);
+          if (Math.abs(sc.scrollTop - maxTop) > 0.05) {
+            ScrollController.snapToBottom(sc, 120, shAfter, chAfter);
+            scrollChanged = true;
+          }
+          if (ScrollController.readingPosition || scrollChanged) {
+            ScrollController.readingPosition = { atBottom: true, scrollTop: sc.scrollTop };
+          }
+        } else if (anchorEl && anchorEl.isConnected !== false) {
+          const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
+          if (Math.abs(delta) > 0.05) {
+            const want = Math.max(0, sc.scrollTop + delta);
+            ScrollController.writeTop(sc, want, { markMs: 120 });
+            const residual = anchorEl.getBoundingClientRect().top - anchorTopBefore;
+            if (Math.abs(residual) > 0.5) {
+              const adj = Math.max(0, Math.round(sc.scrollTop + residual));
+              if (adj !== sc.scrollTop) ScrollController.writeTop(sc, adj, { markMs: 120 });
+            }
+            scrollChanged = true;
+          }
+          if (scrollChanged && ScrollController.readingPosition) {
+            ScrollController.rememberReadingPosition(sc);
+          }
+        } else {
+          const delta = sc.scrollHeight - shBefore;
+          if (Math.abs(delta) > 0.05) {
+            const target = Math.max(0, stBefore + delta);
+            if (Math.abs(sc.scrollTop - target) > 0.05) {
+              ScrollController.writeTop(sc, target, { markMs: 120 });
+              scrollChanged = true;
+            }
+          }
+          if (scrollChanged && ScrollController.readingPosition) {
+            ScrollController.rememberReadingPosition(sc);
           }
         }
       }
-      if (ScrollController.readingPosition) {
-        ScrollController.readingPosition.scrollTop = sc.scrollTop;
-      }
-    }
     } finally {
       _inUnparkSuperRows = false;
     }
   }
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
+  let _parkedAboveSettled = false;
   function unparkNearViewportRows(sc) {
     if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
@@ -292,7 +321,7 @@
     _parkedSuperRows = rest;
     if (near.length) unparkSuperRowBatch(sc, near);
     if (!_parkedSuperRows.length) {
-      _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll();
+      _parkedScrollKeep = false; _parkedThemeDirty = false; _parkedAboveSettled = false; unbindParkedSuperScroll();
       if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
     } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
       scheduleUnparkSuperRows(sc);
@@ -306,6 +335,7 @@
   function flushParkedSuperRows(skipScrollAdjust) {
     _parkedSuperGen++;
     _parkedScrollKeep = false;
+    _parkedAboveSettled = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "collie" ? viewScroller("collie") : null);
     unbindParkedSuperScroll();
@@ -375,7 +405,8 @@
           : (realDom
             ? (el.classList.contains("say") && el.classList.contains("cont") ? 23 : 0)
             : (el.classList.contains("mine") && !el.classList.contains("is-media-only") ? 20 : 0));
-        const h = Math.max(1, Math.round((el.offsetHeight || 0) - padY));
+        const rawH = (typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0) || el.offsetHeight || 0;
+        const h = rawH > 0 ? Math.max(1, Math.round((rawH - padY) * 100) / 100) : 0;
         if (h > 0) toPark.push({ el, h, idx: i });
       }
     }
@@ -402,6 +433,7 @@
     }
     nextParked.sort((a, b) => a.dist - b.dist);
     _parkedSuperRows = nextParked.map((x) => x.el);
+    _parkedAboveSettled = false;
     if (_parkedSuperRows.length) {
       if (keepDuringScroll) _parkedScrollKeep = true;
       if (_parkedSuperScroller !== sc) {
@@ -444,14 +476,37 @@
         queueNext();
         return;
       }
-      // Unpark one small bounded batch per idle frame to avoid long-task collisions.
-      const chunk = _parkedSuperRows.splice(0, 3);
+      // After width-changing glides (drawer/sidebar), unpark all rows above or intersecting
+      // the viewport in one atomic pass so visible prose never suffers multi-frame vertical
+      // sawtooth jitter, while strictly below-viewport rows still drain incrementally.
+      let chunk = null;
+      if (!_parkedAboveSettled && !_parkedThemeDirty && !_parkedScrollKeep && sc && typeof sc.getBoundingClientRect === "function") {
+        const sr = sc.getBoundingClientRect();
+        if (sr && sr.height > 0) {
+          const above = [];
+          const below = [];
+          for (let i = 0; i < _parkedSuperRows.length; i++) {
+            const el = _parkedSuperRows[i];
+            if (!el || el.isConnected === false || !el.classList?.contains?.("is-layout-parked")) continue;
+            const r = el.getBoundingClientRect?.();
+            if (r && r.top < sr.bottom) above.push(el);
+            else below.push(el);
+          }
+          _parkedAboveSettled = true;
+          if (above.length) {
+            _parkedSuperRows = below;
+            chunk = above;
+          }
+        }
+      }
+      if (!chunk) chunk = _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
         queueNext();
       } else {
         _parkedScrollKeep = false;
         _parkedThemeDirty = false;
+        _parkedAboveSettled = false;
         unbindParkedSuperScroll();
         if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       }
@@ -541,8 +596,8 @@
     const gutter = sc ? scrollerGutterW(sc) : 0;
     let lockSnap = null;
     if (sc && !opts?.skipLockSnap) {
-      if (opts?.anchorEntryId) {
-        const entrySnap = captureEntryAnchor(sc, opts.anchorEntryId);
+      if (opts?.anchorEntryId && (anchorWin || !isCollieNearBottom(sc))) {
+        const entrySnap = captureEntryAnchor(sc, opts.anchorEntryId, { pinScreen: true });
         if (entrySnap && entrySnap.anchorOffset >= -8) lockSnap = entrySnap;
       }
       if (!lockSnap) lockSnap = captureColliePos(sc, { pinScreen: true });

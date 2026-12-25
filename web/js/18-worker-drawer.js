@@ -2819,7 +2819,7 @@
     const prevOpenW = wasAnyDrawer ? (__S._drawerGlideState ? __S._drawerGlideState.targetW : __S._lastDrawerW) : 0;
     const desktopMode = isDesktopDrawerViewport();
     const sc = desktopMode && __S.view === "collie" ? viewScroller("collie") : null;
-    const preM = desktopMode ? captureDesktopDrawerMetrics(sc, { skipLockSnap: hadWorker }) : null;
+    const preM = desktopMode ? captureDesktopDrawerMetrics(sc, { skipLockSnap: hadWorker, anchorEntryId: opts.anchorEntryId || "" }) : null;
     const preSideW = preM ? preM.sideW : -1;
     const preGutter = preM ? preM.gutter : -1;
     const lockSnap = preM ? preM.lockSnap : null;

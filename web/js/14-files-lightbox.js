@@ -1130,7 +1130,16 @@
       if (sig === gal.dataset?.galLayout) { if (gal.dataset) gal.dataset.galW = String(Math.round(w)); continue; }
       updates.push({ gal, info, aspects, rows, sig, w });
     }
-    for (const u of updates) applyJustifiedRowsToDom(u.gal, u.info, u.aspects, u.rows, u.sig, u.w);
+    if (!updates.length) return;
+    const applyAll = () => {
+      for (const u of updates) applyJustifiedRowsToDom(u.gal, u.info, u.aspects, u.rows, u.sig, u.w);
+    };
+    const superThread = $("#super-thread");
+    if (superThread && updates.some((u) => u.gal.closest?.("#super-thread"))) {
+      withCollieStreamScrollAnchor(superThread, applyAll);
+    } else {
+      applyAll();
+    }
   }
   function observeJustifiedGallery(gal) {
     if (!gal || gal.dataset?.justified !== "1") return;
@@ -3232,6 +3241,7 @@
     let changed = false;
     for (const p of plan) {
       const { block, body, cw, isHeightOnly, isLineFolded, overHeight, hadHeightFold } = p;
+      _codeHeightPending.delete(block);
       if (body && cw > 0) body._hroLastW = Math.round(cw);
       if (isLineFolded) {
         if (overHeight && !hadHeightFold) {
