@@ -836,7 +836,7 @@ func inspectScreenPostReportTools(screen string) (sawReport, hasToolAfter bool, 
 
 // markWorkerPostReportWorkLocked marks an active post-report tracker (or
 // persisted ReportAt) as having continued substantive lifecycle activity
-// (such as hitting a blocked dialog or pausing on active background work),
+// (such as hitting a blocked dialog or receiving a follow-up prompt),
 // clearing closing-report dedup suppression for the remainder of the turn.
 func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 	if sp == nil || name == "" {
@@ -857,6 +857,34 @@ func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 				turnAt:          sp.workerTurnAt[name],
 				paneID:          w.PaneID,
 				lifecycleWorked: true,
+			}
+		}
+	}
+}
+
+// markWorkerWaitingBgLocked records that a worker transiently settled into
+// `waiting` because background work was detected. Unlike lifecycleWorked, this
+// clears closing-report dedup suppression when the background work finishes
+// without permanently vetoing oneshot auto-retirement once background clears.
+func (sp *Super) markWorkerWaitingBgLocked(name string) {
+	if sp == nil || name == "" {
+		return
+	}
+	if rt, ok := sp.workerReportState[name]; ok {
+		rt.waitingBg = true
+		sp.workerReportState[name] = rt
+		return
+	}
+	if sp.st != nil {
+		if w := sp.st.Workers[name]; w != nil && !w.ReportAt.IsZero() {
+			if sp.workerReportState == nil {
+				sp.workerReportState = map[string]workerReportTrack{}
+			}
+			sp.workerReportState[name] = workerReportTrack{
+				reportAt:  w.ReportAt,
+				turnAt:    sp.workerTurnAt[name],
+				paneID:    w.PaneID,
+				waitingBg: true,
 			}
 		}
 	}
@@ -994,7 +1022,7 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 			txPostReportWorked = false
 			screenToolAfter = false
 		}
-		if rt.lifecycleWorked {
+		if rt.lifecycleWorked || rt.waitingBg {
 			return false
 		}
 		if hasTranscript {
@@ -1386,8 +1414,56 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		}
 		return
 	}
+	reportOneShotDone := sp.workerReportDoneActiveLocked(w)
+	probeForCurrentReport := checkedReportAt.IsZero() || !w.ReportAt.After(checkedReportAt)
+	probeWorked := probeForCurrentReport && ((hasTranscript && txPostReportWorked) || (!hasTranscript && screenToolAfter))
+	canRetireCurrentReport := func() bool {
+		if (!w.OneShot && !reportOneShotDone) || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+			return false
+		}
+		if probeWorked {
+			return false
+		}
+		if sp.workerTurnAt[w.Name].After(w.ReportAt) ||
+			sp.workerPromptAt[w.Name].After(w.ReportAt) ||
+			sp.gc.activity[w.Name].After(w.ReportAt) ||
+			hasTriggerForWorkerAfterLocked(sp.st.Triggers, w.Name, w.ReportAt) {
+			return false
+		}
+		if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+			if rt.lifecycleWorked {
+				return false
+			}
+			if rt.screenWorked && !hasTranscript {
+				return false
+			}
+		}
+		return true
+	}
 	if hasBg {
-		if fromWaiting || !sp.transitionWorkerSettledLocked(w, workerStatusWaiting, now) {
+		if fromWaiting {
+			// Waiting rechecks while background work persists must not re-arm
+			// a fresh grace timer on every 5s tick: the initial grace arm when
+			// waiting was entered already exists, and the periodic bg recheck
+			// keeps observing. Re-arming here produced an arm -> grace failure
+			// -> re-arm loop (~10s). The timer is re-armed once hasBg clears
+			// through the no-background settle path below.
+			if probeWorked {
+				sp.markWorkerPostReportWorkLocked(w.Name)
+				sp.cancelWorkerOneShotRetireLocked(w.Name)
+			}
+			return
+		}
+		if !sp.transitionWorkerSettledLocked(w, workerStatusWaiting, now) {
+			if probeWorked {
+				sp.markWorkerPostReportWorkLocked(w.Name)
+				sp.cancelWorkerOneShotRetireLocked(w.Name)
+			} else if canRetireCurrentReport() {
+				// Keep the one-off arm for a failed waiting transition from a
+				// non-waiting status; steady-state waiting rechecks are handled
+				// by the fromWaiting branch above.
+				sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+			}
 			return
 		}
 		sp.changedLocked()
@@ -1395,12 +1471,22 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		if sp.s != nil {
 			sp.s.onWorkerSettledQuota(w.Kind)
 		}
+		if probeWorked {
+			sp.markWorkerPostReportWorkLocked(w.Name)
+			sp.cancelWorkerOneShotRetireLocked(w.Name)
+		} else if canRetireCurrentReport() {
+			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+		}
 		return
+	}
+	if probeWorked {
+		sp.markWorkerPostReportWorkLocked(w.Name)
 	}
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
 	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter)
-	reportOneShotDone := sp.workerReportDoneActiveLocked(w)
+	waitingOneShotRetire := fromWaiting && canRetireCurrentReport()
+	retireEligible := canRetireCurrentReport()
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
@@ -1439,11 +1525,17 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	sp.changedLocked()
 	if suppressSettled {
 		log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
-		if (w.OneShot || reportOneShotDone) && !w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport) {
+		if retireEligible {
 			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
 		}
 	} else {
-		sp.cancelWorkerOneShotRetireLocked(w.Name)
+		if waitingOneShotRetire {
+			// Background work cleared after a successful non-BLOCKED report:
+			// keep/arm oneshot retirement rather than canceling it.
+			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+		} else {
+			sp.cancelWorkerOneShotRetireLocked(w.Name)
+		}
 		if foundNew {
 			sp.ingestWorkerTurnLocked(w, summary)
 		} else if txPostReportWorked || screenToolAfter {

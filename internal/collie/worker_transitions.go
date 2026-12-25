@@ -195,7 +195,7 @@ func (sp *Super) transitionWorkerSettledLocked(w *Worker, status string, now tim
 	delete(sp.workerWatchdog, w.Name)
 	delete(sp.workerBridgeIdleProbe, w.Name)
 	if status == workerStatusWaiting {
-		sp.markWorkerPostReportWorkLocked(w.Name)
+		sp.markWorkerWaitingBgLocked(w.Name)
 		delete(sp.lastScreen, w.Name)
 		sp.initWorkerRetryMapsLocked()
 		sp.workerBgCheckAt[w.Name] = now
@@ -563,7 +563,8 @@ func canFinishWorkerHibernation(w *Worker, fault bool) bool {
 		return isStartupEmptyShell(w)
 	}
 	return w.Hibernating && !w.Ended && w.PaneID != "" && w.WorkspaceID != "" &&
-		(w.Status == workerStatusIdle || w.Status == workerStatusDone)
+		(w.Status == workerStatusIdle || w.Status == workerStatusDone ||
+			(w.Status == workerStatusWaiting && !w.ReportAt.IsZero()))
 }
 
 func (sp *Super) completeWorkerHibernationLocked(ref workerRef, fault bool, lastActive, now time.Time) bool {

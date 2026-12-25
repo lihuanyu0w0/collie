@@ -789,6 +789,8 @@ func TestHarness1223OneShotReportGuardAndGCFallback(t *testing.T) {
 					return map[string]any{"read": map[string]any{"text": "2 shells running\n❯ \n"}}, nil, false
 				}
 				return map[string]any{"read": map[string]any{"text": "Done.\n❯ \n"}}, nil, false
+			case "pane.process_info":
+				return map[string]any{"process_info": PaneProcessInfo{ShellPID: testIdleShellPID()}}, nil, false
 			case "workspace.close":
 				ws, _ := params["workspace_id"].(string)
 				closedMu.Lock()
