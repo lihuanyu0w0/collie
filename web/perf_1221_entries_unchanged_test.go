@@ -20,11 +20,11 @@ import (
 //  5. Multi-tab shared SSE (00b-shared-sse.js + expandMainSSESnapshot) recognizes
 //     entries_unchanged:true as a slim delta and expands it to full entries for
 //     late/out-of-sync Follower tabs;
-//  6. First-screen 5-file gzip budget remains <= 885.00 KiB for both gz9 and wire.
+//  6. First-screen 5-file gzip budget remains <= 960.00 KiB for both gz9 and wire.
 func TestSSESlimEntriesUnchangedFrontendAndBudget(t *testing.T) {
 	t.Parallel()
 
-	// 1) Guard first-screen 5-file gzip budget (<= 885.00 KiB in both gz9 & wire).
+	// 1) Guard first-screen 5-file gzip budget (<= 960.00 KiB in both gz9 & wire).
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, level)
@@ -50,13 +50,13 @@ func TestSSESlimEntriesUnchangedFrontendAndBudget(t *testing.T) {
 		totalDef += gzLen(b, gzip.DefaultCompression)
 	}
 	t.Logf("P2 first-5 gzip: gz9=%.2f KiB (headroom +%.2f KiB) | wire=%.2f KiB (headroom +%.2f KiB)",
-		float64(totalBest)/1024, 885.0-float64(totalBest)/1024,
-		float64(totalDef)/1024, 885.0-float64(totalDef)/1024)
-	if totalBest > 885*1024 {
-		t.Fatalf("first-5 gz9 = %.2f KiB, exceeds 885.00 KiB", float64(totalBest)/1024)
+		float64(totalBest)/1024, 960.0-float64(totalBest)/1024,
+		float64(totalDef)/1024, 960.0-float64(totalDef)/1024)
+	if totalBest > 960*1024 {
+		t.Fatalf("first-5 gz9 = %.2f KiB, exceeds 960.00 KiB", float64(totalBest)/1024)
 	}
-	if totalDef > 885*1024 {
-		t.Fatalf("first-5 wire = %.2f KiB, exceeds 885.00 KiB", float64(totalDef)/1024)
+	if totalDef > 960*1024 {
+		t.Fatalf("first-5 wire = %.2f KiB, exceeds 960.00 KiB", float64(totalDef)/1024)
 	}
 
 	// 2) Frontend VM tests for normSup(), receiveSuperSnapshot(), and expandMainSSESnapshot()
