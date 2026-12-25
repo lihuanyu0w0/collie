@@ -10122,7 +10122,7 @@
   function captureColliePos(sc = viewScroller("collie"), opts = null) {
     if (!sc || sc.clientHeight <= 0) return null;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    const atBottom = !anchorWin && dist <= AT_BOTTOM_PX;
+    const atBottom = !anchorWin && dist <= (opts?.exactBottom ? 2 : AT_BOTTOM_PX);
     const anc = !atBottom ? captureCollieAnchor(sc) : null;
     return {
       atBottom,
@@ -53371,8 +53371,9 @@
     const skipDrawerImmediateMeasure = !canGlide && !!opts.fromNotebook && !!opts.fromDrawer && !!opts.deferShift;
     if (isManualDesktopSideToggle && collieLayoutLock) cancelCollieLayoutLock();
     const lockSnap = !skipDrawerImmediateMeasure && sc && sc.clientHeight > 0 && !collieInitialAnchor && !activeJump
-      ? ((!isManualDesktopSideToggle && collieLayoutLock?.snap) || captureColliePos(sc, { pinScreen: true }))
+      ? ((!isManualDesktopSideToggle && collieLayoutLock?.snap) || captureColliePos(sc, { pinScreen: true, exactBottom: true }))
       : null;
+    if (lockSnap && !lockSnap.atBottom) ScrollController.releaseBottomStick();
     const willHideLeftNotes = isManualDesktopSideToggle && wideDrawerActive && !want && (notesOpen || hadLeftDockedNotes) && typeof _onSideExpandCloseNotebook === "function";
     const willRecallLeftNotes = isManualDesktopSideToggle && wideDrawerActive && want && typeof _canRecallLeftNotes === "function" && _canRecallLeftNotes() && typeof _onSideCollapseRecallNotebook === "function";
     const nextLeftNotesDocked = !!(want && (willRecallLeftNotes || opts.leftNotesDock));
@@ -53446,6 +53447,11 @@
     ].filter((e) => e?.style);
     const sideFullEl = sideEl.querySelector?.(".side-full");
     const sideRailEl = sideEl.querySelector?.(".side-rail");
+    const deltaW = Math.max(0, sideW - SIDE_RAIL_W);
+    const collieTopEl = stageCollieClose ? $("#v-collie > .collie-top") : null;
+    const headStaged = !!(stageCollieClose && collieTopEl?.style);
+    const tcEl = view === "collie" ? $("#topic-crumb") : null;
+    const tcBefore = (tcEl && !tcEl.hidden && tcEl.style && typeof tcEl.getBoundingClientRect === "function") ? tcEl.getBoundingClientRect() : null;
     clearCollieShiftInline();
 
     let isOpening = false;
@@ -53455,6 +53461,7 @@
       if (stageCollieClose) {
         appEl.style.setProperty("--side-anim-w", sideW + "px");
         appEl.classList.add("is-side-closing");
+        if (headStaged) collieTopEl.style.marginLeft = (-deltaW) + "px";
       }
     } else {
       isOpening = true;
@@ -53472,7 +53479,11 @@
       if (activeWorkerKey) setWorkerW(toDrawerW);
     }
 
-    const deltaW = Math.max(0, sideW - SIDE_RAIL_W);
+    const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
+    const tcFrom = tcAfter?.width > 0 ? tcBefore.left - tcAfter.left : 0;
+    const tcGlide = Math.abs(tcFrom) >= 0.5;
+    const actsL = tcGlide ? $("#v-collie .d-head-acts")?.getBoundingClientRect?.()?.left : 0;
+    const tcClipMax = tcGlide ? Math.min(actsL > 0 ? actsL - 12 : Infinity, Math.max(tcBefore.right, tcAfter.right)) : 0;
     let sideFrom = 0, sideTo = 0, chatFrom = 0, chatTo = 0, compFrom = 0, compTo = 0;
     if (want) {
       sideFrom = 0;
@@ -53506,10 +53517,10 @@
 
     const dur = 240;
     let t0 = 0;
-    const formatNotesCompTr = (dx) => {
-      if (Math.abs(dx) < 0.005) return "translate3d(var(--notes-shift, 0px), 0, 0)";
+    const formatVarTr = (v, dx) => {
+      if (Math.abs(dx) < 0.005) return `translate3d(${v}, 0, 0)`;
       const sign = dx >= 0 ? "+" : "-";
-      return `translate3d(calc(var(--notes-shift, 0px) ${sign} ${Math.abs(dx).toFixed(2)}px), 0, 0)`;
+      return `translate3d(calc(${v} ${sign} ${Math.abs(dx).toFixed(2)}px), 0, 0)`;
     };
     const applyFrame = (sx, cx, cpx, prog) => {
       const counterX = (-sx).toFixed(2);
@@ -53524,10 +53535,16 @@
         const railOp = want ? Math.min(1, 0.38 + prog * 1.35) : Math.max(0, 1 - prog * 2.2);
         sideRailEl.style.opacity = railOp.toFixed(3);
       }
-      const headOffset = (stageCollieClose || !want) ? sx : Math.max(0, deltaW + sx);
+      const headOffset = (!want || (stageCollieClose && !headStaged)) ? sx : Math.max(0, deltaW + sx);
       if (headPushEls.length) {
         const htr = `translate3d(${headOffset.toFixed(2)}px, 0, 0)`;
         for (const el of headPushEls) el.style.transform = htr;
+      }
+      if (tcGlide) {
+        const tx = tcFrom * (1 - prog);
+        tcEl.style.transform = formatVarTr("var(--tc-s, 0px)", tx);
+        const cr = tcAfter.right + tx - tcClipMax;
+        tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
       }
       if (threadEls.length) {
         const ctr = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
@@ -53535,7 +53552,7 @@
       }
       if (compEl) {
         compEl.style.transform = (planAExpand && hasNotes)
-          ? formatNotesCompTr(cpx)
+          ? formatVarTr("var(--notes-shift, 0px)", cpx)
           : `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
       }
     };
@@ -53547,10 +53564,12 @@
       if (stageCollieClose) {
         appEl.classList.remove("is-side-closing");
         appEl.style.removeProperty("--side-anim-w");
+        if (headStaged) collieTopEl.style.marginLeft = "";
       }
       if (sideFullEl?.style) { sideFullEl.style.transform = ""; sideFullEl.style.opacity = ""; }
       if (sideRailEl?.style) { sideRailEl.style.transform = ""; sideRailEl.style.opacity = ""; }
       for (const el of headPushEls) el.style.transform = "";
+      if (tcGlide) { tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
       if (isOpening) appEl.classList.remove("is-side-opening");
       for (const el of threadEls) el.style.transform = "";
       if (compEl) compEl.style.transform = "";
