@@ -2763,6 +2763,7 @@
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
+          syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
@@ -2811,5 +2812,6 @@
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }
+      syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
     }
   }

@@ -1858,6 +1858,7 @@
     input.addEventListener("keydown", (e) => {
       if (e.defaultPrevented) return;
       if (input.id === "super-input" && typeof handleSuperCiteSuggestKeydown === "function" && handleSuperCiteSuggestKeydown(e, ime)) return;
+      if (input.id === "super-input" && typeof handleSuperSuggestKeydown === "function" && handleSuperSuggestKeydown(e, ime)) return;
       if (e.key !== "Enter" || e.shiftKey) return;
       if (isIMEComposing(e, ime)) return;
       if (isPostCompositionSafariEnter(e, ime)) {
@@ -5756,6 +5757,7 @@
       if (inp.getAttribute?.("aria-expanded") !== "false") inp.setAttribute?.("aria-expanded", "false");
       if (inp.getAttribute?.("aria-activedescendant") != null) inp.removeAttribute?.("aria-activedescendant");
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest();
     return true;
   }
 
@@ -5808,6 +5810,7 @@
       inp.setAttribute?.("aria-expanded", "true");
       inp.setAttribute?.("aria-activedescendant", `cite-suggest-opt-${citeSuggestState.activeIdx}`);
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   function applySuperInputCiteValue(inp, nextVal, nextCaret) {

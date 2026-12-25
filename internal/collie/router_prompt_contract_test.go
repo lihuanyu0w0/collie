@@ -282,6 +282,8 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`--no-copy-open`",
 		"`--check`",
 		"`--opt`",
+		"`--suggest`",
+		"only when one natural follow-up stands out",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
 		"`--supersedes`",
@@ -361,6 +363,7 @@ func TestSSOTReplyHelpAndBlockedRuntimeHooksContract(t *testing.T) {
 		"--approval-payload-sha256",
 		"--approve-opt <label|1-based-index>",
 		"--confirm=TOKEN",
+		`--suggest "short follow-up"`,
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("reply --help missing SSOT guidance %q:\n%s", want, help)

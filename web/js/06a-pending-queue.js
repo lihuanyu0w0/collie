@@ -520,7 +520,7 @@
       if (pendingListSig !== "") listEl.innerHTML = "";
       pendingBarSig = pendingListSig = "";
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
     const activeItem = pend[0];
     const canExpand = total >= 2 || activeItem.kind === "ask";
@@ -536,7 +536,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
 
     entries ||= chatEntries();
@@ -620,7 +620,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
     }
-    if (!opts.skipJump) updateSuperJump();
+    if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   async function dismissPending(id, opts = null) {

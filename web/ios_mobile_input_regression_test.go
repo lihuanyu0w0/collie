@@ -162,7 +162,7 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
 
     const orderRules = [
       ["attach", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.attach\s*\{([^}]+)\}/, "1"],
-      ["textarea", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*textarea\s*\{([^}]+)\}/, "2"],
+      ["cbox-field", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbox-field\s*\{([^}]+)\}/, "2"],
       ["cbar-quota-alert", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.cbar-quota-alert\s*\{([^}]+)\}/, "3"],
       ["chips", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.chips\s*\{([^}]+)\}/, "4"],
       ["send", /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbar\s*>\s*\.send\s*\{([^}]+)\}/, "5"],
@@ -175,10 +175,9 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
       if (elName === "cbar-quota-alert") {
         assert.equal(m[1].includes("display: none"), false, label + " (" + capName + "): .cbar-quota-alert must not be hidden");
       }
-      if (elName === "textarea") {
-        assert.ok(m[1].includes("max-height:"), label + " (" + capName + "): capsule textarea must cap max-height");
-      }
     }
+    const taMatch = /\.app\.is-kb-open\s+#super-composer\s+\.cbox\s*>\s*\.cbox-field\s*>\s*textarea\s*\{([^}]+)\}/.exec(cap.body);
+    assert.ok(taMatch && taMatch[1].includes("max-height:"), label + " (" + capName + "): capsule textarea must cap max-height");
   }
 
   // Portrait normal .re-draft retains clean 12px side margin and flex-1 truncated text before 24px close button.

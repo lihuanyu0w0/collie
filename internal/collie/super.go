@@ -1489,6 +1489,7 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 const (
 	maxReplyOptions           = 6
 	maxReplyOptionRunes       = 240
+	maxReplySuggestRunes      = 80
 	maxReplyFiles             = 12
 	topicInputMaxRunes        = 40
 	sayDedupTTL               = 2 * time.Minute
@@ -1661,6 +1662,38 @@ func cleanOptions(raw []string) []string {
 		}
 	}
 	return out
+}
+
+func cleanSuggest(raw string) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, raw)
+	s = oneLine(s)
+	if s == "" {
+		return ""
+	}
+	for _, pair := range [][2]string{
+		{`"`, `"`},
+		{`'`, `'`},
+		{"\u201c", "\u201d"},
+		{"\u2018", "\u2019"},
+		{"\u300c", "\u300d"},
+	} {
+		if strings.HasPrefix(s, pair[0]) && strings.HasSuffix(s, pair[1]) && len(s) > len(pair[0])+len(pair[1]) {
+			inner := strings.TrimSpace(s[len(pair[0]) : len(s)-len(pair[1])])
+			if inner != "" && !strings.Contains(inner, pair[0]) && !strings.Contains(inner, pair[1]) {
+				s = inner
+				break
+			}
+		}
+	}
+	if r := []rune(s); len(r) > maxReplySuggestRunes {
+		s = strings.TrimSpace(string(r[:maxReplySuggestRunes]))
+	}
+	return s
 }
 
 func cleanFiles(raw []string) []string {
@@ -2004,11 +2037,11 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 }
 
 func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, error) {
-	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, "", scan, scope)
+	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, "", "", scan, scope)
 	return e, sup, warn, err
 }
 
-func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, remindSpec string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2019,6 +2052,12 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	if check && len(opts) > 0 {
 		check = false
+	}
+	var suggestWarn string
+	sg := cleanSuggest(suggest)
+	if sg != "" && (len(opts) > 0 || check) {
+		sg = ""
+		suggestWarn = "--suggest ignored when --opt or --check is set"
 	}
 	remindSpec = strings.TrimSpace(remindSpec)
 	fs := cleanFiles(files)
@@ -2092,7 +2131,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Text: text, At: now,
-		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, ApprovalAction: scope.label,
+		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
 	}
 	if len(opts) > 0 {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
@@ -2283,6 +2322,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	seenURL := sp.seenURL
 	eCopy := *e
+	eCopy.Suggest = ""
 	if cleanTopic(eCopy.Topic) == "" && effectiveTopic != "" {
 		eCopy.Topic = effectiveTopic
 	}
@@ -2336,6 +2376,9 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	if topicWarn != "" {
 		warnParts = append(warnParts, topicWarn)
+	}
+	if suggestWarn != "" {
+		warnParts = append(warnParts, suggestWarn)
 	}
 	warn := strings.Join(warnParts, "; ")
 	return e, explicitSupersededIDs, timerID, warn, nil

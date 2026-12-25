@@ -470,6 +470,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Files                 []string `json:"files"`
 		Supersedes            []string `json:"supersedes"`
 		Check                 bool     `json:"check"`
+		Suggest               string   `json:"suggest"`
 		Remind                string   `json:"remind"`
 		SourceLabel           string   `json:"source_label"`
 		SourceURL             string   `json:"source_url"`
@@ -523,7 +524,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,
-	}, body.NoCopyOpen, topic, supersedes, remindSpec, scan, scope)
+	}, body.NoCopyOpen, topic, supersedes, remindSpec, body.Suggest, scan, scope)
 	if err != nil {
 		log.Printf("super reply: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{

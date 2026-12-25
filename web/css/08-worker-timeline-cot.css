@@ -2044,16 +2044,24 @@ dialog::backdrop {
     height: 34px;
     border-radius: 50%;
   }
-  .app.is-kb-open #super-composer .cbox > textarea {
+  .app.is-kb-open #super-composer .cbox > .cbox-field {
     order: 2;
     flex: 1 1 0%;
     width: auto;
+    min-width: 0;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbox-field > textarea {
+    width: 100%;
     min-width: 0;
     min-height: 34px;
     max-height: min(104px, 24dvh);
     padding: 6px 8px;
     line-height: 1.4;
     border-radius: 12px;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbox-field > .suggest-overlay {
+    padding: 6px 4px 4px 8px;
+    line-height: 1.4;
   }
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
     order: 3;
@@ -2161,14 +2169,22 @@ dialog::backdrop {
     width: 32px;
     height: 32px;
   }
-  .app.is-kb-open #super-composer .cbox > textarea {
+  .app.is-kb-open #super-composer .cbox > .cbox-field {
     order: 2;
     flex: 1 1 0%;
     width: auto;
     min-width: 0;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbox-field > textarea {
+    width: 100%;
+    min-width: 0;
     min-height: 32px;
     max-height: min(56px, 22dvh);
     padding: 5px 6px;
+    line-height: 1.35;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbox-field > .suggest-overlay {
+    padding: 5px 4px 3px 6px;
     line-height: 1.35;
   }
   .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {

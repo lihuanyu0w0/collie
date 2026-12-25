@@ -10456,6 +10456,7 @@
       if (typeof clearCollieInlineFocusHold === "function") clearCollieInlineFocusHold();
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
       clearSuperEnterMarks($("#super-thread"));
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
@@ -28149,6 +28150,7 @@
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
+          syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
@@ -28197,6 +28199,7 @@
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }
+      syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
     }
   }
   var flushSuperJumpAfterThemeOrUnpark = null;
@@ -28633,6 +28636,9 @@
         }
         // Write phase: update floating jump button using pre-read dist (zero post-write layout reads).
         updateSuperJump({ dist: distNow });
+        if (typeof syncComposerSuggest === "function") {
+          syncComposerSuggest({ nearBottom: !anchorWin && (ch <= 0 || distNow <= AT_BOTTOM_PX) });
+        }
       };
       if (typeof requestAnimationFrame === "function") {
         let ranSync = false;
@@ -28661,6 +28667,7 @@
         }
         maybePrefetchOlder();
         maybePrefetchNewer();
+        if (typeof syncComposerSuggest === "function") syncComposerSuggest();
       }, { passive: true });
     }
     const onScrollKey = (e) => {
@@ -29830,6 +29837,7 @@
         else syncVis();
       }
     }
+    syncComposerSuggest();
   };
   function syncReplyDraftWho() {
     if (!replyTo || replyTo.role === "user") return;
@@ -31478,6 +31486,122 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
+  const sg = { a: null, sup: "", list: [], known: null, th: null, busy: false, onb: false, key: "", vp: "", scope: "", ime: false };
+
+  function pickViewportSuggest(visible, sc, box) {
+    const sr = sc?.getBoundingClientRect?.(), h = sr ? sr.bottom - sr.top : 0;
+    const nodes = h > 0 ? box?.querySelectorAll?.(".msg[data-id], .event[data-id]") : null;
+    if (!nodes?.length) return null;
+    const t = Math.min(1, Math.max(0, sc.scrollTop || 0) / Math.max(1, Math.min(160, h * 0.25)));
+    const fy = Math.max(sr.top + 24, Math.min(sr.bottom - 24, sr.top + Math.round(36 + t * (h * 0.74 - 36))));
+    const rOf = (el) => el?.getBoundingClientRect?.();
+    const idOf = (el) => el?.dataset?.id || el?.getAttribute?.("data-id") || "";
+    const vis = (r) => !!(r && (r.bottom > r.top || r.height > 0) && r.bottom > sr.top + 18 && r.top < sr.bottom - 18);
+    let lo = 0, hi = nodes.length - 1, idx = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1, r = rOf(nodes[m]);
+      if (r && r.top <= fy) { idx = m; lo = m + 1; } else hi = m - 1;
+    }
+    const ci = idx >= 0 ? (vis(rOf(nodes[idx])) ? idx : (idx + 1 < nodes.length && vis(rOf(nodes[idx + 1])) ? idx + 1 : -1)) : (vis(rOf(nodes[0])) ? 0 : -1);
+    if (ci < 0) return sg.vp = "", null;
+    let id = idOf(nodes[ci]);
+    if (sg.vp && id && id !== sg.vp) {
+      const cr = rOf(nodes[ci]), pN = ci > 0 ? nodes[ci - 1] : null, nN = ci + 1 < nodes.length ? nodes[ci + 1] : null;
+      if (pN && idOf(pN) === sg.vp && cr && Math.abs(cr.top - fy) <= 8 && vis(rOf(pN))) id = sg.vp;
+      else if (nN && idOf(nN) === sg.vp && Math.abs((rOf(nN)?.top ?? -999) - fy) <= 8 && vis(rOf(nN))) id = sg.vp;
+    }
+    sg.vp = id;
+    return visible.find((e) => e.id === id) || null;
+  }
+
+  function resolveActiveSuggest(ctx) {
+    if (view !== "collie" || cachePreAuth || (typeof ctx?.onbActiveNow === "boolean" ? ctx.onbActiveNow : sg.onb)) return null;
+    const inp = $("#super-input"), wk = $("#super-working");
+    if (!inp || inp.disabled || inp.dataset?.onbGated === "1" || inp.value !== "" || superComposing || sg.ime) return null;
+    if ($("#super-composer")?._files?.length || replyTo || !$("#cite-suggest")?.hidden || $("#pending-wrap")?.classList?.contains?.("open")) return null;
+    const busy = typeof ctx?.busy === "boolean" ? ctx.busy : (sg.busy || !!(wk && !wk.hidden && !wk.classList?.contains?.("is-ack-leaving") && !wk.classList?.contains?.("is-ack-flash")));
+    if (busy || pendingSays.length) return null;
+    const visible = (Array.isArray(ctx?.entries) ? ctx.entries : sg.list).filter((e) => e?.id && !isPendingChatDelete(e.id));
+    if (!visible.length) return null;
+    const last = visible[visible.length - 1], hasNewer = !!(ctx && "activeTopicTh" in ctx ? ctx.activeTopicTh : sg.th)?.hasNewer, sc = viewScroller("collie");
+    const nearBot = !anchorWin && !hasNewer && (typeof ctx?.nearBottom === "boolean" ? ctx.nearBottom : isCollieNearBottom(sc));
+    const target = nearBot ? (sg.vp = "", last) : pickViewportSuggest(visible, sc, $("#super-thread"));
+    if (!target || target.role !== "collie" || target.check || entryConfirmOptions(target).length) return null;
+    const text = String(target.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim();
+    if (!text || target.id === sg.sup) return null;
+    const opts = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) === "opt") : [];
+    if (opts.length) {
+      const known = Array.isArray(ctx?.knownEntries) ? ctx.knownEntries : sg.known;
+      if (activeThreadRoot) { if (filterTopicPending(opts, known).length) return null; }
+      else {
+        const entries = known || allKnownEntries(), ti = computeReplyThreads(entries), tRoot = ti.allMsgToRoot?.get(target.id) || target.id, tKey = effectiveEntryTopic(target, entries);
+        if (opts.some((p) => p.id === target.id || (ti.allMsgToRoot?.get(p.id) || p.id) === tRoot || (tKey && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(ti.allMsgToRoot?.get(p.id) || p.id)?.topicKey || "") === tKey))) return null;
+      }
+    }
+    return { entryId: target.id, entry: target, text, isLatest: !anchorWin && !hasNewer && target.id === last.id };
+  }
+
+  function renderSuggestUI(a) {
+    const k = a ? `${a.entryId}\0${a.text}\0${curLang()}` : "";
+    if (k === sg.key) return;
+    sg.key = k;
+    const ov = $("#super-suggest");
+    if (!ov) return;
+    $("#super-input-wrap")?.classList?.toggle?.("has-suggest", !!a);
+    ov.hidden = !a;
+    const tEl = $("#super-suggest-text"), btn = $("#super-suggest-fill"), inp = $("#super-input");
+    if (tEl) tEl.textContent = a ? a.text : "";
+    if (btn) btn.setAttribute?.("aria-label", a ? `${tx("collie.suggestFillAria", "填入建议")}：${a.text}` : tx("collie.suggestFillAria", "填入建议"));
+    if (a) inp?.setAttribute?.("aria-description", `${tx("collie.suggestHintSr", "按 Tab 填入建议：")}${a.text}`);
+    else inp?.removeAttribute?.("aria-description");
+  }
+
+  function syncComposerSuggest(ctx = null) {
+    const scope = `${activeThreadRoot || ""}|${anchorWin ? 1 : 0}`;
+    if (scope !== sg.scope) { sg.scope = scope; sg.vp = ""; }
+    if (ctx) {
+      if (Array.isArray(ctx.entries)) sg.list = ctx.entries;
+      if (Array.isArray(ctx.knownEntries)) sg.known = ctx.knownEntries;
+      if ("activeTopicTh" in ctx) sg.th = ctx.activeTopicTh;
+      if (typeof ctx.busy === "boolean") sg.busy = ctx.busy;
+      if (typeof ctx.onbActiveNow === "boolean") sg.onb = ctx.onbActiveNow;
+    }
+    if (ctx?.clear) { sg.a = null; sg.vp = ""; return renderSuggestUI(null); }
+    sg.a = resolveActiveSuggest(ctx);
+    renderSuggestUI(sg.a);
+  }
+
+  function acceptComposerSuggest() {
+    const a = sg.a, inp = $("#super-input");
+    if (!a || !inp || inp.disabled || inp.value !== "") return false;
+    sg.sup = a.entryId;
+    sg.a = null;
+    renderSuggestUI(null);
+    if (!a.isLatest && a.entry) setReply(findChatEntryById(a.entryId) || a.entry, { mode: "quote", focus: false });
+    inp.value = a.text;
+    grow(inp);
+    $("#super-composer")?._syncComposerUI?.();
+    inp.focus?.({ preventScroll: true });
+    try { inp.setSelectionRange?.(inp.value.length, inp.value.length); } catch {}
+    return true;
+  }
+
+  function handleSuperSuggestKeydown(e, ime) {
+    const a = sg.a, inp = $("#super-input");
+    if (!a || !inp || inp.value !== "" || isIMEComposing(e, ime) || e.metaKey || e.ctrlKey || e.altKey) return false;
+    if ((e.key === "Tab" && !e.shiftKey) || (e.key === "ArrowRight" && (inp.selectionStart || 0) === 0 && (inp.selectionEnd || 0) === 0)) {
+      e.preventDefault();
+      return acceptComposerSuggest();
+    }
+    if (e.key === "Escape") { e.preventDefault(); sg.sup = a.entryId; sg.a = null; renderSuggestUI(null); return true; }
+    return false;
+  }
+
+  $("#super-input")?.addEventListener("compositionstart", () => { sg.ime = true; if (sg.a) sg.sup = sg.a.entryId; sg.a = null; renderSuggestUI(null); });
+  $("#super-input")?.addEventListener("compositionend", () => { sg.ime = false; syncComposerSuggest(); });
+  $("#super-suggest-fill")?.addEventListener("mousedown", (ev) => ev.preventDefault());
+  $("#super-suggest-fill")?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); acceptComposerSuggest(); });
+
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
     const explicitRe = ctx?.explicitRe || null;
@@ -31519,10 +31643,14 @@
     onDraftChange: (val) => {
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, val);
       else setMainComposerDraft(val);
+      if (String(val || "") !== "" && sg.a) sg.sup = sg.a.entryId;
+      syncComposerSuggest();
     },
+    onFilesChange: () => syncComposerSuggest(),
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
+      syncComposerSuggest({ clear: true });
       const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
       const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
@@ -32078,7 +32206,7 @@
       if (pendingListSig !== "") listEl.innerHTML = "";
       pendingBarSig = pendingListSig = "";
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
     const activeItem = pend[0];
     const canExpand = total >= 2 || activeItem.kind === "ask";
@@ -32094,7 +32222,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
 
     entries ||= chatEntries();
@@ -32178,7 +32306,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
     }
-    if (!opts.skipJump) updateSuperJump();
+    if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   async function dismissPending(id, opts = null) {
@@ -65021,6 +65149,7 @@
     input.addEventListener("keydown", (e) => {
       if (e.defaultPrevented) return;
       if (input.id === "super-input" && typeof handleSuperCiteSuggestKeydown === "function" && handleSuperCiteSuggestKeydown(e, ime)) return;
+      if (input.id === "super-input" && typeof handleSuperSuggestKeydown === "function" && handleSuperSuggestKeydown(e, ime)) return;
       if (e.key !== "Enter" || e.shiftKey) return;
       if (isIMEComposing(e, ime)) return;
       if (isPostCompositionSafariEnter(e, ime)) {
@@ -68919,6 +69048,7 @@
       if (inp.getAttribute?.("aria-expanded") !== "false") inp.setAttribute?.("aria-expanded", "false");
       if (inp.getAttribute?.("aria-activedescendant") != null) inp.removeAttribute?.("aria-activedescendant");
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest();
     return true;
   }
 
@@ -68971,6 +69101,7 @@
       inp.setAttribute?.("aria-expanded", "true");
       inp.setAttribute?.("aria-activedescendant", `cite-suggest-opt-${citeSuggestState.activeIdx}`);
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   function applySuperInputCiteValue(inp, nextVal, nextCaret) {

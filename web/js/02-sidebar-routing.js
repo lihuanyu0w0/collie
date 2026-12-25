@@ -2112,6 +2112,7 @@
       if (typeof clearCollieInlineFocusHold === "function") clearCollieInlineFocusHold();
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
       clearSuperEnterMarks($("#super-thread"));
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));

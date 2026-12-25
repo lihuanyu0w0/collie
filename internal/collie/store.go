@@ -306,6 +306,9 @@ type Entry struct {
 	FileMeta []FileMeta `json:"file_meta,omitempty"`
 	// Marked by Collie (--check) when a reply without options still awaits the human's review or action.
 	Check bool `json:"check,omitempty"`
+	// Optional single brief follow-up prediction shown as ghost text in an empty
+	// Web composer (plain replies only; never enters pending, messages.md, or external channels).
+	Suggest string `json:"suggest,omitempty"`
 	// ApprovalAction records an explicit external-write approval scope bound via
 	// --approval-action / SetApprovalScope ("feishu_reply", "forge_comment",
 	// "peer_send", "plugin:<id>:<verb>", or "external" when target/payload/options
