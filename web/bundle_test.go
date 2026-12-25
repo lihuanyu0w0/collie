@@ -905,19 +905,25 @@ func TestStripServedHTMLI18nAttrsEquivalence(t *testing.T) {
 	}
 	sample := strings.Join([]string{
 		`<button type="button" data-i18n-title="common.retry" title="重试" data-i18n-aria="common.retry" aria-label="重试">x</button>`,
+		`<span data-i18n="common.retry">重试</span>`,
+		`<span data-i18n="common.retry">自定义文案</span>`,
+		`<noscript><span data-i18n="common.retry">重试</span></noscript>`,
 		`<textarea id="super-input" data-i18n-placeholder="collie.inputPlaceholder" placeholder="告诉 Collie 你要做什么…">  keep body  </textarea>`,
 		`<button data-i18n-title="common.retry" title="自定义不同提示" data-i18n-aria="unknown.key" aria-label="保留未知键">y</button>`,
 		`<div title="a > b" data-i18n-title="common.retry">z</div>`,
-		`<template><button data-i18n-title="common.retry" title="重试">tpl</button></template>`,
+		`<template><button data-i18n-title="common.retry" title="重试">tpl</button><span data-i18n="common.retry">重试</span></template>`,
 		`<script>const s = '<button data-i18n-title="common.retry" title="重试"></button>';</script>`,
 	}, "\n")
 	got := string(stripServedHTMLI18nAttrs([]byte(sample), zhMap))
 	for _, want := range []string{
 		`<button type="button" data-i18n-title="common.retry" data-i18n-aria="common.retry">x</button>`,
+		`<span data-i18n="common.retry"></span>`,
+		`<span data-i18n="common.retry">自定义文案</span>`,
+		`<noscript><span data-i18n="common.retry">重试</span></noscript>`,
 		`<textarea id="super-input" data-i18n-placeholder="collie.inputPlaceholder">  keep body  </textarea>`,
 		`<button data-i18n-title="common.retry" title="自定义不同提示" data-i18n-aria="unknown.key" aria-label="保留未知键">y</button>`,
 		`<div title="a > b" data-i18n-title="common.retry">z</div>`,
-		`<template><button data-i18n-title="common.retry" title="重试">tpl</button></template>`,
+		`<template><button data-i18n-title="common.retry" title="重试">tpl</button><span data-i18n="common.retry">重试</span></template>`,
 		`<script>const s = '<button data-i18n-title="common.retry" title="重试"></button>';</script>`,
 	} {
 		if !strings.Contains(got, want) {
@@ -967,10 +973,14 @@ function parseElements(html) {
     while ((am = attrRe.exec(m[2]))) {
       attrs.set(am[1].toLowerCase(), am[2] ?? am[3] ?? am[4] ?? "");
     }
-    if (attrs.has("data-i18n-title") || attrs.has("data-i18n-aria") || attrs.has("data-i18n-placeholder")) {
+    if (attrs.has("data-i18n") || attrs.has("data-i18n-title") || attrs.has("data-i18n-aria") || attrs.has("data-i18n-placeholder")) {
+      const after = m.index + m[0].length;
+      const closeRe = new RegExp("^([^<]*)</" + m[1] + "\\s*>", "i");
+      const tm = closeRe.exec(clean.slice(after));
       const el = {
         tagName: m[1].toUpperCase(),
         _attrs: attrs,
+        textContent: tm ? tm[1] : "",
         get title() { return attrs.get("title") || ""; },
         set title(v) { attrs.set("title", String(v)); },
         getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
@@ -1010,6 +1020,7 @@ function hydrate(html, lang) {
   return els.map((e) => ({
     tag: e.tagName,
     id: e.getAttribute("id") || "",
+    text: e.textContent || "",
     title: e.getAttribute("title") || "",
     aria: e.getAttribute("aria-label") || "",
     placeholder: e.getAttribute("placeholder") || "",

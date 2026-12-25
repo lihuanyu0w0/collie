@@ -2054,6 +2054,7 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 
 	rawTag := ""
 	tplDepth := 0
+	noscriptDepth := 0
 	i := 0
 	for i < n {
 		if rawTag != "" {
@@ -2093,10 +2094,12 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 			break
 		}
 
-		// Closing tag: track </template> depth and copy verbatim.
+		// Closing tag: track </template> and </noscript> depth and copy verbatim.
 		if i+1 < n && src[i+1] == '/' {
 			if tplDepth > 0 && matchTagName(i+2, "template") {
 				tplDepth--
+			} else if noscriptDepth > 0 && matchTagName(i+2, "noscript") {
+				noscriptDepth--
 			}
 			start := i
 			for i < n && src[i] != '>' {
@@ -2125,7 +2128,7 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 
 		// Parse attributes until unquoted '>'.
 		var attrs []htmlAttr
-		var titleKey, ariaKey, phKey string
+		var textKey, titleKey, ariaKey, phKey string
 		validTag := false
 		selfClosing := false
 		for p < n {
@@ -2190,7 +2193,9 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 			}
 			attrs = append(attrs, htmlAttr{wsStart: wsStart, end: p, name: name, val: val, quoted: quoted})
 			if quoted && len(val) > 0 {
-				if bytes.EqualFold(name, []byte("data-i18n-title")) {
+				if bytes.EqualFold(name, []byte("data-i18n")) {
+					textKey = string(val)
+				} else if bytes.EqualFold(name, []byte("data-i18n-title")) {
 					titleKey = string(val)
 				} else if bytes.EqualFold(name, []byte("data-i18n-aria")) {
 					ariaKey = string(val)
@@ -2207,8 +2212,11 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 
 		tagEnd := p
 		isTemplate := bytes.EqualFold(tagName, []byte("template"))
+		isNoscript := bytes.EqualFold(tagName, []byte("noscript"))
 		if isTemplate && !selfClosing {
 			tplDepth++
+		} else if isNoscript && !selfClosing {
+			noscriptDepth++
 		}
 
 		eligible := func(key string) (string, bool) {
@@ -2222,7 +2230,7 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 			return want, true
 		}
 
-		if tplDepth == 0 && !isTemplate && (titleKey != "" || ariaKey != "" || phKey != "") {
+		if tplDepth == 0 && !isTemplate && noscriptDepth == 0 && !isNoscript && (titleKey != "" || ariaKey != "" || phKey != "") {
 			wantTitle, okTitle := eligible(titleKey)
 			wantAria, okAria := eligible(ariaKey)
 			wantPh, okPh := eligible(phKey)
@@ -2257,6 +2265,25 @@ func stripServedHTMLI18nAttrs(src []byte, zhMap map[string]string) []byte {
 				if bytes.EqualFold(tagName, []byte(rt)) {
 					rawTag = rt
 					break
+				}
+			}
+		}
+		if rawTag == "" && !selfClosing && tplDepth == 0 && !isTemplate && noscriptDepth == 0 && !isNoscript && !bytes.EqualFold(tagName, []byte("title")) && textKey != "" {
+			if wantText, okText := eligible(textKey); okText {
+				closePos := bytes.IndexByte(src[tagEnd:], '<')
+				if closePos > 0 {
+					absClose := tagEnd + closePos
+					inner := src[tagEnd:absClose]
+					if bytes.IndexByte(inner, '&') < 0 && string(inner) == wantText && absClose+2+len(tagName) < n && src[absClose+1] == '/' && bytes.EqualFold(src[absClose+2:absClose+2+len(tagName)], tagName) {
+						q := absClose + 2 + len(tagName)
+						for q < n && isSpace(src[q]) {
+							q++
+						}
+						if q < n && src[q] == '>' {
+							i = absClose
+							continue
+						}
+					}
 				}
 			}
 		}

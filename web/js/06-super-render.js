@@ -2750,6 +2750,7 @@
       scheduleNotebookRefresh(nbSig);
     }
 
+    const sgCtx = { entries: allEntries, knownEntries, activeTopicTh, onbActiveNow };
     const prevInRenderSuper = _inRenderSuper;
     _inRenderSuper = true;
     let patched = null, wkEnterSkipped = false;
@@ -2764,7 +2765,7 @@
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
-          syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
+          syncComposerSuggest(sgCtx);
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
@@ -2782,8 +2783,9 @@
           holdRestore, forceBottom, knownEntries, knownThreadInfo, openFilePathNow,
           scrollLock, newExternalArrivals,
         });
+        const sgMut = syncComposerSuggest(sgCtx);
         if (patched.patchFullRebuild || patched.added > 0) wkEnterSkipped = true;
-        if (patched.earlyReturn) return;
+        if (patched.earlyReturn && !sgMut) return;
       }
       reconcileSuperScroll(scroller, box, {
         opts, allEntries, forceBottom, holdRestore, atBottom, suppressAutoBottom,
@@ -2813,6 +2815,6 @@
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }
-      syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
+      syncComposerSuggest(sgCtx);
     }
   }

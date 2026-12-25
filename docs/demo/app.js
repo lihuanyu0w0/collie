@@ -28138,6 +28138,7 @@
       scheduleNotebookRefresh(nbSig);
     }
 
+    const sgCtx = { entries: allEntries, knownEntries, activeTopicTh, onbActiveNow };
     const prevInRenderSuper = _inRenderSuper;
     _inRenderSuper = true;
     let patched = null, wkEnterSkipped = false;
@@ -28152,7 +28153,7 @@
         if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
-          syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
+          syncComposerSuggest(sgCtx);
           return;
         }
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
@@ -28170,8 +28171,9 @@
           holdRestore, forceBottom, knownEntries, knownThreadInfo, openFilePathNow,
           scrollLock, newExternalArrivals,
         });
+        const sgMut = syncComposerSuggest(sgCtx);
         if (patched.patchFullRebuild || patched.added > 0) wkEnterSkipped = true;
-        if (patched.earlyReturn) return;
+        if (patched.earlyReturn && !sgMut) return;
       }
       reconcileSuperScroll(scroller, box, {
         opts, allEntries, forceBottom, holdRestore, atBottom, suppressAutoBottom,
@@ -28201,7 +28203,7 @@
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }
-      syncComposerSuggest({ entries: allEntries, knownEntries, activeTopicTh, busy: !!busy, onbActiveNow });
+      syncComposerSuggest(sgCtx);
     }
   }
   var flushSuperJumpAfterThemeOrUnpark = null;
@@ -28638,9 +28640,6 @@
         }
         // Write phase: update floating jump button using pre-read dist (zero post-write layout reads).
         updateSuperJump({ dist: distNow });
-        if (typeof syncComposerSuggest === "function") {
-          syncComposerSuggest({ nearBottom: !anchorWin && (ch <= 0 || distNow <= AT_BOTTOM_PX) });
-        }
       };
       if (typeof requestAnimationFrame === "function") {
         let ranSync = false;
@@ -28669,7 +28668,6 @@
         }
         maybePrefetchOlder();
         maybePrefetchNewer();
-        if (typeof syncComposerSuggest === "function") syncComposerSuggest();
       }, { passive: true });
     }
     const onScrollKey = (e) => {
@@ -29057,6 +29055,13 @@
   }
 
   $("#super-thread").addEventListener("click", async (e) => {
+    const msgSgBtn = e.target.closest?.(".msg-suggest");
+    if (msgSgBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      acceptComposerSuggest(msgSgBtn.dataset?.msgSuggest || "");
+      return;
+    }
     const dismissNudge = e.target.closest?.('[data-act="dismiss-mobile-nudge"]');
     if (dismissNudge) {
       e.preventDefault();
@@ -29840,8 +29845,10 @@
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncVis);
         else syncVis();
       }
+    } else if (sg.pend && !sg.items.find((x) => x.entryId === sg.pend)?.isTail) {
+      sg.pend = "";
     }
-    syncComposerSuggest();
+    syncComposerSuggest({ ui: 1 });
   };
   function syncReplyDraftWho() {
     if (!replyTo || replyTo.role === "user") return;
@@ -31490,120 +31497,137 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
-  const sg = { a: null, sup: new Set(), pend: "", list: [], known: null, th: null, busy: false, onb: false, key: "", vp: "", scope: "" };
+  const sg = { a: null, items: [], sup: new Set(), pend: "", list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
 
-  function pickViewportSuggest(visible, sc, box) {
-    const sr = sc?.getBoundingClientRect?.(), h = sr ? sr.bottom - sr.top : 0;
-    const nodes = h > 0 ? box?.querySelectorAll?.(".msg[data-id], .event[data-id]") : null;
-    if (!nodes?.length) return null;
-    const t = Math.min(1, Math.max(0, sc.scrollTop || 0) / Math.max(1, Math.min(160, h * 0.25)));
-    const fy = Math.max(sr.top + 24, Math.min(sr.bottom - 24, sr.top + Math.round(36 + t * (h * 0.74 - 36))));
-    const rOf = (el) => el?.getBoundingClientRect?.();
-    const idOf = (el) => el?.dataset?.id || el?.getAttribute?.("data-id") || "";
-    const vis = (r) => !!(r && (r.bottom > r.top || r.height > 0) && r.bottom > sr.top + 18 && r.top < sr.bottom - 18);
-    let lo = 0, hi = nodes.length - 1, idx = -1;
-    while (lo <= hi) {
-      const m = (lo + hi) >> 1, r = rOf(nodes[m]);
-      if (r && r.top <= fy) { idx = m; lo = m + 1; } else hi = m - 1;
-    }
-    const ci = idx >= 0 ? (vis(rOf(nodes[idx])) ? idx : (idx + 1 < nodes.length && vis(rOf(nodes[idx + 1])) ? idx + 1 : -1)) : (vis(rOf(nodes[0])) ? 0 : -1);
-    if (ci < 0) return sg.vp = "", null;
-    let id = idOf(nodes[ci]);
-    if (sg.vp && id && id !== sg.vp) {
-      const cr = rOf(nodes[ci]), pN = ci > 0 ? nodes[ci - 1] : null, nN = ci + 1 < nodes.length ? nodes[ci + 1] : null;
-      if (pN && idOf(pN) === sg.vp && cr && Math.abs(cr.top - fy) <= 8 && vis(rOf(pN))) id = sg.vp;
-      else if (nN && idOf(nN) === sg.vp && Math.abs((rOf(nN)?.top ?? -999) - fy) <= 8 && vis(rOf(nN))) id = sg.vp;
-    }
-    sg.vp = id;
-    return visible.find((e) => e.id === id) || null;
-  }
-
-  function resolveActiveSuggest(ctx) {
-    if (view !== "collie" || cachePreAuth || (typeof ctx?.onbActiveNow === "boolean" ? ctx.onbActiveNow : sg.onb)) return null;
-    const inp = $("#super-input"), wk = $("#super-working");
-    if (!inp || inp.disabled || inp.dataset?.onbGated === "1" || inp.value !== "" || superComposing) return null;
-    if ($("#super-composer")?._files?.length || replyTo || !$("#cite-suggest")?.hidden || $("#pending-wrap")?.classList?.contains?.("open")) return null;
-    const busy = typeof ctx?.busy === "boolean" ? ctx.busy : (sg.busy || !!(wk && !wk.hidden && !wk.classList?.contains?.("is-ack-leaving") && !wk.classList?.contains?.("is-ack-flash")));
-    if (busy || pendingSays.length) return null;
-    const visible = (Array.isArray(ctx?.entries) ? ctx.entries : sg.list).filter((e) => e?.id && !isPendingChatDelete(e.id));
-    if (!visible.length) return null;
-    const last = visible[visible.length - 1], hasNewer = !!(ctx && "activeTopicTh" in ctx ? ctx.activeTopicTh : sg.th)?.hasNewer, sc = viewScroller("collie");
-    const nearBot = !anchorWin && !hasNewer && (typeof ctx?.nearBottom === "boolean" ? ctx.nearBottom : isCollieNearBottom(sc));
-    const target = nearBot ? (sg.vp = "", last) : pickViewportSuggest(visible, sc, $("#super-thread"));
-    if (!target || target.role !== "collie" || target.check || entryConfirmOptions(target).length) return null;
-    const text = String(target.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim();
-    if (!text || sg.sup.has(target.id)) return null;
-    const opts = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) === "opt") : [];
-    if (opts.length) {
-      const known = Array.isArray(ctx?.knownEntries) ? ctx.knownEntries : sg.known;
-      if (activeThreadRoot) { if (filterTopicPending(opts, known).length) return null; }
-      else {
-        const entries = known || allKnownEntries(), ti = computeReplyThreads(entries), tRoot = ti.allMsgToRoot?.get(target.id) || target.id, tKey = effectiveEntryTopic(target, entries);
-        if (opts.some((p) => p.id === target.id || (ti.allMsgToRoot?.get(p.id) || p.id) === tRoot || (tKey && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(ti.allMsgToRoot?.get(p.id) || p.id)?.topicKey || "") === tKey))) return null;
-      }
-    }
-    return { entryId: target.id, entry: target, text, isLatest: !anchorWin && !hasNewer && target.id === last.id };
-  }
-
-  function renderSuggestUI(a) {
-    const k = a ? `${a.entryId}\0${a.text}\0${curLang()}` : "";
-    if (k === sg.key) return;
-    sg.key = k;
-    const ov = $("#super-suggest");
-    if (!ov) return;
-    $("#super-input-wrap")?.classList?.toggle?.("has-suggest", !!a);
-    ov.hidden = !a;
-    const tEl = $("#super-suggest-text"), btn = $("#super-suggest-fill"), inp = $("#super-input");
-    if (tEl) tEl.textContent = a ? a.text : "";
-    if (btn) btn.setAttribute?.("aria-label", a ? `${tx("collie.suggestFillAria", "填入建议")}：${a.text}` : tx("collie.suggestFillAria", "填入建议"));
-    if (a) inp?.setAttribute?.("aria-description", `${tx("collie.suggestHintSr", "按 Tab 填入建议：")}${a.text}`);
-    else inp?.removeAttribute?.("aria-description");
+  function resolveTabSuggest() {
+    const it = sg.items[sg.items.length - 1] || null, inp = $("#super-input");
+    return it && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") ? it : null;
   }
 
   function syncComposerSuggest(ctx = null) {
-    const scope = `${activeThreadRoot || ""}|${anchorWin ? 1 : 0}`;
-    if (scope !== sg.scope) { sg.scope = scope; sg.vp = ""; }
-    if (ctx) {
-      if (Array.isArray(ctx.entries)) sg.list = ctx.entries;
-      if (Array.isArray(ctx.knownEntries)) sg.known = ctx.knownEntries;
-      if ("activeTopicTh" in ctx) sg.th = ctx.activeTopicTh;
-      if (typeof ctx.busy === "boolean") sg.busy = ctx.busy;
-      if (typeof ctx.onbActiveNow === "boolean") sg.onb = ctx.onbActiveNow;
+    const inp = $("#super-input"), box = $("#super-thread");
+    let changed = false;
+    if (ctx?.ui) {
+      if (sg.dom) for (const b of box?.querySelectorAll?.(".msg-suggest") || []) b.classList.toggle("is-picked", !!sg.pend && b.dataset.msgSuggest === sg.pend);
+    } else {
+      if (ctx) {
+        if (ctx.entries) sg.list = ctx.entries;
+        if (ctx.knownEntries) sg.known = ctx.knownEntries;
+        if ("activeTopicTh" in ctx) sg.th = ctx.activeTopicTh;
+        if (typeof ctx.onbActiveNow === "boolean") sg.onb = ctx.onbActiveNow;
+      }
+      if (ctx?.clear) { sg.a = null; sg.items = []; sg.desc = ""; inp?.removeAttribute?.("aria-description"); return false; }
+      const out = [];
+      if (view === "collie" && !cachePreAuth && !sg.onb && !anchorWin && !sg.th?.hasNewer) {
+        const alive = (e) => e && (e.id || e._localId) && !(e.id && isPendingChatDelete(e.id));
+        const talk = sg.list.filter((e) => alive(e) && (e.role === "collie" || e.role === "user") && !isHiddenSuperEntry(e));
+        if (talk.length) {
+          const srcK = sg.known?.length ? sg.known : allKnownEntries(), known = (srcK?.length ? srcK : talk).filter(alive);
+          for (const e of pendingSays) if (alive(e) && !known.includes(e)) known.push(e);
+          const ti = computeReplyThreads(known), rootOf = (id) => ti.allMsgToRoot?.get(id) || id, topOf = (e) => effectiveEntryTopic(e, known);
+          const pend = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) !== "ask") : [];
+          const topicPend = activeThreadRoot && pend.length && filterTopicPending(pend, known, ti).length > 0;
+          const seenT = new Set(), tail = talk[talk.length - 1];
+          outer: for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 5); i >= lo; i--) {
+            const e = talk[i];
+            if (e.role !== "collie" || !e.id) continue;
+            const tTop = topOf(e);
+            if (tTop && seenT.has(tTop)) continue;
+            if (tTop) seenT.add(tTop);
+            const text = !topicPend && !e.check && !entryConfirmOptions(e).length ? String(e.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim() : "";
+            if (!text || sg.sup.has(e.id)) continue;
+            const tRoot = rootOf(e.id);
+            if (!activeThreadRoot && pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop))) continue;
+            const kIdx = known.findIndex((x) => x === e || x.id === e.id);
+            for (let k = 0; k < known.length; k++) {
+              const u = known[k];
+              if (u.role !== "user") continue;
+              if (u.re?.entry && (u.re.entry === e.id || userReplyResolvesEntry(u, e, known, ti.byId))) continue outer;
+              if (kIdx >= 0 && k <= kIdx) continue;
+              const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
+              if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) continue outer;
+              if (!u.in_place && !u.re?.entry && !uTop) {
+                for (let p = talk.findIndex((x) => x === u || (u.id && x.id === u.id)) - 1; p >= i; p--) {
+                  if (talk[p].role !== "collie") continue;
+                  const pt = topOf(talk[p]);
+                  if (talk[p] === e || talk[p].id === e.id || (tTop ? pt === tTop : !pt)) continue outer;
+                  break;
+                }
+              }
+            }
+            out.push({ entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id });
+          }
+          out.reverse();
+          if (out.length) out[out.length - 1].isLatest = true;
+        }
+      }
+      sg.items = out;
+      if (sg.pend && !out.some((x) => x.entryId === sg.pend)) sg.pend = "";
+      let dom = 0;
+      if (box) {
+        const want = new Map(out.map((it) => [it.entryId, it])), lang = curLang();
+        if (sg.dom || out.length) {
+          for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) {
+            if (!want.has(r.firstElementChild?.dataset?.msgSuggest)) { r.remove(); changed = true; }
+          }
+        }
+        for (const it of out) {
+          const msg = box.querySelector?.(`.msg.assistant[data-id="${CSS.escape(it.entryId)}"]`);
+          if (!msg) continue;
+          dom++;
+          const pk = sg.pend === it.entryId, key = `${it.text}\0${+it.isLatest}\0${lang}`;
+          let row = msg.querySelector?.(":scope > .msg-suggest-row"), b = row?.parentNode === msg ? row.firstElementChild : null;
+          if (!b) {
+            row = document.createElement("div"); row.className = "msg-suggest-row";
+            b = document.createElement("button"); b.type = "button";
+            row.appendChild(b);
+            const foot = msg.querySelector?.(":scope > .msg-acts");
+            foot?.parentNode === msg ? msg.insertBefore(row, foot) : msg.appendChild(row);
+            changed = true;
+          }
+          if (b._sgK !== key) {
+            b.className = `msg-suggest${it.isLatest ? " is-latest" : ""}${pk ? " is-picked" : ""}`;
+            b.dataset.msgSuggest = it.entryId;
+            b.title = it.text;
+            b.setAttribute("aria-label", `${tx("collie.suggestFillAria", "填入建议")}：${it.text}`);
+            b.innerHTML = `<svg class="ms-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.5a2 2 0 0 0 2 2h6.5M9.5 7.5L12 10l-2.5 2.5"/></svg><span class="ms-text">${esc(it.text)}</span>${it.isLatest ? '<kbd class="ms-kbd" aria-hidden="true">Tab</kbd>' : ""}`;
+            b._sgK = key;
+          } else b.classList.toggle("is-picked", pk);
+        }
+      }
+      sg.dom = dom;
     }
-    if (ctx?.clear) { sg.a = null; sg.vp = ""; return renderSuggestUI(null); }
-    sg.a = resolveActiveSuggest(ctx);
-    renderSuggestUI(sg.a);
+    sg.a = resolveTabSuggest();
+    const desc = sg.a ? `${tx("collie.suggestHintSr", "按 Tab 填入建议：")}${sg.a.text}` : "";
+    if (desc !== sg.desc) { sg.desc = desc; desc ? inp?.setAttribute?.("aria-description", desc) : inp?.removeAttribute?.("aria-description"); }
+    return changed;
   }
 
-  function acceptComposerSuggest() {
-    const a = sg.a, inp = $("#super-input");
-    if (!a || !inp || inp.disabled || inp.value !== "") return false;
-    sg.pend = a.entryId;
-    sg.a = null;
-    renderSuggestUI(null);
-    if (!a.isLatest && a.entry) setReply(findChatEntryById(a.entryId) || a.entry, { mode: "quote", focus: false });
-    inp.value = a.text;
+  function acceptComposerSuggest(entryId = "") {
+    const it = entryId ? sg.items.find((x) => x.entryId === entryId) : resolveTabSuggest(), inp = $("#super-input");
+    if (!it || !inp || inp.disabled || inp.dataset?.onbGated === "1") return false;
+    sg.pend = it.entryId;
+    if (!it.isTail && it.entry) setReply(findChatEntryById(it.entryId) || it.entry, { mode: "quote", focus: false });
+    else if (it.isTail && replyTo) setReply(null);
+    inp.value = it.text;
     grow(inp);
+    setMainComposerDraft(it.text, { immediate: true });
     $("#super-composer")?._syncComposerUI?.();
+    syncComposerSuggest({ ui: 1 });
     inp.focus?.({ preventScroll: true });
     try { inp.setSelectionRange?.(inp.value.length, inp.value.length); } catch {}
     return true;
   }
 
   function handleSuperSuggestKeydown(e, ime) {
-    const a = sg.a, inp = $("#super-input");
+    const a = resolveTabSuggest(), inp = $("#super-input");
     if (!a || !inp || inp.value !== "" || isIMEComposing(e, ime) || e.metaKey || e.ctrlKey || e.altKey) return false;
-    if ((e.key === "Tab" && !e.shiftKey) || (e.key === "ArrowRight" && (inp.selectionStart || 0) === 0 && (inp.selectionEnd || 0) === 0)) {
-      e.preventDefault();
-      return acceptComposerSuggest();
-    }
-    if (e.key === "Escape") { e.preventDefault(); sg.sup.add(a.entryId); sg.a = null; renderSuggestUI(null); return true; }
+    if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); return acceptComposerSuggest(a.entryId); }
+    if (e.key === "Escape") { e.preventDefault(); sg.sup.add(a.entryId); syncComposerSuggest(); return true; }
     return false;
   }
 
-  $("#super-input")?.addEventListener("compositionstart", () => { sg.a = null; renderSuggestUI(null); });
-  $("#super-suggest-fill")?.addEventListener("mousedown", (ev) => ev.preventDefault());
-  $("#super-suggest-fill")?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); acceptComposerSuggest(); });
+  $("#super-input")?.addEventListener("compositionstart", () => { sg.a = null; sg.desc = ""; $("#super-input")?.removeAttribute?.("aria-description"); });
 
   bindComposer($("#super-composer"), $("#super-input"), async (text, ctx) => {
     const re = ctx?.re || null;
@@ -31647,18 +31671,17 @@
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, val);
       else setMainComposerDraft(val);
       if (!ctx) {
-        if (!val) sg.pend = "";
-        syncComposerSuggest();
+        if (!String(val || "").trim()) sg.pend = "";
+        syncComposerSuggest({ ui: 1 });
       }
     },
-    onFilesChange: () => syncComposerSuggest(),
+    onFilesChange: () => syncComposerSuggest({ ui: 1 }),
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
       const sgId = sg.pend;
       sg.pend = "";
       if (sgId) sg.sup.add(sgId);
-      syncComposerSuggest({ clear: true });
       const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
       const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
@@ -31677,6 +31700,7 @@
         }
       }
       setReply(null);
+      syncComposerSuggest();
       return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId };
     },
     onError: (ctx) => {
@@ -31690,6 +31714,7 @@
           ...(re.topic ? { topic: re.topic } : {}),
         });
       }
+      syncComposerSuggest();
     },
   });
 
