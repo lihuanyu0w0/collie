@@ -94,6 +94,9 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/integrations/feishu/onboard", s.superFeishuOnboardStatus)
 	api("DELETE /api/super/integrations/feishu/onboard", s.superFeishuOnboardCancel)
 	api("POST /api/super/integrations/feishu/reply", s.superFeishuReply)
+	api("POST /api/super/integrations/wechat/onboard", s.superWeChatOnboardStart)
+	api("GET /api/super/integrations/wechat/onboard", s.superWeChatOnboardStatus)
+	api("DELETE /api/super/integrations/wechat/onboard", s.superWeChatOnboardCancel)
 	api("POST /api/super/integrations/{kind}/comment", s.superForgeComment)
 	api("POST /api/super/approvals/consume", s.superConsumeApproval)
 	api("POST /api/super/notify/test", s.superTestNotify)
@@ -719,7 +722,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		ps := ext.plugins
 		v.PluginsSummary = &ps
 	}
-	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" {
+	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" || (sp.integrations != nil && sp.integrations.HasNoticeChannel()) {
 		v.NotifyConfigured = true
 	}
 	v.PairedBrowsers = ext.pairedBrowsers

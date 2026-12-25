@@ -106,6 +106,15 @@ type OutboundIntegration interface {
 	SyncResolved(ctx context.Context, receipt OutboundReceipt, summary string) error
 }
 
+// NoticeIntegration is implemented by outbound notification channels (such as
+// Telegram and WeChat ClawBot) that receive batched asynchronous notices from
+// Super's outbox (inheriting AlwaysNotify, NotifyLevel, and Web-active silence).
+type NoticeIntegration interface {
+	Integration
+	CanSendNotices() bool
+	SendNotices(ctx context.Context, ns []notice, link string) error
+}
+
 // PullSampler is implemented by active polling integrations (GitHub, CLI
 // code-forge providers, RSS/alerts) for read-only "sample recent N" checks.
 type PullSampler interface {
@@ -1310,6 +1319,63 @@ func (m *IntegrationManager) SyncResolved(ctx context.Context, entryID, summary,
 		if err := out.SyncResolved(ctx, receipt, summary); err != nil {
 			log.Printf("integration %s sync resolved (%s): %s", out.Kind(), entryID, m.redact(err.Error()))
 		}
+	}
+}
+
+// HasNoticeChannel reports whether at least one registered and enabled
+// NoticeIntegration is ready to deliver outbound notifications.
+func (m *IntegrationManager) HasNoticeChannel() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	var channels []NoticeIntegration
+	for k, item := range m.items {
+		if !m.records[k].Enabled {
+			continue
+		}
+		if ch, ok := item.adapter.(NoticeIntegration); ok {
+			channels = append(channels, ch)
+		}
+	}
+	m.mu.Unlock()
+	for _, ch := range channels {
+		if ch.CanSendNotices() {
+			return true
+		}
+	}
+	return false
+}
+
+// SendNotices dispatches batched notices to every enabled NoticeIntegration.
+func (m *IntegrationManager) SendNotices(ctx context.Context, ns []notice, link string) {
+	if m == nil || len(ns) == 0 {
+		return
+	}
+	m.mu.Lock()
+	var channels []NoticeIntegration
+	for k, item := range m.items {
+		if !m.records[k].Enabled {
+			continue
+		}
+		if ch, ok := item.adapter.(NoticeIntegration); ok {
+			channels = append(channels, ch)
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(channels, func(i, j int) bool { return channels[i].Kind() < channels[j].Kind() })
+	for _, ch := range channels {
+		if !ch.CanSendNotices() {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		err := ch.SendNotices(cctx, ns, link)
+		cancel()
+		if err != nil {
+			log.Printf("notify %s: %s", ch.Kind(), m.redact(err.Error()))
+			continue
+		}
+		m.recordActivity(ch.Kind())
 	}
 }
 

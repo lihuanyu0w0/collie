@@ -27,7 +27,8 @@ func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check boo
 
 func (sp *Super) queueNotifyWithOriginLocked(role, text, tone string, re *Quote, check, externalOrigin bool, opts ...string) bool {
 	hasFeishuWS := sp.feishu != nil && sp.feishu.CanSendFallback()
-	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark && !hasFeishuWS {
+	hasNoticeInt := sp.integrations != nil && sp.integrations.HasNoticeChannel()
+	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark && !hasFeishuWS && !hasNoticeInt {
 		return false
 	}
 	if sp.st.Settings.NotifyLevel == "quiet" && role == "collie" && len(opts) == 0 && !check && !externalOrigin {
@@ -405,6 +406,9 @@ func (sp *Super) sendNotifications() {
 		if err := larkSend(notices, link); err != nil {
 			log.Printf("notify lark: %v", err)
 		}
+	}
+	if sp.integrations != nil && sp.integrations.HasNoticeChannel() {
+		sp.integrations.SendNotices(context.Background(), notices, link)
 	}
 	if url == "" {
 		return

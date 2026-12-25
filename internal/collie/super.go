@@ -85,6 +85,9 @@ type Super struct {
 	integrations  *IntegrationManager
 	feishu        *FeishuAdapter
 	feishuOnboard *feishuOnboarder
+	telegram      *TelegramAdapter
+	wechat        *WeChatAdapter
+	wechatOnboard *wechatOnboarder
 	peers         *PeerManager
 	plugins       *LocalPluginManager
 	autoApprove   *unattendedApprovalAllowlist
@@ -872,7 +875,12 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	sp.integrations = newIntegrationManager(sp, db, sec)
 	sp.feishu = newFeishuAdapter(sp, sp.integrations)
 	sp.feishuOnboard = newFeishuOnboarder(sp, sp.integrations)
+	sp.telegram = newTelegramAdapter(sp, sp.integrations)
+	sp.wechat = newWeChatAdapter(sp, sp.integrations)
+	sp.wechatOnboard = newWeChatOnboarder(sp, sp.integrations)
 	sp.integrations.Register(sp.feishu)
+	sp.integrations.Register(sp.telegram)
+	sp.integrations.Register(sp.wechat)
 	sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, newGitHubProvider()))
 	for _, cliProv := range DiscoverCLIProviders(dir) {
 		sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, cliProv))
