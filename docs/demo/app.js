@@ -31569,12 +31569,13 @@
             if (!text || sg.sup.has(e.id)) continue;
             const tRoot = rootOf(e.id);
             if (!activeThreadRoot && pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop))) continue;
-            const kIdx = known.findIndex((x) => x === e || x.id === e.id);
+            const kIdx = known.findIndex((x) => x === e || x.id === e.id), eNum = entryIdNum(e.id);
             for (let k = 0; k < known.length; k++) {
               const u = known[k];
-              if (u.role !== "user") continue;
+              if (u.role !== "user" || (kIdx >= 0 && k <= kIdx)) continue;
+              const uNum = entryIdNum(u.id);
+              if (eNum > 0 && uNum > 0 && uNum < eNum) continue;
               if (u.re?.entry && (u.re.entry === e.id || userReplyResolvesEntry(u, e, known, ti.byId))) continue outer;
-              if (kIdx >= 0 && k <= kIdx) continue;
               const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
               if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) continue outer;
               if (!u.in_place && !u.re?.entry && !uTop && !tTop) {
@@ -31656,13 +31657,14 @@
     return false;
   }
 
-  function canGlobalSuggestTab(t, inp) {
+  function canGlobalSuggestTab(t, inp, allowPill = true) {
     if (!t || t === document || t === document.body || t === document.documentElement || t === $("#app") || t === $("#v-collie")) return true;
     if (t === inp || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || "") || t.isContentEditable) return false;
     if (t.closest?.("input,textarea,select,dialog,[role=dialog],[role=menu],[role=listbox],#super-composer,#worker-drawer,#file-view,#notes-pane,#side-full,#pending-wrap,#super-search,#collie-head-pop,#quota-popover,#collie-menu")) return false;
-    if (t.closest?.("#super-thread,#v-collie > .viewer,#topic-crumb")) {
+    const sc = $("#super-thread")?.parentElement;
+    if (t === sc || sc?.contains?.(t) || t.closest?.("#super-thread,#topic-crumb")) {
       const inter = t.closest?.("a[href],button,summary,[tabindex]");
-      return !inter || !!inter.matches?.(".msg-suggest,.tc-pin-item,.tc-main-item,.re.is-topic-bar,#super-thread,.viewer");
+      return !inter || !!inter.matches?.(allowPill ? ".msg-suggest,.tc-pin-item,.tc-main-item,.re.is-topic-bar,#super-thread,.viewer" : "#super-thread,.viewer");
     }
     return false;
   }
@@ -31670,11 +31672,13 @@
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
     const inp = $("#super-input"), t = e.target && e.target !== document ? e.target : document.activeElement;
-    if (!canGlobalSuggestTab(t, inp) || isIMEComposing(e, trackIME(inp))) return;
+    if (isIMEComposing(e, trackIME(inp))) return;
     const a = resolveTabSuggest();
-    if (!a) return;
-    e.preventDefault();
-    acceptComposerSuggest(a.entryId);
+    if (a && canGlobalSuggestTab(t, inp, true)) { e.preventDefault(); acceptComposerSuggest(a.entryId); return; }
+    if (!a && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && !hasSuggestBlock() && canGlobalSuggestTab(t, inp, false)) {
+      e.preventDefault();
+      inp.focus?.({ preventScroll: true });
+    }
   });
 
   $("#super-input")?.addEventListener("compositionstart", () => syncComposerSuggest({ ui: 1 }));

@@ -860,6 +860,56 @@ async function runSuite(label, appSrc) {
   T.sync({ entries: [g1, g2], knownEntries: [g1, g2], onbActiveNow: false });
   assert.equal(T.tabTarget()?.entryId, "g1", label + ": unmounted g2 promotes mounted g1 to Tab target");
   assert.equal(sgBtnOf(dom7partial.get("g1").msg)?.innerHTML.includes("ms-kbd"), true, label + ": visible g1 gets Tab badge when g2 unmounted");
+
+  // ── Case 8: 3-hop reply chain (settled opt <- in-place user <- new collie --suggest while busy) must NOT be killed by earlier user reply ──
+  T.clearSup();
+  const c0 = { id: "e96702", role: "collie", text: "Stage 1 done.", topic: "Mobile", options: ["Ship", "Hold"], pick: { state: "custom", text: "给个有 tab 的试试", in_place: true }, at: "2026-12-25T14:11:09Z" };
+  const u1 = { id: "e96710", role: "user", topic: "Mobile", in_place: true, re: { entry: "e96702" }, text: "给个有 tab 的试试", at: "2026-12-25T14:12:30Z" };
+  const u2 = { id: "e96712", role: "user", text: "按 tab 截图", at: "2026-12-25T14:12:40Z" };
+  const c3 = { id: "e96716", role: "collie", topic: "Mobile", re: { entry: "e96710" }, text: "这条带了输入预测。", suggest: "生效了，Tab 直接上屏", at: "2026-12-25T14:13:03Z" };
+  const dom8 = mountCollieDOM([c0, c3]);
+  getEl("#super-working").hidden = false;
+  T.setSup({ entries: [c0, u1, u2, c3], pending: [], router: { status: "working", alive: true } });
+  T.sync({ entries: [c0, u1, u2, c3], knownEntries: [c0, u1, u2, c3], onbActiveNow: false });
+  const btnC3 = sgBtnOf(dom8.get("e96716").msg);
+  assert.ok(btnC3, label + ": 3-hop reply chain c3 must mount suggest even though earlier u1 replied to ancestor c0");
+  assert.equal(btnC3.innerHTML.includes("ms-kbd"), true, label + ": c3 renders Tab badge while router is working");
+  assert.equal(T.tabTarget()?.entryId, "e96716", label + ": c3 is active Tab target");
+
+  // Even if knownEntries order places older u1 after c3, entryIdNum causality guard keeps c3 visible.
+  T.sync({ entries: [c0, u1, u2, c3], knownEntries: [c0, u2, c3, u1], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom8.get("e96716").msg), label + ": out-of-order older u1 cannot suppress newer c3 suggest");
+
+  // Pressing Tab from .viewer (tabindex=-1) fills c3 and focuses #super-input.
+  scroller.className = "viewer chatbg";
+  scroller.setAttribute("tabindex", "-1");
+  doc.activeElement = scroller;
+  const vTab = doc.dispatch("keydown", { key: "Tab", target: scroller });
+  assert.equal(vTab.defaultPrevented, true, label + ": .viewer Tab accepts c3 suggest");
+  assert.equal(inp.value, "生效了，Tab 直接上屏", label + ": .viewer Tab fills c3 text");
+  assert.equal(doc.activeElement, inp, label + ": .viewer Tab focuses #super-input");
+  inp.value = "";
+  inp.dispatch("input");
+
+  // A subsequent user reply AFTER c3 MUST still hide c3 suggest.
+  const u4 = { id: "e96719", role: "user", topic: "Mobile", text: "收到生效了", at: "2026-12-25T14:13:32Z" };
+  T.sync({ entries: [c0, u1, u2, c3, u4], knownEntries: [c0, u1, u2, c3, u4], onbActiveNow: false });
+  assert.equal(sgRowOf(dom8.get("e96716").msg), null, label + ": later same-topic u4 still hides c3 suggest");
+  getEl("#super-working").hidden = true;
+
+  // ── Case 9: When NO suggest is active, Tab from .viewer / body focuses #super-input instead of jumping to top history ──
+  assert.equal(T.tabTarget(), null, label + ": no active suggest in Case 9");
+  doc.activeElement = scroller;
+  const noSgViewerTab = doc.dispatch("keydown", { key: "Tab", target: scroller });
+  assert.equal(noSgViewerTab.defaultPrevented, true, label + ": no-suggest Tab on .viewer intercepted to avoid top-history scroll jump");
+  assert.equal(doc.activeElement, inp, label + ": no-suggest Tab on .viewer focuses #super-input");
+
+  // Second Tab from #super-input is NOT intercepted (zero focus trap).
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: inp }).defaultPrevented, false, label + ": no-suggest Tab on #super-input does not trap focus");
+
+  // No-suggest Tab on #topic-crumb button is NOT hijacked.
+  doc.activeElement = pinBtn;
+  assert.equal(doc.dispatch("keydown", { key: "Tab", target: pinBtn }).defaultPrevented, false, label + ": no-suggest Tab on topbar pill stays native");
 }
 
 (async () => {
