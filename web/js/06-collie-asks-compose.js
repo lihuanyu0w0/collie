@@ -2558,7 +2558,7 @@
           const pend = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) !== "ask") : [];
           const topicPend = activeThreadRoot && pend.length && filterTopicPending(pend, known, ti).length > 0;
           const seenT = new Set(), tail = talk[talk.length - 1];
-          outer: for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 5); i >= lo; i--) {
+          outer: for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 12); i >= lo; i--) {
             const e = talk[i];
             if (e.role !== "collie" || !e.id) continue;
             const tTop = topOf(e);
@@ -2576,11 +2576,11 @@
               if (kIdx >= 0 && k <= kIdx) continue;
               const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
               if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) continue outer;
-              if (!u.in_place && !u.re?.entry && !uTop) {
+              if (!u.in_place && !u.re?.entry && !uTop && !tTop) {
                 for (let p = talk.findIndex((x) => x === u || (u.id && x.id === u.id)) - 1; p >= i; p--) {
                   if (talk[p].role !== "collie") continue;
                   const pt = topOf(talk[p]);
-                  if (talk[p] === e || talk[p].id === e.id || (tTop ? pt === tTop : !pt)) continue outer;
+                  if (talk[p] === e || talk[p].id === e.id || !pt) continue outer;
                   break;
                 }
               }

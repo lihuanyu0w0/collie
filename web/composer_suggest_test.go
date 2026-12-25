@@ -506,7 +506,7 @@ async function runSuite(label, appSrc) {
 
   // ── Case 1: Mockup layout (replied hidden, unreplied visible, latest gets Tab), Tab adopt + zero-CLS receded + clear restore + send consume ──
   const e101 = { id: "e101", role: "collie", text: "Bench done.", topic: "Cache", suggest: "补进 README", at: "2026-12-25T10:00:00Z" };
-  const u101 = { id: "u101", role: "user", text: "Nice, update README.", at: "2026-12-25T10:00:10Z" };
+  const u101 = { id: "u101", role: "user", topic: "Cache", text: "Nice, update README.", at: "2026-12-25T10:00:10Z" };
   const e102 = { id: "e102", role: "collie", text: "Linux CI failed.", topic: "CI", suggest: "看看构建日志报错", at: "2026-12-25T10:01:00Z" };
   const e103 = { id: "e103", role: "collie", text: "Inline suggest ready.", topic: "UX", suggest: "先出个视觉草图对比看看", at: "2026-12-25T10:02:00Z" };
   const feed1 = [e101, u101, e102, e103];
@@ -602,12 +602,21 @@ async function runSuite(label, appSrc) {
   assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": busy router must NOT hide unreplied b1 suggest");
   assert.ok(sgBtnOf(dom3.get("b2").msg), label + ": busy router must NOT hide unreplied b2 suggest");
 
-  // Optimistic plain user reply after b2 hides b2 while keeping b1 visible & Tab-acceptable (auto-quoting b1 since b1 is non-tail!).
-  const optU = { id: "", _localId: "_p1", role: "user", text: "好，复跑 Beta", at: "2026-12-25T10:11:05Z" };
+  // Optimistic untopic/unquoted user message after explicit-topic b2 MUST NOT hide b2 or b1.
+  const optU = { id: "", _localId: "_p1", role: "user", text: "随便问一句别的", at: "2026-12-25T10:11:05Z" };
   T.pushPendingSay(optU);
   T.sync({ entries: [b1, b2, optU], knownEntries: [b1, b2, optU], onbActiveNow: false });
-  assert.equal(sgRowOf(dom3.get("b2").msg), null, label + ": plain reply hides immediately preceding b2");
-  assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": different-topic unreplied b1 survives busy + reply to b2");
+  assert.ok(sgBtnOf(dom3.get("b2").msg), label + ": untopic unquoted user msg must NOT hide explicit-topic b2 suggest");
+  assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": different-topic unreplied b1 survives busy + untopic msg");
+  assert.equal(sgBtnOf(dom3.get("b2").msg).classList.contains("is-latest"), true, label + ": b2 stays latest unreplied");
+  T.clearPendingSays();
+
+  // Explicit-topic b2 followed by same-topic user reply hides b2 while keeping b1 visible & Tab-acceptable (auto-quoting b1 since b1 is non-tail!).
+  const optBeta = { id: "", _localId: "_p2", role: "user", topic: "Beta", text: "好，复跑 Beta", at: "2026-12-25T10:11:06Z" };
+  T.pushPendingSay(optBeta);
+  T.sync({ entries: [b1, b2, optBeta], knownEntries: [b1, b2, optBeta], onbActiveNow: false });
+  assert.equal(sgRowOf(dom3.get("b2").msg), null, label + ": same-topic reply hides b2");
+  assert.ok(sgBtnOf(dom3.get("b1").msg), label + ": different-topic unreplied b1 survives busy + reply to Beta");
   assert.equal(sgBtnOf(dom3.get("b1").msg).classList.contains("is-latest"), true, label + ": b1 becomes latest unreplied");
   const b1Tab = inp.dispatch("keydown", { key: "Tab" });
   assert.equal(b1Tab.defaultPrevented, true, label + ": Tab accepts b1 while router is busy");
@@ -618,27 +627,47 @@ async function runSuite(label, appSrc) {
   T.setReply(null);
   T.clearPendingSays();
 
+  // Topicless collie suggest followed by untopic/unquoted user msg MUST hide immediately.
+  const tl1 = { id: "tl1", role: "collie", text: "Topicless reply.", suggest: "无话题建议", at: "2026-12-25T10:11:07Z" };
+  const tlU = { id: "", _localId: "_ptl", role: "user", text: "继续聊", at: "2026-12-25T10:11:08Z" };
+  const dom3tl = mountCollieDOM([tl1, tlU]);
+  T.setSup({ entries: [tl1], pending: [] });
+  T.sync({ entries: [tl1], knownEntries: [tl1], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom3tl.get("tl1").msg), label + ": topicless tl1 mounts suggest before reply");
+  T.pushPendingSay(tlU);
+  T.sync({ entries: [tl1, tlU], knownEntries: [tl1, tlU], onbActiveNow: false });
+  assert.equal(sgRowOf(dom3tl.get("tl1").msg), null, label + ": untopic unquoted user msg hides topicless tl1 suggest");
+  T.clearPendingSays();
+  // Re-mount b1/b2 DOM before in-place check below.
+  const dom3b = mountCollieDOM([b1, b2]);
+  T.setSup({ entries: [b1, b2], pending: [] });
+  T.sync({ entries: [b1, b2], knownEntries: [b1, b2], onbActiveNow: false });
+
   // In-place user comment on b1 hides b1 immediately.
   const inPlaceU = { id: "u_ip", role: "user", in_place: true, re: { entry: "b1" }, text: "评论一下", at: "2026-12-25T10:11:10Z" };
   T.sync({ entries: [b1, b2], knownEntries: [b1, b2, inPlaceU], onbActiveNow: false });
-  assert.equal(sgRowOf(dom3.get("b1").msg), null, label + ": in-place reply hides b1 suggest");
-  assert.ok(sgBtnOf(dom3.get("b2").msg), label + ": b2 unaffected by in-place comment on b1");
+  assert.equal(sgRowOf(dom3b.get("b1").msg), null, label + ": in-place reply hides b1 suggest");
+  assert.ok(sgBtnOf(dom3b.get("b2").msg), label + ": b2 unaffected by in-place comment on b1");
   getEl("#super-working").hidden = true;
 
-  // ── Case 4: Main chat recent-5 message window cap + same-topic dedup ──
+  // ── Case 4: Main chat recent-12 message window cap + same-topic dedup ──
   T.clearSup();
-  const w1 = { id: "w1", role: "collie", text: "Old 1", topic: "T1", suggest: "太老不显示", at: "2026-12-25T10:20:00Z" };
-  const w2 = { id: "w2", role: "collie", text: "In window 5", topic: "T2", suggest: "窗口内第 5 条", at: "2026-12-25T10:21:00Z" };
+  const w0 = { id: "w0", role: "collie", text: "Old 13th", topic: "T0", suggest: "太老不显示", at: "2026-12-25T10:19:00Z" };
+  const w1 = { id: "w1", role: "collie", text: "In window 12", topic: "T1", suggest: "窗口内第 12 条", at: "2026-12-25T10:20:00Z" };
+  const wMid = [];
+  for (let n = 1; n <= 7; n++) {
+    wMid.push({ id: "wm" + n, role: "collie", text: "Other " + n, topic: "Other" + n, at: "2026-12-25T10:20:0" + n + "Z" });
+  }
   const w3 = { id: "w3", role: "collie", text: "Same topic old", topic: "T3", suggest: "同话题旧建议", at: "2026-12-25T10:22:00Z" };
   const w4 = { id: "w4", role: "collie", text: "Same topic new", topic: "T3", suggest: "同话题新建议", at: "2026-12-25T10:23:00Z" };
   const w5 = { id: "w5", role: "collie", text: "Plain no suggest", topic: "T5", at: "2026-12-25T10:24:00Z" };
   const w6 = { id: "w6", role: "collie", text: "Latest msg", topic: "T6", suggest: "最新一条建议", at: "2026-12-25T10:25:00Z" };
-  const feed4 = [w1, w2, w3, w4, w5, w6];
+  const feed4 = [w0, w1, ...wMid, w3, w4, w5, w6];
   const dom4 = mountCollieDOM(feed4);
   T.setSup({ entries: feed4, pending: [] });
   T.sync({ entries: feed4, knownEntries: feed4, onbActiveNow: false });
-  assert.equal(sgRowOf(dom4.get("w1").msg), null, label + ": 6th-from-end w1 is outside recent-5 window");
-  assert.ok(sgBtnOf(dom4.get("w2").msg), label + ": 5th-from-end w2 is inside recent-5 window");
+  assert.equal(sgRowOf(dom4.get("w0").msg), null, label + ": 13th-from-end w0 is outside recent-12 window");
+  assert.ok(sgBtnOf(dom4.get("w1").msg), label + ": unreplied topic w1 survives 10 intervening msgs inside recent-12 window");
   assert.equal(sgRowOf(dom4.get("w3").msg), null, label + ": older same-topic w3 superseded by w4");
   assert.ok(sgBtnOf(dom4.get("w4").msg), label + ": newer same-topic w4 visible");
   assert.equal(sgRowOf(dom4.get("w5").msg), null, label + ": plain message w5 without suggest has no row");
