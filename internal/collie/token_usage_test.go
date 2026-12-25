@@ -42,7 +42,7 @@ func buildTestAgyStepMeta(unixSec int64) []byte {
 	return pbTestFieldBytes(1, ts)
 }
 
-func buildTestAgyGenMeta(inTok, outTok, cachedTok uint64, reqID string, stepIdx string) []byte {
+func buildTestAgyGenMetaWithModel(inTok, outTok, cachedTok uint64, reqID, stepIdx, slug19, display21, kvEnum string) []byte {
 	var f4 []byte
 	if inTok > 0 {
 		f4 = append(f4, pbTestFieldVarint(2, inTok)...)
@@ -58,13 +58,29 @@ func buildTestAgyGenMeta(inTok, outTok, cachedTok uint64, reqID string, stepIdx 
 	}
 	var f1 []byte
 	f1 = append(f1, pbTestFieldBytes(4, f4)...)
+	if slug19 != "" {
+		f1 = append(f1, pbTestFieldBytes(19, []byte(slug19))...)
+	}
+	if display21 != "" {
+		f1 = append(f1, pbTestFieldBytes(21, []byte(display21))...)
+	}
 	if stepIdx != "" {
 		var kv []byte
 		kv = append(kv, pbTestFieldBytes(1, []byte("last_step_index"))...)
 		kv = append(kv, pbTestFieldBytes(2, []byte(stepIdx))...)
 		f1 = append(f1, pbTestFieldBytes(20, kv)...)
 	}
+	if kvEnum != "" {
+		var kv []byte
+		kv = append(kv, pbTestFieldBytes(1, []byte("model_enum"))...)
+		kv = append(kv, pbTestFieldBytes(2, []byte(kvEnum))...)
+		f1 = append(f1, pbTestFieldBytes(20, kv)...)
+	}
 	return pbTestFieldBytes(1, f1)
+}
+
+func buildTestAgyGenMeta(inTok, outTok, cachedTok uint64, reqID string, stepIdx string) []byte {
+	return buildTestAgyGenMetaWithModel(inTok, outTok, cachedTok, reqID, stepIdx, "", "", "")
 }
 
 func createTestAgyDB(t *testing.T, dbPath string, steps map[int]int64, gens [][]byte) {
@@ -494,6 +510,360 @@ func TestQuotaAPITokenUsageOmittedWhenEmptyAndAggregatedMultiMachine(t *testing.
 	}
 }
 
+func TestTokenUsageByModelExtractionNormalizationAndConservation(t *testing.T) {
+	// 1. Model name normalization & deduplication rules
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", tokenModelUnknown},
+		{"   \t\n ", tokenModelUnknown},
+		{"<synthetic>", tokenModelUnknown},
+		{"unknown", tokenModelUnknown},
+		{"Other", tokenModelUnknown},
+		{"MODEL_PLACEHOLDER_M18", tokenModelUnknown},
+		{"MODEL_CLAUDE_SONNET_4_5", "claude-sonnet-4-5"},
+		{"claude-sonnet-4-5-20250929", "claude-sonnet-4-5"},
+		{"anthropic/claude-sonnet-4-5[1m]", "claude-sonnet-4-5"},
+		{"Claude Sonnet 4.5 (High)", "claude-sonnet-4-5"},
+		{"claude-opus-4-6[context=1m,effort=high,fast=false]", "claude-opus-4-6"},
+		{"claude-3.7-sonnet-20250219", "claude-3-7-sonnet"},
+		{"claude-3-7-sonnet-latest", "claude-3-7-sonnet"},
+		{"openai/gpt-5.4:high", "gpt-5.4"},
+		{"GPT-5.4 (Medium)", "gpt-5.4"},
+		{"gpt-4o-2024-08-06", "gpt-4o"},
+		{"google/gemini-2.5-pro", "gemini-2.5-pro"},
+		{"Gemini 2.5 Pro (High)", "gemini-2.5-pro"},
+		{`["vendor","o4-mini"]`, "o4-mini"},
+	}
+	for _, tc := range cases {
+		if got := normalizeTokenModelName(tc.in); got != tc.want {
+			t.Fatalf("normalizeTokenModelName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// 2. Multi-engine per-model extraction across Claude, Codex, Antigravity, and Bridge
+	home := t.TempDir()
+	collieDir := filepath.Join(home, ".collie")
+	cacheDir := filepath.Join(collieDir, "cache")
+	claudeDir := filepath.Join(home, ".claude")
+	codexDir := filepath.Join(home, ".codex")
+	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
+	todayTS := now.Add(-30 * time.Minute)
+	twoDaysAgoTS := now.AddDate(0, 0, -2)
+
+	// Claude: dated snapshot + bracket variant normalize to claude-sonnet-4-5; missing model -> unknown
+	claudeProj := filepath.Join(claudeDir, "projects", "p1")
+	if err := os.MkdirAll(claudeProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claudeFile := filepath.Join(claudeProj, "s.jsonl")
+	claudeLines := strings.Join([]string{
+		`{"type":"assistant","timestamp":"` + todayTS.Format(time.RFC3339) + `","requestId":"r1","message":{"id":"m1","model":"claude-sonnet-4-5-20250929","usage":{"input_tokens":1000,"output_tokens":200}}}`,
+		`{"type":"assistant","timestamp":"` + todayTS.Add(time.Second).Format(time.RFC3339) + `","requestId":"r1","message":{"id":"m1","model":"claude-sonnet-4-5-20250929","usage":{"input_tokens":1000,"output_tokens":500}}}`,
+		`{"type":"assistant","timestamp":"` + twoDaysAgoTS.Format(time.RFC3339) + `","requestId":"r2","message":{"id":"m2","model":"anthropic/claude-sonnet-4-5[1m]","usage":{"input_tokens":2000,"output_tokens":500}}}`,
+		`{"type":"assistant","timestamp":"` + todayTS.Add(2*time.Second).Format(time.RFC3339) + `","requestId":"r3","message":{"id":"m3","usage":{"input_tokens":300,"output_tokens":100}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(claudeFile, []byte(claudeLines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(claudeFile, todayTS, todayTS)
+
+	// Codex: turn_context switches mid-session from gpt-5.4 -> o4-mini
+	codexSess := filepath.Join(codexDir, "sessions", "2026", "12", "25")
+	if err := os.MkdirAll(codexSess, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexFile := filepath.Join(codexSess, "rollout-2026-12-25T10-00-00-xyz.jsonl")
+	codexLines := strings.Join([]string{
+		`{"type":"turn_context","timestamp":"` + twoDaysAgoTS.Format(time.RFC3339) + `","payload":{"model":"openai/gpt-5.4:high"}}`,
+		`{"type":"event_msg","timestamp":"` + twoDaysAgoTS.Format(time.RFC3339) + `","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":3000},"last_token_usage":{"total_tokens":3000}}}}`,
+		`{"type":"turn_context","timestamp":"` + todayTS.Format(time.RFC3339) + `","payload":{"model":"o4-mini"}}`,
+		`{"type":"event_msg","timestamp":"` + todayTS.Format(time.RFC3339) + `","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":4200},"last_token_usage":{"total_tokens":1200}}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(codexFile, []byte(codexLines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(codexFile, todayTS, todayTS)
+
+	// Antigravity: f1.19 canonical slug + f1.21 display fallback + placeholder fallback -> unknown
+	agyDB := filepath.Join(home, ".gemini", "antigravity-cli", "conversations", "conv-models.db")
+	createTestAgyDB(t, agyDB,
+		map[int]int64{
+			0: twoDaysAgoTS.Unix(),
+			2: todayTS.Unix(),
+		},
+		[][]byte{
+			// 2d ago: f1.19 = gemini-2.5-pro -> 2200
+			buildTestAgyGenMetaWithModel(1500, 500, 200, "req-a1", "0", "gemini-2.5-pro", "Gemini 2.5 Pro (High)", "MODEL_PLACEHOLDER_M1"),
+			// today: f1.19 absent, f1.21 = "Gemini 2.5 Pro (Medium)" -> collapses to gemini-2.5-pro -> 800
+			buildTestAgyGenMetaWithModel(600, 200, 0, "req-a2", "2", "", "Gemini 2.5 Pro (Medium)", "MODEL_PLACEHOLDER_M1"),
+			// today: only placeholder enum -> unknown -> 250
+			buildTestAgyGenMetaWithModel(200, 50, 0, "req-a3", "2", "", "", "MODEL_PLACEHOLDER_M99"),
+		},
+	)
+	_ = os.Chtimes(agyDB, todayTS, todayTS)
+
+	// Bridge: one file with object model + session-level model carry-over, and
+	// a separate legacy file with no model metadata (-> unknown).
+	bridgeDir := filepath.Join(collieDir, "transcripts", "acp")
+	if err := os.MkdirAll(bridgeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bridgeFile := filepath.Join(bridgeDir, "b1.jsonl")
+	bridgeLines := strings.Join([]string{
+		`{"type":"usage","ts":` + strconvFormatInt64(todayTS.UnixMilli()) + `,"model":{"id":"claude-opus-4-6"},"used":600}`,
+		`{"type":"usage","ts":` + strconvFormatInt64(todayTS.Add(time.Minute).UnixMilli()) + `,"used":300}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(bridgeFile, []byte(bridgeLines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(bridgeFile, todayTS, todayTS)
+	bridgeLegacyFile := filepath.Join(bridgeDir, "b2-nomodel.jsonl")
+	if err := os.WriteFile(bridgeLegacyFile, []byte(`{"type":"usage","ts":`+strconvFormatInt64(twoDaysAgoTS.UnixMilli())+`,"used":350}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(bridgeLegacyFile, todayTS, todayTS)
+
+	roots := tokenUsageRoots{
+		home:            home,
+		collieDir:       collieDir,
+		cacheDir:        cacheDir,
+		codexHome:       codexDir,
+		claudeConfigDir: claudeDir,
+	}
+	col := newTokenUsageCollector(func() tokenUsageRoots { return roots }, func() time.Time { return now })
+	got := col.Refresh(context.Background())
+	if got == nil {
+		t.Fatal("expected non-nil QuotaTokenUsage")
+	}
+
+	// Expected per-model totals:
+	// claude-sonnet-4-5: today=1500, week=4000
+	// gemini-2.5-pro:    today=800,  week=3000
+	// gpt-5.4:           today=0,    week=3000
+	// o4-mini:           today=1200, week=1200
+	// unknown:           today=650 (400 claude + 250 agy), week=1000 (+350 bridge 2d ago)
+	// claude-opus-4-6:   today=900,  week=900
+	// Totals: today = 5050, week = 13100
+	if got.TodayTokens != 5050 || got.WeekTokens != 13100 {
+		t.Fatalf("totals = (today=%d, week=%d), want (5050, 13100)", got.TodayTokens, got.WeekTokens)
+	}
+
+	// Check descending order, uniqueness, non-empty keys, and exact conservation
+	seen := map[string]bool{}
+	var sumToday, sumWeek int64
+	for i, m := range got.Models {
+		if m.Model == "" {
+			t.Fatalf("model[%d] has empty key", i)
+		}
+		if seen[m.Model] {
+			t.Fatalf("duplicate model key %q", m.Model)
+		}
+		seen[m.Model] = true
+		if m.TodayTokens < 0 || m.WeekTokens < 0 {
+			t.Fatalf("negative tokens on %+v", m)
+		}
+		if i > 0 && got.Models[i-1].WeekTokens < m.WeekTokens {
+			t.Fatalf("models not sorted descending by week_tokens: %+v", got.Models)
+		}
+		sumToday += m.TodayTokens
+		sumWeek += m.WeekTokens
+	}
+	if sumToday != got.TodayTokens || sumWeek != got.WeekTokens {
+		t.Fatalf("model conservation failed: sum=(%d,%d) vs totals=(%d,%d)", sumToday, sumWeek, got.TodayTokens, got.WeekTokens)
+	}
+	if got.Models[0].Model != "claude-sonnet-4-5" || got.Models[0].TodayTokens != 1500 || got.Models[0].WeekTokens != 4000 {
+		t.Fatalf("top model = %+v, want claude-sonnet-4-5 (1500, 4000)", got.Models[0])
+	}
+
+	// 3. Top 5 + other folding conservation (6 models in week -> 5 + other; 5 models in today -> 5, no other)
+	weekTop := aggregateTopTokenModels(got.Models, got.WeekTokens, "week", 5)
+	if len(weekTop) != 6 || !weekTop[5].IsOther || weekTop[5].Tokens != 900 {
+		t.Fatalf("weekTop = %+v, want 5 models + trailing other=900", weekTop)
+	}
+	var weekTopSum int64
+	for _, b := range weekTop {
+		weekTopSum += b.Tokens
+	}
+	if weekTopSum != got.WeekTokens {
+		t.Fatalf("weekTop conservation failed: %d != %d", weekTopSum, got.WeekTokens)
+	}
+
+	todayTop := aggregateTopTokenModels(got.Models, got.TodayTokens, "today", 5)
+	if len(todayTop) != 5 {
+		t.Fatalf("todayTop len = %d, want 5 (no other row): %+v", len(todayTop), todayTop)
+	}
+	if todayTop[0].Model != "claude-sonnet-4-5" || todayTop[1].Model != "o4-mini" {
+		t.Fatalf("todayTop independent ordering wrong: %+v", todayTop)
+	}
+	var todayTopSum int64
+	for _, b := range todayTop {
+		if b.IsOther {
+			t.Fatalf("todayTop must not emit other bucket for <=5 models: %+v", todayTop)
+		}
+		todayTopSum += b.Tokens
+	}
+	if todayTopSum != got.TodayTokens {
+		t.Fatalf("todayTop conservation failed: %d != %d", todayTopSum, got.TodayTokens)
+	}
+}
+
+func TestTokenUsageTop5AndOtherConservationEdgeCases(t *testing.T) {
+	// 8 models with different today vs 7d leaders
+	models := []QuotaModelTokenUsage{
+		{Model: "m1", TodayTokens: 100, WeekTokens: 8000},
+		{Model: "m2", TodayTokens: 200, WeekTokens: 7000},
+		{Model: "m3", TodayTokens: 300, WeekTokens: 6000},
+		{Model: "m4", TodayTokens: 400, WeekTokens: 5000},
+		{Model: "m5", TodayTokens: 500, WeekTokens: 4000},
+		{Model: "m6", TodayTokens: 600, WeekTokens: 3000},
+		{Model: "m7", TodayTokens: 9000, WeekTokens: 2000}, // #1 today, #7 in 7d
+		{Model: "m8", TodayTokens: 50, WeekTokens: 1000},
+	}
+	todayBuckets := aggregateTopTokenModels(models, 11150, "today", 5)
+	if len(todayBuckets) != 6 || todayBuckets[0].Model != "m7" || todayBuckets[0].Tokens != 9000 || !todayBuckets[5].IsOther || todayBuckets[5].Tokens != 350 {
+		t.Fatalf("unexpected todayBuckets: %+v", todayBuckets)
+	}
+	weekBuckets := aggregateTopTokenModels(models, 36000, "week", 5)
+	if len(weekBuckets) != 6 || weekBuckets[0].Model != "m1" || !weekBuckets[5].IsOther || weekBuckets[5].Tokens != 6000 {
+		t.Fatalf("unexpected weekBuckets: %+v", weekBuckets)
+	}
+	var sumT, sumW int64
+	for _, b := range todayBuckets {
+		sumT += b.Tokens
+	}
+	for _, b := range weekBuckets {
+		sumW += b.Tokens
+	}
+	if sumT != 11150 || sumW != 36000 {
+		t.Fatalf("conservation failed: sumT=%d sumW=%d", sumT, sumW)
+	}
+
+	// Empty models list -> nil (never fabricates 100% unknown)
+	if got := aggregateTopTokenModels(nil, 5000, "today", 5); got != nil {
+		t.Fatalf("expected nil for empty models, got %+v", got)
+	}
+
+	// Multi-machine merge: one peer with models + one legacy peer without models -> residual attributed to unknown
+	merged := mergeQuotaTokenUsage(
+		&QuotaTokenUsage{
+			TodayTokens: 1000,
+			WeekTokens:  4000,
+			Models: []QuotaModelTokenUsage{
+				{Model: "claude-sonnet-4-5", TodayTokens: 1000, WeekTokens: 4000},
+			},
+		},
+		&QuotaTokenUsage{
+			TodayTokens: 500,
+			WeekTokens:  2000,
+		},
+	)
+	if merged == nil || merged.TodayTokens != 1500 || merged.WeekTokens != 6000 || len(merged.Models) != 2 {
+		t.Fatalf("unexpected mixed-version merge: %+v", merged)
+	}
+	if merged.Models[1].Model != tokenModelUnknown || merged.Models[1].TodayTokens != 500 || merged.Models[1].WeekTokens != 2000 {
+		t.Fatalf("expected legacy peer residual in unknown: %+v", merged.Models)
+	}
+
+	// Multi-machine merge where neither peer has models -> keeps Models nil
+	legacyMerged := mergeQuotaTokenUsage(
+		&QuotaTokenUsage{TodayTokens: 100, WeekTokens: 200},
+		&QuotaTokenUsage{TodayTokens: 300, WeekTokens: 400},
+	)
+	if legacyMerged == nil || legacyMerged.TodayTokens != 400 || legacyMerged.WeekTokens != 600 || len(legacyMerged.Models) != 0 {
+		t.Fatalf("expected nil Models for legacy-only merge, got %+v", legacyMerged)
+	}
+}
+
+func TestTokenUsageLegacyDiskCacheCompatAndUpgrade(t *testing.T) {
+	home := t.TempDir()
+	collieDir := filepath.Join(home, ".collie")
+	cacheDir := filepath.Join(collieDir, "cache")
+	claudeProj := filepath.Join(home, ".claude", "projects", "demo")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(claudeProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC)
+	todayTS := now.Add(-15 * time.Minute)
+	todayKey := now.Format("2006-01-02")
+
+	// Write a real Claude transcript file on disk
+	claudeFile := filepath.Join(claudeProj, "legacy.jsonl")
+	line := `{"type":"assistant","timestamp":"` + todayTS.Format(time.RFC3339) + `","requestId":"rq1","message":{"id":"mg1","model":"claude-sonnet-4-5-20250929","usage":{"input_tokens":1200,"output_tokens":300}}}` + "\n"
+	if err := os.WriteFile(claudeFile, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(claudeFile, todayTS, todayTS)
+	fi, err := os.Stat(claudeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a legacy v1 cache/token-usage.json (days only, NO models field, fresh updated_at)
+	legacyCache := map[string]any{
+		"version":    1,
+		"updated_at": now.Add(-10 * time.Second).UTC().Format(time.RFC3339),
+		"files": map[string]any{
+			tokenFileCacheKey("claude", claudeFile): map[string]any{
+				"size": fi.Size(),
+				"mod":  fi.ModTime().UnixNano(),
+				"days": map[string]int64{todayKey: 1500},
+			},
+		},
+	}
+	raw, _ := json.Marshal(legacyCache)
+	if err := os.WriteFile(filepath.Join(cacheDir, "token-usage.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	roots := tokenUsageRoots{
+		home:            home,
+		collieDir:       collieDir,
+		cacheDir:        cacheDir,
+		claudeConfigDir: filepath.Join(home, ".claude"),
+	}
+	col := newTokenUsageCollector(func() tokenUsageRoots { return roots }, func() time.Time { return now })
+
+	// 1. Cold Cached() loads legacy v1 cache immediately at 0ms with exact totals & nil Models
+	cold := col.Cached(now)
+	if cold == nil || cold.TodayTokens != 1500 || cold.WeekTokens != 1500 || len(cold.Models) != 0 {
+		t.Fatalf("legacy cold Cached() = %+v, want today=1500 week=1500 models=nil", cold)
+	}
+
+	// 2. GetNonBlocking detects legacy unmodeled entry even inside TTL, upgrades in background, and calls onUpdated
+	updatedCh := make(chan struct{}, 1)
+	imm := col.GetNonBlocking(now, func() {
+		select {
+		case updatedCh <- struct{}{}:
+		default:
+		}
+	})
+	if imm == nil || imm.TodayTokens != 1500 {
+		t.Fatalf("immediate GetNonBlocking = %+v, want today=1500", imm)
+	}
+	select {
+	case <-updatedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for legacy cache model backfill notification")
+	}
+	after := col.Cached(now)
+	if after == nil || after.TodayTokens != 1500 || len(after.Models) != 1 || after.Models[0].Model != "claude-sonnet-4-5" {
+		t.Fatalf("upgraded Cached() = %+v, want 1 model claude-sonnet-4-5", after)
+	}
+
+	// 3. Synthetic disk cache containing models reloads cleanly at 0ms in a fresh collector
+	colReload := newTokenUsageCollector(func() tokenUsageRoots { return roots }, func() time.Time { return now })
+	reloaded := colReload.Cached(now)
+	if reloaded == nil || reloaded.TodayTokens != 1500 || len(reloaded.Models) != 1 || reloaded.Models[0].Model != "claude-sonnet-4-5" {
+		t.Fatalf("reloaded Cached() = %+v, want persisted model breakdown", reloaded)
+	}
+}
+
 func TestWebQuotaTokenFooterContracts(t *testing.T) {
 	requireNode(t)
 	script := `
@@ -512,16 +882,39 @@ const demoI18nSrc = fs.readFileSync("docs/demo/i18n.js", "utf8");
 const goTokSrc = fs.readFileSync("internal/collie/token_usage.go", "utf8");
 
 // 1. Static HTML / CSS / Demo sync / Open-source cleanliness contracts
-assert.ok(htmlSrc.includes('id="qp-usage-row"') && htmlSrc.includes('id="qp-usage-summary"') && htmlSrc.includes('id="qp-usage-link"'), "web/index.html must include quota footer usage row & link");
-assert.ok(demoHtmlSrc.includes('id="qp-usage-row"') && demoJsSrc.includes("formatCompactTokens") && demoCssSrc.includes(".qp-usage-row") && demoI18nSrc.includes("quota.usageBoth"), "docs/demo must be synced with quota token footer");
+assert.ok(
+  htmlSrc.includes('id="qp-usage-row"') &&
+  htmlSrc.includes('id="qp-usage-toggle"') &&
+  htmlSrc.includes('id="qp-usage-summary"') &&
+  htmlSrc.includes('id="qp-usage-detail"') &&
+  htmlSrc.includes('id="qp-usage-tabs"') &&
+  htmlSrc.includes('id="qp-usage-models"') &&
+  htmlSrc.includes('id="qp-usage-link"'),
+  "web/index.html must include quota footer usage toggle, collapsible model detail & link"
+);
+assert.ok(
+  demoHtmlSrc.includes('id="qp-usage-detail"') &&
+  demoJsSrc.includes("buildTokenModelBreakdown") &&
+  demoCssSrc.includes(".qp-usage-detail") &&
+  demoI18nSrc.includes("quota.usageOtherModels"),
+  "docs/demo must be synced with quota token model breakdown"
+);
 
-assert.ok(cssSrc.includes(".qp-usage-row") && cssSrc.includes(".qp-usage-link") && cssSrc.includes("font-variant-numeric: tabular-nums"), "quota.css must style usage footer row with tabular-nums");
-assert.ok(cssSrc.includes(".qp-usage-link:focus-visible") && cssSrc.includes("min-block-size: 24px"), "usage link must have :focus-visible ring and >=24px target size");
+assert.ok(cssSrc.includes(".qp-usage-row") && cssSrc.includes(".qp-usage-toggle") && cssSrc.includes(".qp-usage-detail") && cssSrc.includes("font-variant-numeric: tabular-nums"), "quota.css must style usage footer row & breakdown with tabular-nums");
+assert.ok(cssSrc.includes(".qp-usage-link:focus-visible") && cssSrc.includes(".qp-usage-toggle:focus-visible") && cssSrc.includes(".qp-usage-tab:focus-visible") && cssSrc.includes("min-block-size: 24px"), "usage controls must have :focus-visible ring and >=24px target size");
+assert.ok(cssSrc.includes("@starting-style") && cssSrc.includes("translate3d(0, -4px, 0)") && cssSrc.includes("prefers-reduced-motion: reduce"), "breakdown disclosure must use pure GPU transition with reduced-motion guard");
 assert.ok(cssSrc.includes("forced-colors: active") && cssSrc.includes("color: LinkText"), "usage link must support forced-colors mode");
 assert.ok(cssSrc.includes("prefers-contrast: more"), "usage footer must reinforce contrast for prefers-contrast: more");
+assert.ok(htmlSrc.includes('class="qp-usage-caret"') && htmlSrc.includes("<svg"), "disclosure caret must be monochrome inline SVG");
 
-// Bilingual parity for new i18n keys
-for (const k of ["quota.usageBoth", "quota.usageToday", "quota.usageWeek", "quota.usageLinkTitle"]) {
+// Bilingual parity for all quota usage i18n keys
+for (const k of [
+  "quota.usageBoth", "quota.usageToday", "quota.usageWeek", "quota.usageLinkTitle",
+  "quota.usageExpandHint", "quota.usageCollapseHint", "quota.usagePeriodAria",
+  "quota.usagePeriodToday", "quota.usagePeriodWeek", "quota.usageTotalCompact",
+  "quota.usageOtherModels", "quota.usageUnknownModel", "quota.usageNoModelData",
+  "quota.usageEmptyToday", "quota.usageEmptyWeek",
+]) {
   assert.strictEqual(i18nSrc.split('"' + k + '":').length - 1, 2, "i18n.js must define both zh and en for " + k);
 }
 
@@ -585,12 +978,32 @@ const dict = {
     "quota.usageToday": "今日 {today} tok",
     "quota.usageWeek": "7日 {week} tok",
     "quota.usageLinkTitle": "打开 {name}",
+    "quota.usageExpandHint": "展开按模型用量明细",
+    "quota.usageCollapseHint": "收起按模型用量明细",
+    "quota.usagePeriodToday": "今日",
+    "quota.usagePeriodWeek": "7日",
+    "quota.usageTotalCompact": "{tokens} tok",
+    "quota.usageOtherModels": "其余",
+    "quota.usageUnknownModel": "未知模型",
+    "quota.usageNoModelData": "暂无按模型明细",
+    "quota.usageEmptyToday": "今日暂无用量",
+    "quota.usageEmptyWeek": "7日暂无用量",
   },
   en: {
     "quota.usageBoth": "Today {today} · 7d {week} tok",
     "quota.usageToday": "Today {today} tok",
     "quota.usageWeek": "7d {week} tok",
     "quota.usageLinkTitle": "Open {name}",
+    "quota.usageExpandHint": "Show token usage by model",
+    "quota.usageCollapseHint": "Hide token usage by model",
+    "quota.usagePeriodToday": "Today",
+    "quota.usagePeriodWeek": "7d",
+    "quota.usageTotalCompact": "{tokens} tok",
+    "quota.usageOtherModels": "Other",
+    "quota.usageUnknownModel": "Unknown",
+    "quota.usageNoModelData": "Model breakdown unavailable",
+    "quota.usageEmptyToday": "No usage today",
+    "quota.usageEmptyWeek": "No usage in 7d",
   },
 };
 const ctx = {
@@ -721,6 +1134,116 @@ Q.onEvent({
 assert.strictEqual(getEl("#qp-usage-summary").textContent, "今日 12M · 7日 52M tok");
 assert.strictEqual(getEl("#qp-usage-link").hidden, false);
 assert.strictEqual(getEl("#qp-usage-link-name").textContent, "Stats Deck");
+
+// State 6: buildTokenModelBreakdown pure logic (Top 5 + other, conservation, 0 negative/NaN, <1% floor)
+const bd7 = Q.buildTokenModelBreakdown({
+  today_tokens: 10000,
+  week_tokens: 100000,
+  models: [
+    { model: "claude-sonnet-4-5", today_tokens: 4000, week_tokens: 30000 },
+    { model: "gpt-5.4", today_tokens: 2500, week_tokens: 25000 },
+    { model: "gemini-2.5-pro", today_tokens: 1500, week_tokens: 15000 },
+    { model: "claude-opus-4-6", today_tokens: 900, week_tokens: 12000 },
+    { model: "o4-mini", today_tokens: 600, week_tokens: 8000 },
+    { model: "claude-haiku-4-5", today_tokens: 470, week_tokens: 6000 },
+    { model: "", today_tokens: 30, week_tokens: 4000 },
+    { model: "bad-neg", today_tokens: -50, week_tokens: NaN },
+  ],
+}, "today", 5);
+assert.strictEqual(bd7.hasModels, true);
+assert.strictEqual(bd7.total, 10000);
+assert.strictEqual(bd7.items.length, 6, "Top 5 + 其余");
+assert.strictEqual(bd7.items[0].model, "claude-sonnet-4-5");
+assert.strictEqual(bd7.items[0].pctText, "40%");
+assert.strictEqual(bd7.items[5].isOther, true);
+assert.strictEqual(bd7.items[5].tokens, 500);
+assert.strictEqual(bd7.items[5].pctText, "5%");
+assert.strictEqual(bd7.items.reduce((a, b) => a + b.tokens, 0), 10000, "today breakdown total conservation");
+assert.strictEqual(Q.formatTokenSharePct(20, 10000), "<1%");
+assert.strictEqual(Q.formatTokenSharePct(NaN, 10000), "0%");
+
+// State 7: Interactive expand -> switch Today/7d -> keyboard switch -> collapse -> close reset
+Q.onEvent({
+  updated_at: "2026-12-06T10:02:00Z",
+  agents: [baseAgent],
+  token_usage: {
+    today_tokens: 10000,
+    week_tokens: 100000,
+    models: [
+      { model: "claude-sonnet-4-5", today_tokens: 4000, week_tokens: 20000 },
+      { model: "gpt-5.4", today_tokens: 2500, week_tokens: 45000 },
+      { model: "gemini-2.5-pro", today_tokens: 1500, week_tokens: 15000 },
+      { model: "claude-opus-4-6", today_tokens: 900, week_tokens: 8000 },
+      { model: "o4-mini", today_tokens: 600, week_tokens: 6000 },
+      { model: "claude-haiku-4-5", today_tokens: 500, week_tokens: 6000 },
+    ],
+  },
+});
+// Default collapsed: zero bloat
+assert.strictEqual(getEl("#qp-usage-detail").hidden, true);
+assert.strictEqual(getEl("#qp-usage-toggle").getAttribute("aria-expanded"), "false");
+
+// Click toggle -> expands in-place showing Today (claude-sonnet-4-5 #1, plus 其余)
+getEl("#qp-usage-toggle").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-detail").hidden, false);
+assert.strictEqual(getEl("#qp-usage-toggle").getAttribute("aria-expanded"), "true");
+assert.strictEqual(getEl("#qp-usage-tab-today").getAttribute("aria-selected"), "true");
+assert.strictEqual(getEl("#qp-usage-tab-week").getAttribute("aria-selected"), "false");
+assert.strictEqual(getEl("#qp-usage-detail-total").textContent, "10K tok");
+assert.ok(getEl("#qp-usage-models").innerHTML.indexOf("claude-sonnet-4-5") < getEl("#qp-usage-models").innerHTML.indexOf("gpt-5.4"), "Today must rank claude-sonnet-4-5 ahead of gpt-5.4");
+assert.ok(getEl("#qp-usage-models").innerHTML.includes("其余"), "6 models must fold into 其余");
+
+// Switch to 7d -> gpt-5.4 becomes #1
+getEl("#qp-usage-tab-week").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-tab-today").getAttribute("aria-selected"), "false");
+assert.strictEqual(getEl("#qp-usage-tab-week").getAttribute("aria-selected"), "true");
+assert.strictEqual(getEl("#qp-usage-detail-total").textContent, "100K tok");
+assert.ok(getEl("#qp-usage-models").innerHTML.indexOf("gpt-5.4") < getEl("#qp-usage-models").innerHTML.indexOf("claude-sonnet-4-5"), "7d must rank gpt-5.4 ahead of claude-sonnet-4-5");
+
+// Keyboard ArrowLeft returns to Today
+getEl("#qp-usage-tabs").dispatch("keydown", { key: "ArrowLeft" });
+assert.strictEqual(getEl("#qp-usage-tab-today").getAttribute("aria-selected"), "true");
+
+// Click toggle again -> collapses cleanly
+getEl("#qp-usage-toggle").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-detail").hidden, true);
+assert.strictEqual(getEl("#qp-usage-toggle").getAttribute("aria-expanded"), "false");
+
+// Expand then close popover -> next open resets to collapsed
+getEl("#qp-usage-toggle").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-detail").hidden, false);
+Q.close();
+assert.strictEqual(getEl("#qp-usage-detail").hidden, true);
+assert.strictEqual(getEl("#qp-usage-toggle").getAttribute("aria-expanded"), "false");
+
+// State 8: Fallback when no model data (legacy cache) -> never blank, never fabricates numbers
+Q.open(getEl("#nav-quota"));
+Q.onEvent({
+  updated_at: "2026-12-06T10:03:00Z",
+  agents: [baseAgent],
+  token_usage: { today_tokens: 2000, week_tokens: 9000 },
+});
+getEl("#qp-usage-toggle").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-detail").hidden, false);
+assert.ok(getEl("#qp-usage-models").innerHTML.includes("暂无按模型明细"), "legacy payload without models must render fallback copy");
+
+// State 9: today=0 & week>0 auto-selects 7d on expand, and shows clean empty copy if switched to Today
+Q.close();
+Q.open(getEl("#nav-quota"));
+Q.onEvent({
+  updated_at: "2026-12-06T10:04:00Z",
+  agents: [baseAgent],
+  token_usage: {
+    today_tokens: 0,
+    week_tokens: 5000,
+    models: [{ model: "gpt-5.4", today_tokens: 0, week_tokens: 5000 }],
+  },
+});
+getEl("#qp-usage-toggle").dispatch("click");
+assert.strictEqual(getEl("#qp-usage-tab-week").getAttribute("aria-selected"), "true");
+assert.ok(getEl("#qp-usage-models").innerHTML.includes("gpt-5.4"));
+getEl("#qp-usage-tab-today").dispatch("click");
+assert.ok(getEl("#qp-usage-models").innerHTML.includes("今日暂无用量"));
 `
 	runNodeScript(t, script)
 }

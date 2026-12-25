@@ -65,29 +65,204 @@
     return fmt(n / 1e9, "B");
   }
 
+  const TOKEN_MODEL_UNKNOWN = "unknown";
+  const TOKEN_MODEL_TOP_N = 5;
+
+  function normalizeTokenModelKey(raw) {
+    let s = String(raw ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!s) return TOKEN_MODEL_UNKNOWN;
+    if (s.startsWith("<") && s.endsWith(">")) return TOKEN_MODEL_UNKNOWN;
+    const slash = s.lastIndexOf("/");
+    if (slash >= 0) {
+      const tail = s.slice(slash + 1).trim();
+      if (tail) s = tail;
+    }
+    s = s.replace(/\[[^\]]*\]/g, "").trim();
+    s = s.replace(/\s*\(\s*(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*\)\s*$/i, "").trim();
+    s = s.replace(/:(?:xhigh|high|medium|low|minimal|max|auto|thinking)\s*$/i, "").trim();
+    if (/^model_placeholder(?:_|$)/i.test(s)) return TOKEN_MODEL_UNKNOWN;
+    if (/^model_/i.test(s)) s = s.slice(6);
+    s = s.toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+    s = s.replace(/^(claude-(?:opus|sonnet|haiku)-)(\d+)\.(\d+)/, "$1$2-$3");
+    s = s.replace(/^(claude-)(\d+)\.(\d+)(-(?:opus|sonnet|haiku))/, "$1$2-$3$4");
+    s = s.replace(/-(?:20\d{2})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, "");
+    s = s.replace(/-(?:20\d{2})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/, "");
+    s = s.replace(/-latest$/, "").replace(/^[-.]+|[-.]+$/g, "");
+    if (!s || /^(?:unknown|other|others|none|null|n\/a|na|default|auto)$/.test(s)) {
+      return TOKEN_MODEL_UNKNOWN;
+    }
+    return s.length > 80 ? s.slice(0, 80).replace(/[-.]+$/, "") || TOKEN_MODEL_UNKNOWN : s;
+  }
+
+  function sortNormalizedTokenModels(list) {
+    return list.sort((a, b) => {
+      if (b.week_tokens !== a.week_tokens) return b.week_tokens - a.week_tokens;
+      if (b.today_tokens !== a.today_tokens) return b.today_tokens - a.today_tokens;
+      const aUnk = a.model === TOKEN_MODEL_UNKNOWN;
+      const bUnk = b.model === TOKEN_MODEL_UNKNOWN;
+      if (aUnk !== bUnk) return aUnk ? 1 : -1;
+      return a.model < b.model ? -1 : a.model > b.model ? 1 : 0;
+    });
+  }
+
   function normalizeTokenUsage(raw) {
     if (!raw || typeof raw !== "object") return null;
     const today = Number(raw.today_tokens);
     const week = Number(raw.week_tokens);
     const t = Number.isFinite(today) && today > 0 ? Math.round(today) : 0;
     const w = Number.isFinite(week) && week > 0 ? Math.round(week) : 0;
-    if (t <= 0 && w <= 0) return null;
-    return { today_tokens: t, week_tokens: w };
+
+    let models = null;
+    let sumToday = 0;
+    let sumWeek = 0;
+    if (Array.isArray(raw.models) && raw.models.length > 0) {
+      const merged = new Map();
+      for (const item of raw.models) {
+        if (!item || typeof item !== "object") continue;
+        const mtRaw = Number(item.today_tokens);
+        const mwRaw = Number(item.week_tokens);
+        const mt = Number.isFinite(mtRaw) && mtRaw > 0 ? Math.round(mtRaw) : 0;
+        const mw = Number.isFinite(mwRaw) && mwRaw > 0 ? Math.round(mwRaw) : 0;
+        if (mt <= 0 && mw <= 0) continue;
+        const key = normalizeTokenModelKey(item.model);
+        const cur = merged.get(key) || { model: key, today_tokens: 0, week_tokens: 0 };
+        cur.today_tokens += mt;
+        cur.week_tokens += mw;
+        merged.set(key, cur);
+        sumToday += mt;
+        sumWeek += mw;
+      }
+      if (merged.size > 0) {
+        if (t > sumToday) {
+          const cur = merged.get(TOKEN_MODEL_UNKNOWN) || { model: TOKEN_MODEL_UNKNOWN, today_tokens: 0, week_tokens: 0 };
+          cur.today_tokens += (t - sumToday);
+          merged.set(TOKEN_MODEL_UNKNOWN, cur);
+          sumToday = t;
+        }
+        if (w > sumWeek) {
+          const cur = merged.get(TOKEN_MODEL_UNKNOWN) || { model: TOKEN_MODEL_UNKNOWN, today_tokens: 0, week_tokens: 0 };
+          cur.week_tokens += (w - sumWeek);
+          merged.set(TOKEN_MODEL_UNKNOWN, cur);
+          sumWeek = w;
+        }
+        models = sortNormalizedTokenModels([...merged.values()]);
+      }
+    }
+
+    const effToday = Math.max(t, sumToday);
+    const effWeek = Math.max(w, sumWeek);
+    if (effToday <= 0 && effWeek <= 0) return null;
+    const out = { today_tokens: effToday, week_tokens: effWeek };
+    if (models && models.length > 0) out.models = models;
+    return out;
   }
 
   function mergeMachineTokenUsage(machines) {
     if (!Array.isArray(machines) || !machines.length) return null;
     let today = 0;
     let week = 0;
+    let unmodeledToday = 0;
+    let unmodeledWeek = 0;
+    const mergedModels = new Map();
     for (const m of machines) {
       if (!m || m.online === false || !m.token_usage) continue;
       const u = normalizeTokenUsage(m.token_usage);
       if (!u) continue;
       today += u.today_tokens;
       week += u.week_tokens;
+      if (Array.isArray(u.models) && u.models.length > 0) {
+        let mtSum = 0;
+        let mwSum = 0;
+        for (const item of u.models) {
+          const cur = mergedModels.get(item.model) || { model: item.model, today_tokens: 0, week_tokens: 0 };
+          cur.today_tokens += item.today_tokens;
+          cur.week_tokens += item.week_tokens;
+          mergedModels.set(item.model, cur);
+          mtSum += item.today_tokens;
+          mwSum += item.week_tokens;
+        }
+        if (u.today_tokens > mtSum) unmodeledToday += (u.today_tokens - mtSum);
+        if (u.week_tokens > mwSum) unmodeledWeek += (u.week_tokens - mwSum);
+      } else {
+        unmodeledToday += u.today_tokens;
+        unmodeledWeek += u.week_tokens;
+      }
     }
     if (today <= 0 && week <= 0) return null;
-    return { today_tokens: today, week_tokens: week };
+    const out = { today_tokens: today, week_tokens: week };
+    if (mergedModels.size > 0) {
+      if (unmodeledToday > 0 || unmodeledWeek > 0) {
+        const cur = mergedModels.get(TOKEN_MODEL_UNKNOWN) || { model: TOKEN_MODEL_UNKNOWN, today_tokens: 0, week_tokens: 0 };
+        cur.today_tokens += unmodeledToday;
+        cur.week_tokens += unmodeledWeek;
+        mergedModels.set(TOKEN_MODEL_UNKNOWN, cur);
+      }
+      out.models = sortNormalizedTokenModels([...mergedModels.values()]);
+    }
+    return out;
+  }
+
+  function formatTokenSharePct(tokens, total) {
+    const t = Number(tokens);
+    const tot = Number(total);
+    if (!Number.isFinite(t) || !Number.isFinite(tot) || t <= 0 || tot <= 0) return "0%";
+    const pct = (t / tot) * 100;
+    if (!Number.isFinite(pct) || pct <= 0) return "0%";
+    if (pct < 0.5) return "<1%";
+    return `${Math.min(100, Math.round(pct))}%`;
+  }
+
+  function buildTokenModelBreakdown(usage, period = "today", topN = TOKEN_MODEL_TOP_N) {
+    const norm = normalizeTokenUsage(usage);
+    const key = period === "week" ? "week" : "today";
+    const limit = Number.isInteger(topN) && topN > 0 ? topN : TOKEN_MODEL_TOP_N;
+    const total = norm ? (key === "today" ? norm.today_tokens : norm.week_tokens) : 0;
+    if (!norm || !Array.isArray(norm.models) || norm.models.length === 0) {
+      return { period: key, total, hasModels: false, items: [] };
+    }
+    const field = key === "today" ? "today_tokens" : "week_tokens";
+    const rows = [];
+    let rowSum = 0;
+    for (const m of norm.models) {
+      const tok = Number(m[field]);
+      if (!Number.isFinite(tok) || tok <= 0) continue;
+      rows.push({
+        model: m.model,
+        tokens: tok,
+        isUnknown: m.model === TOKEN_MODEL_UNKNOWN,
+        isOther: false,
+      });
+      rowSum += tok;
+    }
+    if (rows.length === 0) {
+      return { period: key, total: 0, hasModels: true, items: [] };
+    }
+    const effTotal = Math.max(total, rowSum);
+    rows.sort((a, b) => {
+      if (b.tokens !== a.tokens) return b.tokens - a.tokens;
+      if (a.isUnknown !== b.isUnknown) return a.isUnknown ? 1 : -1;
+      return a.model < b.model ? -1 : a.model > b.model ? 1 : 0;
+    });
+
+    let folded = rows;
+    if (rows.length > limit) {
+      let otherTokens = 0;
+      for (let i = limit; i < rows.length; i++) otherTokens += rows[i].tokens;
+      folded = rows.slice(0, limit);
+      if (otherTokens > 0) {
+        folded.push({
+          model: "other",
+          tokens: otherTokens,
+          isUnknown: false,
+          isOther: true,
+        });
+      }
+    }
+    const items = folded.map((item) => ({
+      ...item,
+      pctText: formatTokenSharePct(item.tokens, effTotal),
+    }));
+    return { period: key, total: effTotal, hasModels: true, items };
   }
 
   function formatTokenUsageSummary(usage) {
@@ -989,6 +1164,9 @@
   let lastTrigger = null;
   let pendingCloseTrigger = null;
   let claudeGuideOpen = false;
+  let usageDetailOpen = false;
+  let usageDetailPeriod = "today";
+  let usageDetailUserPickedPeriod = false;
   let cooldownUntil = 0;
   let cooldownTimer = null;
   let openTickTimer = null;
@@ -1515,21 +1693,47 @@
     `;
   }
 
+  function resetUsageDetailState() {
+    usageDetailOpen = false;
+    usageDetailUserPickedPeriod = false;
+    const toggleEl = $("#qp-usage-toggle");
+    const detailEl = $("#qp-usage-detail");
+    if (toggleEl) toggleEl.setAttribute("aria-expanded", "false");
+    if (detailEl) detailEl.hidden = true;
+  }
+
   function renderFooterUsage() {
     const row = $("#qp-usage-row");
     if (!row) return;
+    const toggleEl = $("#qp-usage-toggle");
     const summaryEl = $("#qp-usage-summary");
+    const detailEl = $("#qp-usage-detail");
+    const tabTodayEl = $("#qp-usage-tab-today");
+    const tabWeekEl = $("#qp-usage-tab-week");
+    const detailTotalEl = $("#qp-usage-detail-total");
+    const modelsEl = $("#qp-usage-models");
     const linkEl = $("#qp-usage-link");
     const linkNameEl = $("#qp-usage-link-name");
-    const summaryText = formatTokenUsageSummary(snapshot?.token_usage);
+    const normUsage = normalizeTokenUsage(snapshot?.token_usage);
+    const summaryText = formatTokenUsageSummary(normUsage);
     const link = resolveUsageLink(snapshot);
     if (!summaryText && !link) {
       row.hidden = true;
+      usageDetailOpen = false;
+      usageDetailUserPickedPeriod = false;
+      if (toggleEl) {
+        toggleEl.hidden = true;
+        toggleEl.setAttribute("aria-expanded", "false");
+        toggleEl.title = "";
+      }
       if (summaryEl) {
         summaryEl.hidden = true;
         summaryEl.textContent = "";
         summaryEl.title = "";
       }
+      if (detailEl) detailEl.hidden = true;
+      if (modelsEl) modelsEl.innerHTML = "";
+      if (detailTotalEl) detailTotalEl.textContent = "";
       if (linkEl) {
         linkEl.hidden = true;
         linkEl.removeAttribute?.("href");
@@ -1539,6 +1743,19 @@
       return;
     }
     row.hidden = false;
+    if (!summaryText) {
+      usageDetailOpen = false;
+      usageDetailUserPickedPeriod = false;
+    }
+    if (toggleEl) {
+      toggleEl.hidden = !summaryText;
+      toggleEl.setAttribute("aria-expanded", summaryText && usageDetailOpen ? "true" : "false");
+      toggleEl.title = summaryText
+        ? (usageDetailOpen
+          ? tr("quota.usageCollapseHint", "收起按模型用量明细")
+          : tr("quota.usageExpandHint", "展开按模型用量明细"))
+        : "";
+    }
     if (summaryEl) {
       summaryEl.hidden = !summaryText;
       summaryEl.textContent = summaryText;
@@ -1555,6 +1772,54 @@
         linkEl.removeAttribute?.("href");
         linkEl.title = "";
         if (linkNameEl) linkNameEl.textContent = "";
+      }
+    }
+    if (!detailEl) return;
+    const showDetail = Boolean(summaryText && usageDetailOpen);
+    detailEl.hidden = !showDetail;
+    if (!showDetail) return;
+
+    if (!usageDetailUserPickedPeriod) {
+      usageDetailPeriod = (normUsage && normUsage.today_tokens > 0) ? "today" : "week";
+    }
+    const activePeriod = usageDetailPeriod === "week" ? "week" : "today";
+    if (tabTodayEl) {
+      tabTodayEl.textContent = tr("quota.usagePeriodToday", "今日");
+      tabTodayEl.setAttribute("aria-selected", activePeriod === "today" ? "true" : "false");
+      tabTodayEl.setAttribute("tabindex", activePeriod === "today" ? "0" : "-1");
+    }
+    if (tabWeekEl) {
+      tabWeekEl.textContent = tr("quota.usagePeriodWeek", "7日");
+      tabWeekEl.setAttribute("aria-selected", activePeriod === "week" ? "true" : "false");
+      tabWeekEl.setAttribute("tabindex", activePeriod === "week" ? "0" : "-1");
+    }
+
+    const bd = buildTokenModelBreakdown(normUsage, activePeriod, TOKEN_MODEL_TOP_N);
+    if (detailTotalEl) {
+      const compactTotal = formatCompactTokens(bd.total);
+      detailTotalEl.textContent = compactTotal
+        ? tr("quota.usageTotalCompact", "{tokens} tok", { tokens: compactTotal })
+        : tr("quota.usageTotalCompact", "{tokens} tok", { tokens: "0" });
+    }
+    if (modelsEl) {
+      modelsEl.setAttribute("aria-labelledby", activePeriod === "today" ? "qp-usage-tab-today" : "qp-usage-tab-week");
+      if (!bd.hasModels) {
+        modelsEl.innerHTML = `<div class="qp-usage-empty">${esc(tr("quota.usageNoModelData", "暂无按模型明细"))}</div>`;
+      } else if (bd.items.length === 0) {
+        const emptyMsg = activePeriod === "today"
+          ? tr("quota.usageEmptyToday", "今日暂无用量")
+          : tr("quota.usageEmptyWeek", "7日暂无用量");
+        modelsEl.innerHTML = `<div class="qp-usage-empty">${esc(emptyMsg)}</div>`;
+      } else {
+        modelsEl.innerHTML = bd.items.map((item) => {
+          const label = item.isOther
+            ? tr("quota.usageOtherModels", "其余")
+            : item.isUnknown
+              ? tr("quota.usageUnknownModel", "未知模型")
+              : item.model;
+          const cls = `qp-usage-model-row${item.isOther ? " is-other" : ""}${item.isUnknown ? " is-unknown" : ""}`;
+          return `<div class="${cls}"><span class="qp-usage-model-name" title="${esc(label)}">${esc(label)}</span><span class="qp-usage-model-tok">${esc(formatCompactTokens(item.tokens) || "0")}</span><span class="qp-usage-model-pct">${esc(item.pctText)}</span></div>`;
+        }).join("");
       }
     }
   }
@@ -1918,6 +2183,7 @@
       if (!scrimHold) hideScrim();
     } else {
       pop.classList.remove(":popover-open");
+      resetUsageDetailState();
       if (!scrimHold) hideScrim();
       setExpandedAria(false);
       stopOpenTicker();
@@ -2252,6 +2518,10 @@
     const refreshBtn = $("#qp-refresh-btn");
     const closeBtn = $("#qp-close-btn");
     const body = $("#qp-body");
+    const usageToggleBtn = $("#qp-usage-toggle");
+    const usageTabsEl = $("#qp-usage-tabs");
+    const usageTabTodayBtn = $("#qp-usage-tab-today");
+    const usageTabWeekBtn = $("#qp-usage-tab-week");
 
     const GHOST_SHIELD_MS = 450;
     const GHOST_SHIELD_PX = 36;
@@ -2451,6 +2721,39 @@
       claudeGuideOpen = !claudeGuideOpen;
       renderPopoverBody();
     });
+    usageToggleBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const norm = normalizeTokenUsage(snapshot?.token_usage);
+      if (!norm) return;
+      usageDetailOpen = !usageDetailOpen;
+      if (usageDetailOpen && !usageDetailUserPickedPeriod) {
+        usageDetailPeriod = norm.today_tokens > 0 ? "today" : "week";
+      }
+      renderFooterUsage();
+    });
+    const selectUsagePeriod = (period, focusBtn = null) => {
+      usageDetailPeriod = period === "week" ? "week" : "today";
+      usageDetailUserPickedPeriod = true;
+      renderFooterUsage();
+      focusBtn?.focus?.();
+    };
+    usageTabTodayBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      selectUsagePeriod("today");
+    });
+    usageTabWeekBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      selectUsagePeriod("week");
+    });
+    usageTabsEl?.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "Home") {
+        e.preventDefault();
+        selectUsagePeriod("today", usageTabTodayBtn);
+      } else if (e.key === "ArrowRight" || e.key === "End") {
+        e.preventDefault();
+        selectUsagePeriod("week", usageTabWeekBtn);
+      }
+    });
 
     pop?.addEventListener("toggle", (e) => {
       if (restackingSheet) return;
@@ -2461,6 +2764,7 @@
         startOpenTicker();
       } else {
         stopOpenTicker();
+        resetUsageDetailState();
         if (pop.style) {
           pop.style.transform = "";
           pop.style.willChange = "";
@@ -2959,6 +3263,9 @@
     formatUpdatedAgo,
     formatCompactTokens,
     formatTokenUsageSummary,
+    formatTokenSharePct,
+    buildTokenModelBreakdown,
+    normalizeTokenUsage,
     isSafeUsageLinkURL,
     resolveUsageLink,
     isVisibleTrigger,

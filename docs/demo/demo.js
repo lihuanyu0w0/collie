@@ -1048,7 +1048,18 @@
       refreshing: false,
       refresh_cooldown_sec: cd,
       agents: localAgents,
-      token_usage: { today_tokens: 12400000, week_tokens: 84000000 },
+      token_usage: {
+        today_tokens: 12400000,
+        week_tokens: 84000000,
+        models: [
+          { model: "claude-sonnet-4-5", today_tokens: 5400000, week_tokens: 34000000 },
+          { model: "gpt-5.4", today_tokens: 3200000, week_tokens: 21500000 },
+          { model: "gemini-2.5-pro", today_tokens: 1900000, week_tokens: 13200000 },
+          { model: "claude-opus-4-6", today_tokens: 1000000, week_tokens: 8400000 },
+          { model: "o4-mini", today_tokens: 550000, week_tokens: 4300000 },
+          { model: "claude-haiku-4-5", today_tokens: 350000, week_tokens: 2600000 },
+        ],
+      },
     };
     if (allMachines) {
       snap.machines = [
@@ -1062,7 +1073,18 @@
           refreshing: false,
           refresh_cooldown_sec: cd,
           agents: localAgents,
-          token_usage: { today_tokens: 8200000, week_tokens: 58000000 },
+          token_usage: {
+            today_tokens: 8200000,
+            week_tokens: 58000000,
+            models: [
+              { model: "claude-sonnet-4-5", today_tokens: 3600000, week_tokens: 23000000 },
+              { model: "gpt-5.4", today_tokens: 2200000, week_tokens: 15500000 },
+              { model: "gemini-2.5-pro", today_tokens: 1200000, week_tokens: 9200000 },
+              { model: "claude-opus-4-6", today_tokens: 650000, week_tokens: 5600000 },
+              { model: "o4-mini", today_tokens: 350000, week_tokens: 2900000 },
+              { model: "claude-haiku-4-5", today_tokens: 200000, week_tokens: 1800000 },
+            ],
+          },
         },
         {
           machine: machines[1]?.id || "macbook",
@@ -1072,7 +1094,18 @@
           updated_at: demoQuotaUpdatedAt,
           stale: false,
           refreshing: false,
-          token_usage: { today_tokens: 4200000, week_tokens: 26000000 },
+          token_usage: {
+            today_tokens: 4200000,
+            week_tokens: 26000000,
+            models: [
+              { model: "claude-sonnet-4-5", today_tokens: 1800000, week_tokens: 11000000 },
+              { model: "gpt-5.4", today_tokens: 1000000, week_tokens: 6000000 },
+              { model: "gemini-2.5-pro", today_tokens: 700000, week_tokens: 4000000 },
+              { model: "claude-opus-4-6", today_tokens: 350000, week_tokens: 2800000 },
+              { model: "o4-mini", today_tokens: 200000, week_tokens: 1400000 },
+              { model: "claude-haiku-4-5", today_tokens: 150000, week_tokens: 800000 },
+            ],
+          },
           agents: [
             {
               kind: "codex",
