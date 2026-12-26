@@ -610,6 +610,31 @@ func TestParseAndFetchPiModels(t *testing.T) {
 	if !strings.Contains(string(b), `"efforts":[]`) {
 		t.Fatalf("non-thinking pi model JSON = %s, want efforts:[]", string(b))
 	}
+
+	// Regression: pi >=0.73 prints --list-models to stderr, and gateway providers
+	// (e.g. OpenRouter / local proxies) use slashed model IDs such as
+	// defaultProvider="gateway", defaultModel="openai/gpt-5".
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte(`{"defaultProvider":"gateway","defaultModel":"openai/gpt-5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderrScript := "#!/bin/sh\nif [ \"$1\" != \"--list-models\" ] || [ \"$2\" != \"--offline\" ]; then exit 2; fi\n" +
+		"printf 'provider  model                   context  max-out  thinking  images\\n" +
+		"gateway   openai/gpt-5            200K     64K      yes       yes\\n" +
+		"gateway   deepseek/deepseek-chat  128K     8K       no        no\\n' >&2\n"
+	if err := os.WriteFile(fakeBin, []byte(stderrScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info2 := &ModelInfo{Kind: "pi", Efforts: allEfforts}
+	s.piModels(ctx, info2)
+	if info2.Default != "gateway/openai/gpt-5" {
+		t.Fatalf("piModels default with slashed gateway model = %q, want gateway/openai/gpt-5", info2.Default)
+	}
+	if len(info2.Models) != 2 || info2.Models[0].ID != "gateway/openai/gpt-5" || info2.Models[1].ID != "gateway/deepseek/deepseek-chat" {
+		t.Fatalf("piModels from stderr = %+v", info2.Models)
+	}
+	if !reflect.DeepEqual(info2.Efforts, piEfforts) {
+		t.Fatalf("piModels matched default efforts = %#v, want %#v", info2.Efforts, piEfforts)
+	}
 }
 
 func TestParseAndFetchOmpModels(t *testing.T) {
