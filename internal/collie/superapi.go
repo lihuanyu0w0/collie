@@ -719,7 +719,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		ps := ext.plugins
 		v.PluginsSummary = &ps
 	}
-	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" {
+	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" || (sp.integrations != nil && sp.integrations.HasNoticeChannel()) {
 		v.NotifyConfigured = true
 	}
 	v.PairedBrowsers = ext.pairedBrowsers

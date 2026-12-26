@@ -214,7 +214,8 @@ func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
 		}
 	}
 	if !dup {
-		sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(authFailedIDs))
 		return
 	}
 	sp.changedLocked()
@@ -240,6 +241,13 @@ func (sp *Super) handleRouterAuthWall(ctx context.Context, pane, kind string, wa
 	log.Printf("router stopped on underlying %s CLI sign-in wall (waiting=%v, rule=%s)", kind, wall.Waiting, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)))
 }
 
+func (sp *Super) stopChannelTyping() {
+	if sp == nil || sp.integrations == nil {
+		return
+	}
+	sp.integrations.StopTyping()
+}
+
 func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerAskedAt = time.Time{}
 	sp.routerAskedChat = false
@@ -250,6 +258,7 @@ func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerTurnSession = ""
 	sp.routerTurnPreUserCnt = 0
 	sp.routerInstructionsGuard = nil
+	sp.stopChannelTyping()
 }
 
 // resetRouterTurnStateLocked clears ephemeral per-session turn and stale-working
@@ -1409,6 +1418,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.hubDeliveries++
 	defer sp.finishHubDelivery()
 	defer sp.flush()
+	defer sp.stopChannelTyping()
 	wasChat := sp.routerAskedChat
 	turnTriggers := append([]string(nil), sp.routerTurnTriggers...)
 	deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)
@@ -1585,7 +1595,9 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		guard := sp.takeInstructionsGuardLocked()
 		sp.clearActiveTurnCheckpointLocked()
 		text := formatRouterErrorNotice(msg, class, attempts)
-		sp.recordRouterErrorNoticeLocked(text, classifiedErr)
+		if errEntry := sp.recordRouterErrorNoticeLocked(text, classifiedErr); errEntry != nil {
+			sp.pinEntryChannelLocked(errEntry, sp.resolveTriggersIMChannelLocked(turnTriggers, unansweredIDs))
+		}
 		sp.mu.Unlock()
 		sp.enforceInstructionsGuard(guard)
 		return
@@ -1901,17 +1913,18 @@ func (sp *Super) scheduleRouterRetryLocked(wait time.Duration, wasChat bool) {
 	sp.broadcastSSELocked()
 }
 
-func (sp *Super) recordRouterErrorNoticeLocked(text string, errView *RouterErrorView) {
+func (sp *Super) recordRouterErrorNoticeLocked(text string, errView *RouterErrorView) *Entry {
 	sp.routerErr = errView
 	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
 		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == routerName && e.Tone == "error" && e.Text == text && time.Since(e.At) < 10*time.Minute {
 			sp.changedLocked()
 			sp.notifyPendingUpdateWakeLocked()
-			return
+			return nil
 		}
 	}
-	sp.addEntryLocked("event", mainThread, text, routerName, "error")
+	errEntry := sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	sp.notifyPendingUpdateWakeLocked()
+	return errEntry
 }
 
 func (sp *Super) surfaceRouterNetRebuildExhaustedLocked(rebuildErr error) {
@@ -3165,7 +3178,8 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		}
 	}
 	if !dup {
-		sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(due.TriggerIDs))
 	}
 	sp.mu.Unlock()
 	sp.flush()

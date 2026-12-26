@@ -106,6 +106,30 @@ type OutboundIntegration interface {
 	SyncResolved(ctx context.Context, receipt OutboundReceipt, summary string) error
 }
 
+// NoticeIntegration is implemented by outbound notification channels that
+// receive batched asynchronous notices from Super's outbox (inheriting
+// AlwaysNotify, NotifyLevel, and Web-active silence).
+type NoticeIntegration interface {
+	Integration
+	CanSendNotices() bool
+	SendNotices(ctx context.Context, ns []notice, link string) error
+}
+
+// InstantOutboundIntegration is optionally implemented by OutboundIntegration
+// adapters that support channel-affinity immediate reply/event delivery.
+type InstantOutboundIntegration interface {
+	OutboundIntegration
+	ShouldInstantSync(e *Entry, fromChannel bool) bool
+	CanInstantSend() bool
+	SyncHubMessages() bool
+}
+
+// TypingIntegration is optionally implemented by bidirectional IM adapters
+// that maintain a typing indicator while the Router is working.
+type TypingIntegration interface {
+	StopTyping()
+}
+
 // PullSampler is implemented by active polling integrations (GitHub, CLI
 // code-forge providers, RSS/alerts) for read-only "sample recent N" checks.
 type PullSampler interface {
@@ -1245,8 +1269,13 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 	}
 	m.mu.Unlock()
 
+	sort.Slice(outs, func(i, j int) bool { return outs[i].Kind() < outs[j].Kind() })
+
 	var receipts []OutboundReceipt
 	for _, out := range outs {
+		if e.replyChannel != "" && out.Kind() != e.replyChannel {
+			continue
+		}
 		receipt, err := out.SendReply(ctx, e, link)
 		if err != nil {
 			log.Printf("integration %s send reply: %s", out.Kind(), m.redact(err.Error()))
@@ -1310,6 +1339,176 @@ func (m *IntegrationManager) SyncResolved(ctx context.Context, entryID, summary,
 		if err := out.SyncResolved(ctx, receipt, summary); err != nil {
 			log.Printf("integration %s sync resolved (%s): %s", out.Kind(), entryID, m.redact(err.Error()))
 		}
+	}
+}
+
+// IsAffinityChannel reports whether kind names a registered outbound or notice
+// integration channel eligible for strict source-channel reply pinning.
+func (m *IntegrationManager) IsAffinityChannel(kind string) bool {
+	if m == nil {
+		return false
+	}
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" {
+		return false
+	}
+	m.mu.Lock()
+	item := m.items[k]
+	m.mu.Unlock()
+	if item == nil {
+		return false
+	}
+	if _, ok := item.adapter.(OutboundIntegration); ok {
+		return true
+	}
+	if _, ok := item.adapter.(NoticeIntegration); ok {
+		return true
+	}
+	return false
+}
+
+// ShouldInstantSyncEntry reports whether any enabled non-Feishu
+// InstantOutboundIntegration should deliver e immediately via SendReply.
+// Feishu is evaluated separately by FeishuAdapter.ShouldInstantSync (which
+// also takes reFromFeishu), and all instant deliveries share the same
+// instant-notice reservation/dedup guard.
+func (m *IntegrationManager) ShouldInstantSyncEntry(e *Entry) bool {
+	if m == nil || e == nil {
+		return false
+	}
+	m.mu.Lock()
+	var adapters []InstantOutboundIntegration
+	for k, item := range m.items {
+		if k == feishuKind || !m.records[k].Enabled {
+			continue
+		}
+		if a, ok := item.adapter.(InstantOutboundIntegration); ok {
+			adapters = append(adapters, a)
+		}
+	}
+	m.mu.Unlock()
+	for _, a := range adapters {
+		if e.replyChannel != "" && a.Kind() != e.replyChannel {
+			continue
+		}
+		if a.ShouldInstantSync(e, e.replyChannel == a.Kind()) {
+			return true
+		}
+	}
+	return false
+}
+
+// ShouldInstantEvent reports whether any enabled InstantOutboundIntegration
+// (excluding Feishu) should immediately deliver an urgent event targeted at
+// targetChannel (or broadcast when targetChannel == "").
+func (m *IntegrationManager) ShouldInstantEvent(targetChannel string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	var adapters []InstantOutboundIntegration
+	for k, item := range m.items {
+		if k == feishuKind || !m.records[k].Enabled {
+			continue
+		}
+		if a, ok := item.adapter.(InstantOutboundIntegration); ok {
+			adapters = append(adapters, a)
+		}
+	}
+	m.mu.Unlock()
+	for _, a := range adapters {
+		if !a.CanInstantSend() {
+			continue
+		}
+		if targetChannel == a.Kind() || (targetChannel == "" && a.SyncHubMessages()) {
+			return true
+		}
+	}
+	return false
+}
+
+// StopTyping cancels active typing indicators across all registered adapters
+// implementing TypingIntegration. Non-blocking and safe under external locks.
+func (m *IntegrationManager) StopTyping() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	var typers []TypingIntegration
+	for _, item := range m.items {
+		if t, ok := item.adapter.(TypingIntegration); ok {
+			typers = append(typers, t)
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range typers {
+		t.StopTyping()
+	}
+}
+
+// HasNoticeChannel reports whether at least one registered and enabled
+// NoticeIntegration is ready to deliver outbound notifications.
+func (m *IntegrationManager) HasNoticeChannel() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	var channels []NoticeIntegration
+	for k, item := range m.items {
+		if !m.records[k].Enabled {
+			continue
+		}
+		if ch, ok := item.adapter.(NoticeIntegration); ok {
+			channels = append(channels, ch)
+		}
+	}
+	m.mu.Unlock()
+	for _, ch := range channels {
+		if ch.CanSendNotices() {
+			return true
+		}
+	}
+	return false
+}
+
+// SendNotices dispatches batched notices to every enabled NoticeIntegration
+// while enforcing source-channel affinity and per-channel Hub-message sync.
+func (m *IntegrationManager) SendNotices(ctx context.Context, ns []notice, link string) {
+	if m == nil || len(ns) == 0 {
+		return
+	}
+	m.mu.Lock()
+	var channels []NoticeIntegration
+	for k, item := range m.items {
+		if !m.records[k].Enabled {
+			continue
+		}
+		if ch, ok := item.adapter.(NoticeIntegration); ok {
+			channels = append(channels, ch)
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(channels, func(i, j int) bool { return channels[i].Kind() < channels[j].Kind() })
+	for _, ch := range channels {
+		if !ch.CanSendNotices() {
+			continue
+		}
+		syncHub := true
+		if f, ok := ch.(interface{ SyncHubMessages() bool }); ok {
+			syncHub = f.SyncHubMessages()
+		}
+		filtered := filterNoticesForChannel(ns, ch.Kind(), syncHub)
+		if len(filtered) == 0 {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		err := ch.SendNotices(cctx, filtered, link)
+		cancel()
+		if err != nil {
+			log.Printf("notify %s: %s", ch.Kind(), m.redact(err.Error()))
+			continue
+		}
+		m.recordActivity(ch.Kind())
 	}
 }
 
