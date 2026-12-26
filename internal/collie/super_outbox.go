@@ -56,11 +56,22 @@ type notice struct {
 	check           bool
 	entryID         string
 	instant         instantNoticeState
-	suppressMention bool
-	externalOrigin  bool
+	// instantSentKinds records which integration channel kinds already delivered
+	// this notice via sendInstantReply so batched SendNotices skips them without
+	// suppressing other channels on an unpinned broadcast.
+	instantSentKinds map[string]bool
+	suppressMention  bool
+	externalOrigin   bool
 	// targetChannel restricts batched notice delivery strictly to one integration
 	// channel when non-empty; empty fans out to all enabled channels.
 	targetChannel string
+}
+
+func (n notice) wasSentInstantlyTo(kind string) bool {
+	if n.instantSentKinds != nil {
+		return n.instantSentKinds[kind]
+	}
+	return n.instant == instantNoticeSent && (n.targetChannel == kind || (n.targetChannel == "" && kind == feishuKind))
 }
 
 type instantNoticeState uint8
@@ -72,9 +83,26 @@ const (
 )
 
 func (sp *Super) reserveInstantNoticeLocked(entryID string) bool {
-	if n := len(sp.notifyBuf); n > 0 && sp.notifyBuf[n-1].entryID == entryID {
-		sp.notifyBuf[n-1].instant = instantNoticeSending
-		return true
+	if entryID == "" {
+		return false
+	}
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == entryID {
+			sp.notifyBuf[i].instant = instantNoticeSending
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) hasQueuedNoticeLocked(entryID string) bool {
+	if entryID == "" {
+		return false
+	}
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == entryID {
+			return true
+		}
 	}
 	return false
 }
@@ -85,16 +113,37 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 	receipts := sp.integrations.SendReply(ctx, e, link)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	result := instantNoticeFailed
+	var sentKinds map[string]bool
 	for _, receipt := range receipts {
-		if receipt.Kind == feishuKind {
-			if receipt.skippedResolved {
-				// Also suppress the generic webhook for a decision already made.
+		if receipt.skippedResolved {
+			// Also suppress the generic webhook and batched notices for a decision already made.
+			if receipt.Kind == feishuKind || (e.replyChannel != "" && receipt.Kind == e.replyChannel) {
 				sp.dropNotifyBufLocked(map[string]bool{e.ID: true})
 				return
 			}
+			if receipt.Kind != "" {
+				if sentKinds == nil {
+					sentKinds = make(map[string]bool)
+				}
+				sentKinds[receipt.Kind] = true
+			}
+			continue
+		}
+		if receipt.ExternalID != "" && receipt.Kind != "" {
+			if sentKinds == nil {
+				sentKinds = make(map[string]bool)
+			}
+			sentKinds[receipt.Kind] = true
+		}
+	}
+	result := instantNoticeFailed
+	if e.replyChannel != "" {
+		if sentKinds[e.replyChannel] {
 			result = instantNoticeSent
-			break
+		}
+	} else if len(sentKinds) > 0 {
+		if sentKinds[feishuKind] || sp.feishu == nil || !sp.feishu.CanSendFallback() {
+			result = instantNoticeSent
 		}
 	}
 	if queued {
@@ -102,26 +151,19 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 			n := &sp.notifyBuf[i]
 			if n.entryID == e.ID && n.instant == instantNoticeSending {
 				n.instant = result
+				n.instantSentKinds = sentKinds
 				break
 			}
 		}
 		return
 	}
 	// Quiet mode can skip the original queue entry for a plain reply that
-	// still qualified for direct chat sync. Queue it if that send failed.
-	anySent := result == instantNoticeSent
-	if !anySent {
-		for _, receipt := range receipts {
-			if receipt.ExternalID != "" || receipt.skippedResolved {
-				anySent = true
-				break
-			}
-		}
-	}
-	if !anySent && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
+	// still qualified for direct chat sync. Queue it once if that send failed.
+	if result != instantNoticeSent && !sp.hasQueuedNoticeLocked(e.ID) && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
 		n.instant = result
+		n.instantSentKinds = sentKinds
 		n.topic = e.Topic
 		n.workerLabel = e.feishuWorkerLabel
 		n.suppressMention = e.suppressFeishuMention
@@ -154,6 +196,9 @@ func filterNoticesForChannel(ns []notice, kind string, syncHub bool) []notice {
 	}
 	out := make([]notice, 0, len(ns))
 	for _, n := range ns {
+		if n.wasSentInstantlyTo(kind) {
+			continue
+		}
 		if n.targetChannel != "" {
 			if n.targetChannel != kind {
 				continue
@@ -763,7 +808,7 @@ func (sp *Super) sendNotifications() {
 	if useFeishuWS {
 		var pending []notice
 		for _, n := range notices {
-			if n.instant != instantNoticeSent && (n.targetChannel == "" || n.targetChannel == feishuKind) {
+			if !n.wasSentInstantlyTo(feishuKind) && (n.targetChannel == "" || n.targetChannel == feishuKind) {
 				pending = append(pending, n)
 			}
 		}

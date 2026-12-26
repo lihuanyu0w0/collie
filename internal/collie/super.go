@@ -2307,7 +2307,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	instantFeishu := (e.replyChannel == "" || e.replyChannel == feishuKind) && sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
 	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantSyncEntry(e)
 	instant := sp.integrations != nil && (instantFeishu || instantOther)
-	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	// Explicit supersession declared via `collie reply --supersedes` runs first
 	// so automatic hooks do not double-process or double-sync the same cards.
 	explicitSupersededIDs := sp.supersedeExplicitOnWriteLocked(e, supersedes, now)
@@ -2421,7 +2421,7 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
 	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent("")
 	instant := sp.integrations != nil && (instantFeishu || instantOther)
-	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.instantBroadcast = instantOther

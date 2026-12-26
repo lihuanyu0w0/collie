@@ -1011,7 +1011,7 @@ func (sp *Super) executeAutoQuotaFallback(
 	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
 	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
 	instant := sp.integrations != nil && (instantFeishu || instantOther)
-	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
@@ -1128,7 +1128,7 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
 	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
 	instant := sp.integrations != nil && (instantFeishu || instantOther)
-	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.Options = slices.Clone(e.Options)

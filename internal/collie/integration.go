@@ -1367,9 +1367,11 @@ func (m *IntegrationManager) IsAffinityChannel(kind string) bool {
 	return false
 }
 
-// ShouldInstantSyncEntry reports whether any enabled InstantOutboundIntegration
-// (excluding Feishu, which manages its own instant-notice reservation) should
-// deliver e immediately via SendReply.
+// ShouldInstantSyncEntry reports whether any enabled non-Feishu
+// InstantOutboundIntegration should deliver e immediately via SendReply.
+// Feishu is evaluated separately by FeishuAdapter.ShouldInstantSync (which
+// also takes reFromFeishu), and all instant deliveries share the same
+// instant-notice reservation/dedup guard.
 func (m *IntegrationManager) ShouldInstantSyncEntry(e *Entry) bool {
 	if m == nil || e == nil {
 		return false
