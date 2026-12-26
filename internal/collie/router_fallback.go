@@ -997,17 +997,26 @@ func (sp *Super) executeAutoQuotaFallback(
 
 	// Record a visible light notification event (ref != routerName so it is
 	// never filtered out as wakeup chatter) and mirror to configured channels.
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
-	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, false) {
+	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, targetChan != "") {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
 		n.suppressMention = true
+		n.targetChannel = targetChan
 	}
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
-	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
+	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
+	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
+	eCopy.replyChannel = targetChan
+	eCopy.instantBroadcast = targetChan == "" && instantOther
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
@@ -1102,6 +1111,7 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 		return
 	}
 
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	var superseded []string
 	var e *Entry
 	if len(switchOpts) > 0 {
@@ -1111,13 +1121,20 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	} else {
 		e = sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	}
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
 
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
-	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
+	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
+	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.Options = slices.Clone(e.Options)
 	eCopy.SwitchOptions = slices.Clone(e.SwitchOptions)
+	eCopy.replyChannel = targetChan
+	eCopy.instantBroadcast = targetChan == "" && instantOther
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
