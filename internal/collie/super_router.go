@@ -249,6 +249,18 @@ func (sp *Super) handleRouterAuthWall(ctx context.Context, pane, kind string, wa
 	log.Printf("router stopped on underlying %s CLI sign-in wall (waiting=%v, rule=%s)", kind, wall.Waiting, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)))
 }
 
+func (sp *Super) stopChannelTyping() {
+	if sp == nil {
+		return
+	}
+	if sp.telegram != nil {
+		sp.telegram.StopTyping()
+	}
+	if sp.wechat != nil {
+		sp.wechat.StopTyping()
+	}
+}
+
 func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerAskedAt = time.Time{}
 	sp.routerAskedChat = false
@@ -259,6 +271,7 @@ func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerTurnSession = ""
 	sp.routerTurnPreUserCnt = 0
 	sp.routerInstructionsGuard = nil
+	sp.stopChannelTyping()
 }
 
 // resetRouterTurnStateLocked clears ephemeral per-session turn and stale-working
@@ -1418,6 +1431,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.hubDeliveries++
 	defer sp.finishHubDelivery()
 	defer sp.flush()
+	defer sp.stopChannelTyping()
 	wasChat := sp.routerAskedChat
 	turnTriggers := append([]string(nil), sp.routerTurnTriggers...)
 	deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)

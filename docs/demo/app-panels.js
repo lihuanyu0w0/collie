@@ -3069,7 +3069,7 @@ window.__collieRegisterPanels = function(__H) {
 
     const testRow = () => {
       if (d.testState === "testing") {
-        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("tg.testing", "正在校验 Bot Token 并发送测试通知…"))}</span></span>`;
+        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("tg.testing", "正在发送测试通知…"))}</span></span>`;
       }
       if (d.testState === "ok") {
         return `<span class="int-test-status ok" role="status"><svg viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${esc(d.testMsg)}</span></span>`;
@@ -3077,7 +3077,7 @@ window.__collieRegisterPanels = function(__H) {
       if (d.testState === "err") {
         return `<span class="int-test-status err" role="status">${esc(d.testMsg)}</span>`;
       }
-      return `<span class="int-test-status muted">${esc(tx("tg.testHint", "仅向目标 Chat 发送一条测试通知，不会写入 Collie 对话"))}</span>`;
+      return `<span class="int-test-status muted">${esc(tx("tg.testHint", "发送测试通知，不写入对话"))}</span>`;
     };
 
     $("#int-modal-body").innerHTML = `
@@ -3091,22 +3091,21 @@ window.__collieRegisterPanels = function(__H) {
         <h3 class="int-sec-title">${esc(tx("tg.secCreds", "机器人凭据与目标会话"))}</h3>
         <div class="int-field">
           <label class="int-field-label" for="tg-bot-token">Bot Token <span class="opt">${esc(d.secret_set ? tx("fs.secretSaved", "已安全保存在本机") : tx("common.required", "必填"))}</span></label>
-          <input id="tg-bot-token" type="password" value="${esc(d.bot_token)}" placeholder="${esc(d.secret_set ? tx("tg.tokenPhSaved", "已保存在本机 secrets.json（留空则保持不变）") : tx("tg.tokenPhNew", "粘贴 @BotFather 颁发的 Bot Token"))}" autocomplete="new-password">
-          <p class="int-field-help">${tx("tg.tokenHelpHtml", "在 Telegram 中找 <code>@BotFather</code> 创建机器人获取令牌；凭据以 <code>0600</code> 权限单独落盘，界面与日志永不回显。")}${d.bot_username ? ` · <strong>@${esc(d.bot_username)}</strong>` : ""}</p>
+          <input id="tg-bot-token" type="password" value="${esc(d.bot_token)}" placeholder="${esc(d.secret_set ? tx("tg.tokenPhSaved", "已保存，留空不变") : tx("tg.tokenPhNew", "粘贴 Bot Token"))}" autocomplete="new-password">
+          <p class="int-field-help">${tx("tg.tokenHelpHtml", "从 <code>@BotFather</code> 获取")}${d.bot_username ? ` · <strong>@${esc(d.bot_username)}</strong>` : ""}</p>
         </div>
         <div class="int-field">
           <label class="int-field-label" for="tg-chat-id">Chat ID <span class="opt">${esc(tx("common.required", "必填"))}</span></label>
-          <input id="tg-chat-id" value="${esc(d.chat_id)}" placeholder="${esc(tx("tg.chatIdPh", "如 123456789（单聊）、-1001234567890（群组）或 @channel"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-          <p class="int-field-help">${esc(tx("tg.chatIdHelp", "单聊请先给机器人发一次 /start；群组请将机器人拉入群内后填写群 Chat ID。"))}</p>
+          <input id="tg-chat-id" value="${esc(d.chat_id)}" placeholder="${esc(tx("tg.chatIdPh", "如 123456789 或 -1001234567890"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <p class="int-field-help">${esc(tx("tg.chatIdHelp", "先发 /start 可自动识别"))}</p>
         </div>
         <div class="int-field">
           <label class="int-field-label" for="tg-thread-id">Topic Thread ID <span class="opt">${esc(tx("common.optional", "可选"))}</span></label>
-          <input id="tg-thread-id" type="text" inputmode="numeric" value="${esc(d.message_thread_id)}" placeholder="${esc(tx("tg.threadIdPh", "仅开启话题的超级群需要，填写正整数 message_thread_id"))}" autocomplete="off" spellcheck="false">
+          <input id="tg-thread-id" type="text" inputmode="numeric" value="${esc(d.message_thread_id)}" placeholder="${esc(tx("tg.threadIdPh", "话题群正整数 ID"))}" autocomplete="off" spellcheck="false">
         </div>
         <div class="int-field">
           <label class="int-field-label" for="tg-proxy-url">${esc(tx("tg.proxyLabel", "代理地址"))} <span class="opt">${esc(d.proxy_secret_set ? tx("tg.proxyAuthSaved", "已保存代理凭据") : tx("common.optional", "可选"))}</span></label>
-          <input id="tg-proxy-url" value="${esc(d.proxy_url)}" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-          <p class="int-field-help">${esc(tx("tg.proxyHelp", "支持 http://、https://、socks5://、socks5h://；若含账号密码将自动转入 0600 本机凭据库保存。"))}</p>
+          <input id="tg-proxy-url" value="${esc(d.proxy_url)}" placeholder="${esc(tx("tg.proxyPh", "http:// 或 socks5:// 代理地址"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
         </div>
       </section>
 
@@ -3114,33 +3113,30 @@ window.__collieRegisterPanels = function(__H) {
         <h3 class="int-sec-title">${esc(tx("tg.secOpts", "双向对话与推送选项"))}</h3>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("tg.bidirTitle", "双向对话（在 Telegram 直接给 Collie 派活）"))}</b>
-            <small>${esc(tx("tg.bidirDesc", "开启后，你在配置的 Chat（及可选 Topic）发给机器人的消息会直接进入 Collie 主对话并实时回发回复；遇到待拍板选项时可直接回复序号（如 1 / 2）拍板。关闭则仅作单向通知。"))}</small>
+            <b>${esc(tx("tg.bidirTitle", "双向对话"))}</b>
+            <small>${esc(tx("tg.bidirDesc", "在电报直接派活并回复"))}</small>
           </div>
-          <button type="button" class="switch" id="tg-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("tg.bidirTitle", "双向对话（在 Telegram 直接给 Collie 派活）"))}"></button>
+          <button type="button" class="switch" id="tg-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("tg.bidirTitle", "双向对话"))}"></button>
         </div>
         <div class="int-toggle-row">
           <div class="tl">
             <b>${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}</b>
-            <small>${esc(tx("tg.syncHubDesc", "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到 Telegram；关闭后仅回复从 Telegram 发起的对话与任务。"))}</small>
+            <small>${esc(tx("tg.syncHubDesc", "关闭后仅回复电报发来的消息"))}</small>
           </div>
           <button type="button" class="switch" id="tg-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}"></button>
         </div>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("tg.silentTitle", "静音推送（Disable Notification）"))}</b>
-            <small>${esc(tx("tg.silentDesc", "消息仍会送达 Telegram，但不会触发声音或震动提醒。"))}</small>
+            <b>${esc(tx("tg.silentTitle", "静音推送"))}</b>
           </div>
           <button type="button" class="switch" id="tg-silent-sw" role="switch" aria-checked="${d.disable_notification ? "true" : "false"}" aria-label="${esc(tx("tg.silentTitle", "静音推送"))}"></button>
         </div>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("tg.previewTitle", "关闭网页链接预览"))}</b>
-            <small>${esc(tx("tg.previewDesc", "避免 Collie 跳转链接或通知正文中的 URL 展开大块预览卡片。"))}</small>
+            <b>${esc(tx("tg.previewTitle", "关闭链接预览"))}</b>
           </div>
-          <button type="button" class="switch" id="tg-preview-sw" role="switch" aria-checked="${d.disable_link_preview ? "true" : "false"}" aria-label="${esc(tx("tg.previewTitle", "关闭网页链接预览"))}"></button>
+          <button type="button" class="switch" id="tg-preview-sw" role="switch" aria-checked="${d.disable_link_preview ? "true" : "false"}" aria-label="${esc(tx("tg.previewTitle", "关闭链接预览"))}"></button>
         </div>
-        <p class="int-field-help">${esc(tx("tg.policyHint", "通知触发严格复用 Collie 原生策略：网页 75 秒内在线自动静默（可在下方「始终推送」开启例外）、自动遵守通知级别（全部 / 仅需我处理）。"))}</p>
       </section>
 
       <section class="int-sec">
@@ -3367,7 +3363,7 @@ window.__collieRegisterPanels = function(__H) {
 
     $("#int-modal-icon").innerHTML = INT_ICONS.wechat || INT_ICONS.chat;
     $("#int-modal-title").textContent = item?.name ? locInt(item.name) : tx("wx.title", "微信 ClawBot");
-    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("wx.sub", "个人微信双向对话与通知（iLink 协议）· 扫码直绑");
+    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("wx.sub", "个人微信双向对话与通知 · 扫码直绑");
     $("#int-modal-state").innerHTML = `<span class="sdot ${esc(st)}" aria-hidden="true"></span><span>${esc(INT_STATUS_TEXT[st] || st)}</span>`;
 
     const sessionDot = sessState === "active" ? "connected" : sessState === "expiring_soon" ? "connecting" : sessState === "expired" ? "error" : "unconfigured";
@@ -3378,10 +3374,10 @@ window.__collieRegisterPanels = function(__H) {
       }
       if (sessState === "expiring_soon") {
         const mins = Math.max(1, Math.round((Number(extra.context_remaining_sec) || 0) / 60));
-        return tx("wx.sessExpiring", "即将过期（剩余约 {m} 分钟）· 请给机器人发消息保活", { m: mins });
+        return tx("wx.sessExpiring", "即将过期（剩约 {m} 分钟）· 发消息保活", { m: mins });
       }
-      if (sessState === "expired") return tx("wx.sessExpired", "24h 会话窗口已过期 · 请打开微信给 ClawBot 发任意消息续期");
-      if (sessState === "awaiting_activation") return tx("wx.sessAwait", "待激活 · 请打开微信给 ClawBot 发任意一条消息获取 context_token");
+      if (sessState === "expired") return tx("wx.sessExpired", "24h 会话已过期 · 发任意消息续期");
+      if (sessState === "awaiting_activation") return tx("wx.sessAwait", "待激活 · 发任意消息激活");
       return tx("wx.sessUnbound", "尚未扫码绑定个人微信");
     };
 
@@ -3414,7 +3410,7 @@ window.__collieRegisterPanels = function(__H) {
 
     const testRow = () => {
       if (d.testState === "testing") {
-        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("wx.testing", "正在通过 iLink 发送测试通知…"))}</span></span>`;
+        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("wx.testing", "正在发送测试通知…"))}</span></span>`;
       }
       if (d.testState === "ok") {
         return `<span class="int-test-status ok" role="status"><svg viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${esc(d.testMsg)}</span></span>`;
@@ -3422,7 +3418,7 @@ window.__collieRegisterPanels = function(__H) {
       if (d.testState === "err") {
         return `<span class="int-test-status err" role="status">${esc(d.testMsg)}</span>`;
       }
-      return `<span class="int-test-status muted">${esc(tx("wx.testHint", "需处于已激活且 24h 会话窗口内才可投递"))}</span>`;
+      return `<span class="int-test-status muted">${esc(tx("wx.testHint", "需在 24h 激活窗口内投递"))}</span>`;
     };
 
     $("#int-modal-body").innerHTML = `
@@ -3441,9 +3437,8 @@ window.__collieRegisterPanels = function(__H) {
         <div class="int-onboard-head">
           <div class="int-onboard-title-row">
             <span class="int-onboard-title">${esc(isBound ? tx("wx.boundTitle", "个人微信 ClawBot 已绑定") : tx("wx.unboundTitle", "扫码绑定个人微信 ClawBot"))}</span>
-            <span class="int-onboard-badge">iLink Bot</span>
           </div>
-          <p class="int-onboard-desc">${esc(tx("wx.protocolNote", "使用微信官方 iLink Bot 协议直连个人微信，凭据 0600 隔离保存。注意：首次绑定后须先在微信给机器人发任意消息激活 context_token；超过 24 小时未互动需重发消息续期；请勿与另一套 OpenClaw 实例共用同一账号长轮询。"))}</p>
+          <p class="int-onboard-desc">${esc(tx("wx.protocolNote", "绑定后发任意消息激活，24h 无互动重发续期"))}</p>
         </div>
 
         ${isBound ? `
@@ -3463,26 +3458,25 @@ window.__collieRegisterPanels = function(__H) {
         <h3 class="int-sec-title">${esc(tx("wx.secOpts", "双向对话与保活选项"))}</h3>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("wx.bidirTitle", "双向对话（微信直接给 Collie 派活）"))}</b>
-            <small>${esc(tx("wx.bidirDesc", "开启后，你在微信发给 ClawBot 的消息会直接进入 Collie 主对话并实时回发回复；遇到待拍板选项时可直接回复序号（如 1 / 2）拍板。关闭则仅作单向通知与保活。"))}</small>
+            <b>${esc(tx("wx.bidirTitle", "双向对话"))}</b>
+            <small>${esc(tx("wx.bidirDesc", "在微信直接派活并回复"))}</small>
           </div>
-          <button type="button" class="switch" id="wx-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("wx.bidirTitle", "双向对话（微信直接给 Collie 派活）"))}"></button>
+          <button type="button" class="switch" id="wx-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("wx.bidirTitle", "双向对话"))}"></button>
         </div>
         <div class="int-toggle-row">
           <div class="tl">
             <b>${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}</b>
-            <small>${esc(tx("wx.syncHubDesc", "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到微信；关闭后仅回复从微信发起的对话与任务。"))}</small>
+            <small>${esc(tx("wx.syncHubDesc", "关闭后仅回复微信发来的消息"))}</small>
           </div>
           <button type="button" class="switch" id="wx-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}"></button>
         </div>
         <div class="int-toggle-row">
           <div class="tl">
-            <b>${esc(tx("wx.ackTitle", "单向模式下激活/续期自动回复确认"))}</b>
-            <small>${esc(tx("wx.ackDesc", "仅在关闭「双向对话」时生效：向 ClawBot 发消息激活或续期 24h 会话窗口时，自动回一条简短确认。"))}</small>
+            <b>${esc(tx("wx.ackTitle", "激活确认回执"))}</b>
+            <small>${esc(tx("wx.ackDesc", "关闭双向对话时生效，激活/续期回简短确认"))}</small>
           </div>
-          <button type="button" class="switch" id="wx-ack-sw" role="switch" aria-checked="${d.ack_on_activate ? "true" : "false"}" aria-label="${esc(tx("wx.ackTitle", "单向模式下激活/续期自动回复确认"))}"></button>
+          <button type="button" class="switch" id="wx-ack-sw" role="switch" aria-checked="${d.ack_on_activate ? "true" : "false"}" aria-label="${esc(tx("wx.ackTitle", "激活确认回执"))}"></button>
         </div>
-        <p class="int-field-help">${esc(tx("wx.policyHint", "双向对话中回复立即同步到微信；异步通知复用 Collie 原生策略（网页 75 秒内在线自动静默，可开启「始终推送」例外），仅响应本人绑定的微信号。"))}</p>
       </section>
 
       <section class="int-sec">

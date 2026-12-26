@@ -22,10 +22,17 @@ func TestTelegramAndWeChatIntegrationsUIContracts(t *testing.T) {
 		"function renderTelegramIntModal(",
 		"function renderWeChatIntModal(",
 		"function splitProxyForSave(",
+		"tg-bot-token",
+		"tg-chat-id",
+		"tg-thread-id",
+		"tg-proxy-url",
 		"tg-bidir-sw",
 		"tg-sync-hub-sw",
+		"tg-silent-sw",
+		"tg-preview-sw",
 		"wx-bidir-sw",
 		"wx-sync-hub-sw",
+		"wx-ack-sw",
 		"sync_hub_messages",
 		"/api/super/integrations/telegram/test",
 		"/api/super/integrations/wechat/onboard",
@@ -35,14 +42,41 @@ func TestTelegramAndWeChatIntegrationsUIContracts(t *testing.T) {
 			t.Fatalf("AppPanelsJS missing expected symbol/endpoint %q", want)
 		}
 	}
+	for _, forbidden := range []string{
+		"tg.policyHint",
+		"wx.policyHint",
+		"tg.proxyHelp",
+		"tg.silentDesc",
+		"tg.previewDesc",
+		"0600 权限单独落盘",
+		"界面与日志永不回显",
+		"OpenClaw",
+		"iLink 协议",
+	} {
+		if strings.Contains(js, forbidden) {
+			t.Fatalf("AppPanelsJS should not contain trimmed verbose copy %q", forbidden)
+		}
+	}
 	for _, want := range []string{
 		`"Telegram 机器人"`,
 		`"微信 ClawBot"`,
 		`"src.wechat"`,
-		`"主程序消息同步到微信"`,
-		`"Sync Hub messages to WeChat"`,
+		`"从 <code>@BotFather</code> 获取"`,
+		`"Get from <code>@BotFather</code>"`,
+		`"先发 /start 可自动识别"`,
+		`"Send /start first to auto-detect"`,
+		`"在电报直接派活并回复"`,
 		`"主程序消息同步到电报"`,
+		`"关闭后仅回复电报发来的消息"`,
 		`"Sync Hub messages to Telegram"`,
+		`"When off, reply only to Telegram messages"`,
+		`"绑定后发任意消息激活，24h 无互动重发续期"`,
+		`"在微信直接派活并回复"`,
+		`"主程序消息同步到微信"`,
+		`"关闭后仅回复微信发来的消息"`,
+		`"Sync Hub messages to WeChat"`,
+		`"When off, reply only to WeChat messages"`,
+		`"关闭双向对话时生效，激活/续期回简短确认"`,
 	} {
 		if !strings.Contains(i18n, want) {
 			t.Fatalf("i18n.js missing expected localization entry %q", want)

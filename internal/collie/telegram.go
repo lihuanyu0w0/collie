@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -31,6 +32,8 @@ const (
 	telegramPollHTTPTimeout     = 45 * time.Second
 	telegramInstantSyncWindow   = 15 * time.Minute
 	telegramTypingTimeout       = 5 * time.Second
+	telegramTypingInterval      = 4 * time.Second
+	telegramTypingMaxTTL        = 3 * time.Minute
 	telegramDedupTTL            = 5 * time.Minute
 	telegramDedupMaxEntries     = 256
 	telegramInboundDedupMax     = 512
@@ -280,6 +283,15 @@ func (d *noticeDedupTracker) pruneLocked(now time.Time) {
 	d.order = keep
 }
 
+// typingKeepalive tracks one active background typing indicator loop for an
+// IM adapter. Replacing a session marks replaced=true so the superseded
+// goroutine exits silently without sending a premature cancel signal.
+type typingKeepalive struct {
+	cancel   context.CancelFunc
+	replaced atomic.Bool
+	done     chan struct{}
+}
+
 // TelegramAdapter implements Integration, IntegrationDescriptor,
 // OutboundIntegration, and NoticeIntegration for Telegram Bot two-way chat and
 // outbound notifications.
@@ -297,6 +309,10 @@ type TelegramAdapter struct {
 	inboundSeen       map[string]struct{}
 	inboundOrder      []string
 
+	typingMu   sync.Mutex
+	typingSess *typingKeepalive
+	typingWG   sync.WaitGroup
+
 	dedup *noticeDedupTracker
 
 	// Overridable seams for deterministic unit tests.
@@ -308,6 +324,8 @@ type TelegramAdapter struct {
 	pollTimeoutSec  int
 	pollIdleDelay   time.Duration
 	retryBase       time.Duration
+	typingInterval  time.Duration
+	typingMaxTTL    time.Duration
 	nowFn           func() time.Time
 	sleepFn         func(ctx context.Context, d time.Duration) error
 	quotaFn         func(ctx context.Context) QuotaSnapshot
@@ -326,6 +344,8 @@ func newTelegramAdapter(sp *Super, mgr *IntegrationManager) *TelegramAdapter {
 		pollTimeoutSec: telegramDefaultPollTimeout,
 		pollIdleDelay:  300 * time.Millisecond,
 		retryBase:      500 * time.Millisecond,
+		typingInterval: telegramTypingInterval,
+		typingMaxTTL:   telegramTypingMaxTTL,
 		nowFn:          time.Now,
 	}
 }
@@ -694,6 +714,82 @@ func (t *TelegramAdapter) sendChatActionTyping(ctx context.Context, client *http
 	_, _ = t.callAPI(tctx, client, token, "sendChatAction", body)
 }
 
+// startTyping launches (or smoothly resets) a lightweight background goroutine
+// that sends sendChatAction("typing") immediately and refreshes it every
+// typingInterval (default 4s) until StopTyping is called, maxTTL (default 3m)
+// expires, or parentCtx is cancelled.
+func (t *TelegramAdapter) startTyping(parentCtx context.Context, client *http.Client, token string, tc TelegramConfig) {
+	if t == nil || client == nil || strings.TrimSpace(token) == "" || strings.TrimSpace(tc.ChatID) == "" {
+		return
+	}
+	interval := t.typingInterval
+	if interval <= 0 {
+		interval = telegramTypingInterval
+	}
+	maxTTL := t.typingMaxTTL
+	if maxTTL <= 0 {
+		maxTTL = telegramTypingMaxTTL
+	}
+	tctx, cancel := context.WithTimeout(parentCtx, maxTTL)
+	sess := &typingKeepalive{cancel: cancel, done: make(chan struct{})}
+
+	t.typingMu.Lock()
+	if prev := t.typingSess; prev != nil {
+		prev.replaced.Store(true)
+		prev.cancel()
+	}
+	t.typingSess = sess
+	t.typingWG.Add(1)
+	t.typingMu.Unlock()
+
+	go func() {
+		defer t.typingWG.Done()
+		defer close(sess.done)
+		defer cancel()
+		defer func() {
+			t.typingMu.Lock()
+			if t.typingSess == sess {
+				t.typingSess = nil
+			}
+			t.typingMu.Unlock()
+		}()
+
+		if tctx.Err() != nil {
+			return
+		}
+		t.sendChatActionTyping(tctx, client, token, tc)
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-tctx.Done():
+				return
+			case <-ticker.C:
+				if tctx.Err() != nil {
+					return
+				}
+				t.sendChatActionTyping(tctx, client, token, tc)
+			}
+		}
+	}()
+}
+
+// StopTyping immediately cancels any active Telegram typing keepalive loop.
+// It is non-blocking and safe to call while holding external locks.
+func (t *TelegramAdapter) StopTyping() {
+	if t == nil {
+		return
+	}
+	t.typingMu.Lock()
+	sess := t.typingSess
+	t.typingSess = nil
+	t.typingMu.Unlock()
+	if sess != nil {
+		sess.cancel()
+	}
+}
+
 func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string) (string, error) {
 	return t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, htmlText, plainText, nil)
 }
@@ -1014,10 +1110,8 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		}
 		ticker := time.NewTicker(period)
 		defer ticker.Stop()
-		var typingWG sync.WaitGroup
-	defer typingWG.Wait()
 
-	for {
+		for {
 			select {
 			case <-ctx.Done():
 				return nil
@@ -1044,8 +1138,10 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		timeoutSec = 0
 	}
 
-	var typingWG sync.WaitGroup
-	defer typingWG.Wait()
+	defer func() {
+		t.StopTyping()
+		t.typingWG.Wait()
+	}()
 
 	for {
 		if ctx.Err() != nil {
@@ -1154,12 +1250,7 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 			t.saveCursor(cur)
 		}
 		if emittedAny {
-			cfgCopy := liveCfg
-			typingWG.Add(1)
-			go func() {
-				defer typingWG.Done()
-				t.sendChatActionTyping(ctx, client, token, cfgCopy)
-			}()
+			t.startTyping(ctx, client, token, liveCfg)
 		}
 		if t.pollIdleDelay > 0 {
 			if err := t.sleep(ctx, t.pollIdleDelay); err != nil {
@@ -1227,6 +1318,7 @@ func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (Ou
 	if !t.ShouldInstantSync(e, e.telegramOrigin) {
 		return OutboundReceipt{}, nil
 	}
+	defer t.StopTyping()
 	snap := t.mgr.ConfigSnapshot(telegramKind)
 	now := t.now()
 	nProbe := []notice{{entryID: e.ID}}

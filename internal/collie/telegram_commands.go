@@ -955,7 +955,11 @@ func (t *TelegramAdapter) resetRouterFailureThrottle() {
 // Router turn triggered by a Telegram message crashes or exhausts retries,
 // guiding the user to self-rescue with /restart instead of leaving silence.
 func (t *TelegramAdapter) NotifyRouterFailure(ctx context.Context, entryID, summary string) error {
-	if t == nil || t.mgr == nil || !t.CanInstantSend() {
+	if t == nil || t.mgr == nil {
+		return nil
+	}
+	defer t.StopTyping()
+	if !t.CanInstantSend() {
 		return nil
 	}
 	now := t.now()

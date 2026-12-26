@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -41,6 +40,8 @@ const (
 	wechatPollTimeout            = 45 * time.Second
 	wechatSendTimeout            = 15 * time.Second
 	wechatTypingTimeout          = 5 * time.Second
+	wechatTypingInterval         = 15 * time.Second
+	wechatTypingMaxTTL           = 3 * time.Minute
 	wechatDefaultChunkSpacing    = 350 * time.Millisecond
 	wechatMaxRespBytes           = 2 << 20
 	wechatInboundDedupMaxEntries = 512
@@ -341,10 +342,13 @@ type WeChatAdapter struct {
 	mu            sync.RWMutex
 	lastInboundAt time.Time
 	typingCache   wechatTypingCache
-	typingActive  atomic.Bool
 	inboundSeen   map[string]struct{}
 	inboundOrder  []string
 	dedup         *noticeDedupTracker
+
+	typingMu   sync.Mutex
+	typingSess *typingKeepalive
+	typingWG   sync.WaitGroup
 
 	// Overridable seams for deterministic unit tests.
 	baseURLOverride string
@@ -353,20 +357,24 @@ type WeChatAdapter struct {
 	chunkSpacing    time.Duration
 	retryBase       time.Duration
 	pollIdleDelay   time.Duration
+	typingInterval  time.Duration
+	typingMaxTTL    time.Duration
 	nowFn           func() time.Time
 	sleepFn         func(ctx context.Context, d time.Duration) error
 }
 
 func newWeChatAdapter(sp *Super, mgr *IntegrationManager) *WeChatAdapter {
 	return &WeChatAdapter{
-		sp:            sp,
-		mgr:           mgr,
-		inboundSeen:   make(map[string]struct{}),
-		dedup:         newNoticeDedupTracker(telegramDedupTTL, telegramDedupMaxEntries),
-		chunkSpacing:  wechatDefaultChunkSpacing,
-		retryBase:     500 * time.Millisecond,
-		pollIdleDelay: 300 * time.Millisecond,
-		nowFn:         time.Now,
+		sp:             sp,
+		mgr:            mgr,
+		inboundSeen:    make(map[string]struct{}),
+		dedup:          newNoticeDedupTracker(telegramDedupTTL, telegramDedupMaxEntries),
+		chunkSpacing:   wechatDefaultChunkSpacing,
+		retryBase:      500 * time.Millisecond,
+		pollIdleDelay:  300 * time.Millisecond,
+		typingInterval: wechatTypingInterval,
+		typingMaxTTL:   wechatTypingMaxTTL,
+		nowFn:          time.Now,
 	}
 }
 
@@ -817,6 +825,90 @@ func (w *WeChatAdapter) sendTyping(ctx context.Context, baseURL, botToken, userI
 	return nil
 }
 
+// startTyping launches (or smoothly resets) a lightweight background goroutine
+// that sends iLink sendtyping(status=1) immediately and refreshes it every
+// typingInterval (default 15s) until StopTyping is called, maxTTL (default 3m)
+// expires, or parentCtx is cancelled. When the session stops without being
+// replaced by a newer inbound message, it sends sendtyping(status=2) to cancel.
+func (w *WeChatAdapter) startTyping(parentCtx context.Context, baseURL, botToken, userID, contextToken string) {
+	if w == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(contextToken) == "" || strings.TrimSpace(botToken) == "" {
+		return
+	}
+	interval := w.typingInterval
+	if interval <= 0 {
+		interval = wechatTypingInterval
+	}
+	maxTTL := w.typingMaxTTL
+	if maxTTL <= 0 {
+		maxTTL = wechatTypingMaxTTL
+	}
+	tctx, cancel := context.WithTimeout(parentCtx, maxTTL)
+	sess := &typingKeepalive{cancel: cancel, done: make(chan struct{})}
+
+	w.typingMu.Lock()
+	if prev := w.typingSess; prev != nil {
+		prev.replaced.Store(true)
+		prev.cancel()
+	}
+	w.typingSess = sess
+	w.typingWG.Add(1)
+	w.typingMu.Unlock()
+
+	go func() {
+		defer w.typingWG.Done()
+		defer close(sess.done)
+		defer cancel()
+		defer func() {
+			w.typingMu.Lock()
+			if w.typingSess == sess {
+				w.typingSess = nil
+			}
+			w.typingMu.Unlock()
+		}()
+
+		if tctx.Err() != nil {
+			return
+		}
+		_ = w.sendTyping(tctx, baseURL, botToken, userID, contextToken, wechatTypingStatusOn)
+		defer func() {
+			if !sess.replaced.Load() {
+				offCtx, offCancel := context.WithTimeout(context.Background(), wechatTypingTimeout)
+				defer offCancel()
+				_ = w.sendTyping(offCtx, baseURL, botToken, userID, contextToken, wechatTypingStatusOff)
+			}
+		}()
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-tctx.Done():
+				return
+			case <-ticker.C:
+				if tctx.Err() != nil {
+					return
+				}
+				_ = w.sendTyping(tctx, baseURL, botToken, userID, contextToken, wechatTypingStatusOn)
+			}
+		}
+	}()
+}
+
+// StopTyping immediately cancels any active WeChat typing keepalive loop
+// (which then sends status=2 cancel on exit). Non-blocking and safe under locks.
+func (w *WeChatAdapter) StopTyping() {
+	if w == nil {
+		return
+	}
+	w.typingMu.Lock()
+	sess := w.typingSess
+	w.typingSess = nil
+	w.typingMu.Unlock()
+	if sess != nil {
+		sess.cancel()
+	}
+}
+
 func (w *WeChatAdapter) saveCursor(cur WeChatCursor) {
 	if w.mgr == nil {
 		return
@@ -984,6 +1076,10 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 	}
 	baseURL := w.effectiveBaseURL(wc)
 	cur := parseWeChatCursor(cfg.Cursor)
+	defer func() {
+		w.StopTyping()
+		w.typingWG.Wait()
+	}()
 
 	reportSessionHealth := func() {
 		snap := cfg
@@ -1108,13 +1204,8 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		}
 
 		if emittedAny && latestToken != "" {
-			// Best-effort typing indicator while Collie processes the message.
-			w.typingActive.Store(true)
-			tokCopy := latestToken
-			userCopy := boundUserID
-			go func() {
-				_ = w.sendTyping(ctx, baseURL, botToken, userCopy, tokCopy, wechatTypingStatusOn)
-			}()
+			// Best-effort continuous typing indicator while Collie processes the message.
+			w.startTyping(ctx, baseURL, botToken, boundUserID, latestToken)
 		}
 
 		if latestToken != "" {
@@ -1219,6 +1310,7 @@ func (w *WeChatAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 	if !w.ShouldInstantSync(e, e.wechatOrigin) {
 		return OutboundReceipt{}, nil
 	}
+	defer w.StopTyping()
 	snap := w.mgr.ConfigSnapshot(wechatKind)
 	now := w.now()
 	sess := w.evaluateSession(snap, now)
@@ -1263,10 +1355,6 @@ func (w *WeChatAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 	}
 	if e.ID != "" {
 		w.dedup.markSent(nProbe, now)
-	}
-	// Best-effort clear typing indicator if it was turned on for this turn.
-	if w.typingActive.Swap(false) {
-		_ = w.sendTyping(ctx, baseURL, botToken, wc.ILinkUserID, ctxTok, wechatTypingStatusOff)
 	}
 	return OutboundReceipt{
 		Kind:       wechatKind,
