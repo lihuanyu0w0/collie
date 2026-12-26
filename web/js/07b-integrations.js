@@ -4,6 +4,8 @@
   let intPairTimer = null;
   let intOnboardPollTimer = null;
   let intOnboardTickTimer = null;
+  let wxOnboardPollTimer = null;
+  let wxOnboardTickTimer = null;
   let peerScanStream = null;
   let peerScanRAF = 0;
   const PEER_JOIN_BASE = "https://lihuanyu0w0.github.io/collie/join/#";
@@ -70,8 +72,14 @@
     if (st === "disabled") return tx("int.closed", "已关闭接入");
     if (st === "connecting") return item.health?.detail ? locInt(item.health.detail) : tx("int.connectingHint", "正在连接…");
     if (st === "error") return item.health?.last_error ? item.health.last_error.slice(0, 32) : tx("int.checkConfig", "需要检查配置");
+    if (item.kind === "wechat" && item.extra?.session_state) {
+      const ss = item.extra.session_state;
+      if (ss === "awaiting_activation") return tx("wx.cardAwait", "已绑定 · 待发微信消息激活");
+      if (ss === "expired") return tx("wx.cardExpired", "24h 会话已过期 · 需发消息续期");
+      if (ss === "expiring_soon") return tx("wx.cardExpiring", "会话即将过期 · 请发消息保活");
+    }
     if (item.health?.last_active_at) return tx("int.activeAgo", "{ago}活跃", { ago: ago(item.health.last_active_at) });
-    if ((item.extra?.channel_type === "notify" || item.kind === "telegram") && item.health?.detail) return locInt(item.health.detail);
+    if ((item.extra?.channel_type === "notify" || item.kind === "telegram" || item.kind === "wechat") && item.health?.detail) return locInt(item.health.detail);
     if (item.health?.last_ok_at) return tx("int.okAgo", "{ago}连通", { ago: ago(item.health.last_ok_at) });
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
@@ -354,6 +362,10 @@
     intOnboardPollTimer = null;
     clearInterval(intOnboardTickTimer);
     intOnboardTickTimer = null;
+    clearInterval(wxOnboardPollTimer);
+    wxOnboardPollTimer = null;
+    clearInterval(wxOnboardTickTimer);
+    wxOnboardTickTimer = null;
   }
 
   function formatOnboardRemaining(sec) {
@@ -688,6 +700,33 @@
       $("#int-modal-body").scrollTop = 0;
       return;
     }
+    if (kind === "wechat") {
+      intModal.setAttribute("data-modal-kind", "wechat");
+      __S.intModalDraft = {
+        kind,
+        configured: !!item.configured,
+        enabled: !!item.enabled,
+        secret_set: !!item.secret_set,
+        health: item.health || { state: "unconfigured" },
+        extra: item.extra || {},
+        bidirectional: cfg.bidirectional !== false,
+        sync_hub_messages: cfg.sync_hub_messages === true,
+        ack_on_activate: cfg.ack_on_activate !== false,
+        onboard: null,
+        onboardStarting: false,
+        onboardDeadlineMs: 0,
+        onboardDoneMsg: "",
+        refreshing: false,
+        testState: null,
+        testMsg: "",
+        saving: false,
+      };
+      renderIntModal(item);
+      if (!intModal.open) intModal.showModal();
+      $("#int-modal-body").scrollTop = 0;
+      syncWeChatOnboardOnOpen(item);
+      return;
+    }
     if (kind === "feishu") {
       const presets = getFeishuOnboardPresets(item);
       __S.intModalDraft = {
@@ -954,6 +993,8 @@
       renderFeishuIntModal(item);
     } else if (__S.intModalDraft.kind === "telegram") {
       renderTelegramIntModal(item);
+    } else if (__S.intModalDraft.kind === "wechat") {
+      renderWeChatIntModal(item);
     } else {
       renderGitForgeIntModal(item);
     }
@@ -2443,6 +2484,360 @@
           body: { enabled: true, config, secrets },
         });
         toast(tx("tg.savedToast", "Telegram 通知配置已保存并热重载"));
+        await closeIntModal("saved");
+        if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+      } catch (err) {
+        d.saving = false;
+        renderIntModal(item);
+        toast(err.message, "attn");
+      }
+    });
+  }
+
+  async function syncWeChatOnboardOnOpen(item) {
+    try {
+      const res = await api("/api/super/integrations/wechat/onboard");
+      if (!intModal?.open || __S.intModalKind !== "wechat" || !__S.intModalDraft) return;
+      if (res && (res.state === "waiting" || res.state === "scanned")) {
+        __S.intModalDraft.onboard = res;
+        __S.intModalDraft.onboardDeadlineMs = Date.now() + Math.max(0, Number(res.remaining_sec) || 0) * 1000;
+        renderIntModal(item);
+        startWeChatOnboardPoll(item);
+      }
+    } catch {}
+  }
+
+  function startWeChatOnboardPoll(item) {
+    stopOnboardTimers();
+    wxOnboardTickTimer = setInterval(() => {
+      if (!intModal?.open || __S.intModalKind !== "wechat" || !__S.intModalDraft) {
+        stopOnboardTimers();
+        return;
+      }
+      const cd = $("#wx-ob-countdown");
+      if (cd) cd.textContent = formatOnboardRemaining(onboardRemainingSec(__S.intModalDraft));
+    }, 1000);
+    wxOnboardPollTimer = setInterval(async () => {
+      if (!intModal?.open || __S.intModalKind !== "wechat" || !__S.intModalDraft) {
+        stopOnboardTimers();
+        return;
+      }
+      const d = __S.intModalDraft;
+      try {
+        const res = await api("/api/super/integrations/wechat/onboard");
+        if (!intModal?.open || __S.intModalKind !== "wechat" || __S.intModalDraft !== d) return;
+        const st = res?.state || "idle";
+        if (st === "waiting" || st === "scanned") {
+          const prevSt = d.onboard?.state;
+          d.onboard = res;
+          d.onboardDeadlineMs = Date.now() + Math.max(0, Number(res.remaining_sec) || 0) * 1000;
+          if (st !== prevSt) {
+            renderIntModal(item);
+          } else {
+            const cd = $("#wx-ob-countdown");
+            if (cd) cd.textContent = formatOnboardRemaining(onboardRemainingSec(d));
+          }
+          return;
+        }
+        stopOnboardTimers();
+        if (st === "completed") {
+          d.onboard = null;
+          d.onboardDeadlineMs = 0;
+          d.onboardDoneMsg = tx("wx.doneGuide", "个人微信 ClawBot 扫码绑定成功！请立即打开微信给该机器人发送任意一条消息（如「你好」）以激活 24 小时推送窗口。");
+          try {
+            const r = await api("/api/super/integrations");
+            __S.intPayload = r;
+            const fresh = (r.integrations || []).find((x) => x.kind === "wechat") || item;
+            d.configured = !!fresh.configured;
+            d.secret_set = !!fresh.secret_set;
+            d.enabled = !!fresh.enabled;
+            d.health = fresh.health || d.health;
+            d.extra = fresh.extra || d.extra;
+            renderIntModal(fresh);
+            toast(tx("wx.doneToast", "微信 ClawBot 已绑定，请发任意消息激活推送"));
+            if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+          } catch {
+            d.configured = true;
+            d.secret_set = true;
+            d.enabled = true;
+            renderIntModal(item);
+          }
+          return;
+        }
+        d.onboard = st === "idle" ? null : res;
+        d.onboardDeadlineMs = 0;
+        renderIntModal(item);
+      } catch {}
+    }, 2000);
+  }
+
+  function renderWeChatIntModal(item) {
+    const d = __S.intModalDraft;
+    if (!d || d.kind !== "wechat") return;
+    const bodyEl = $("#int-modal-body");
+    const keepScroll = intModal.open && bodyEl ? bodyEl.scrollTop : 0;
+    const extra = d.extra || item?.extra || {};
+    const isBound = !!(d.configured || extra.bound || d.secret_set);
+    const st = intEffectiveState({ configured: isBound, enabled: d.enabled, health: d.health });
+    const ob = d.onboard;
+    const isObWaiting = !!(ob && (ob.state === "waiting" || ob.state === "scanned"));
+    const isObErr = !!(ob && (ob.state === "expired" || ob.state === "error"));
+    const sessState = extra.session_state || (isBound ? "awaiting_activation" : "unbound");
+
+    $("#int-modal-icon").innerHTML = INT_ICONS.wechat || INT_ICONS.chat;
+    $("#int-modal-title").textContent = item?.name ? locInt(item.name) : tx("wx.title", "微信 ClawBot");
+    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("wx.sub", "个人微信双向对话与通知 · 扫码直绑");
+    $("#int-modal-state").innerHTML = `<span class="sdot ${esc(st)}" aria-hidden="true"></span><span>${esc(INT_STATUS_TEXT[st] || st)}</span>`;
+
+    const sessionDot = sessState === "active" ? "connected" : sessState === "expiring_soon" ? "connecting" : sessState === "expired" ? "error" : "unconfigured";
+    const sessionBadgeText = () => {
+      if (sessState === "active") {
+        const hrs = Math.max(1, Math.round((Number(extra.context_remaining_sec) || 0) / 3600));
+        return tx("wx.sessActive", "已激活 · 24h 窗口剩余约 {h} 小时", { h: hrs });
+      }
+      if (sessState === "expiring_soon") {
+        const mins = Math.max(1, Math.round((Number(extra.context_remaining_sec) || 0) / 60));
+        return tx("wx.sessExpiring", "即将过期（剩约 {m} 分钟）· 发消息保活", { m: mins });
+      }
+      if (sessState === "expired") return tx("wx.sessExpired", "24h 会话已过期 · 发任意消息续期");
+      if (sessState === "awaiting_activation") return tx("wx.sessAwait", "待激活 · 发任意消息激活");
+      return tx("wx.sessUnbound", "尚未扫码绑定个人微信");
+    };
+
+    const safeQR = /^(data:image\/(?:png|svg\+xml);base64,)/i.test(ob?.qr_data_url || "") ? ob.qr_data_url : "";
+    const qrPanel = isObWaiting ? `
+      <div class="int-onboard-wait">
+        <div class="int-onboard-qr-row">
+          ${safeQR ? `<div class="int-qr-frame"><img src="${esc(safeQR)}" alt="${esc(tx("wx.qrAlt", "微信 ClawBot 扫码绑定二维码"))}" width="144" height="144"></div>` : ""}
+          <div class="int-onboard-actions">
+            <p class="int-onboard-guide">${esc(ob.state === "scanned"
+              ? tx("wx.obScannedGuide", "手机微信已扫码，请在微信客户端点击「确认登录」完成绑定。")
+              : tx("wx.obWaitGuide", "请使用个人微信「扫一扫」扫描左侧二维码并确认绑定 ClawBot。"))}</p>
+          </div>
+        </div>
+        <div class="int-onboard-status" role="status">
+          <span class="int-spinner" aria-hidden="true"></span>
+          <span class="int-onboard-status-txt">${esc(ob.state === "scanned" ? tx("wx.obScannedStatus", "已扫码，等待手机确认") : tx("wx.obWaitStatus", "等待微信扫码"))} (<span id="wx-ob-countdown" class="tnum">${esc(formatOnboardRemaining(onboardRemainingSec(d)))}</span>)…</span>
+          <button type="button" class="btn ghost small" id="wx-ob-cancel-btn">${esc(tx("common.cancel", "取消"))}</button>
+        </div>
+      </div>` : (isObErr ? `
+      <div class="int-onboard-err" role="status">
+        <span class="sdot error" aria-hidden="true"></span>
+        <span class="int-onboard-err-txt">${esc(ob.error || tx("wx.obFailed", "扫码绑定未完成，请重新生成二维码。"))}</span>
+        <button type="button" class="btn ghost small" id="wx-ob-start-btn">${esc(tx("fs.obRegen", "重新生成"))}</button>
+      </div>` : `
+      <div class="int-onboard-btns">
+        <button type="button" class="btn primary" id="wx-ob-start-btn" ${d.onboardStarting ? "disabled" : ""}>${esc(d.onboardStarting ? tx("wx.obGenerating", "正在生成二维码…") : (isBound ? tx("wx.obRebind", "重新扫码换绑") : tx("wx.obStart", "生成绑定二维码")))}</button>
+        ${isBound ? `<button type="button" class="btn" id="wx-refresh-btn" ${d.refreshing ? "disabled" : ""}>${esc(d.refreshing ? tx("common.refreshing", "刷新中…") : tx("wx.refreshState", "刷新激活状态"))}</button>` : ""}
+      </div>`);
+
+    const testRow = () => {
+      if (d.testState === "testing") {
+        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("wx.testing", "正在发送测试通知…"))}</span></span>`;
+      }
+      if (d.testState === "ok") {
+        return `<span class="int-test-status ok" role="status"><svg viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${esc(d.testMsg)}</span></span>`;
+      }
+      if (d.testState === "err") {
+        return `<span class="int-test-status err" role="status">${esc(d.testMsg)}</span>`;
+      }
+      return `<span class="int-test-status muted">${esc(tx("wx.testHint", "需在 24h 激活窗口内投递"))}</span>`;
+    };
+
+    $("#int-modal-body").innerHTML = `
+      ${st === "error" && d.health?.last_error ? `
+        <div class="int-modal-alert" role="alert">
+          <span class="sdot error" aria-hidden="true"></span>
+          <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
+        </div>` : ""}
+
+      ${d.onboardDoneMsg ? `
+        <div class="int-pair-box" role="status">
+          <span>${esc(d.onboardDoneMsg)}</span>
+        </div>` : ""}
+
+      <section class="int-onboard-card" aria-label="${esc(tx("wx.obCardAria", "个人微信 ClawBot 扫码绑定"))}">
+        <div class="int-onboard-head">
+          <div class="int-onboard-title-row">
+            <span class="int-onboard-title">${esc(isBound ? tx("wx.boundTitle", "个人微信 ClawBot 已绑定") : tx("wx.unboundTitle", "扫码绑定个人微信 ClawBot"))}</span>
+          </div>
+          <p class="int-onboard-desc">${esc(tx("wx.protocolNote", "绑定后发任意消息激活，24h 无互动重发续期"))}</p>
+        </div>
+
+        ${isBound ? `
+          <div class="int-field">
+            <span class="int-field-label">${esc(tx("wx.sessionStatusLabel", "当前绑定与 24h 会话状态"))}</span>
+            <div class="int-pair-box" role="status">
+              <span class="sdot ${esc(sessionDot)}" aria-hidden="true"></span>
+              <span>${esc(sessionBadgeText())}</span>
+            </div>
+            <p class="int-field-help">${esc(tx("wx.boundIds", "Bot: {bot} · 用户: {user}", { bot: extra.bot_id_masked || "***", user: extra.user_id_masked || "***" }))}</p>
+          </div>` : ""}
+
+        ${qrPanel}
+      </section>
+
+      <section class="int-sec">
+        <h3 class="int-sec-title">${esc(tx("wx.secOpts", "双向对话与保活选项"))}</h3>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("wx.bidirTitle", "双向对话"))}</b>
+            <small>${esc(tx("wx.bidirDesc", "在微信直接派活并回复"))}</small>
+          </div>
+          <button type="button" class="switch" id="wx-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("wx.bidirTitle", "双向对话"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}</b>
+            <small>${esc(tx("wx.syncHubDesc", "关闭后仅回复微信发来的消息"))}</small>
+          </div>
+          <button type="button" class="switch" id="wx-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("wx.ackTitle", "激活确认回执"))}</b>
+            <small>${esc(tx("wx.ackDesc", "关闭双向对话时生效，激活/续期回简短确认"))}</small>
+          </div>
+          <button type="button" class="switch" id="wx-ack-sw" role="switch" aria-checked="${d.ack_on_activate ? "true" : "false"}" aria-label="${esc(tx("wx.ackTitle", "激活确认回执"))}"></button>
+        </div>
+      </section>
+
+      <section class="int-sec">
+        <h3 class="int-sec-title">${esc(tx("wx.secTest", "通知通路测试"))}</h3>
+        <div class="int-test-box">
+          <div class="int-test-head">
+            <button type="button" class="btn" id="wx-test-btn" ${d.testState === "testing" ? "disabled" : ""}>${esc(tx("wx.testBtn", "发送测试通知"))}</button>
+            ${testRow()}
+          </div>
+        </div>
+      </section>
+    `;
+    if (bodyEl && keepScroll > 0) bodyEl.scrollTop = keepScroll;
+
+    $("#int-modal-foot").innerHTML = `
+      ${isBound ? `<button type="button" class="btn ghost small" id="wx-reset-btn" ${d.saving ? "disabled" : ""}>${esc(tx("wx.unbindBtn", "解绑并清空"))}</button>` : ""}
+      <div class="int-sheet-foot-right">
+        <button type="button" class="btn" id="wx-cancel-btn">${esc(tx("common.cancel", "取消"))}</button>
+        ${isBound ? `<button type="button" class="btn primary" id="wx-save-btn" ${d.saving ? "disabled" : ""}>${esc(d.saving ? tx("common.saving", "保存中…") : tx("fs.saveApply", "保存并应用"))}</button>` : ""}
+      </div>
+    `;
+
+    $("#wx-ob-start-btn")?.addEventListener("click", async () => {
+      d.onboardStarting = true;
+      d.onboardDoneMsg = "";
+      renderIntModal(item);
+      try {
+        const res = await api("/api/super/integrations/wechat/onboard", { body: {} });
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        d.onboardStarting = false;
+        d.onboard = res;
+        d.onboardDeadlineMs = Date.now() + Math.max(0, Number(res.remaining_sec) || 0) * 1000;
+        renderIntModal(item);
+        startWeChatOnboardPoll(item);
+      } catch (err) {
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        d.onboardStarting = false;
+        d.onboard = { state: "error", error: err.message };
+        renderIntModal(item);
+      }
+    });
+
+    $("#wx-ob-cancel-btn")?.addEventListener("click", async () => {
+      stopOnboardTimers();
+      try { await api("/api/super/integrations/wechat/onboard", { method: "DELETE" }); } catch {}
+      if (!intModal.open || __S.intModalKind !== "wechat") return;
+      d.onboard = null;
+      d.onboardDeadlineMs = 0;
+      renderIntModal(item);
+    });
+
+    $("#wx-refresh-btn")?.addEventListener("click", async () => {
+      d.refreshing = true;
+      renderIntModal(item);
+      try {
+        const r = await api("/api/super/integrations");
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        __S.intPayload = r;
+        const fresh = (r.integrations || []).find((x) => x.kind === "wechat") || item;
+        d.configured = !!fresh.configured;
+        d.secret_set = !!fresh.secret_set;
+        d.enabled = !!fresh.enabled;
+        d.health = fresh.health || d.health;
+        d.extra = fresh.extra || d.extra;
+        d.refreshing = false;
+        renderIntModal(fresh);
+      } catch (err) {
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        d.refreshing = false;
+        renderIntModal(item);
+        toast(err.message, "attn");
+      }
+    });
+
+    $("#wx-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
+    $("#wx-sync-hub-sw")?.addEventListener("click", () => { d.sync_hub_messages = !d.sync_hub_messages; renderIntModal(item); });
+    $("#wx-ack-sw")?.addEventListener("click", () => { d.ack_on_activate = !d.ack_on_activate; renderIntModal(item); });
+
+    $("#wx-test-btn")?.addEventListener("click", async () => {
+      d.testState = "testing";
+      d.testMsg = "";
+      renderIntModal(item);
+      try {
+        const res = await api("/api/super/integrations/wechat/test", {
+          body: { config: { bidirectional: !!d.bidirectional, sync_hub_messages: !!d.sync_hub_messages, ack_on_activate: !!d.ack_on_activate } },
+        });
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        d.testState = res.ok ? "ok" : "err";
+        d.testMsg = res.message || (res.ok ? tx("wx.testOk", "测试通知已发送") : tx("wx.testFail", "测试失败"));
+        if (res.detail?.session_state) {
+          d.extra = { ...(d.extra || {}), session_state: res.detail.session_state };
+        }
+        renderIntModal(item);
+      } catch (err) {
+        if (!intModal.open || __S.intModalKind !== "wechat") return;
+        d.testState = "err";
+        d.testMsg = err.message;
+        renderIntModal(item);
+      }
+    });
+
+    $("#wx-reset-btn")?.addEventListener("click", async () => {
+      d.saving = true;
+      renderIntModal(item);
+      try {
+        stopOnboardTimers();
+        try { await api("/api/super/integrations/wechat/onboard", { method: "DELETE" }); } catch {}
+        await api("/api/super/integrations/wechat", {
+          body: {
+            enabled: false,
+            clear_secret: true,
+            reset_cursor: true,
+            config: { clear_binding: true, bidirectional: true, sync_hub_messages: false, ack_on_activate: true },
+          },
+        });
+        toast(tx("wx.clearedToast", "已解绑并清空微信 ClawBot 配置"));
+        await closeIntModal("reset");
+        if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+      } catch (err) {
+        d.saving = false;
+        renderIntModal(item);
+        toast(err.message, "attn");
+      }
+    });
+
+    $("#wx-cancel-btn")?.addEventListener("click", () => closeIntModal("cancel"));
+
+    $("#wx-save-btn")?.addEventListener("click", async () => {
+      d.saving = true;
+      renderIntModal(item);
+      try {
+        await api("/api/super/integrations/wechat", {
+          body: {
+            enabled: true,
+            config: { bidirectional: !!d.bidirectional, sync_hub_messages: !!d.sync_hub_messages, ack_on_activate: !!d.ack_on_activate },
+          },
+        });
+        toast(tx("wx.savedToast", "微信 ClawBot 配置已保存并热重载"));
         await closeIntModal("saved");
         if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
       } catch (err) {
