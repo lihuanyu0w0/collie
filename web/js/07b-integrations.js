@@ -71,6 +71,7 @@
     if (st === "connecting") return item.health?.detail ? locInt(item.health.detail) : tx("int.connectingHint", "正在连接…");
     if (st === "error") return item.health?.last_error ? item.health.last_error.slice(0, 32) : tx("int.checkConfig", "需要检查配置");
     if (item.health?.last_active_at) return tx("int.activeAgo", "{ago}活跃", { ago: ago(item.health.last_active_at) });
+    if ((item.extra?.channel_type === "notify" || item.kind === "telegram") && item.health?.detail) return locInt(item.health.detail);
     if (item.health?.last_ok_at) return tx("int.okAgo", "{ago}连通", { ago: ago(item.health.last_ok_at) });
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
@@ -658,6 +659,35 @@
     if (tabsEl) { tabsEl.hidden = true; tabsEl.innerHTML = ""; }
     __S.intModalKind = kind;
     const cfg = item.config || {};
+    if (kind === "telegram") {
+      intModal.setAttribute("data-modal-kind", "telegram");
+      const allowedList = Array.isArray(cfg.allowed_user_ids) ? cfg.allowed_user_ids : [];
+      __S.intModalDraft = {
+        kind,
+        configured: !!item.configured,
+        enabled: !!item.enabled,
+        secret_set: !!item.secret_set,
+        health: item.health || { state: "unconfigured" },
+        bot_token: "",
+        chat_id: cfg.chat_id || "",
+        allowed_user_ids_text: allowedList.join(", "),
+        message_thread_id: cfg.message_thread_id ? String(cfg.message_thread_id) : "",
+        proxy_url: cfg.proxy_url || "",
+        proxy_secret_set: !!cfg.proxy_secret_set,
+        bidirectional: cfg.bidirectional !== false,
+        sync_hub_messages: cfg.sync_hub_messages === true,
+        disable_notification: !!cfg.disable_notification,
+        disable_link_preview: cfg.disable_link_preview !== false,
+        bot_username: cfg.bot_username || item.extra?.bot_username || "",
+        testState: null,
+        testMsg: "",
+        saving: false,
+      };
+      renderIntModal(item);
+      if (!intModal.open) intModal.showModal();
+      $("#int-modal-body").scrollTop = 0;
+      return;
+    }
     if (kind === "feishu") {
       const presets = getFeishuOnboardPresets(item);
       __S.intModalDraft = {
@@ -922,6 +952,8 @@
       renderCliGuideIntModal();
     } else if (__S.intModalDraft.kind === "feishu") {
       renderFeishuIntModal(item);
+    } else if (__S.intModalDraft.kind === "telegram") {
+      renderTelegramIntModal(item);
     } else {
       renderGitForgeIntModal(item);
     }
@@ -2115,6 +2147,302 @@
           },
         });
         toast(tx("gf.savedToast", "{name} 主动追踪配置已保存并热重载", { name: locInt(item.name) }));
+        await closeIntModal("saved");
+        if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+      } catch (err) {
+        d.saving = false;
+        renderIntModal(item);
+        toast(err.message, "attn");
+      }
+    });
+  }
+
+  function splitProxyForSave(rawProxy) {
+    const s = String(rawProxy || "").trim();
+    if (!s) return { configProxy: "", secretProxy: "" };
+    try {
+      const u = new URL(s);
+      if (u.username || u.password) {
+        const clean = new URL(s);
+        clean.username = "";
+        clean.password = "";
+        return { configProxy: clean.toString().replace(/\/+$/, ""), secretProxy: s };
+      }
+    } catch {}
+    return { configProxy: s, secretProxy: "" };
+  }
+
+  function parseAllowedUserIDsInput(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return { ids: [], invalid: false };
+    const tokens = s.split(/[\s,;，；]+/).filter(Boolean);
+    const ids = [];
+    const seen = new Set();
+    for (const tok of tokens) {
+      if (!/^[1-9][0-9]{0,18}$/.test(tok)) return { ids: [], invalid: true };
+      const num = Number(tok);
+      if (!Number.isSafeInteger(num) || num <= 0) return { ids: [], invalid: true };
+      if (!seen.has(num)) {
+        seen.add(num);
+        ids.push(num);
+      }
+    }
+    return { ids, invalid: false };
+  }
+
+  function renderTelegramIntModal(item) {
+    const d = __S.intModalDraft;
+    if (!d || d.kind !== "telegram") return;
+    const bodyEl = $("#int-modal-body");
+    const keepScroll = intModal.open && bodyEl ? bodyEl.scrollTop : 0;
+    const isConfigured = !!(d.configured || d.secret_set || item?.configured || item?.secret_set);
+    const parsedAllowed = parseAllowedUserIDsInput(d.allowed_user_ids_text);
+    const hasAllowlist = !d.bidirectional || (!parsedAllowed.invalid && parsedAllowed.ids.length > 0);
+    const st = intEffectiveState({
+      configured: !!String(d.chat_id || "").trim() && (d.secret_set || !!String(d.bot_token || "").trim()) && hasAllowlist,
+      enabled: d.enabled,
+      health: d.health,
+    });
+
+    $("#int-modal-icon").innerHTML = INT_ICONS.telegram || INT_ICONS.chat;
+    $("#int-modal-title").textContent = item?.name ? locInt(item.name) : tx("tg.title", "Telegram 机器人");
+    $("#int-modal-sub").textContent = item?.subtitle ? locInt(item.subtitle) : tx("tg.sub", "双向对话与通知推送 · 支持单聊/群组/Topic 与代理");
+    $("#int-modal-state").innerHTML = `<span class="sdot ${esc(st)}" aria-hidden="true"></span><span>${esc(INT_STATUS_TEXT[st] || st)}</span>`;
+
+    const testRow = () => {
+      if (d.testState === "testing") {
+        return `<span class="int-test-status" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("tg.testing", "正在发送测试通知…"))}</span></span>`;
+      }
+      if (d.testState === "ok") {
+        return `<span class="int-test-status ok" role="status"><svg viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${esc(d.testMsg)}</span></span>`;
+      }
+      if (d.testState === "err") {
+        return `<span class="int-test-status err" role="status">${esc(d.testMsg)}</span>`;
+      }
+      return `<span class="int-test-status muted">${esc(tx("tg.testHint", "发送测试通知，不写入对话"))}</span>`;
+    };
+
+    $("#int-modal-body").innerHTML = `
+      ${st === "error" && d.health?.last_error ? `
+        <div class="int-modal-alert" role="alert">
+          <span class="sdot error" aria-hidden="true"></span>
+          <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
+        </div>` : ""}
+
+      <section class="int-sec">
+        <h3 class="int-sec-title">${esc(tx("tg.secCreds", "机器人凭据与目标会话"))}</h3>
+        <div class="int-field">
+          <label class="int-field-label" for="tg-bot-token">Bot Token <span class="opt">${esc(d.secret_set ? tx("fs.secretSaved", "已安全保存在本机") : tx("common.required", "必填"))}</span></label>
+          <input id="tg-bot-token" type="password" value="${esc(d.bot_token)}" placeholder="${esc(d.secret_set ? tx("tg.tokenPhSaved", "已保存，留空不变") : tx("tg.tokenPhNew", "粘贴 Bot Token"))}" autocomplete="new-password">
+          <p class="int-field-help">${tx("tg.tokenHelpHtml", "从 <code>@BotFather</code> 获取")}${d.bot_username ? ` · <strong>@${esc(d.bot_username)}</strong>` : ""}</p>
+        </div>
+        <div class="int-field">
+          <label class="int-field-label" for="tg-chat-id">Chat ID <span class="opt">${esc(tx("common.required", "必填"))}</span></label>
+          <input id="tg-chat-id" value="${esc(d.chat_id)}" placeholder="${esc(tx("tg.chatIdPh", "如 123456789 或 -1001234567890"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <p class="int-field-help">${esc(tx("tg.chatIdHelp", "目标私聊或群组 ID（群组以 -100 开头）"))}</p>
+        </div>
+        <div class="int-field">
+          <label class="int-field-label" for="tg-allowed-users">${esc(tx("tg.allowedUsersLabel", "允许的用户 ID"))} <span class="opt">${esc(d.bidirectional ? tx("common.required", "必填") : tx("common.optional", "可选"))}</span></label>
+          <input id="tg-allowed-users" value="${esc(d.allowed_user_ids_text)}" placeholder="${esc(tx("tg.allowedUsersPh", "如 123456789，多个用逗号分隔"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <p class="int-field-help">${esc(tx("tg.allowedUsersHelp", "仅接收白名单 From.ID 的消息与按钮操作，防止群聊非授权成员触发"))}</p>
+        </div>
+        <div class="int-field">
+          <label class="int-field-label" for="tg-thread-id">Topic Thread ID <span class="opt">${esc(tx("common.optional", "可选"))}</span></label>
+          <input id="tg-thread-id" type="text" inputmode="numeric" value="${esc(d.message_thread_id)}" placeholder="${esc(tx("tg.threadIdPh", "话题群正整数 ID"))}" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="int-field">
+          <label class="int-field-label" for="tg-proxy-url">${esc(tx("tg.proxyLabel", "代理地址"))} <span class="opt">${esc(d.proxy_secret_set ? tx("tg.proxyAuthSaved", "已保存代理凭据") : tx("common.optional", "可选"))}</span></label>
+          <input id="tg-proxy-url" value="${esc(d.proxy_url)}" placeholder="${esc(tx("tg.proxyPh", "http:// 或 socks5:// 代理地址"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </div>
+      </section>
+
+      <section class="int-sec">
+        <h3 class="int-sec-title">${esc(tx("tg.secOpts", "双向对话与推送选项"))}</h3>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("tg.bidirTitle", "双向对话"))}</b>
+            <small>${esc(tx("tg.bidirDesc", "在电报直接派活并回复"))}</small>
+          </div>
+          <button type="button" class="switch" id="tg-bidir-sw" role="switch" aria-checked="${d.bidirectional ? "true" : "false"}" aria-label="${esc(tx("tg.bidirTitle", "双向对话"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}</b>
+            <small>${esc(tx("tg.syncHubDesc", "关闭后仅回复电报发来的消息"))}</small>
+          </div>
+          <button type="button" class="switch" id="tg-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("tg.silentTitle", "静音推送"))}</b>
+          </div>
+          <button type="button" class="switch" id="tg-silent-sw" role="switch" aria-checked="${d.disable_notification ? "true" : "false"}" aria-label="${esc(tx("tg.silentTitle", "静音推送"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
+            <b>${esc(tx("tg.previewTitle", "关闭链接预览"))}</b>
+          </div>
+          <button type="button" class="switch" id="tg-preview-sw" role="switch" aria-checked="${d.disable_link_preview ? "true" : "false"}" aria-label="${esc(tx("tg.previewTitle", "关闭链接预览"))}"></button>
+        </div>
+      </section>
+
+      <section class="int-sec">
+        <h3 class="int-sec-title">${esc(tx("tg.secTest", "连通自检"))}</h3>
+        <div class="int-test-box">
+          <div class="int-test-head">
+            <button type="button" class="btn" id="tg-test-btn" ${d.testState === "testing" ? "disabled" : ""}>${esc(tx("tg.testBtn", "测试连通 · 发送测试通知"))}</button>
+            ${testRow()}
+          </div>
+        </div>
+      </section>
+    `;
+    if (bodyEl && keepScroll > 0) bodyEl.scrollTop = keepScroll;
+
+    $("#int-modal-foot").innerHTML = `
+      ${isConfigured ? `<button type="button" class="btn ghost small" id="tg-reset-btn" ${d.saving ? "disabled" : ""}>${esc(tx("fs.resetConfig", "清空配置"))}</button>` : ""}
+      <div class="int-sheet-foot-right">
+        <button type="button" class="btn" id="tg-cancel-btn">${esc(tx("common.cancel", "取消"))}</button>
+        <button type="button" class="btn primary" id="tg-save-btn" ${d.saving ? "disabled" : ""}>${esc(d.saving ? tx("common.saving", "保存中…") : tx("fs.saveApply", "保存并应用"))}</button>
+      </div>
+    `;
+
+    const buildPayload = () => {
+      const { configProxy, secretProxy } = splitProxyForSave(d.proxy_url);
+      const tidRaw = String(d.message_thread_id || "").trim();
+      const tid = tidRaw ? Number.parseInt(tidRaw, 10) : 0;
+      const allowed = parseAllowedUserIDsInput(d.allowed_user_ids_text);
+      const config = {
+        chat_id: String(d.chat_id || "").trim(),
+        allowed_user_ids: allowed.ids,
+        message_thread_id: Number.isFinite(tid) && tid > 0 ? tid : 0,
+        proxy_url: configProxy,
+        bidirectional: !!d.bidirectional,
+        sync_hub_messages: !!d.sync_hub_messages,
+        disable_notification: !!d.disable_notification,
+        disable_link_preview: !!d.disable_link_preview,
+      };
+      const secrets = {};
+      if (String(d.bot_token || "").trim()) secrets.bot_token = String(d.bot_token).trim();
+      if (secretProxy) secrets.proxy_url = secretProxy;
+      return { config, secrets, allowedInvalid: allowed.invalid };
+    };
+
+    $("#tg-bot-token")?.addEventListener("input", (ev) => { d.bot_token = ev.target.value; });
+    $("#tg-chat-id")?.addEventListener("input", (ev) => { d.chat_id = ev.target.value; });
+    $("#tg-allowed-users")?.addEventListener("input", (ev) => { d.allowed_user_ids_text = ev.target.value; });
+    $("#tg-thread-id")?.addEventListener("input", (ev) => { d.message_thread_id = ev.target.value; });
+    $("#tg-proxy-url")?.addEventListener("input", (ev) => { d.proxy_url = ev.target.value; });
+    $("#tg-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
+    $("#tg-sync-hub-sw")?.addEventListener("click", () => { d.sync_hub_messages = !d.sync_hub_messages; renderIntModal(item); });
+    $("#tg-silent-sw")?.addEventListener("click", () => { d.disable_notification = !d.disable_notification; renderIntModal(item); });
+    $("#tg-preview-sw")?.addEventListener("click", () => { d.disable_link_preview = !d.disable_link_preview; renderIntModal(item); });
+
+    $("#tg-test-btn")?.addEventListener("click", async () => {
+      if (!d.secret_set && !String(d.bot_token || "").trim()) {
+        d.testState = "err";
+        d.testMsg = tx("tg.needToken", "请先填写 Telegram Bot Token");
+        renderIntModal(item);
+        return;
+      }
+      if (!String(d.chat_id || "").trim()) {
+        d.testState = "err";
+        d.testMsg = tx("tg.needChatId", "请先填写目标 Chat ID");
+        renderIntModal(item);
+        return;
+      }
+      const { config, secrets, allowedInvalid } = buildPayload();
+      if (allowedInvalid) {
+        d.testState = "err";
+        d.testMsg = tx("tg.invalidAllowedUsers", "允许的用户 ID 必须为正整数，多个用逗号分隔");
+        renderIntModal(item);
+        return;
+      }
+      if (d.bidirectional && config.allowed_user_ids.length === 0) {
+        d.testState = "err";
+        d.testMsg = tx("tg.needAllowedUsers", "双向对话模式请先填写允许的用户 ID");
+        renderIntModal(item);
+        return;
+      }
+      d.testState = "testing";
+      d.testMsg = "";
+      renderIntModal(item);
+      try {
+        const res = await api("/api/super/integrations/telegram/test", { body: { config, secrets } });
+        if (!intModal.open || __S.intModalKind !== "telegram") return;
+        d.testState = res.ok ? "ok" : "err";
+        d.testMsg = res.message || (res.ok ? tx("tg.testOk", "测试提醒已发送") : tx("tg.testFail", "测试失败"));
+        if (res.ok && res.detail?.bot_username) d.bot_username = res.detail.bot_username;
+        renderIntModal(item);
+      } catch (err) {
+        if (!intModal.open || __S.intModalKind !== "telegram") return;
+        d.testState = "err";
+        d.testMsg = err.message;
+        renderIntModal(item);
+      }
+    });
+
+    $("#tg-reset-btn")?.addEventListener("click", async () => {
+      d.saving = true;
+      renderIntModal(item);
+      try {
+        await api("/api/super/integrations/telegram", {
+          body: {
+            enabled: false,
+            clear_secret: true,
+            reset_cursor: true,
+            config: {
+              chat_id: "",
+              allowed_user_ids: [],
+              message_thread_id: 0,
+              proxy_url: "",
+              bidirectional: true,
+              sync_hub_messages: false,
+              disable_notification: false,
+              disable_link_preview: true,
+            },
+          },
+        });
+        toast(tx("tg.clearedToast", "已清空 Telegram 机器人配置"));
+        await closeIntModal("reset");
+        if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+      } catch (err) {
+        d.saving = false;
+        renderIntModal(item);
+        toast(err.message, "attn");
+      }
+    });
+
+    $("#tg-cancel-btn")?.addEventListener("click", () => closeIntModal("cancel"));
+
+    $("#tg-save-btn")?.addEventListener("click", async () => {
+      if (!d.secret_set && !String(d.bot_token || "").trim()) {
+        toast(tx("tg.needToken", "请先填写 Telegram Bot Token"), "attn");
+        $("#tg-bot-token")?.focus();
+        return;
+      }
+      if (!String(d.chat_id || "").trim()) {
+        toast(tx("tg.needChatId", "请先填写目标 Chat ID"), "attn");
+        $("#tg-chat-id")?.focus();
+        return;
+      }
+      const { config, secrets, allowedInvalid } = buildPayload();
+      if (allowedInvalid) {
+        toast(tx("tg.invalidAllowedUsers", "允许的用户 ID 必须为正整数，多个用逗号分隔"), "attn");
+        $("#tg-allowed-users")?.focus();
+        return;
+      }
+      if (d.bidirectional && config.allowed_user_ids.length === 0) {
+        toast(tx("tg.needAllowedUsers", "双向对话模式请先填写允许的用户 ID"), "attn");
+        $("#tg-allowed-users")?.focus();
+        return;
+      }
+      d.saving = true;
+      renderIntModal(item);
+      try {
+        await api("/api/super/integrations/telegram", {
+          body: { enabled: true, config, secrets },
+        });
+        toast(tx("tg.savedToast", "Telegram 通知配置已保存并热重载"));
         await closeIntModal("saved");
         if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
       } catch (err) {
