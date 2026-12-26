@@ -93,6 +93,11 @@ func TestValidateWeChatBaseURLOfficialAllowlist(t *testing.T) {
 		"https://user:pass@ilinkai.weixin.qq.com",
 		"https://ilinkai.weixin.qq.com?x=1",
 		"https://ilinkai.weixin.qq.com#frag",
+		"https://ilinkai.weixin.qq.com/api",
+		"https://ilinkai.weixin.qq.com/ilink/bot/",
+		"https://ilinkai.weixin.qq.com/%2e%2e",
+		"https:ilinkai.weixin.qq.com",
+		"https:ilinkai.weixin.qq.com/path",
 		"https://127.0.0.1",
 		"https://169.254.169.254",
 		"http://127.0.0.1:8080",
@@ -103,12 +108,154 @@ func TestValidateWeChatBaseURLOfficialAllowlist(t *testing.T) {
 		}
 	}
 
-	// Even when allowLoopbackTest is true, non-loopback non-official hosts must still be rejected.
+	// Even when allowLoopbackTest is true, non-loopback non-official hosts and non-empty paths must still be rejected.
 	if _, err := validateWeChatBaseURL("https://attacker.example.com", true); err == nil {
 		t.Fatal("validateWeChatBaseURL allowed attacker.example.com even with allowLoopbackTest=true")
 	}
+	if _, err := validateWeChatBaseURL("http://127.0.0.1:18080/prefix", true); err == nil {
+		t.Fatal("validateWeChatBaseURL allowed non-empty path with allowLoopbackTest=true")
+	}
 	if _, err := validateWeChatBaseURL("http://127.0.0.1:18080", true); err != nil {
 		t.Fatalf("validateWeChatBaseURL rejected loopback test server: %v", err)
+	}
+}
+
+func TestWeChatHTTPClientsDisallowRedirects(t *testing.T) {
+	var attackerHits atomic.Int32
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attackerHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(attacker.Close)
+
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			attackerHits.Store(0)
+			_, mgr, wx, ob, _ := setupWeChatTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, attacker.URL+"/steal", status)
+			})
+
+			enabled := true
+			if _, err := mgr.Save(wechatKind, SaveRequest{
+				Enabled: &enabled,
+				Config:  json.RawMessage(`{"ilink_bot_id":"bot@im.bot","ilink_user_id":"owner@im.wechat","bidirectional":true}`),
+				Secrets: map[string]string{"bot_token": "secret-bot-tok", "context_token": "secret-ctx-tok"},
+			}); err != nil {
+				t.Fatalf("save: %v", err)
+			}
+
+			// 1. Adapter send client (POST) must refuse 3xx/307/308 redirects and never leak secrets/payloads.
+			if err := wx.postILinkJSON(context.Background(), false, wx.baseURLOverride, "/ilink/bot/sendmessage", "secret-bot-tok", map[string]string{"context_token": "secret-ctx-tok"}, nil, "secret-ctx-tok"); err == nil {
+				t.Fatalf("postILinkJSON(send) unexpectedly followed HTTP %d redirect", status)
+			} else if !strings.Contains(err.Error(), "redirects are disallowed") {
+				t.Fatalf("postILinkJSON(send) err = %v, want redirects disallowed", err)
+			} else if strings.Contains(err.Error(), "secret-bot-tok") || strings.Contains(err.Error(), "secret-ctx-tok") {
+				t.Fatalf("postILinkJSON(send) error leaked secret: %v", err)
+			}
+
+			// 2. Adapter poll client (POST) must also refuse redirects.
+			if err := wx.postILinkJSON(context.Background(), true, wx.baseURLOverride, "/ilink/bot/getupdates", "secret-bot-tok", map[string]string{}, nil); err == nil {
+				t.Fatalf("postILinkJSON(poll) unexpectedly followed HTTP %d redirect", status)
+			} else if !strings.Contains(err.Error(), "redirects are disallowed") {
+				t.Fatalf("postILinkJSON(poll) err = %v, want redirects disallowed", err)
+			}
+
+			// 3. Onboarder client (GET qrcode & status) must also refuse redirects.
+			if _, err := ob.fetchBotQRCode(context.Background(), ob.baseURLOverride); err == nil {
+				t.Fatalf("fetchBotQRCode unexpectedly followed HTTP %d redirect", status)
+			} else if !strings.Contains(err.Error(), "redirects are disallowed") {
+				t.Fatalf("fetchBotQRCode err = %v, want redirects disallowed", err)
+			}
+			if _, err := ob.pollQRCodeStatus(context.Background(), ob.baseURLOverride, "qr-1"); err == nil {
+				t.Fatalf("pollQRCodeStatus unexpectedly followed HTTP %d redirect", status)
+			} else if !strings.Contains(err.Error(), "redirects are disallowed") {
+				t.Fatalf("pollQRCodeStatus err = %v, want redirects disallowed", err)
+			}
+
+			if n := attackerHits.Load(); n != 0 {
+				t.Fatalf("off-domain redirect target received %d requests on HTTP %d, want 0", n, status)
+			}
+		})
+	}
+
+	// Zero-value fallback constructors must also enforce CheckRedirect.
+	for _, tc := range []struct {
+		name string
+		c    *http.Client
+	}{
+		{"adapter send fallback", (&WeChatAdapter{}).apiClient(false)},
+		{"adapter poll fallback", (&WeChatAdapter{}).apiClient(true)},
+		{"onboarder fallback", (&wechatOnboarder{}).client()},
+	} {
+		if tc.c == nil || tc.c.CheckRedirect == nil {
+			t.Fatalf("%s missing CheckRedirect guard", tc.name)
+		}
+		if err := tc.c.CheckRedirect(nil, nil); err == nil {
+			t.Fatalf("%s CheckRedirect allowed redirect", tc.name)
+		}
+	}
+}
+
+func TestWeChatValidateSavePreservesBaseURLWhenOmitted(t *testing.T) {
+	_, mgr, wx, _, _ := setupWeChatTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	// Clear loopback override so official allowlist is exercised directly.
+	wx.baseURLOverride = ""
+
+	enabled := true
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"base_url":"https://bot.weixin.qq.com","ilink_bot_id":"bot@im.bot","ilink_user_id":"owner@im.wechat","bidirectional":true,"sync_hub_messages":true}`),
+		Secrets: map[string]string{"bot_token": "tok-1"},
+	}); err != nil {
+		t.Fatalf("initial save: %v", err)
+	}
+
+	// Partial update omitting base_url must preserve prev.BaseURL alongside bound IDs and sync_hub_messages.
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Config: json.RawMessage(`{"bidirectional":false}`),
+	}); err != nil {
+		t.Fatalf("partial save omitting base_url: %v", err)
+	}
+	got := parseWeChatConfig(mgr.ConfigSnapshot(wechatKind).Config)
+	if got.BaseURL != "https://bot.weixin.qq.com" {
+		t.Fatalf("BaseURL after partial save = %q, want https://bot.weixin.qq.com", got.BaseURL)
+	}
+	if got.ILinkBotID != "bot@im.bot" || got.ILinkUserID != "owner@im.wechat" || !got.SyncHubMessages || got.Bidirectional {
+		t.Fatalf("unexpected preserved fields after partial save: %+v", got)
+	}
+
+	// ClearBinding omitting base_url clears bound IDs while preserving prev.BaseURL.
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Config: json.RawMessage(`{"clear_binding":true}`),
+	}); err != nil {
+		t.Fatalf("clear_binding save: %v", err)
+	}
+	got = parseWeChatConfig(mgr.ConfigSnapshot(wechatKind).Config)
+	if got.BaseURL != "https://bot.weixin.qq.com" {
+		t.Fatalf("BaseURL after clear_binding = %q, want https://bot.weixin.qq.com", got.BaseURL)
+	}
+	if got.ILinkBotID != "" || got.ILinkUserID != "" {
+		t.Fatalf("expected cleared binding IDs, got %+v", got)
+	}
+
+	// Explicit official base_url updates, and explicit empty base_url resets to default.
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Config: json.RawMessage(`{"base_url":"https://edge.weixin.qq.com"}`),
+	}); err != nil {
+		t.Fatalf("explicit base_url update: %v", err)
+	}
+	if got := parseWeChatConfig(mgr.ConfigSnapshot(wechatKind).Config).BaseURL; got != "https://edge.weixin.qq.com" {
+		t.Fatalf("BaseURL after explicit update = %q, want https://edge.weixin.qq.com", got)
+	}
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Config: json.RawMessage(`{"base_url":""}`),
+	}); err != nil {
+		t.Fatalf("explicit empty base_url reset: %v", err)
+	}
+	if got := parseWeChatConfig(mgr.ConfigSnapshot(wechatKind).Config).BaseURL; got != wechatDefaultBaseURL {
+		t.Fatalf("BaseURL after explicit empty reset = %q, want %q", got, wechatDefaultBaseURL)
 	}
 }
 

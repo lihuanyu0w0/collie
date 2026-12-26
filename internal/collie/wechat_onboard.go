@@ -142,7 +142,7 @@ func newWeChatOnboarder(sp *Super, mgr *IntegrationManager) *wechatOnboarder {
 	return &wechatOnboarder{
 		sp:            sp,
 		mgr:           mgr,
-		defaultClient: &http.Client{Timeout: wechatOnboardReqTimeout},
+		defaultClient: newWeChatHTTPClient(wechatOnboardReqTimeout),
 		pollInterval:  wechatOnboardPollInterval,
 		ttl:           wechatOnboardDefaultTTL,
 		nowFn:         time.Now,
@@ -163,7 +163,7 @@ func (o *wechatOnboarder) client() *http.Client {
 	if o.defaultClient != nil {
 		return o.defaultClient
 	}
-	return &http.Client{Timeout: wechatOnboardReqTimeout}
+	return newWeChatHTTPClient(wechatOnboardReqTimeout)
 }
 
 func (o *wechatOnboarder) Status() WeChatOnboardView {
@@ -275,10 +275,12 @@ func (o *wechatOnboarder) fetchBotQRCode(ctx context.Context, baseURL string) (i
 	}
 	req.Header.Set("iLink-App-ClientVersion", wechatClientVersionHeader)
 	resp, err := o.client().Do(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		return ilinkGetQRCodeResp{}, fmt.Errorf("请求微信 ClawBot 二维码失败：%w", err)
 	}
-	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, wechatOnboardMaxBodyBytes))
 	if err != nil {
 		return ilinkGetQRCodeResp{}, fmt.Errorf("读取微信二维码响应失败：%w", err)
@@ -328,10 +330,12 @@ func (o *wechatOnboarder) pollQRCodeStatus(ctx context.Context, baseURL, qrTicke
 	}
 	req.Header.Set("iLink-App-ClientVersion", wechatClientVersionHeader)
 	resp, err := o.client().Do(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		return ilinkQRCodeStatusResp{}, err
 	}
-	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, wechatOnboardMaxBodyBytes))
 	if err != nil {
 		return ilinkQRCodeStatusResp{}, err

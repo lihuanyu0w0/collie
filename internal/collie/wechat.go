@@ -189,6 +189,9 @@ func validateWeChatBaseURL(raw string, allowLoopbackTest bool) (string, error) {
 	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
 		return "", errors.New("iLink Base URL 格式无效")
 	}
+	if u.Path != "" || u.RawPath != "" || u.Opaque != "" {
+		return "", errors.New("iLink Base URL 不能包含路径或非标准 URI")
+	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("iLink Base URL 不能包含查询参数或片段")
 	}
@@ -520,14 +523,27 @@ type WeChatAdapter struct {
 	sleepFn         func(ctx context.Context, d time.Duration) error
 }
 
+// newWeChatHTTPClient returns an HTTP client for WeChat iLink requests that
+// strictly disallows HTTP redirects so 3xx responses (including 307/308 POST
+// redirects) cannot bypass the *.weixin.qq.com host allowlist or leak
+// bot_token, context_token, or message payloads to an off-domain host.
+func newWeChatHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return errors.New("wechat iLink redirects are disallowed")
+		},
+	}
+}
+
 func newWeChatAdapter(sp *Super, mgr *IntegrationManager) *WeChatAdapter {
 	return &WeChatAdapter{
 		sp:                sp,
 		mgr:               mgr,
 		inboundSeen:       make(map[string]struct{}),
 		dedup:             newWeChatDedupTracker(wechatDedupTTL, wechatDedupMaxEntries),
-		defaultHTTPClient: &http.Client{Timeout: wechatSendTimeout},
-		defaultPollClient: &http.Client{Timeout: wechatPollTimeout},
+		defaultHTTPClient: newWeChatHTTPClient(wechatSendTimeout),
+		defaultPollClient: newWeChatHTTPClient(wechatPollTimeout),
 		chunkSpacing:      wechatDefaultChunkSpacing,
 		retryBase:         500 * time.Millisecond,
 		pollIdleDelay:     300 * time.Millisecond,
@@ -597,6 +613,7 @@ func (w *WeChatAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
 	wc := parseWeChatConfig(raw)
 	var wire struct {
+		BaseURL         *string `json:"base_url"`
 		ILinkBotID      *string `json:"ilink_bot_id"`
 		ILinkUserID     *string `json:"ilink_user_id"`
 		SyncHubMessages *bool   `json:"sync_hub_messages"`
@@ -607,15 +624,21 @@ func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, erro
 		wc.ILinkBotID = ""
 		wc.ILinkUserID = ""
 		w.resetConsecutiveConflicts()
-	} else if w.mgr != nil {
-		// Preserve bound identifiers and omitted toggles when updating partial
-		// options because SanitizeConfig only returns masked IDs to UI.
+	}
+	if w.mgr != nil {
+		// Preserve bound identifiers, base URL, and omitted toggles when updating
+		// partial options because SanitizeConfig only returns masked IDs to UI.
 		prev := parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config)
-		if wire.ILinkBotID == nil {
-			wc.ILinkBotID = prev.ILinkBotID
+		if wire.BaseURL == nil {
+			wc.BaseURL = prev.BaseURL
 		}
-		if wire.ILinkUserID == nil {
-			wc.ILinkUserID = prev.ILinkUserID
+		if !wire.ClearBinding {
+			if wire.ILinkBotID == nil {
+				wc.ILinkBotID = prev.ILinkBotID
+			}
+			if wire.ILinkUserID == nil {
+				wc.ILinkUserID = prev.ILinkUserID
+			}
 		}
 		if wire.SyncHubMessages == nil {
 			wc.SyncHubMessages = prev.SyncHubMessages
@@ -771,7 +794,7 @@ func (w *WeChatAdapter) apiClient(forPoll bool) *http.Client {
 		if w.defaultPollClient != nil {
 			return w.defaultPollClient
 		}
-		return &http.Client{Timeout: wechatPollTimeout}
+		return newWeChatHTTPClient(wechatPollTimeout)
 	}
 	if w.httpClient != nil {
 		return w.httpClient
@@ -779,7 +802,7 @@ func (w *WeChatAdapter) apiClient(forPoll bool) *http.Client {
 	if w.defaultHTTPClient != nil {
 		return w.defaultHTTPClient
 	}
-	return &http.Client{Timeout: wechatSendTimeout}
+	return newWeChatHTTPClient(wechatSendTimeout)
 }
 
 func (w *WeChatAdapter) postILinkJSON(ctx context.Context, forPoll bool, baseURL, path, botToken string, reqBody any, respOut any, extraSecrets ...string) error {
@@ -803,10 +826,12 @@ func (w *WeChatAdapter) postILinkJSON(ctx context.Context, forPoll bool, baseURL
 	req.Header.Set("iLink-App-ClientVersion", wechatClientVersionHeader)
 
 	resp, err := w.apiClient(forPoll).Do(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		return errors.New(scrubWeChatSecrets(err.Error(), append([]string{botToken}, extraSecrets...)...))
 	}
-	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, wechatMaxRespBytes))
 	if err != nil {
 		return errors.New(scrubWeChatSecrets(err.Error(), append([]string{botToken}, extraSecrets...)...))

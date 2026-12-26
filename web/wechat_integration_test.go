@@ -44,7 +44,7 @@ func TestWeChatIntegrationUIContractsAndI18nCompleteness(t *testing.T) {
 	}
 
 	// 3. Every tx("wx.*") key referenced in 07b-integrations.js must exist in BOTH zh and en dictionaries.
-	intJS := string(mustReadWebFile(t, "js/07b-integrations.js"))
+	intJS := string(mustReadWeChatWebFile(t, "js/07b-integrations.js"))
 	keyRe := regexp.MustCompile(`tx\(\s*"(wx\.[A-Za-z0-9_]+)"`)
 	matches := keyRe.FindAllStringSubmatch(intJS, -1)
 	if len(matches) == 0 {
@@ -105,7 +105,7 @@ process.stdout.write("OK");
 	}
 }
 
-func mustReadWebFile(t *testing.T, name string) []byte {
+func mustReadWeChatWebFile(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := FS.ReadFile(name)
 	if err != nil {
