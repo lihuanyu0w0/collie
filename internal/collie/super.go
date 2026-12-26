@@ -1476,6 +1476,9 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 			if tp := sp.workerTopicLocked(e.Ref); tp != "" {
 				e.Topic = tp
 			}
+			if e.replyChannel == "" {
+				e.replyChannel = sp.resolveWorkerIMChannelLocked(w, 0)
+			}
 		}
 	}
 	sp.st.Entries = append(sp.st.Entries, e)
@@ -1486,12 +1489,13 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 		sp.trackPendingLocked(e.ID)
 	}
 	if e.Role == "collie" || e.Tone == "blocked" || e.Tone == "error" {
-		ext := externalOrigin || isExternalQuote(e.Re)
+		ext := externalOrigin || isExternalQuote(e.Re) || e.replyChannel != ""
 		if sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, ext, e.Options...) {
 			idx := len(sp.notifyBuf) - 1
 			sp.notifyBuf[idx].entryID = e.ID
 			sp.notifyBuf[idx].topic = sp.effectiveEntryTopicDisplayLocked(e)
 			sp.notifyBuf[idx].workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
+			sp.notifyBuf[idx].targetChannel = e.replyChannel
 		}
 	}
 	sp.changedLocked()
@@ -2118,31 +2122,17 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		}
 	}
 	reFromFeishu := false
-	reFromWeChat := false
-	reFromTelegram := false
 	for _, oid := range originChain {
-		if ref := sp.findEntryLocked(oid); ref != nil {
-			switch ref.Channel {
-			case feishuKind:
-				reFromFeishu = true
-			case wechatKind:
-				reFromWeChat = true
-			case telegramKind:
-				reFromTelegram = true
-			}
+		if ref := sp.findEntryLocked(oid); ref != nil && ref.Channel == feishuKind {
+			reFromFeishu = true
+			break
 		}
 	}
-	if !reFromFeishu || !reFromWeChat || !reFromTelegram {
+	if !reFromFeishu {
 		if tid := strings.TrimPrefix(strings.TrimSpace(effReID), "#"); tid != "" {
 			if trig := sp.findTriggerLocked(tid); trig != nil {
 				if trig.Source == "webhook:"+feishuKind || (trig.Source == "chat" && trig.From == feishuKind) {
 					reFromFeishu = true
-				}
-				if trig.Source == "webhook:"+wechatKind || (trig.Source == "chat" && trig.From == wechatKind) {
-					reFromWeChat = true
-				}
-				if trig.Source == "webhook:"+telegramKind || (trig.Source == "chat" && trig.From == telegramKind) {
-					reFromTelegram = true
 				}
 			}
 		}
@@ -2151,14 +2141,24 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	if re == nil && strings.TrimSpace(reID) == "" && !peerThreadFallback {
 		turnOrigin = sp.replyTurnOriginLocked(thread, tp)
 	}
-	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu || reFromWeChat || reFromTelegram, now)
 	peerRef, suppressMention := sp.peerReplyMetaLocked(effReID, re)
 	if peerRef == "" && peerThreadFallback {
 		peerRef = rawThread
 	}
+	var replyChannel string
+	if !peerThreadFallback && peerRef == "" {
+		replyChannel = sp.resolveReplyIMChannelLocked(thread, reID, effReID, firstNonEmpty(strings.TrimSpace(worker), resolvedWorker), turnOrigin, re, now)
+	}
+	reFromWeChat := replyChannel == wechatKind
+	reFromTelegram := replyChannel == telegramKind
+	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu || reFromWeChat || reFromTelegram, now)
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
+		feishuOriginChain: originChain,
+		replyChannel:      replyChannel,
+		wechatOrigin:      reFromWeChat,
+		telegramOrigin:    reFromTelegram,
 	}
 	if len(opts) > 0 {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
@@ -2206,9 +2206,6 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	sp.clearBlockedTriggersLocked()
 	sp.attributeTimerReplyLocked(reID, effReID, e.ID, text, sp.now())
 	sp.attributeDreamSkillsReplyLocked(reID, effReID, e, sp.now())
-	e.feishuOriginChain = originChain
-	e.wechatOrigin = reFromWeChat
-	e.telegramOrigin = reFromTelegram
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL
 	e.SourceHandoff = sm.Handoff
@@ -2432,8 +2429,8 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	sp.mu.Lock()
 	e := sp.addEntryLocked("event", thread, text, ref, tone)
 	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
-	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend()
-	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend()
+	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend() && sp.wechat.SyncHubMessages()
+	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend() && sp.telegram.SyncHubMessages()
 	instant := sp.integrations != nil && (instantFeishu || instantWeChat || instantTelegram)
 	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL

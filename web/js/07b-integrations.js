@@ -685,6 +685,7 @@
         proxy_url: cfg.proxy_url || "",
         proxy_secret_set: !!cfg.proxy_secret_set,
         bidirectional: cfg.bidirectional !== false,
+        sync_hub_messages: cfg.sync_hub_messages !== false,
         disable_notification: !!cfg.disable_notification,
         disable_link_preview: cfg.disable_link_preview !== false,
         bot_username: cfg.bot_username || item.extra?.bot_username || "",
@@ -707,6 +708,7 @@
         health: item.health || { state: "unconfigured" },
         extra: item.extra || {},
         bidirectional: cfg.bidirectional !== false,
+        sync_hub_messages: cfg.sync_hub_messages !== false,
         ack_on_activate: cfg.ack_on_activate !== false,
         onboard: null,
         onboardStarting: false,
@@ -2280,6 +2282,13 @@
         </div>
         <div class="int-toggle-row">
           <div class="tl">
+            <b>${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}</b>
+            <small>${esc(tx("tg.syncHubDesc", "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到 Telegram；关闭后仅回复从 Telegram 发起的对话与任务。"))}</small>
+          </div>
+          <button type="button" class="switch" id="tg-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("tg.syncHubTitle", "主程序消息同步到电报"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
             <b>${esc(tx("tg.silentTitle", "静音推送（Disable Notification）"))}</b>
             <small>${esc(tx("tg.silentDesc", "消息仍会送达 Telegram，但不会触发声音或震动提醒。"))}</small>
           </div>
@@ -2324,6 +2333,7 @@
         message_thread_id: Number.isFinite(tid) && tid > 0 ? tid : 0,
         proxy_url: configProxy,
         bidirectional: !!d.bidirectional,
+        sync_hub_messages: !!d.sync_hub_messages,
         disable_notification: !!d.disable_notification,
         disable_link_preview: !!d.disable_link_preview,
       };
@@ -2338,6 +2348,7 @@
     $("#tg-thread-id")?.addEventListener("input", (ev) => { d.message_thread_id = ev.target.value; });
     $("#tg-proxy-url")?.addEventListener("input", (ev) => { d.proxy_url = ev.target.value; });
     $("#tg-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
+    $("#tg-sync-hub-sw")?.addEventListener("click", () => { d.sync_hub_messages = !d.sync_hub_messages; renderIntModal(item); });
     $("#tg-silent-sw")?.addEventListener("click", () => { d.disable_notification = !d.disable_notification; renderIntModal(item); });
     $("#tg-preview-sw")?.addEventListener("click", () => { d.disable_link_preview = !d.disable_link_preview; renderIntModal(item); });
 
@@ -2381,7 +2392,7 @@
             enabled: false,
             clear_secret: true,
             reset_cursor: true,
-            config: { chat_id: "", message_thread_id: 0, proxy_url: "", bidirectional: true, disable_notification: false, disable_link_preview: true },
+            config: { chat_id: "", message_thread_id: 0, proxy_url: "", bidirectional: true, sync_hub_messages: true, disable_notification: false, disable_link_preview: true },
           },
         });
         toast(tx("tg.clearedToast", "已清空 Telegram 机器人配置"));
@@ -2620,6 +2631,13 @@
         </div>
         <div class="int-toggle-row">
           <div class="tl">
+            <b>${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}</b>
+            <small>${esc(tx("wx.syncHubDesc", "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到微信；关闭后仅回复从微信发起的对话与任务。"))}</small>
+          </div>
+          <button type="button" class="switch" id="wx-sync-hub-sw" role="switch" aria-checked="${d.sync_hub_messages ? "true" : "false"}" aria-label="${esc(tx("wx.syncHubTitle", "主程序消息同步到微信"))}"></button>
+        </div>
+        <div class="int-toggle-row">
+          <div class="tl">
             <b>${esc(tx("wx.ackTitle", "单向模式下激活/续期自动回复确认"))}</b>
             <small>${esc(tx("wx.ackDesc", "仅在关闭「双向对话」时生效：向 ClawBot 发消息激活或续期 24h 会话窗口时，自动回一条简短确认。"))}</small>
           </div>
@@ -2701,6 +2719,7 @@
     });
 
     $("#wx-bidir-sw")?.addEventListener("click", () => { d.bidirectional = !d.bidirectional; renderIntModal(item); });
+    $("#wx-sync-hub-sw")?.addEventListener("click", () => { d.sync_hub_messages = !d.sync_hub_messages; renderIntModal(item); });
     $("#wx-ack-sw")?.addEventListener("click", () => { d.ack_on_activate = !d.ack_on_activate; renderIntModal(item); });
 
     $("#wx-test-btn")?.addEventListener("click", async () => {
@@ -2709,7 +2728,7 @@
       renderIntModal(item);
       try {
         const res = await api("/api/super/integrations/wechat/test", {
-          body: { config: { bidirectional: !!d.bidirectional, ack_on_activate: !!d.ack_on_activate } },
+          body: { config: { bidirectional: !!d.bidirectional, sync_hub_messages: !!d.sync_hub_messages, ack_on_activate: !!d.ack_on_activate } },
         });
         if (!intModal.open || __S.intModalKind !== "wechat") return;
         d.testState = res.ok ? "ok" : "err";
@@ -2737,7 +2756,7 @@
             enabled: false,
             clear_secret: true,
             reset_cursor: true,
-            config: { clear_binding: true, bidirectional: true, ack_on_activate: true },
+            config: { clear_binding: true, bidirectional: true, sync_hub_messages: true, ack_on_activate: true },
           },
         });
         toast(tx("wx.clearedToast", "已解绑并清空微信 ClawBot 配置"));
@@ -2759,7 +2778,7 @@
         await api("/api/super/integrations/wechat", {
           body: {
             enabled: true,
-            config: { bidirectional: !!d.bidirectional, ack_on_activate: !!d.ack_on_activate },
+            config: { bidirectional: !!d.bidirectional, sync_hub_messages: !!d.sync_hub_messages, ack_on_activate: !!d.ack_on_activate },
           },
         });
         toast(tx("wx.savedToast", "微信 ClawBot 配置已保存并热重载"));

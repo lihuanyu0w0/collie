@@ -23,7 +23,10 @@ func TestTelegramAndWeChatIntegrationsUIContracts(t *testing.T) {
 		"function renderWeChatIntModal(",
 		"function splitProxyForSave(",
 		"tg-bidir-sw",
+		"tg-sync-hub-sw",
 		"wx-bidir-sw",
+		"wx-sync-hub-sw",
+		"sync_hub_messages",
 		"/api/super/integrations/telegram/test",
 		"/api/super/integrations/wechat/onboard",
 		"/api/super/integrations/wechat/test",
@@ -32,7 +35,15 @@ func TestTelegramAndWeChatIntegrationsUIContracts(t *testing.T) {
 			t.Fatalf("AppPanelsJS missing expected symbol/endpoint %q", want)
 		}
 	}
-	for _, want := range []string{`"Telegram 机器人"`, `"微信 ClawBot"`, `"src.wechat"`} {
+	for _, want := range []string{
+		`"Telegram 机器人"`,
+		`"微信 ClawBot"`,
+		`"src.wechat"`,
+		`"主程序消息同步到微信"`,
+		`"Sync Hub messages to WeChat"`,
+		`"主程序消息同步到电报"`,
+		`"Sync Hub messages to Telegram"`,
+	} {
 		if !strings.Contains(i18n, want) {
 			t.Fatalf("i18n.js missing expected localization entry %q", want)
 		}

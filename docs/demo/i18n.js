@@ -2325,6 +2325,10 @@
       "fs.clearedToast": "已清空飞书本地配置与凭据",
       "fs.savedReloadToast": "飞书长连接配置已保存并热重载",
       "fs.savedPendingToast": "配置已保存（补充凭据后自动启用）",
+      "tg.syncHubTitle": "主程序消息同步到电报",
+      "tg.syncHubDesc": "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到 Telegram；关闭后仅回复从 Telegram 发起的对话与任务。",
+      "wx.syncHubTitle": "主程序消息同步到微信",
+      "wx.syncHubDesc": "开启后，来自网页端对话、定时任务或无特定 IM 来源的主动提醒会推送到微信；关闭后仅回复从微信发起的对话与任务。",
 
       "gf.sub": "代码托管主动追踪 · 零公网门槛",
       "gf.probing": "正在探测本机登录态…",
@@ -5600,6 +5604,10 @@
       "fs.clearedToast": "Cleared local Feishu / Lark config and secret",
       "fs.savedReloadToast": "Saved and reloaded WebSocket connection",
       "fs.savedPendingToast": "Saved (will activate once credentials are provided)",
+      "tg.syncHubTitle": "Sync Hub messages to Telegram",
+      "tg.syncHubDesc": "When on, replies from Web UI, scheduled timers, and proactive Hub alerts are sent to Telegram. When off, only Telegram-originated chats and tasks reply to Telegram.",
+      "wx.syncHubTitle": "Sync Hub messages to WeChat",
+      "wx.syncHubDesc": "When on, replies from Web UI, scheduled timers, and proactive Hub alerts are sent to WeChat. When off, only WeChat-originated chats and tasks reply to WeChat.",
 
       "gf.sub": "Proactive Git tracking · no public URL",
       "gf.probing": "Checking local CLI sign-in…",

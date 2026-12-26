@@ -1256,6 +1256,9 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 
 	var receipts []OutboundReceipt
 	for _, out := range outs {
+		if e.replyChannel != "" && (out.Kind() == wechatKind || out.Kind() == telegramKind) && out.Kind() != e.replyChannel {
+			continue
+		}
 		receipt, err := out.SendReply(ctx, e, link)
 		if err != nil {
 			log.Printf("integration %s send reply: %s", out.Kind(), m.redact(err.Error()))
@@ -1368,8 +1371,16 @@ func (m *IntegrationManager) SendNotices(ctx context.Context, ns []notice, link 
 		if !ch.CanSendNotices() {
 			continue
 		}
+		syncHub := true
+		if f, ok := ch.(interface{ SyncHubMessages() bool }); ok {
+			syncHub = f.SyncHubMessages()
+		}
+		filtered := filterNoticesForChannel(ns, ch.Kind(), syncHub)
+		if len(filtered) == 0 {
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		err := ch.SendNotices(cctx, ns, link)
+		err := ch.SendNotices(cctx, filtered, link)
 		cancel()
 		if err != nil {
 			log.Printf("notify %s: %s", ch.Kind(), m.redact(err.Error()))

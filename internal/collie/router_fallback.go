@@ -997,26 +997,28 @@ func (sp *Super) executeAutoQuotaFallback(
 
 	// Record a visible light notification event (ref != routerName so it is
 	// never filtered out as wakeup chatter) and mirror to configured channels.
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
-	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, false) {
+	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, targetChan != "") {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
 		n.suppressMention = true
+		n.targetChannel = targetChan
 	}
-	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
-	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend()
-	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend()
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
+	instantFeishu := targetChan == "" && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend() && (targetChan == wechatKind || (targetChan == "" && sp.wechat.SyncHubMessages()))
+	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend() && (targetChan == telegramKind || (targetChan == "" && sp.telegram.SyncHubMessages()))
 	instant := sp.integrations != nil && (instantFeishu || instantWeChat || instantTelegram)
 	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
-	if instantWeChat {
-		eCopy.wechatOrigin = true
-	}
-	if instantTelegram {
-		eCopy.telegramOrigin = true
-	}
+	eCopy.replyChannel = targetChan
+	eCopy.wechatOrigin = instantWeChat
+	eCopy.telegramOrigin = instantTelegram
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
@@ -1111,6 +1113,7 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 		return
 	}
 
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	var superseded []string
 	var e *Entry
 	if len(switchOpts) > 0 {
@@ -1120,22 +1123,22 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	} else {
 		e = sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	}
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
 
-	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
-	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend()
-	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend()
+	instantFeishu := targetChan == "" && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantWeChat := sp.wechat != nil && sp.wechat.CanInstantSend() && (targetChan == wechatKind || (targetChan == "" && sp.wechat.SyncHubMessages()))
+	instantTelegram := sp.telegram != nil && sp.telegram.CanInstantSend() && (targetChan == telegramKind || (targetChan == "" && sp.telegram.SyncHubMessages()))
 	instant := sp.integrations != nil && (instantFeishu || instantWeChat || instantTelegram)
 	queuedInstant := instantFeishu && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.Options = slices.Clone(e.Options)
 	eCopy.SwitchOptions = slices.Clone(e.SwitchOptions)
-	if instantWeChat {
-		eCopy.wechatOrigin = true
-	}
-	if instantTelegram {
-		eCopy.telegramOrigin = true
-	}
+	eCopy.replyChannel = targetChan
+	eCopy.wechatOrigin = instantWeChat
+	eCopy.telegramOrigin = instantTelegram
 	mgr := sp.integrations
 	sp.mu.Unlock()
 

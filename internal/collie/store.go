@@ -359,6 +359,11 @@ type Entry struct {
 	// OutboundIntegration.SendReply can deliver immediately.
 	wechatOrigin   bool
 	telegramOrigin bool
+	// replyChannel pins an outbound entry strictly to a single IM channel
+	// ("wechat" or "telegram") when replying to or reporting on work originated
+	// from that channel. Empty means proactive / Web UI / timer / mixed-channel
+	// broadcast across all enabled notification channels.
+	replyChannel string
 	// feishuWorkerLabel carries an optional pre-resolved readable worker label
 	// for Feishu card header subtitle synthesis (never persisted).
 	feishuWorkerLabel string

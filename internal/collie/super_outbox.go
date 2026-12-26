@@ -58,6 +58,9 @@ type notice struct {
 	instant         instantNoticeState
 	suppressMention bool
 	externalOrigin  bool
+	// targetChannel restricts batched notice delivery strictly to one IM channel
+	// ("wechat" or "telegram") when non-empty; empty fans out to all enabled channels.
+	targetChannel string
 }
 
 type instantNoticeState uint8
@@ -122,7 +125,361 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 		n.topic = e.Topic
 		n.workerLabel = e.feishuWorkerLabel
 		n.suppressMention = e.suppressFeishuMention
+		n.targetChannel = e.replyChannel
 	}
+}
+
+func normalizeIMAffinityChannel(ch string) string {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case wechatKind:
+		return wechatKind
+	case telegramKind:
+		return telegramKind
+	default:
+		return ""
+	}
+}
+
+// filterNoticesForChannel enforces strict IM source-channel affinity and per-
+// channel Hub-message sync on batched notifications:
+//   - a notice pinned to a specific IM channel ("wechat" or "telegram") is
+//     delivered ONLY to that channel (regardless of syncHub);
+//   - an unpinned notice (Web UI, timer, proactive Hub alert) is delivered to
+//     kind only when syncHub is true.
+func filterNoticesForChannel(ns []notice, kind string, syncHub bool) []notice {
+	if len(ns) == 0 {
+		return nil
+	}
+	out := make([]notice, 0, len(ns))
+	for _, n := range ns {
+		if n.targetChannel != "" {
+			if n.targetChannel != kind {
+				continue
+			}
+		} else if !syncHub {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func (sp *Super) pinEntryChannelLocked(e *Entry, ch string) {
+	ch = normalizeIMAffinityChannel(ch)
+	if sp == nil || e == nil || ch == "" {
+		return
+	}
+	e.replyChannel = ch
+	e.wechatOrigin = ch == wechatKind
+	e.telegramOrigin = ch == telegramKind
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == e.ID {
+			sp.notifyBuf[i].targetChannel = ch
+			sp.notifyBuf[i].externalOrigin = true
+			break
+		}
+	}
+}
+
+func (sp *Super) resolveEntryIMChannelLocked(id string, depth int) string {
+	id = strings.TrimSpace(id)
+	if sp == nil || sp.st == nil || id == "" || depth > 6 {
+		return ""
+	}
+	e := sp.findEntryLocked(id)
+	if e == nil {
+		return ""
+	}
+	switch e.Role {
+	case "user":
+		// Stop at the direct human bubble: a Web UI message quoting an older IM
+		// message is still a Web UI turn, not an IM-exclusive turn.
+		return normalizeIMAffinityChannel(e.Channel)
+	case "event":
+		if isWorkerEntryRef(e.Ref) {
+			return sp.resolveWorkerIMChannelLocked(sp.workerForIdentityLocked(e.Ref, e.WorkerID, e.At), depth+1)
+		}
+		return normalizeIMAffinityChannel(e.replyChannel)
+	case "collie":
+		if ch := normalizeIMAffinityChannel(e.replyChannel); ch != "" {
+			return ch
+		}
+		if e.Pick != nil && e.Pick.State == "picked" {
+			for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+				t := sp.st.Triggers[i]
+				if t != nil && t.Source == "chat" && (strings.TrimSpace(t.Ref) == e.ID || strings.TrimSpace(t.Entry) == e.ID) {
+					if ch := normalizeIMAffinityChannel(firstNonEmpty(t.Channel, t.From)); ch != "" {
+						return ch
+					}
+					return ""
+				}
+			}
+		}
+		if e.Re != nil {
+			if ch := sp.resolveQuoteIMChannelLocked(e.Re, e.At, depth+1); ch != "" {
+				return ch
+			}
+		}
+		if orig := strings.TrimSpace(e.TurnOrigin); orig != "" {
+			return sp.resolveEntryIMChannelLocked(orig, depth+1)
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (sp *Super) resolveWorkerIMChannelLocked(w *Worker, depth int) string {
+	if sp == nil || w == nil || depth > 6 {
+		return ""
+	}
+	if orig := strings.TrimSpace(w.OriginEntry); orig != "" {
+		return sp.resolveEntryIMChannelLocked(orig, depth+1)
+	}
+	return ""
+}
+
+func (sp *Super) resolveQuoteIMChannelLocked(q *Quote, at time.Time, depth int) string {
+	if sp == nil || q == nil || depth > 6 {
+		return ""
+	}
+	if eid := strings.TrimSpace(q.Entry); eid != "" {
+		if e := sp.findEntryLocked(eid); e != nil && e.Role == "user" {
+			return normalizeIMAffinityChannel(e.Channel)
+		}
+		if ch := sp.resolveEntryIMChannelLocked(eid, depth+1); ch != "" {
+			return ch
+		}
+	}
+	if strings.TrimSpace(q.Worker) != "" {
+		return sp.resolveWorkerIMChannelLocked(sp.workerForQuoteLocked(q, at), depth+1)
+	}
+	return ""
+}
+
+func (sp *Super) resolveTriggerIMChannelLocked(t *Trigger, depth int) (channel string, knownNonIM bool) {
+	if sp == nil || t == nil || depth > 6 {
+		return "", false
+	}
+	switch {
+	case t.Source == "webhook:"+wechatKind:
+		return wechatKind, false
+	case t.Source == "webhook:"+telegramKind:
+		return telegramKind, false
+	case t.Source == "chat":
+		if ch := normalizeIMAffinityChannel(firstNonEmpty(t.Channel, t.From)); ch != "" {
+			return ch, false
+		}
+		if eid := firstNonEmpty(strings.TrimSpace(t.Ref), strings.TrimSpace(t.Entry)); eid != "" {
+			if e := sp.findEntryLocked(eid); e != nil {
+				if e.Role == "user" {
+					if ch := normalizeIMAffinityChannel(e.Channel); ch != "" {
+						return ch, false
+					}
+					return "", true
+				}
+				if e.Role == "collie" {
+					// Silent option pick with non-IM trigger channel/from -> Web UI or other channel.
+					return "", true
+				}
+			}
+		}
+		return "", true
+	case t.Source == "worker" || (t.Source == "system" && t.From == "watchdog"):
+		if w := sp.workerForTriggerLocked(t); w != nil {
+			if ch := sp.resolveWorkerIMChannelLocked(w, depth+1); ch != "" {
+				return ch, false
+			}
+		}
+		return "", true
+	case t.Source == "timer" || (t.Source == "system" && strings.HasPrefix(t.From, "routine:")):
+		return "", true
+	default:
+		return "", true
+	}
+}
+
+// resolveTriggersIMChannelLocked returns a single IM channel ("wechat" or
+// "telegram") only when every relevant trigger in ids maps exclusively to that
+// channel. Web UI, timer, routine, or mixed-channel batches return "".
+func (sp *Super) resolveTriggersIMChannelLocked(ids ...[]string) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	var seen int
+	var imChannel string
+	seenIDs := map[string]bool{}
+	for _, group := range ids {
+		for _, tid := range group {
+			tid = strings.TrimSpace(tid)
+			if tid == "" || seenIDs[tid] {
+				continue
+			}
+			seenIDs[tid] = true
+			t := sp.findTriggerLocked(tid)
+			if t == nil || t.Status == "ignored" || t.Source == "router" {
+				continue
+			}
+			if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+				continue
+			}
+			if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+				continue
+			}
+			ch, nonIM := sp.resolveTriggerIMChannelLocked(t, 0)
+			seen++
+			if nonIM || ch == "" {
+				return ""
+			}
+			if imChannel == "" {
+				imChannel = ch
+			} else if imChannel != ch {
+				return ""
+			}
+		}
+	}
+	if seen == 0 {
+		return ""
+	}
+	return imChannel
+}
+
+func (sp *Super) recentInboundIMChannelLocked(thread string, now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	wantThread := normalizeThreadID(thread)
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	var latestUser *Entry
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+		e := sp.st.Entries[i]
+		if e == nil || e.Role != "user" || normalizeThreadID(e.Thread) != wantThread {
+			continue
+		}
+		latestUser = e
+		break
+	}
+
+	var latestTrig *Trigger
+	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+		t := sp.st.Triggers[i]
+		if t == nil || t.Status == "ignored" || t.Source == "router" {
+			continue
+		}
+		if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+			continue
+		}
+		if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+			continue
+		}
+		if normalizeThreadID(t.Thread) != wantThread {
+			continue
+		}
+		latestTrig = t
+		break
+	}
+
+	var latestAt time.Time
+	var latestChan string
+	var hasLatest bool
+
+	if latestUser != nil {
+		latestAt = latestUser.At
+		latestChan = normalizeIMAffinityChannel(latestUser.Channel)
+		hasLatest = true
+	}
+	if latestTrig != nil {
+		tChan, _ := sp.resolveTriggerIMChannelLocked(latestTrig, 0)
+		switch {
+		case !hasLatest:
+			latestAt = latestTrig.At
+			latestChan = tChan
+			hasLatest = true
+		case latestTrig.Source == "chat" && chatTriggerEntryID(latestTrig) == latestUser.ID:
+			if tChan != "" {
+				latestChan = tChan
+			}
+		case latestTrig.Source == "chat" && isValidEntryID(chatTriggerEntryID(latestTrig)) && idNum(chatTriggerEntryID(latestTrig)) < idNum(latestUser.ID):
+			// Keep newer user entry over an earlier chat trigger even under equal timestamps.
+		case !latestTrig.At.Before(latestUser.At):
+			latestAt = latestTrig.At
+			latestChan = tChan
+		}
+	}
+
+	if !hasLatest || latestChan == "" {
+		return ""
+	}
+	if !latestAt.IsZero() && now.Sub(latestAt) > wechatInstantSyncWindow {
+		return ""
+	}
+	return latestChan
+}
+
+// resolveReplyIMChannelLocked determines the strict IM source-channel affinity
+// ("wechat", "telegram", or "") for an outbound Collie reply in priority order:
+//  1. Explicit --re trigger/entry/quote (including worker OriginEntry chains)
+//  2. Resolved provenance quote (explicit --worker or single-turn worker)
+//  3. Active delivered Router turn triggers (only when unambiguous & single-IM)
+//  4. Unquoted turn origin entry
+//  5. Recent inbound human/worker trigger on the thread (within 15m, stopping at
+//     any newer Web UI message or timer/routine trigger)
+func (sp *Super) resolveReplyIMChannelLocked(thread, reID, effReID, worker, turnOrigin string, re *Quote, now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	explicitID := strings.TrimPrefix(strings.TrimSpace(firstNonEmpty(effReID, reID)), "#")
+	if explicitID != "" {
+		if trig := sp.findTriggerLocked(explicitID); trig != nil {
+			ch, _ := sp.resolveTriggerIMChannelLocked(trig, 0)
+			return ch
+		}
+		if sp.findEntryLocked(explicitID) != nil {
+			return sp.resolveEntryIMChannelLocked(explicitID, 0)
+		}
+		if re != nil {
+			return sp.resolveQuoteIMChannelLocked(re, now, 0)
+		}
+		return ""
+	}
+	if re != nil {
+		return sp.resolveQuoteIMChannelLocked(re, now, 0)
+	}
+	if wn := strings.TrimSpace(worker); wn != "" {
+		if w := sp.st.Workers[wn]; w != nil {
+			return sp.resolveWorkerIMChannelLocked(w, 0)
+		}
+	}
+	if len(sp.routerTurnTriggers) > 0 {
+		wantThread := normalizeThreadID(thread)
+		var threadIDs []string
+		for _, tid := range sp.routerTurnTriggers {
+			t := sp.findTriggerLocked(tid)
+			if t == nil || t.Status == "ignored" || t.Source == "router" {
+				continue
+			}
+			if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+				continue
+			}
+			if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+				continue
+			}
+			if normalizeThreadID(t.Thread) != wantThread {
+				return ""
+			}
+			threadIDs = append(threadIDs, tid)
+		}
+		if len(threadIDs) > 0 {
+			return sp.resolveTriggersIMChannelLocked(threadIDs)
+		}
+	}
+	if strings.TrimSpace(turnOrigin) != "" {
+		return sp.resolveEntryIMChannelLocked(turnOrigin, 0)
+	}
+	return sp.recentInboundIMChannelLocked(thread, now)
 }
 
 func isExternalQuote(q *Quote) bool {
@@ -231,7 +588,7 @@ func (sp *Super) isExternalReplyOriginLocked(thread, originID string, re *Quote,
 }
 
 func (sp *Super) noticeHasExternalOriginLocked(n notice) bool {
-	if n.externalOrigin || isExternalQuote(n.re) {
+	if n.externalOrigin || n.targetChannel != "" || isExternalQuote(n.re) {
 		return true
 	}
 	if sp == nil || sp.st == nil {
@@ -364,6 +721,9 @@ func (sp *Super) sendNotifications() {
 				if strings.TrimSpace(n.workerLabel) == "" {
 					n.workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
 				}
+				if n.targetChannel == "" && e.replyChannel != "" {
+					n.targetChannel = e.replyChannel
+				}
 			}
 		}
 		if !n.externalOrigin {
@@ -402,7 +762,7 @@ func (sp *Super) sendNotifications() {
 	if useFeishuWS {
 		var pending []notice
 		for _, n := range notices {
-			if n.instant != instantNoticeSent {
+			if n.instant != instantNoticeSent && (n.targetChannel == "" || n.targetChannel == feishuKind) {
 				pending = append(pending, n)
 			}
 		}

@@ -52,6 +52,7 @@ type TelegramConfig struct {
 	MessageThreadID     int64  `json:"message_thread_id,omitempty"`
 	ProxyURL            string `json:"proxy_url,omitempty"`
 	Bidirectional       bool   `json:"bidirectional"`
+	SyncHubMessages     bool   `json:"sync_hub_messages"`
 	DisableNotification bool   `json:"disable_notification,omitempty"`
 	DisableLinkPreview  bool   `json:"disable_link_preview"`
 	BotUsername         string `json:"bot_username,omitempty"`
@@ -67,6 +68,7 @@ type TelegramCursor struct {
 func defaultTelegramConfig() TelegramConfig {
 	return TelegramConfig{
 		Bidirectional:      true,
+		SyncHubMessages:    true,
 		DisableLinkPreview: true,
 	}
 }
@@ -81,6 +83,7 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 		MessageThreadID     json.RawMessage `json:"message_thread_id"`
 		ProxyURL            *string         `json:"proxy_url"`
 		Bidirectional       *bool           `json:"bidirectional"`
+		SyncHubMessages     *bool           `json:"sync_hub_messages"`
 		DisableNotification *bool           `json:"disable_notification"`
 		DisableLinkPreview  *bool           `json:"disable_link_preview"`
 		BotUsername         *string         `json:"bot_username"`
@@ -110,6 +113,9 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 	}
 	if wire.Bidirectional != nil {
 		cfg.Bidirectional = *wire.Bidirectional
+	}
+	if wire.SyncHubMessages != nil {
+		cfg.SyncHubMessages = *wire.SyncHubMessages
 	}
 	if wire.DisableNotification != nil {
 		cfg.DisableNotification = *wire.DisableNotification
@@ -389,6 +395,7 @@ func (t *TelegramAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 		"proxy_url":            proxyDisplay,
 		"proxy_secret_set":     proxySecretSet,
 		"bidirectional":        tc.Bidirectional,
+		"sync_hub_messages":    tc.SyncHubMessages,
 		"disable_notification": tc.DisableNotification,
 		"disable_link_preview": tc.DisableLinkPreview,
 		"bot_username":         botUser,
@@ -542,9 +549,17 @@ type telegramMessage struct {
 	Caption         string        `json:"caption"`
 }
 
+type telegramCallbackQuery struct {
+	ID      string           `json:"id"`
+	From    *telegramUser    `json:"from"`
+	Message *telegramMessage `json:"message"`
+	Data    string           `json:"data"`
+}
+
 type telegramUpdate struct {
-	UpdateID int64            `json:"update_id"`
-	Message  *telegramMessage `json:"message"`
+	UpdateID      int64                  `json:"update_id"`
+	Message       *telegramMessage       `json:"message"`
+	CallbackQuery *telegramCallbackQuery `json:"callback_query"`
 }
 
 type telegramHTTPError struct {
@@ -570,8 +585,11 @@ func (e *telegramHTTPError) isConflictError() bool {
 }
 
 func (e *telegramHTTPError) isParseError() bool {
-	return (e.statusCode == http.StatusBadRequest || e.errorCode == http.StatusBadRequest) &&
-		strings.Contains(strings.ToLower(e.description), "can't parse entities")
+	if e.statusCode != http.StatusBadRequest && e.errorCode != http.StatusBadRequest {
+		return false
+	}
+	desc := strings.ToLower(e.description)
+	return strings.Contains(desc, "parse") || strings.Contains(desc, "entities")
 }
 
 func (e *telegramHTTPError) isRetryable() bool {
@@ -647,7 +665,7 @@ func (t *TelegramAdapter) getMe(ctx context.Context, client *http.Client, token 
 func (t *TelegramAdapter) getUpdates(ctx context.Context, client *http.Client, token string, offset int64, timeoutSec int) ([]telegramUpdate, error) {
 	body := map[string]any{
 		"timeout":         timeoutSec,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": []string{"message", "callback_query"},
 	}
 	if offset > 0 {
 		body["offset"] = offset
@@ -677,6 +695,10 @@ func (t *TelegramAdapter) sendChatActionTyping(ctx context.Context, client *http
 }
 
 func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string) (string, error) {
+	return t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, htmlText, plainText, nil)
+}
+
+func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string, markup *telegramInlineKeyboardMarkup) (string, error) {
 	useHTML := strings.TrimSpace(htmlText) != ""
 	var lastErr error
 	for attempt := 0; attempt < telegramMaxRetryAttempts; attempt++ {
@@ -692,6 +714,9 @@ func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http
 		}
 		if tc.DisableLinkPreview {
 			body["link_preview_options"] = map[string]any{"is_disabled": true}
+		}
+		if markup != nil && len(markup.InlineKeyboard) > 0 {
+			body["reply_markup"] = markup
 		}
 		if useHTML {
 			body["text"] = htmlText
@@ -740,6 +765,131 @@ func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http
 		}
 	}
 	return "", lastErr
+}
+
+func (t *TelegramAdapter) answerCallbackQuery(ctx context.Context, client *http.Client, token, callbackID, text string) {
+	if strings.TrimSpace(callbackID) == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, telegramTypingTimeout)
+	defer cancel()
+	body := map[string]any{
+		"callback_query_id": callbackID,
+	}
+	if s := strings.TrimSpace(text); s != "" {
+		body["text"] = clip(s, 180)
+	}
+	if _, err := t.callAPI(cctx, client, token, "answerCallbackQuery", body); err != nil {
+		log.Printf("telegram answerCallbackQuery: %s", scrubTelegramSecrets(err.Error(), token))
+	}
+}
+
+func (t *TelegramAdapter) clearMessageReplyMarkup(ctx context.Context, client *http.Client, token string, chatID string, messageID int64) {
+	if strings.TrimSpace(chatID) == "" || messageID <= 0 {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, telegramTypingTimeout)
+	defer cancel()
+	body := map[string]any{
+		"chat_id":      chatID,
+		"message_id":   messageID,
+		"reply_markup": telegramInlineKeyboardMarkup{InlineKeyboard: [][]telegramInlineKeyboardButton{}},
+	}
+	if _, err := t.callAPI(cctx, client, token, "editMessageReplyMarkup", body); err != nil {
+		log.Printf("telegram editMessageReplyMarkup: %s", scrubTelegramSecrets(err.Error(), token))
+	}
+}
+
+func (t *TelegramAdapter) handleCallbackQuery(ctx context.Context, client *http.Client, token string, liveCfg TelegramConfig, selfBotID int64, upd telegramUpdate, sink EventSink) bool {
+	cq := upd.CallbackQuery
+	if cq == nil {
+		return false
+	}
+	if cq.From != nil && (cq.From.IsBot || (selfBotID > 0 && cq.From.ID == selfBotID)) {
+		return false
+	}
+	if cq.Message == nil || !telegramMatchesTargetChat(liveCfg, cq.Message) {
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "无权限操作该消息")
+		return false
+	}
+	entryID, idx, ok := parseTelegramOptionCallbackData(cq.Data)
+	if !ok {
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "无效的选项数据")
+		return false
+	}
+	dedupKey := "cb:" + strings.TrimSpace(cq.ID)
+	if strings.TrimSpace(cq.ID) == "" {
+		dedupKey = fmt.Sprintf("cb:%d:%s:%d", upd.UpdateID, entryID, idx)
+	}
+	if !t.claimInboundDedup(dedupKey) {
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "该操作已处理")
+		return false
+	}
+
+	chatIDStr := strconv.FormatInt(cq.Message.Chat.ID, 10)
+	if t.sp == nil {
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "服务暂不可用")
+		return false
+	}
+
+	t.sp.mu.Lock()
+	target := t.sp.findEntryLocked(entryID)
+	if target == nil || target.Role != "collie" {
+		t.sp.mu.Unlock()
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "该选项已失效")
+		t.clearMessageReplyMarkup(ctx, client, token, chatIDStr, cq.Message.MessageID)
+		return false
+	}
+	if t.sp.st.Dismissed[target.ID] || (target.Pick != nil && target.Pick.State != PickStateReceded) {
+		t.sp.mu.Unlock()
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "该选项已完成，无需重复点击")
+		t.clearMessageReplyMarkup(ctx, client, token, chatIDStr, cq.Message.MessageID)
+		return false
+	}
+	opts := cleanOptions(target.Options)
+	if idx < 1 || idx > len(opts) {
+		t.sp.mu.Unlock()
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "选项序号超出范围")
+		return false
+	}
+	chosenText := opts[idx-1]
+	t.sp.mu.Unlock()
+
+	// Answer immediately to dismiss Telegram's button loading spinner.
+	t.answerCallbackQuery(ctx, client, token, cq.ID, "已选择："+clip(chosenText, 60))
+	t.recordInboundTime(t.now())
+
+	emitted := false
+	if liveCfg.Bidirectional && sink != nil {
+		chatType := "p2p"
+		if cq.Message.Chat.Type == "group" || cq.Message.Chat.Type == "supergroup" || cq.Message.Chat.Type == "channel" {
+			chatType = "group"
+		}
+		ev := HumanEvent{
+			Source:    telegramKind,
+			DedupKey:  dedupKey,
+			Thread:    mainThread,
+			From:      telegramKind,
+			Text:      chosenText,
+			ReEntryID: entryID,
+			Pick:      true,
+			ChatID:    chatIDStr,
+			MessageID: strconv.FormatInt(cq.Message.MessageID, 10),
+			ChatType:  chatType,
+		}
+		if err := sink.EmitHuman(ctx, ev); err != nil {
+			log.Printf("telegram emit callback pick: %s", scrubTelegramSecrets(err.Error(), token))
+		} else {
+			emitted = true
+		}
+	}
+
+	// Remove buttons to prevent duplicate clicks and mark DB record resolved.
+	t.clearMessageReplyMarkup(ctx, client, token, chatIDStr, cq.Message.MessageID)
+	if t.mgr != nil && t.mgr.db != nil {
+		_, _ = markIntegrationMessageResolved(t.mgr.db, entryID, telegramKind)
+	}
+	return emitted
 }
 
 func (t *TelegramAdapter) saveCursor(cur TelegramCursor) {
@@ -935,6 +1085,12 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 				cur.NextUpdateID = upd.UpdateID + 1
 				cursorDirty = true
 			}
+			if upd.CallbackQuery != nil {
+				if t.handleCallbackQuery(ctx, client, token, liveCfg, selfBotID, upd, sink) {
+					emittedAny = true
+				}
+				continue
+			}
 			msg := upd.Message
 			if msg == nil {
 				continue
@@ -1015,9 +1171,14 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 
 // ShouldInstantSync reports whether Collie's reply should be forwarded
 // immediately to Telegram (bypassing the 20s notification batch and 75s
-// Web-active silence), mirroring Feishu/WeChat bidirectional chat sync.
+// Web-active silence). Strict source-channel affinity ensures replies pinned to
+// another IM channel (such as WeChat) or unpinned Web UI / timer replies are
+// never hijacked onto Telegram via a stale inbound timestamp.
 func (t *TelegramAdapter) ShouldInstantSync(e *Entry, reFromTelegram bool) bool {
 	if t == nil || e == nil || t.mgr == nil {
+		return false
+	}
+	if e.replyChannel != "" && e.replyChannel != telegramKind {
 		return false
 	}
 	snap := t.mgr.ConfigSnapshot(telegramKind)
@@ -1028,13 +1189,19 @@ func (t *TelegramAdapter) ShouldInstantSync(e *Entry, reFromTelegram bool) bool 
 	if !tc.Bidirectional {
 		return false
 	}
-	if reFromTelegram || e.telegramOrigin {
+	if e.replyChannel == "" && !tc.SyncHubMessages {
+		return false
+	}
+	return reFromTelegram || e.telegramOrigin || e.replyChannel == telegramKind
+}
+
+// SyncHubMessages reports whether Collie Hub messages (Web UI, timers, and
+// proactive notifications with no specific IM origin) should be pushed to Telegram.
+func (t *TelegramAdapter) SyncHubMessages() bool {
+	if t == nil || t.mgr == nil {
 		return true
 	}
-	t.mu.RLock()
-	lastIn := t.lastInboundAt
-	t.mu.RUnlock()
-	return !lastIn.IsZero() && t.now().Sub(lastIn) <= telegramInstantSyncWindow
+	return parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config).SyncHubMessages
 }
 
 // CanInstantSend reports whether Telegram bidirectional chat is enabled and
@@ -1087,7 +1254,7 @@ func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (Ou
 				return OutboundReceipt{}, err
 			}
 		}
-		mid, err := t.sendMessageWithRetry(ctx, client, token, tc, ch.html, ch.plain)
+		mid, err := t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, ch.html, ch.plain, ch.replyMarkup)
 		if err != nil {
 			if errors.Is(err, ErrAuthFailed) {
 				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
@@ -1106,8 +1273,33 @@ func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (Ou
 	}, nil
 }
 
-// SyncResolved implements OutboundIntegration (no-op to avoid extra chat noise).
-func (t *TelegramAdapter) SyncResolved(_ context.Context, _ OutboundReceipt, _ string) error {
+// SyncResolved implements OutboundIntegration, removing stale inline keyboard
+// buttons from the Telegram message when an option card is resolved from Web UI
+// or a text reply (best-effort, non-fatal).
+func (t *TelegramAdapter) SyncResolved(ctx context.Context, receipt OutboundReceipt, _ string) error {
+	if t == nil || t.mgr == nil || strings.TrimSpace(receipt.ExternalID) == "" {
+		return nil
+	}
+	msgID, err := strconv.ParseInt(strings.TrimSpace(receipt.ExternalID), 10, 64)
+	if err != nil || msgID <= 0 {
+		return nil
+	}
+	snap := t.mgr.ConfigSnapshot(telegramKind)
+	if !snap.Enabled || !t.IsConfigured(snap) {
+		return nil
+	}
+	tc := parseTelegramConfig(snap.Config)
+	token := strings.TrimSpace(snap.Secrets["bot_token"])
+	chatID := firstNonEmpty(strings.TrimSpace(receipt.ChatID), tc.ChatID)
+	proxyURL, err := t.effectiveProxyURL(tc, snap.Secrets)
+	if err != nil {
+		return nil
+	}
+	client, err := t.buildHTTPClient(proxyURL, false)
+	if err != nil {
+		return nil
+	}
+	t.clearMessageReplyMarkup(ctx, client, token, chatID, msgID)
 	return nil
 }
 
@@ -1197,6 +1389,10 @@ func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string
 		return nil
 	}
 	tc := parseTelegramConfig(snap.Config)
+	ns = filterNoticesForChannel(ns, telegramKind, tc.SyncHubMessages)
+	if len(ns) == 0 {
+		return nil
+	}
 	token := strings.TrimSpace(snap.Secrets["bot_token"])
 	now := t.now()
 	fresh := t.dedup.filter(ns, now)
@@ -1219,167 +1415,25 @@ func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string
 				return err
 			}
 		}
-		if _, err := t.sendMessageWithRetry(ctx, client, token, tc, ch.html, ch.plain); err != nil {
+		mid, err := t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, ch.html, ch.plain, ch.replyMarkup)
+		if err != nil {
 			if errors.Is(err, ErrAuthFailed) {
 				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
 			}
 			return err
 		}
-	}
-	t.dedup.markSent(fresh, now)
-	return nil
-}
-
-type telegramFormattedChunk struct {
-	html  string
-	plain string
-}
-
-type telegramNoticePiece struct {
-	html  string
-	plain string
-}
-
-// formatTelegramEntryChunks converts a single Collie Entry into clean,
-// minimalist Telegram HTML + plain chunks (reply body + numbered choices only,
-// omitting user quote echoes, "Collie:" prefixes, and jump links).
-func formatTelegramEntryChunks(e *Entry, maxRunes int) []telegramFormattedChunk {
-	if e == nil {
-		return nil
-	}
-	n := notice{
-		tone:    e.Tone,
-		text:    e.Text,
-		options: cleanOptions(e.Options),
-		check:   e.Check,
-		entryID: e.ID,
-	}
-	if strings.TrimSpace(n.text) == "" && len(n.options) == 0 {
-		return nil
-	}
-	return formatTelegramNoticeChunks([]notice{n}, maxRunes)
-}
-
-// formatTelegramNoticeChunks formats notices into minimalist HTML and
-// plain-text chunks strictly bounded by maxRunes, preserving valid balanced
-// HTML tags in every chunk (no quote echoes, no "Collie:" prefix, no links).
-func formatTelegramNoticeChunks(ns []notice, maxRunes int) []telegramFormattedChunk {
-	if maxRunes < 200 {
-		maxRunes = 200
-	}
-
-	var pieces []telegramNoticePiece
-	for _, n := range ns {
-		pieces = append(pieces, splitSingleNoticeForTelegram(n, maxRunes-80)...)
-	}
-	if len(pieces) == 0 {
-		return nil
-	}
-
-	var chunks []telegramFormattedChunk
-	var curHTML, curPlain strings.Builder
-	curRunes := 0
-
-	flush := func() {
-		if curRunes == 0 {
-			return
-		}
-		chunks = append(chunks, telegramFormattedChunk{
-			html:  curHTML.String(),
-			plain: curPlain.String(),
-		})
-		curHTML.Reset()
-		curPlain.Reset()
-		curRunes = 0
-	}
-
-	for _, p := range pieces {
-		pRunes := utf8.RuneCountInString(p.plain)
-		sepRunes := 0
-		if curRunes > 0 {
-			sepRunes = 2
-		}
-		if curRunes > 0 && curRunes+sepRunes+pRunes > maxRunes {
-			flush()
-		}
-		if curRunes > 0 {
-			curHTML.WriteString("\n\n")
-			curPlain.WriteString("\n\n")
-			curRunes += 2
-		}
-		curHTML.WriteString(p.html)
-		curPlain.WriteString(p.plain)
-		curRunes += pRunes
-	}
-	flush()
-
-	if len(chunks) > 1 {
-		total := len(chunks)
-		for i := range chunks {
-			prefix := fmt.Sprintf("(%d/%d)\n", i+1, total)
-			chunks[i].plain = prefix + chunks[i].plain
-			chunks[i].html = "<i>" + html.EscapeString(fmt.Sprintf("(%d/%d)", i+1, total)) + "</i>\n" + chunks[i].html
-		}
-	}
-	return chunks
-}
-
-func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePiece {
-	if maxBodyRunes < 120 {
-		maxBodyRunes = 120
-	}
-	var optsPlain, optsHTML string
-	if len(n.options) > 0 {
-		cleanOpts := make([]string, 0, len(n.options))
-		for i, o := range n.options {
-			o = strings.TrimSpace(o)
-			if o != "" {
-				cleanOpts = append(cleanOpts, fmt.Sprintf("%d. %s", i+1, o))
-			}
-		}
-		if len(cleanOpts) > 0 {
-			optsText := strings.Join(cleanOpts, "\n") + "\n（回复序号即可拍板）"
-			optsPlain = optsText
-			optsHTML = html.EscapeString(optsText)
-		}
-	}
-
-	body := strings.TrimSpace(n.text)
-	if body == "" && optsPlain == "" {
-		return nil
-	}
-	overhead := utf8.RuneCountInString(optsPlain) + 4
-	bodyLimit := maxBodyRunes - overhead
-	if bodyLimit < 120 {
-		bodyLimit = 120
-	}
-	parts := splitTextByRunes(body, bodyLimit)
-	if len(parts) == 0 {
-		parts = []string{""}
-	}
-	out := make([]telegramNoticePiece, 0, len(parts))
-	for i, part := range parts {
-		var pHTML, pPlain strings.Builder
-		if part != "" {
-			pHTML.WriteString(html.EscapeString(part))
-			pPlain.WriteString(part)
-		}
-		if i == len(parts)-1 && optsPlain != "" {
-			if pPlain.Len() > 0 {
-				pHTML.WriteString("\n\n")
-				pPlain.WriteString("\n\n")
-			}
-			pHTML.WriteString(optsHTML)
-			pPlain.WriteString(optsPlain)
-		}
-		if pPlain.Len() > 0 {
-			out = append(out, telegramNoticePiece{
-				html:  pHTML.String(),
-				plain: pPlain.String(),
+		if ch.replyMarkup != nil && ch.entryID != "" && mid != "" && t.mgr.db != nil {
+			_ = saveIntegrationMessage(t.mgr.db, IntegrationMessage{
+				EntryID:    ch.entryID,
+				Kind:       telegramKind,
+				ChatID:     tc.ChatID,
+				ExternalID: mid,
+				CreatedAt:  now.Unix(),
 			})
 		}
 	}
-	return out
+	t.dedup.markSent(fresh, now)
+	return nil
 }
 
 func sanitizeExternalLink(raw string) string {

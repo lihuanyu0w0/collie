@@ -219,6 +219,7 @@ func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
 	var errEntryID string
 	if !dup {
 		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(authFailedIDs))
 		errEntryID = e.ID
 	} else {
 		sp.changedLocked()
@@ -1598,6 +1599,9 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		tgAffected := sp.triggersIncludeTelegramLocked(turnTriggers) || sp.triggersIncludeTelegramLocked(unansweredIDs)
 		text := formatRouterErrorNotice(msg, class, attempts)
 		errEntry := sp.recordRouterErrorNoticeLocked(text, classifiedErr)
+		if errEntry != nil {
+			sp.pinEntryChannelLocked(errEntry, sp.resolveTriggersIMChannelLocked(turnTriggers, unansweredIDs))
+		}
 		if tgAffected {
 			errID := ""
 			if errEntry != nil {
@@ -3193,6 +3197,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 	var errEntryID string
 	if !dup {
 		e := sp.addEntryLocked("event", mainThread, text, routerName, "error")
+		sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(due.TriggerIDs))
 		errEntryID = e.ID
 	}
 	if sp.triggersIncludeTelegramLocked(due.TriggerIDs) {

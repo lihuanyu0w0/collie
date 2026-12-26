@@ -62,11 +62,12 @@ var wechatOptionIndexRe = regexp.MustCompile(`^(?:(?:#|选|选项)\s*)?([1-9])(?
 // exclusively in SecretStore (~/.collie/secrets.json, 0600) and never written
 // to SQLite.
 type WeChatConfig struct {
-	BaseURL       string `json:"base_url,omitempty"`
-	ILinkBotID    string `json:"ilink_bot_id,omitempty"`
-	ILinkUserID   string `json:"ilink_user_id,omitempty"`
-	Bidirectional bool   `json:"bidirectional"`
-	AckOnActivate bool   `json:"ack_on_activate"`
+	BaseURL         string `json:"base_url,omitempty"`
+	ILinkBotID      string `json:"ilink_bot_id,omitempty"`
+	ILinkUserID     string `json:"ilink_user_id,omitempty"`
+	Bidirectional   bool   `json:"bidirectional"`
+	SyncHubMessages bool   `json:"sync_hub_messages"`
+	AckOnActivate   bool   `json:"ack_on_activate"`
 }
 
 // WeChatCursor persists non-sensitive synchronization and session-window
@@ -81,9 +82,10 @@ type WeChatCursor struct {
 
 func defaultWeChatConfig() WeChatConfig {
 	return WeChatConfig{
-		BaseURL:       wechatDefaultBaseURL,
-		Bidirectional: true,
-		AckOnActivate: true,
+		BaseURL:         wechatDefaultBaseURL,
+		Bidirectional:   true,
+		SyncHubMessages: true,
+		AckOnActivate:   true,
 	}
 }
 
@@ -93,11 +95,12 @@ func parseWeChatConfig(raw json.RawMessage) WeChatConfig {
 		return cfg
 	}
 	var wire struct {
-		BaseURL       *string `json:"base_url"`
-		ILinkBotID    *string `json:"ilink_bot_id"`
-		ILinkUserID   *string `json:"ilink_user_id"`
-		Bidirectional *bool   `json:"bidirectional"`
-		AckOnActivate *bool   `json:"ack_on_activate"`
+		BaseURL         *string `json:"base_url"`
+		ILinkBotID      *string `json:"ilink_bot_id"`
+		ILinkUserID     *string `json:"ilink_user_id"`
+		Bidirectional   *bool   `json:"bidirectional"`
+		SyncHubMessages *bool   `json:"sync_hub_messages"`
+		AckOnActivate   *bool   `json:"ack_on_activate"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return cfg
@@ -113,6 +116,9 @@ func parseWeChatConfig(raw json.RawMessage) WeChatConfig {
 	}
 	if wire.Bidirectional != nil {
 		cfg.Bidirectional = *wire.Bidirectional
+	}
+	if wire.SyncHubMessages != nil {
+		cfg.SyncHubMessages = *wire.SyncHubMessages
 	}
 	if wire.AckOnActivate != nil {
 		cfg.AckOnActivate = *wire.AckOnActivate
@@ -412,35 +418,39 @@ func (w *WeChatAdapter) SecretSet(cfg IntegrationConfig) bool {
 func (w *WeChatAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 	wc := parseWeChatConfig(cfg.Config)
 	return map[string]any{
-		"base_url":        wc.BaseURL,
-		"ilink_bot_id":    maskIdentifier(wc.ILinkBotID),
-		"ilink_user_id":   maskIdentifier(wc.ILinkUserID),
-		"bidirectional":   wc.Bidirectional,
-		"ack_on_activate": wc.AckOnActivate,
+		"base_url":          wc.BaseURL,
+		"ilink_bot_id":      maskIdentifier(wc.ILinkBotID),
+		"ilink_user_id":     maskIdentifier(wc.ILinkUserID),
+		"bidirectional":     wc.Bidirectional,
+		"sync_hub_messages": wc.SyncHubMessages,
+		"ack_on_activate":   wc.AckOnActivate,
 	}
 }
 
 func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
 	wc := parseWeChatConfig(raw)
 	var wire struct {
-		ILinkBotID   *string `json:"ilink_bot_id"`
-		ILinkUserID  *string `json:"ilink_user_id"`
-		ClearBinding bool    `json:"clear_binding"`
+		ILinkBotID      *string `json:"ilink_bot_id"`
+		ILinkUserID     *string `json:"ilink_user_id"`
+		SyncHubMessages *bool   `json:"sync_hub_messages"`
+		ClearBinding    bool    `json:"clear_binding"`
 	}
 	_ = json.Unmarshal(raw, &wire)
 	if wire.ClearBinding {
 		wc.ILinkBotID = ""
 		wc.ILinkUserID = ""
 	} else if w.mgr != nil {
-		// Preserve bound identifiers when updating non-binding options (e.g.
-		// bidirectional or ack_on_activate) because SanitizeConfig only returns
-		// masked IDs to UI.
+		// Preserve bound identifiers and omitted toggles when updating partial
+		// options because SanitizeConfig only returns masked IDs to UI.
 		prev := parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config)
 		if wire.ILinkBotID == nil {
 			wc.ILinkBotID = prev.ILinkBotID
 		}
 		if wire.ILinkUserID == nil {
 			wc.ILinkUserID = prev.ILinkUserID
+		}
+		if wire.SyncHubMessages == nil {
+			wc.SyncHubMessages = prev.SyncHubMessages
 		}
 	}
 	allowHTTP := strings.TrimSpace(w.baseURLOverride) != ""
@@ -1143,9 +1153,14 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 
 // ShouldInstantSync reports whether Collie's reply should be forwarded
 // immediately to personal WeChat (bypassing the 20s notification batch and 75s
-// Web-active silence), mirroring FeishuAdapter.ShouldInstantSync.
+// Web-active silence). Strict source-channel affinity ensures replies pinned to
+// another IM channel (such as Telegram) or unpinned Web UI / timer replies are
+// never hijacked onto WeChat via a stale inbound timestamp.
 func (w *WeChatAdapter) ShouldInstantSync(e *Entry, reFromWeChat bool) bool {
 	if w == nil || e == nil || w.mgr == nil {
+		return false
+	}
+	if e.replyChannel != "" && e.replyChannel != wechatKind {
 		return false
 	}
 	snap := w.mgr.ConfigSnapshot(wechatKind)
@@ -1161,13 +1176,19 @@ func (w *WeChatAdapter) ShouldInstantSync(e *Entry, reFromWeChat bool) bool {
 	if sess.State != wechatSessionActive && sess.State != wechatSessionExpiringSoon {
 		return false
 	}
-	if reFromWeChat || e.wechatOrigin {
+	if e.replyChannel == "" && !wc.SyncHubMessages {
+		return false
+	}
+	return reFromWeChat || e.wechatOrigin || e.replyChannel == wechatKind
+}
+
+// SyncHubMessages reports whether Collie Hub messages (Web UI, timers, and
+// proactive notifications with no specific IM origin) should be pushed to WeChat.
+func (w *WeChatAdapter) SyncHubMessages() bool {
+	if w == nil || w.mgr == nil {
 		return true
 	}
-	w.mu.RLock()
-	lastIn := w.lastInboundAt
-	w.mu.RUnlock()
-	return !lastIn.IsZero() && now.Sub(lastIn) <= wechatInstantSyncWindow
+	return parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config).SyncHubMessages
 }
 
 // CanInstantSend reports whether WeChat bidirectional chat is enabled, bound,
@@ -1341,8 +1362,12 @@ func (w *WeChatAdapter) SendNotices(ctx context.Context, ns []notice, link strin
 	if !snap.Enabled || !w.IsConfigured(snap) {
 		return nil
 	}
-	now := w.now()
 	wc := parseWeChatConfig(snap.Config)
+	ns = filterNoticesForChannel(ns, wechatKind, wc.SyncHubMessages)
+	if len(ns) == 0 {
+		return nil
+	}
+	now := w.now()
 	sess := w.evaluateSession(snap, now)
 	switch sess.State {
 	case wechatSessionAwaitingActivation:
