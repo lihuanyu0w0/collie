@@ -60,8 +60,8 @@ func TestCorePaneAgentShape(t *testing.T) {
 			coreLabelSpace: "sp1", coreLabelTab: "tb1",
 			coreLabelName: "my-agent",
 		},
-		Status:    &coreStatus{State: "working", App: "claude-code"},
-		StatusMS:  123,
+		Status:     &coreStatus{State: "working", App: "claude-code"},
+		StatusMS:   123,
 		Foreground: &coreForeground{PID: 9, Cwd: "/tmp", Argv: []string{"claude"}},
 	}
 	p := corePane(tm)
@@ -142,10 +142,10 @@ func fakeCoreServer(t *testing.T, socket string) (methods *[]string, done chan s
 					case "terminal.list":
 						result = map[string]any{"terminals": []map[string]any{{
 							"address": "t9", "state": "live", "title": "x", "cwd": "/tmp",
-							"labels": map[string]string{coreLabelSpace: "spx", coreLabelTab: "tbx"},
-							"status": map[string]any{"state": "idle", "app": "claude-code"},
+							"labels":     map[string]string{coreLabelSpace: "spx", coreLabelTab: "tbx"},
+							"status":     map[string]any{"state": "idle", "app": "claude-code"},
 							"foreground": map[string]any{"pid": 1, "argv": []string{"claude"}},
-							"cols": 80, "rows": 24,
+							"cols":       80, "rows": 24,
 						}}}
 					case "terminal.send":
 						result = map[string]any{"turn": 1, "status": "idle"}

@@ -309,17 +309,17 @@ func coreErrorToHerdr(method string, e *coreRPCError) error {
 // ---- core data shapes (only fields Collie reads) ----
 
 type coreTerminal struct {
-	Address   string             `json:"address"`
-	State     string             `json:"state"`
-	Title     string             `json:"title"`
-	Cwd       string             `json:"cwd"`
-	PID       int                `json:"pid"`
-	Cols      int                `json:"cols"`
-	Rows      int                `json:"rows"`
-	Labels    map[string]string  `json:"labels"`
-	Turn      uint64             `json:"turn"`
-	StatusMS  uint64             `json:"status_ms"`
-	Status    *coreStatus        `json:"status"`
+	Address    string            `json:"address"`
+	State      string            `json:"state"`
+	Title      string            `json:"title"`
+	Cwd        string            `json:"cwd"`
+	PID        int               `json:"pid"`
+	Cols       int               `json:"cols"`
+	Rows       int               `json:"rows"`
+	Labels     map[string]string `json:"labels"`
+	Turn       uint64            `json:"turn"`
+	StatusMS   uint64            `json:"status_ms"`
+	Status     *coreStatus       `json:"status"`
 	Foreground *coreForeground   `json:"foreground"`
 }
 
@@ -341,10 +341,10 @@ type coreListResult struct {
 }
 
 type coreReadResult struct {
-	Text      string `json:"text"`
-	How       string `json:"how"`
-	Complete  bool   `json:"complete"`
-	Why       string `json:"why"`
+	Text     string `json:"text"`
+	How      string `json:"how"`
+	Complete bool   `json:"complete"`
+	Why      string `json:"why"`
 }
 
 // coreFetcher provides the terminal snapshot for one legacy request.
@@ -693,8 +693,8 @@ func (h *herdrConn) callCoreTranslated(ctx context.Context, method string, param
 			})
 		case "pane.process_info":
 			info := map[string]any{
-				"pane_id":    t.Address,
-				"shell_pid":  t.PID,
+				"pane_id":   t.Address,
+				"shell_pid": t.PID,
 			}
 			procs := []map[string]any{}
 			if t.Foreground != nil {
@@ -741,8 +741,8 @@ func (h *herdrConn) callCoreTranslated(ctx context.Context, method string, param
 		sp := "sp" + randomHex(16)
 		tb := "tb" + randomHex(16)
 		labels := map[string]string{
-			coreLabelSpace: sp,
-			coreLabelTab:   tb,
+			coreLabelSpace:   sp,
+			coreLabelTab:     tb,
 			coreLabelManaged: "1",
 		}
 		if label != "" {
@@ -755,11 +755,11 @@ func (h *herdrConn) callCoreTranslated(ctx context.Context, method string, param
 			}
 		}
 		runParams := map[string]any{
-			"labels":        labels,
-			"env":           coreEnv,
-			"no_parent":     true,
+			"labels":         labels,
+			"env":            coreEnv,
+			"no_parent":      true,
 			"outlive_parent": true,
-			"keep":          true,
+			"keep":           true,
 		}
 		if cwd != "" {
 			runParams["cwd"] = cwd
@@ -773,8 +773,8 @@ func (h *herdrConn) callCoreTranslated(ctx context.Context, method string, param
 			return nil, err
 		}
 		return json.Marshal(map[string]any{
-			"workspace":   map[string]any{"workspace_id": sp},
-			"root_pane":   map[string]any{"pane_id": t.Address},
+			"workspace": map[string]any{"workspace_id": sp},
+			"root_pane": map[string]any{"pane_id": t.Address},
 		})
 
 	case "workspace.close":
