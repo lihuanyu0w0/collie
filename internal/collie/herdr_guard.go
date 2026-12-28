@@ -104,10 +104,7 @@ func defaultHerdrSocket(userHome string) string {
 	if strings.TrimSpace(userHome) == "" {
 		userHome, _ = herdrUserHomeDir()
 	}
-	if strings.TrimSpace(userHome) == "" {
-		return ""
-	}
-	return filepath.Join(userHome, ".config", "herdr", "herdr.sock")
+	return defaultHerdrSocketPath(userHome)
 }
 
 func isPathWithinRoot(path, root string) bool {

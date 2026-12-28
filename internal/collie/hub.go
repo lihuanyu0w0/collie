@@ -1247,6 +1247,12 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	local := s.herdr.Machines()[0]
 	_, herdrErr := s.herdr.local.conn.call(r.Context(), "workspace.list", nil)
+	herdrVersion := localHerdrVersion(local.Home)
+	herdrCore := false
+	if v, ok := coreServerVersion(r.Context(), s.herdr.LocalSocket()); ok {
+		herdrVersion = v
+		herdrCore = true
+	}
 	resp := map[string]any{
 		"devices": out,
 		"hub": map[string]any{
@@ -1254,7 +1260,8 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 			"alias":             s.herdr.MachineAlias(""),
 			"home":              local.Home,
 			"herdr":             herdrErr == nil,
-			"herdr_version":     localHerdrVersion(local.Home),
+			"herdr_core":        herdrCore,
+			"herdr_version":     herdrVersion,
 			"min_herdr_version": minHerdrVersion,
 			"version":           version,
 			"agents":            localAgents(local.Home, true),

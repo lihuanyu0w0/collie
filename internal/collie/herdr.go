@@ -28,6 +28,7 @@ import (
 // either directly (this machine) or through a node tunnel (another machine).
 type herdrConn struct {
 	dial           func(ctx context.Context) (net.Conn, error)
+	socket         string
 	seq            atomic.Uint64
 	reconnectEpoch atomic.Uint64
 }
@@ -42,7 +43,7 @@ func noteHerdrReconnect(cfg herdrDialConfig) {
 }
 
 func newUnixHerdrConn(cfg herdrDialConfig) *herdrConn {
-	hc := &herdrConn{}
+	hc := &herdrConn{socket: cfg.Socket}
 	cfg.ReconnectEpoch = &hc.reconnectEpoch
 	hc.dial = unixDialerWithConfig(cfg)
 	return hc
@@ -137,6 +138,13 @@ func dialHerdrWithConfig(ctx context.Context, cfg herdrDialConfig, everConnected
 
 	now := time.Now()
 	var waitUntil time.Time
+	// herdr-core is managed by Herdr.app/launchd and is not the legacy
+	// `herdr server` binary: never spawn the old lifecycle for its socket.
+	corePath := isCoreSocketPath(socket)
+	coreCached, _ := coreBackendCache.Load(socket)
+	if corePath || coreCached == true {
+		return nil, err
+	}
 	mode := resolveHerdrLifecycleMode(socket, cfg.CollieHome, cfg.UserHome, cfg.Isolated)
 	launched := startHerdrServerFn(herdrStartRequest{
 		Socket:     socket,
@@ -935,6 +943,22 @@ func (h *herdrConn) call(ctx context.Context, method string, params any) (json.R
 func (h *herdrConn) callOnce(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
+	}
+	// herdr-core (0.1.x) speaks a different method surface. Detect once per
+	// socket and translate the legacy workspace/pane/agent calls onto terminals.
+	if h.isCoreBackend(ctx) {
+		if pm, ok := params.(map[string]any); ok {
+			return h.callCoreTranslated(ctx, method, pm)
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		var pm map[string]any
+		if err := json.Unmarshal(raw, &pm); err != nil {
+			return nil, err
+		}
+		return h.callCoreTranslated(ctx, method, pm)
 	}
 	conn, err := h.dial(ctx)
 	if err != nil {

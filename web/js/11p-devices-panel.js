@@ -564,10 +564,13 @@
     }
     return false;
   };
-  const herdrVerTag = (have, minVer = HERDR_MIN_VER) => !have || !isHerdrOld(have, minVer) ? ""
+  const herdrVerTag = (have, minVer = HERDR_MIN_VER, core = false) => {
+    if (core) return have ? `<span class="dev-meta-code" title="herdr-core runtime">herdr-core ${esc(have)}</span>` : "";
+    return !have || !isHerdrOld(have, minVer) ? ""
     : `<span class="tag attn" title="${esc(tx("dev.herdrOldTitle", "当前 herdr {have} 低于推荐基线 {min}+，请升级以避免 Codex 启动吞指令", { have, min: minVer }))}">herdr ${esc(have)} → ${esc(minVer)}+</span>`;
-  const herdrUpgradeRow = (have, minVer = HERDR_MIN_VER) => {
-    if (!have || !isHerdrOld(have, minVer)) return "";
+  };
+  const herdrUpgradeRow = (have, minVer = HERDR_MIN_VER, core = false) => {
+    if (core || !have || !isHerdrOld(have, minVer)) return "";
     return `<div class="update-cmd"><p class="pair-hint">${esc(tx("dev.herdrOldRow", "herdr {have} 偏旧（需 {min}+），在这台电脑上运行以升级：", { have, min: minVer }))}</p><div class="code"><span>${esc(HERDR_UPGRADE_CMD)}</span><button class="icon-btn" data-copy="${esc(HERDR_UPGRADE_CMD)}" title="${esc(tx("common.copy", "复制"))}"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div></div>`;
   };
   const verTag = (have, latest, cmd) => !have ? "" : isOld(have, latest)
@@ -836,10 +839,10 @@
     const hubMeta = devMetaHTML([
       hubHome ? `<span class="dev-meta-code is-path">${esc(hubHome)}</span>` : "",
       hubVerTag(r.hub.version, latestVer, INSTALL + " hub"),
-      r.hub.herdr ? herdrVerTag(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER) : "",
+      r.hub.herdr ? herdrVerTag(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER, !!r.hub.herdr_core) : "",
     ]);
     const hubNote = r.hub.herdr ? "" : `<div class="dev-comp-note">${esc(tx("dev.hubNoHerdr", "没检测到 herdr，这台只当 hub 用"))}</div>`;
-    const hubUpgrades = `${updateRow(r.hub.version, latestVer, INSTALL + " hub", tx("dev.hubUpdateNote", "装 hub 时加过 --url 等参数的话照样带上"), "", hubDisplay)}${r.hub.herdr ? herdrUpgradeRow(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER) : ""}`;
+    const hubUpgrades = `${updateRow(r.hub.version, latestVer, INSTALL + " hub", tx("dev.hubUpdateNote", "装 hub 时加过 --url 等参数的话照样带上"), "", hubDisplay)}${r.hub.herdr ? herdrUpgradeRow(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER, !!r.hub.herdr_core) : ""}`;
     const machineRow = (d) => {
       const homeDisp = devHomeDisplay(d.home);
       const meta = devMetaHTML([

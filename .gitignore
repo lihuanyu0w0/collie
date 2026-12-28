@@ -3,3 +3,4 @@ bin/
 /collie
 /collie-*
 dist/
+implementation-notes*.html
