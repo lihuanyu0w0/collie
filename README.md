@@ -292,7 +292,9 @@ collie plugin ls|install|validate|update|auto-update [on|off]|doctor|remove
 collie prefs get|set [--coat C] [--phrase-pack P] [--reset]                 # Hub-synced UI preferences
 collie memory export [file.zip] | import [--replace] <file.zip>
 collie pair [--computer] | collie node [--hub URL --code CODE] [--name mac]
-collie rename <machine-or-device> <alias> | collie service status|restart
+collie rename <machine-or-device> <alias>
+collie service restart [--service auto|hub|node|all] [--dry-run] [--json]   # restart background services (alias: collie restart)
+collie service sync-env [--service auto|hub|node|all] [--clear] [--dry-run] # sync terminal proxy env into background services
 collie hook <source> "…" | collie approval consume <id>
 collie update [--check | --all | --force]                                   # check or update collie (alias: upgrade)
 ```

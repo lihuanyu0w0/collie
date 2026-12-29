@@ -38,7 +38,7 @@ var cliCommands = map[string]func([]string) error{
 	"prefs":    cliPrefs,
 	"approval": cliApproval,
 	"update":   cliUpdate, "upgrade": cliUpgrade,
-	"service": cliService,
+	"service": cliService, "restart": cliRestart,
 }
 
 func collieDir() string {

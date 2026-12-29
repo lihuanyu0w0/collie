@@ -292,7 +292,9 @@ collie plugin ls|install|validate|update|auto-update [on|off]|doctor|remove
 collie prefs get|set [--coat C] [--phrase-pack P] [--reset]                 # Hub 跨端同步的外观偏好
 collie memory export [file.zip] | import [--replace] <file.zip>
 collie pair [--computer] | collie node [--hub URL --code CODE] [--name mac]
-collie rename <机器或设备> <别名> | collie service status|restart
+collie rename <机器或设备> <别名>
+collie service restart [--service auto|hub|node|all] [--dry-run] [--json]   # 重启后台 hub/node 服务（别名 collie restart）
+collie service sync-env [--service auto|hub|node|all] [--clear] [--dry-run] # 同步终端代理环境变量到后台服务
 collie hook <source> "…" | collie approval consume <id>
 collie update [--check | --all | --force]                                   # 检查或更新 collie（别名 upgrade）
 ```

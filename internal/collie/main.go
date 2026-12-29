@@ -92,6 +92,7 @@ func Main(v string) {
 const serveUsageHeader = "usage: collie [serve] [flags]                 run the hub\n" +
 	"       collie node --hub <addr> --code <c>    join this computer to a hub\n" +
 	"       collie update [--check|--all|--force]  check or update collie (alias: upgrade)\n" +
+	"       collie service restart [--service auto|hub|node|all] [--dry-run] [--json]  restart background collie services (alias: collie restart)\n" +
 	"       collie service sync-env [--service auto|hub|node|all] [--dry-run] [--no-restart]  sync terminal proxy env into the background service\n" +
 	"       collie pair [--computer]               new pairing code\n" +
 	"       collie peer ls|config|enable|disable|invite|pair|approve|reject|rename|note|addr|ping|send|revoke …  peer hub inbox\n" +

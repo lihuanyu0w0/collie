@@ -483,32 +483,37 @@ type serviceSyncOptions struct {
 // Injectable seams so the CLI orchestration can be tested with temp HOME and
 // mock systemctl/launchctl on PATH (or swapped runners).
 var (
-	serviceGOOS    = runtime.GOOS
-	serviceHomeDir = os.UserHomeDir
-	serviceEnviron = os.Environ
-	serviceUID     = func() string { return strconv.Itoa(os.Getuid()) }
-	serviceRunCmd  = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	serviceGOOS     = runtime.GOOS
+	serviceHomeDir  = os.UserHomeDir
+	serviceEnviron  = os.Environ
+	serviceUID      = func() string { return strconv.Itoa(os.Getuid()) }
+	servicePIDAlive = processAlive
+	serviceRunCmd   = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}
 )
 
 func printServiceUsage(out io.Writer) {
-	fmt.Fprintln(out, "usage: collie service sync-env [--service auto|hub|node|all] [--clear] [--dry-run] [--no-restart]")
+	fmt.Fprintln(out, "usage: collie service restart [--service auto|hub|node|all] [--dry-run] [--json]")
+	fmt.Fprintln(out, "       collie service sync-env [--service auto|hub|node|all] [--clear] [--dry-run] [--no-restart]")
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Capture this terminal's proxy environment (http_proxy/https_proxy/all_proxy")
-	fmt.Fprintln(out, "and uppercase variants) into the background collie service, and ensure")
-	fmt.Fprintln(out, "127.0.0.1, localhost and ::1 stay in no_proxy for loopback traffic.")
-	fmt.Fprintln(out, "Linux writes a non-destructive systemd drop-in; macOS merges the launchd")
-	fmt.Fprintln(out, "plist EnvironmentVariables dict (pass --clear to remove managed proxy keys).")
-	fmt.Fprintln(out, "The service is reloaded/restarted unless --no-restart is given.")
+	fmt.Fprintln(out, "Manage background collie services (macOS launchd / Linux systemd --user):")
+	fmt.Fprintln(out, "  restart   Safely restart managed hub/node services without stopping herdr or")
+	fmt.Fprintln(out, "            running worker sessions (top-level alias: collie restart).")
+	fmt.Fprintln(out, "  sync-env  Capture this terminal's proxy environment (http_proxy/https_proxy/")
+	fmt.Fprintln(out, "            all_proxy and uppercase variants) into the background collie service,")
+	fmt.Fprintln(out, "            keeping 127.0.0.1, localhost and ::1 in no_proxy (pass --clear to")
+	fmt.Fprintln(out, "            remove managed proxy keys, or --no-restart to skip reloading).")
 }
 
-// cliService implements `collie service ...`. The only action today is
-// sync-env; bare `collie service` is a one-click alias for it.
+// cliService implements `collie service ...`. Bare `collie service` (or flags
+// without a subcommand) remains a backward-compatible alias for `sync-env`.
 func cliService(args []string) error {
 	rest := args
 	if len(args) > 0 {
 		switch args[0] {
+		case "restart":
+			return runServiceRestartCLI("service restart", args[1:], serviceEnviron(), os.Stdout)
 		case "sync-env", "sync_env", "syncenv", "sync":
 			rest = args[1:]
 		case "help", "-h", "--help":
@@ -518,7 +523,7 @@ func cliService(args []string) error {
 			if strings.HasPrefix(args[0], "-") {
 				rest = args // flags may precede the (defaulted) subcommand
 			} else {
-				return fmt.Errorf("unknown service subcommand %q (supported: sync-env)", args[0])
+				return fmt.Errorf("unknown service subcommand %q (supported: restart, sync-env)", args[0])
 			}
 		}
 	}
@@ -546,17 +551,28 @@ func cliService(args []string) error {
 	}, serviceEnviron(), os.Stdout)
 }
 
-func buildServiceTargets(sel, home, xdgConfig string) ([]serviceTarget, error) {
-	var kinds []string
-	switch sel {
+func normalizeServiceSelector(sel string) (string, error) {
+	switch strings.TrimSpace(sel) {
 	case "", "auto":
-		kinds = []string{"hub", "node"}
-	case "all":
+		return "auto", nil
+	case "hub", "node", "all":
+		return strings.TrimSpace(sel), nil
+	default:
+		return "", fmt.Errorf("invalid --service %q: want auto, hub, node or all", sel)
+	}
+}
+
+func buildServiceTargets(sel, home, xdgConfig string) ([]serviceTarget, error) {
+	norm, err := normalizeServiceSelector(sel)
+	if err != nil {
+		return nil, err
+	}
+	var kinds []string
+	switch norm {
+	case "auto", "all":
 		kinds = []string{"hub", "node"}
 	case "hub", "node":
-		kinds = []string{sel}
-	default:
-		return nil, fmt.Errorf("invalid --service %q: want auto, hub, node or all", sel)
+		kinds = []string{norm}
 	}
 	configBase := xdgConfig
 	if configBase == "" {
@@ -605,33 +621,68 @@ func resolveServiceTargets(sel, home, xdgConfig string, out io.Writer) ([]servic
 	return present, nil
 }
 
-// linuxUnitPresent reports whether the systemd user unit exists as a managed
-// file, has a managed proxy drop-in, or is currently loaded (covers transient
-// units from systemd-run).
-func linuxUnitPresent(t serviceTarget) bool {
+// probeLinuxUnit checks whether a systemd --user unit exists on disk or is
+// currently loaded (covering transient units from systemd-run).
+func probeLinuxUnit(t serviceTarget) (present, fileExists, loaded, managerDown bool) {
 	if _, err := os.Stat(t.UnitFile); err == nil {
-		return true
-	}
-	if _, err := os.Stat(t.DropinFile); err == nil {
-		return true
+		return true, true, false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := serviceRunCmd(ctx, "systemctl", "--user", "show", "-p", "LoadState", "--value", t.Unit)
 	if err != nil {
-		return false
+		return false, false, false, isSystemdUnavailableErr(out, err)
 	}
-	return strings.TrimSpace(string(out)) == "loaded"
+	if strings.TrimSpace(string(out)) == "loaded" {
+		return true, false, true, false
+	}
+	return false, false, false, false
 }
 
-func darwinPlistPresent(t serviceTarget) bool {
-	if _, err := os.Stat(t.PlistFile); err == nil {
+// linuxUnitPresent reports whether the systemd user unit exists as a managed
+// file, has a managed proxy drop-in, or is currently loaded (covers transient
+// units from systemd-run).
+func linuxUnitPresent(t serviceTarget) bool {
+	if _, err := os.Stat(t.DropinFile); err == nil {
 		return true
+	}
+	present, _, _, _ := probeLinuxUnit(t)
+	return present
+}
+
+// probeDarwinLaunchd checks whether a launchd LaunchAgent plist exists on disk
+// or the job is currently loaded in the user's GUI domain.
+func probeDarwinLaunchd(t serviceTarget) (present, fileExists, loaded, managerDown bool) {
+	if _, err := os.Stat(t.PlistFile); err == nil {
+		return true, true, false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := serviceRunCmd(ctx, "launchctl", "print", fmt.Sprintf("gui/%s/%s", serviceUID(), t.Label))
-	return err == nil
+	if err != nil {
+		return false, false, false, errors.Is(err, exec.ErrNotFound)
+	}
+	return true, false, true, false
+}
+
+func darwinPlistPresent(t serviceTarget) bool {
+	present, _, _, _ := probeDarwinLaunchd(t)
+	return present
+}
+
+// restartLinuxSystemd restarts one systemd --user collie service unit.
+func restartLinuxSystemd(t serviceTarget) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := serviceRunCmd(ctx, "systemctl", "--user", "restart", t.Unit)
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail != "" {
+			return fmt.Errorf("systemctl --user restart %s failed: %w: %s", t.Unit, err, detail)
+		}
+		return fmt.Errorf("systemctl --user restart %s failed: %w", t.Unit, err)
+	}
+	return nil
 }
 
 func runServiceSyncEnv(opts serviceSyncOptions, env []string, out io.Writer) error {
@@ -715,11 +766,8 @@ func syncLinuxTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out 
 	if err != nil {
 		return fmt.Errorf("systemctl --user daemon-reload failed: %w: %s", err, strings.TrimSpace(string(out2)))
 	}
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
-	out2, err = serviceRunCmd(ctx2, "systemctl", "--user", "restart", t.Unit)
-	cancel2()
-	if err != nil {
-		return fmt.Errorf("systemctl --user restart %s failed: %w: %s", t.Unit, err, strings.TrimSpace(string(out2)))
+	if err := restartLinuxSystemd(t); err != nil {
+		return err
 	}
 	verb := "注入"
 	if opts.Clear {
@@ -812,17 +860,49 @@ func reloadDarwinLaunchd(t serviceTarget) error {
 		time.Sleep(launchdBootoutPoll)
 	}
 	var lastErr error
-	for attempt := 1; attempt <= launchdBootstrapRetries; attempt++ {
+	var lastOut string
+	attempts := max(1, launchdBootstrapRetries)
+	for attempt := 1; attempt <= attempts; attempt++ {
 		ctxB, cancelB := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := serviceRunCmd(ctxB, "launchctl", "bootstrap", "gui/"+uid, t.PlistFile)
+		out, err := serviceRunCmd(ctxB, "launchctl", "bootstrap", "gui/"+uid, t.PlistFile)
 		cancelB()
 		if err == nil {
 			return nil
 		}
 		lastErr = err
-		if attempt < launchdBootstrapRetries {
+		lastOut = strings.TrimSpace(string(out))
+		if attempt < attempts {
 			time.Sleep(launchdBootstrapDelay)
 		}
 	}
-	return fmt.Errorf("launchctl bootstrap %s failed after %d attempts: %w", t.PlistFile, launchdBootstrapRetries, lastErr)
+	if lastOut != "" {
+		return fmt.Errorf("launchctl bootstrap %s failed after %d attempts: %w: %s", t.PlistFile, attempts, lastErr, lastOut)
+	}
+	return fmt.Errorf("launchctl bootstrap %s failed after %d attempts: %w", t.PlistFile, attempts, lastErr)
+}
+
+// restartDarwinLaunchd restarts a managed launchd service via `kickstart -k`
+// and falls back to reloadDarwinLaunchd (`bootout` + `bootstrap`) when the job
+// is unloaded or hits macOS LaunchConstraints (LWCR / EX_CONFIG) while a plist
+// exists on disk.
+func restartDarwinLaunchd(t serviceTarget) (string, error) {
+	uid := serviceUID()
+	job := fmt.Sprintf("gui/%s/%s", uid, t.Label)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	kOut, kErr := serviceRunCmd(ctx, "launchctl", "kickstart", "-k", job)
+	cancel()
+	if kErr == nil {
+		return "kickstart", nil
+	}
+	if _, statErr := os.Stat(t.PlistFile); statErr != nil {
+		detail := strings.TrimSpace(string(kOut))
+		if detail != "" {
+			return "", fmt.Errorf("launchctl kickstart -k %s failed: %w: %s", job, kErr, detail)
+		}
+		return "", fmt.Errorf("launchctl kickstart -k %s failed: %w", job, kErr)
+	}
+	if err := reloadDarwinLaunchd(t); err != nil {
+		return "", err
+	}
+	return "bootout+bootstrap", nil
 }
