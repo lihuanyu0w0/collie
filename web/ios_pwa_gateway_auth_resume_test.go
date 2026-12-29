@@ -100,6 +100,8 @@ function createHarness(opts = {}) {
   const timers = new Map();
   const events = [];
   const reloadCalls = [];
+  const replaceCalls = [];
+  const replaceStateCalls = [];
   const esInstances = [];
   let timerSeq = 1;
   let nowMs = 1796100000000;
@@ -273,10 +275,34 @@ function createHarness(opts = {}) {
       href: origin + "/#/collie", pathname: "/", search: "",
       reload() {
         events.push("reload");
-        reloadCalls.push({ at: nowMs, draftStored: storage.get("collie.draft.main") || null });
+        reloadCalls.push({ kind: "reload", at: nowMs, draftStored: storage.get("collie.draft.main") || null });
+      },
+      replace(nextUrl) {
+        const s = String(nextUrl || "");
+        events.push("replace");
+        events.push("reload");
+        replaceCalls.push(s);
+        reloadCalls.push({ kind: "replace", url: s, at: nowMs, draftStored: storage.get("collie.draft.main") || null });
       },
     },
-    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    history: {
+      state: null,
+      pushState() {},
+      replaceState(st, _t, nextUrl) {
+        this.state = st;
+        if (nextUrl === undefined || nextUrl === null) return;
+        const s = String(nextUrl);
+        replaceStateCalls.push(s);
+        try {
+          const u = new URL(s, ctx.location.href || origin);
+          ctx.location.pathname = u.pathname;
+          ctx.location.search = u.search;
+          ctx.location.hash = u.hash;
+          ctx.location.href = u.href;
+        } catch {}
+      },
+      back() {},
+    },
     navigator: {
       platform: "iPhone",
       userAgent: opts.userAgent || "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
@@ -340,7 +366,7 @@ function createHarness(opts = {}) {
   const expose = [
     "  globalThis.__T = {",
     "    api, authFetch, boot, connect, showLogin, toast, authBackup, restoreSessionState, probeLoginSessionState, postAuthJSON,",
-    "    isGatewayAuthChallenge, makeGatewayAuthError, reloadForGatewayAuth, tryAutoReloadOnGatewayAuth, clearGatewayAuthReloadCooldown,",
+    "    isGatewayAuthChallenge, makeGatewayAuthError, reloadForGatewayAuth, restoreGatewayAuthHashFromSession, tryAutoReloadOnGatewayAuth, clearGatewayAuthReloadCooldown,",
     "    silentRevalidateOnResume, receiveSuperSnapshot, setMainComposerDraft, flushMainComposerDraft,",
     "    getLiveEv: () => liveEv,",
     "    setBooted: (v) => { booted = !!v; },",
@@ -366,6 +392,8 @@ function createHarness(opts = {}) {
     timers,
     events,
     reloadCalls,
+    replaceCalls,
+    replaceStateCalls,
     esInstances,
     setNow(ms) { nowMs = ms; },
     advanceNow(ms) { nowMs += ms; },
@@ -699,6 +727,99 @@ function createHarness(opts = {}) {
     hIos.setFetch(async () => mkJSON(401, { error: "auth_required" }));
     await hIos.T.silentRevalidateOnResume("visible");
     assert.equal(hIos.reloadCalls.length, 2, "non-redirect 401 keeps single auto-reload behavior");
+  }
+
+  // ── 8. Gateway auth reload strips #hash via location.replace and restores cleanly on boot ──
+  {
+    // 8a. Stashes #/collie, strips #hash, preserves pathname & query params, adds single _gw_auth
+    const h = createHarness();
+    h.ctx.location.pathname = "/console/";
+    h.ctx.location.search = "?foo=bar&lang=en";
+    h.ctx.location.hash = "#/collie";
+    h.T.setMainComposerDraft("keep-draft");
+    h.events.length = 0;
+    h.T.reloadForGatewayAuth(true);
+    assert.equal(h.sessStorage.get("collie:gw_auth_hash"), "#/collie", "stashes non-empty hash in sessionStorage");
+    assert.equal(h.replaceCalls.length, 1, "uses location.replace instead of location.reload");
+    assert.equal(h.reloadCalls[0].kind, "replace");
+    assert.equal(h.reloadCalls[0].url.includes("#"), false, "navigation URL must not contain #hash");
+    const u1 = new URL(h.replaceCalls[0], "https://hub.example.com");
+    assert.equal(u1.pathname, "/console/");
+    assert.equal(u1.searchParams.get("foo"), "bar");
+    assert.equal(u1.searchParams.get("lang"), "en");
+    assert.equal(u1.searchParams.getAll("_gw_auth").length, 1, "single _gw_auth param");
+    assert.ok(Number(u1.searchParams.get("_gw_auth")) > 0, "_gw_auth is numeric timestamp");
+    assert.equal(h.reloadCalls[0].draftStored, JSON.stringify("keep-draft"), "draft flushed before replace");
+    assert.ok(h.events.indexOf("snap-flush") < h.events.indexOf("replace"), "snap cache flushed before replace");
+
+    // 8b. Repeated calls overwrite _gw_auth instead of stacking duplicates
+    h.ctx.location.search = u1.search;
+    h.advanceNow(2500);
+    h.T.reloadForGatewayAuth(true);
+    assert.equal(h.replaceCalls.length, 2);
+    const u2 = new URL(h.replaceCalls[1], "https://hub.example.com");
+    assert.equal(u2.searchParams.get("foo"), "bar");
+    assert.equal(u2.searchParams.getAll("_gw_auth").length, 1, "repeated reload does not stack _gw_auth");
+    assert.notEqual(u2.searchParams.get("_gw_auth"), u1.searchParams.get("_gw_auth"), "_gw_auth updates on retry");
+
+    // 8c. Init restores stashed hash when empty, clears sessionStorage, and removes _gw_auth via history.replaceState
+    h.ctx.location.pathname = "/console/";
+    h.ctx.location.search = u2.search;
+    h.ctx.location.hash = "";
+    h.replaceStateCalls.length = 0;
+    const restored = h.T.restoreGatewayAuthHashFromSession();
+    assert.equal(restored, "#/collie");
+    assert.equal(h.ctx.location.hash, "#/collie", "restores stashed hash when location.hash is empty");
+    assert.equal(h.sessStorage.has("collie:gw_auth_hash"), false, "removes stashed hash after reading");
+    assert.equal(h.ctx.location.search, "?foo=bar&lang=en", "removes _gw_auth while keeping other query params");
+    assert.equal(h.replaceStateCalls.length, 1);
+    assert.equal(h.replaceStateCalls[0], "/console/?foo=bar&lang=en#/collie");
+
+    // 8d. Explicit deep-link hash is NOT overwritten by stale stashed hash, and _gw_auth is still stripped
+    const hDeep = createHarness();
+    hDeep.setFetch(async (u) => hDeep.defaultAppAPI(u));
+    hDeep.sessStorage.set("collie:gw_auth_hash", "#/collie");
+    hDeep.ctx.location.pathname = "/";
+    hDeep.ctx.location.search = "?_gw_auth=12345&tab=1";
+    hDeep.ctx.location.hash = "#/devices";
+    await hDeep.T.boot();
+    await hDeep.flushMicrotasks();
+    assert.equal(hDeep.ctx.location.hash, "#/devices", "explicit hash must not be overwritten");
+    assert.equal(hDeep.sessStorage.has("collie:gw_auth_hash"), false, "stale stashed hash is cleared");
+    assert.equal(hDeep.ctx.location.search, "?tab=1", "_gw_auth stripped during boot");
+
+    // 8e. sessionStorage throwing does not crash reload or restore
+    const hThrow = createHarness();
+    hThrow.ctx.sessionStorage = {
+      getItem() { throw new Error("storage blocked"); },
+      setItem() { throw new Error("storage blocked"); },
+      removeItem() { throw new Error("storage blocked"); },
+    };
+    hThrow.ctx.location.search = "?_gw_auth=999&a=1";
+    hThrow.ctx.location.hash = "#/auto";
+    assert.doesNotThrow(() => hThrow.T.reloadForGatewayAuth(true));
+    assert.equal(hThrow.replaceCalls.length, 1);
+    assert.equal(hThrow.replaceCalls[0].includes("#"), false);
+    assert.doesNotThrow(() => hThrow.T.restoreGatewayAuthHashFromSession());
+    assert.equal(hThrow.ctx.location.search, "?a=1", "still strips _gw_auth even when sessionStorage throws");
+
+    // 8f. location.replace throwing falls back to location.reload()
+    const hFallback = createHarness();
+    hFallback.ctx.location.replace = () => { throw new Error("replace blocked"); };
+    hFallback.T.reloadForGatewayAuth(true);
+    assert.equal(hFallback.reloadCalls.length, 1);
+    assert.equal(hFallback.reloadCalls[0].kind, "reload", "falls back to location.reload on replace error");
+
+    // 8g. Demo mode skips restore/strip so demo URL and sessionStorage remain untouched
+    const hDemo = createHarness();
+    hDemo.ctx.__collieDemo = true;
+    hDemo.sessStorage.set("collie:gw_auth_hash", "#/collie");
+    hDemo.ctx.location.search = "?_gw_auth=777";
+    hDemo.ctx.location.hash = "";
+    assert.equal(hDemo.T.restoreGatewayAuthHashFromSession(), "");
+    assert.equal(hDemo.sessStorage.get("collie:gw_auth_hash"), "#/collie");
+    assert.equal(hDemo.ctx.location.search, "?_gw_auth=777");
+    assert.equal(hDemo.replaceStateCalls.length, 0);
   }
 
   console.log("OK: iOS PWA gateway auth resume tests passed");

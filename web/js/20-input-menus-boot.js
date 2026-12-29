@@ -3770,6 +3770,7 @@
     try {
     clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
+    restoreGatewayAuthHashFromSession();
     stripLarkJumpParams();
     capturePeerInviteFromURL();
     captureReturnHubFromURL();

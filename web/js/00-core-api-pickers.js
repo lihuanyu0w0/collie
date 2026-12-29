@@ -1492,6 +1492,8 @@
     return hdr === "owner_required" || hdr === "forbidden" || hdr === "required" || hdr === "revoked";
   }
   const GW_AUTH_RELOAD_AT_KEY = "collie.gwAuthReloadAt";
+  const GW_AUTH_HASH_KEY = "collie:gw_auth_hash";
+  const GW_AUTH_QUERY_PARAM = "_gw_auth";
   const GW_AUTH_RELOAD_COOLDOWN_MS = 60000;
   const GW_AUTH_403_RE = /^(?:auth_required|login_required|unauthenticated)$/i;
   let gwAuthLastReloadAt = 0;
@@ -1521,8 +1523,65 @@
     void manual;
     try { if (typeof flushMainComposerDraft === "function") flushMainComposerDraft(); } catch {}
     try { flushSnapCacheWrite(); } catch {}
+    try {
+      const hash = String(location.hash || "");
+      if (hash && hash.startsWith("#") && typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(GW_AUTH_HASH_KEY, hash);
+      }
+    } catch {}
+    try {
+      if (typeof location.replace === "function") {
+        const pathname = String(location.pathname || "/");
+        const sp = new URLSearchParams(String(location.search || ""));
+        sp.set(GW_AUTH_QUERY_PARAM, String(Date.now()));
+        const qs = sp.toString();
+        location.replace(pathname + (qs ? "?" + qs : ""));
+        return true;
+      }
+    } catch {}
     try { location.reload(); } catch {}
     return true;
+  }
+  function restoreGatewayAuthHashFromSession() {
+    if (typeof window !== "undefined" && window.__collieDemo) return "";
+    let savedHash = "";
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        savedHash = String(sessionStorage.getItem(GW_AUTH_HASH_KEY) || "");
+        if (savedHash) sessionStorage.removeItem(GW_AUTH_HASH_KEY);
+      }
+    } catch {
+      savedHash = "";
+    }
+    const curHash = String(location.hash || "");
+    const validSaved = savedHash && savedHash.startsWith("#") ? savedHash : "";
+    const nextHash = curHash ? curHash : validSaved;
+    let searchDirty = false;
+    let nextSearch = String(location.search || "");
+    try {
+      if (nextSearch) {
+        const sp = new URLSearchParams(nextSearch);
+        if (sp.has(GW_AUTH_QUERY_PARAM)) {
+          sp.delete(GW_AUTH_QUERY_PARAM);
+          const rest = sp.toString();
+          nextSearch = rest ? "?" + rest : "";
+          searchDirty = true;
+        }
+      }
+    } catch {}
+    const hashDirty = !curHash && !!validSaved;
+    if (hashDirty || searchDirty) {
+      try {
+        if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+          const pathname = String(location.pathname || "/");
+          history.replaceState(history.state, "", pathname + nextSearch + nextHash);
+        }
+      } catch {}
+      if (hashDirty && String(location.hash || "") !== validSaved) {
+        try { location.hash = validSaved; } catch {}
+      }
+    }
+    return nextHash;
   }
   function showGatewayAuthToast(err = null) {
     const e = err?.gatewayAuth ? err : makeGatewayAuthError(null);
