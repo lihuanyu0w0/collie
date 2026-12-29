@@ -283,6 +283,8 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 	var resolvedSwitchSummary string
 	var syncMgr *IntegrationManager
 	var wakeRouter bool
+	var restartRouter bool
+	var restartIfDown bool
 	sp.mu.Lock()
 	prev := sp.st.Settings
 	ns := patch.merge(prev)
@@ -298,6 +300,8 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 	if dirty {
 		effPrev := sp.effectiveRouterSettingsLocked()
 		routerPrimaryChanged := ns.RouterKind != prev.RouterKind || ns.RouterModel != prev.RouterModel || ns.RouterEffort != prev.RouterEffort
+		wasRouterFaultOrRetry := sp.routerInFaultOrRetryLocked()
+		wasLaunchFailed := sp.routerErr != nil && sp.routerErr.Code == "launch_failed"
 		if ns.RouterKind != prev.RouterKind {
 			sp.pendingEngineSwitch = nil
 		}
@@ -317,7 +321,6 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		sp.st.Settings = ns
 		effNext := sp.effectiveRouterSettingsLocked()
 		if !routerLaunchEqual(sp.routerLaunchConfigFor(effPrev), sp.routerLaunchConfigFor(effNext)) {
-			sp.pendingHandoverRetryAfter = time.Time{}
 			wakeRouter = true
 			if sp.routerLaunchLocked() == nil {
 				prevLaunch := sp.routerLaunchConfigFor(effPrev)
@@ -325,6 +328,23 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 					prevLaunch.Model, prevLaunch.Effort = run[0], run[1]
 				}
 				sp.setRouterLaunch(prevLaunch)
+			}
+			restartAllowed := !ns.Paused && !sp.isHubUpdatingLocked() &&
+				!sp.handoverBusyLocked() && sp.dream == nil &&
+				!sp.routerLaunching && sp.routerOverlappedClosings == 0 &&
+				sp.s != nil && sp.s.herdr != nil
+			switch {
+			case wasRouterFaultOrRetry && restartAllowed:
+				restartRouter = true
+				// Hold the single-writer barrier across unlocked file/SQLite I/O
+				// so checkHandoverAt cannot start a handover or race RestartRouter.
+				sp.routerOverlappedClosings++
+				sp.pendingHandoverRetryAfter = sp.now().Add(30 * time.Second)
+			case wasLaunchFailed && restartAllowed:
+				restartIfDown = true
+				sp.pendingHandoverRetryAfter = time.Time{}
+			default:
+				sp.pendingHandoverRetryAfter = time.Time{}
 			}
 		}
 		if prev.Paused && !ns.Paused {
@@ -350,6 +370,21 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 	}
 	sp.mu.Unlock()
 
+	barrierHeld := restartRouter
+	releaseRestartBarrier := func() {
+		if !barrierHeld {
+			return
+		}
+		barrierHeld = false
+		sp.mu.Lock()
+		if sp.routerOverlappedClosings > 0 {
+			sp.routerOverlappedClosings--
+		}
+		sp.notifyPendingUpdateWakeLocked()
+		sp.mu.Unlock()
+	}
+	defer releaseRestartBarrier()
+
 	routerDocDirty := patch.fields["reply_chars"] || patch.fields["worker_kind"] || patch.fields["worker_cwd"] ||
 		patch.fields["worker_machine"] || patch.fields["worker_model"] || patch.fields["worker_effort"] ||
 		patch.fields["engine_default_efforts"] || patch.fields["ask_permissions"] ||
@@ -362,7 +397,7 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 			log.Printf("router files: %v", err)
 		}
 	}
-	if wakeRouter {
+	if wakeRouter && !restartRouter && !restartIfDown {
 		sp.wakeRouterLoop()
 	}
 	if prevAutoUpdate && !nextAutoUpdate {
@@ -390,6 +425,50 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 			}
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": message})
 			return
+		}
+	}
+	if restartRouter {
+		sp.mu.Lock()
+		canRestart := !sp.handoverBusyLocked() && sp.dream == nil &&
+			!sp.isHubUpdatingLocked() && !sp.st.Settings.Paused &&
+			!sp.routerLaunching && sp.s != nil && sp.s.herdr != nil
+		sp.mu.Unlock()
+		if canRestart {
+			rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := sp.RestartRouter(rctx); err != nil {
+				log.Printf("settings model switch restart: %v", err)
+			}
+			rcancel()
+		}
+		releaseRestartBarrier()
+	} else if restartIfDown {
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		live, _, ok := sp.routerTickSnapshot(rctx)
+		a, alive := live[routerName]
+		restarted := false
+		if ok && (!alive || isRouterDeadStatus(a.Status)) {
+			sp.mu.Lock()
+			canRestart := !sp.handoverBusyLocked() && sp.dream == nil &&
+				!sp.isHubUpdatingLocked() && !sp.st.Settings.Paused &&
+				!sp.routerLaunching && sp.routerOverlappedClosings == 0 &&
+				sp.s != nil && sp.s.herdr != nil
+			if canRestart {
+				sp.routerOverlappedClosings++
+				sp.pendingHandoverRetryAfter = sp.now().Add(30 * time.Second)
+				barrierHeld = true
+			}
+			sp.mu.Unlock()
+			if canRestart {
+				restarted = true
+				if err := sp.RestartRouter(rctx); err != nil {
+					log.Printf("settings launch-failed restart: %v", err)
+				}
+				releaseRestartBarrier()
+			}
+		}
+		rcancel()
+		if !restarted && wakeRouter {
+			sp.wakeRouterLoop()
 		}
 	}
 	switch mode {

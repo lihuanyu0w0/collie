@@ -1841,6 +1841,7 @@ func (sp *Super) clearRouterFreshLocked() {
 
 func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) bool {
 	sp.cancelRouterRetryLocked()
+	sp.routerRetries = 0
 	sp.routerStaleWorking = false
 	sp.routerIdleScreen = screenMark{}
 	sp.routerIdleSince = time.Time{}

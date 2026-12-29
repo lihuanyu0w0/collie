@@ -1455,10 +1455,14 @@ func cleanupLegacyRouterGuardFiles(dir string) {
 // which skips across Chinese prose.
 const routerErrChromePrefix = `[\s●⏺✦•○❯›>│┃|├└╰⎿╭╮┌┐┘─━═·*✗✘✕✖\-—–\[\(]*`
 
+// modelConfigErrPattern matches deterministic model-selection and executor-init
+// configuration failures that cannot self-heal via retries.
+const modelConfigErrPattern = `(?:plan\s+)?model\s+not\s+specified\b|you\s+must\s+specify\s+a\s+valid\s+model\b|invalid\s+model\s+selection\b|failed\s+to\s+construct\s+executor[^\n]{0,80}(?:(?:invalid|unknown|unsupported|missing|unspecified|cannot\s+resolve|not\s+(?:found|specified|configured))\b[^\n]{0,30}\bmodel\b|\bmodel\b[^\n]{0,30}(?:not\s+(?:found|specified|supported|available|configured)|invalid|unknown|unsupported)\b|\bmodel\s+(?:is\s+)?required\b)`
+
 // agentHardNonQuotaErrPattern matches explicit CLI/API/auth/region/gRPC/HTTP
 // crash markers that are unambiguous errors regardless of surrounding quota
 // discussion phrasing.
-const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|invalid api key|not\s+signed\s+in|not\s+logged\s+in|not\s+authenticated|\bunauthenticated\b|authentication\s+(?:required|failed|timed?\s*out)|please\s+(?:sign|log)\s*in|select\s+login\s+method|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|failed_precondition|user\s+location\s+is\s+not\s+supported(?:\s+for\s+the\s+api\s+use)?|location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|\bresource_exhausted\b|\b402\s+payment\s+required\b|\b429\s+too\s+many\s+requests\b|overloaded|unauthori[sz]ed|unexpected status \d{3}|rpc error\s+-32000\b|has no llm config\b|no provider is configured\b|未登录|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|请重新登录|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持`
+const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|invalid api key|not\s+signed\s+in|not\s+logged\s+in|not\s+authenticated|\bunauthenticated\b|authentication\s+(?:required|failed|timed?\s*out)|please\s+(?:sign|log)\s*in|select\s+login\s+method|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|failed_precondition|user\s+location\s+is\s+not\s+supported(?:\s+for\s+the\s+api\s+use)?|location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|\bresource_exhausted\b|\b402\s+payment\s+required\b|\b429\s+too\s+many\s+requests\b|overloaded|unauthori[sz]ed|unexpected status \d{3}|rpc error\s+-32000\b|has no llm config\b|no provider is configured\b|` + modelConfigErrPattern + `|未登录|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|请重新登录|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持`
 
 // agentQuotaErrPattern matches explicit quota, credit, and rate-limit
 // exhaustion banners while avoiding bare status nouns ("weekly limit",
@@ -1472,7 +1476,7 @@ var agentQuotaErrRe = regexp.MustCompile(`(?i)(` + agentQuotaErrPattern + `)`)
 
 // agentErrPrefixRe matches explicit CLI error prefixes at the start of a line
 // without matching key=value zero/null fields (such as "error=null" or "error=0").
-var agentErrPrefixRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `(⚠|■|error(?:\s*[:：\]\)]|\s*[-—–]\s|\s+\d{3}\b|\s+(?:code|id|status|message|details?)\s*[:：]|\s+(?:occurred|failed|connecting|calling|executing|processing|sending|reading|loading|starting|fetching|generating|streaming|from|during|while|in)\b)|agent\s+executor\s+error\b|rpc\s+error\b|grpc\s+error\b)`)
+var agentErrPrefixRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `(⚠|■|error(?:\s*[:：\]\)]|\s*[-—–]\s|\s+\d{3}\b|\s+(?:code|id|status|message|details?)\s*[:：]|\s+(?:occurred|failed|connecting|calling|executing|processing|sending|reading|loading|starting|fetching|generating|streaming|from|during|while|in)\b)|agent\s+executor\s+error\b|executor\s+error\s*[:：]|rpc\s+error\b|grpc\s+error\b)`)
 
 // agentWarnRe matches non-fatal CLI warnings (such as "⚠ Warning" and
 // model-fallback notices) so a silent router turn does not mistake a soft
@@ -2093,7 +2097,7 @@ var (
 		`not logged in|not signed in|not authenticated|authentication (?:required|failed|timed?\s*out)|` +
 		`\bunauthori[sz]ed\b|\bunauthenticated\b|\bpermission[_\s]+denied\b|` +
 		`token(?:\s+has)?\s+expired|auth_unavailable|\breauth\b|` +
-		`invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|` +
+		`invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|` + modelConfigErrPattern + `|` +
 		`invalid_request_error|failed_precondition|` +
 		`context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|` +
 		`region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|` +
@@ -2132,7 +2136,7 @@ var (
 		`操作被取消|请求已取消|执行被中断|已取消` +
 		`)`)
 
-	routerModelErrRe   = regexp.MustCompile(`(?i)(invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|模型不可用|不支持的模型)`)
+	routerModelErrRe   = regexp.MustCompile(`(?i)(invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|` + modelConfigErrPattern + `|模型不可用|不支持的模型)`)
 	routerContextErrRe = regexp.MustCompile(`(?i)(context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|上下文超限)`)
 	routerRegionErrRe  = workerRegionRestrictedRe
 )
@@ -2331,6 +2335,21 @@ func (sp *Super) routerRetryScheduleForLocked(class routerErrorClass, errCode st
 		return sp.routerRetryWaits
 	}
 	return routerRetryWait
+}
+
+// routerInFaultOrRetryLocked reports whether the router is currently waiting in
+// a retry backoff, holding a residual retry failure with no in-flight turn, or
+// holding an unrecovered session/turn error where relying on an idle
+// memory-flush handover to apply a model change would deadlock on the broken
+// session. An active turn (routerAskedAt != 0 and not in retry backoff) is not
+// treated as faulted solely because of a prior retry count, and a stale
+// launch_failed error is excluded because a genuinely failed launch has no live
+// pane (handled by routerDown).
+func (sp *Super) routerInFaultOrRetryLocked() bool {
+	if sp.routerRetrying || (sp.routerRetries > 0 && sp.routerAskedAt.IsZero()) {
+		return true
+	}
+	return sp.routerErr != nil && sp.routerErr.Code != "launch_failed"
 }
 
 func (sp *Super) cancelRouterRetryLocked() {

@@ -424,26 +424,25 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	case errors.Is(preflightErr, ErrHandoverInProgress), errors.Is(preflightErr, ErrHandoverHubUpdating):
 		writeHandoverError(w, preflightErr)
 		return
-	case errors.Is(preflightErr, ErrHandoverRouterBusy):
-		if !body.Force {
-			writeQueued()
-			return
-		}
-		// ErrHandoverRouterDown, nil, and (ErrHandoverRouterBusy with Force)
-		// are all switchable: down or forced-busy -> direct restart with the
-		// new engine; idle/done -> memory handover first.
 	}
 
 	sp.mu.Lock()
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
-	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region" || sp.routerErr.Code == "network")
+	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
+	launchOrOverlapBusy := sp.routerLaunching || sp.routerOverlappedClosings > 0
 	sp.mu.Unlock()
 
+	if errors.Is(preflightErr, ErrHandoverRouterBusy) && !body.Force && (!wasFaultOrRetry || launchOrOverlapBusy) {
+		writeQueued()
+		return
+	}
+
 	forceBusy := body.Force && errors.Is(preflightErr, ErrHandoverRouterBusy)
+	routerDown := errors.Is(preflightErr, ErrHandoverRouterDown)
 	sameKind := curKind == webKind
-	needDirectRestart := errors.Is(preflightErr, ErrHandoverRouterDown) || forceBusy || wasFatalRouterErr
+	needDirectRestart := routerDown || forceBusy || wasFaultOrRetry
 
 	// For a normal idle cross-engine handover, trigger RequestHandover before
 	// mutating Settings so a race with a newly started turn queues cleanly
@@ -482,7 +481,13 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	res := sp.applyRouterEngineSwitchWithOptions(webKind, body.Model, body.Effort, body.EffortExplicit, plugin, now)
+	res, wantRestart, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
+		webKind, body.Model, body.Effort, body.EffortExplicit, plugin, now,
+		func(prevKind string, prevFallback bool) bool {
+			return !(prevKind == webKind && !prevFallback && !forceBusy && !wasFaultOrRetry && !(s.herdr != nil && routerDown))
+		},
+	)
+	defer releaseBarrier()
 	sp.syncResolvedEngineSwitchCards(res, webKind)
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
@@ -494,7 +499,7 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		"kind":     webKind,
 		"current":  webKind,
 	}
-	if res.prevKind == webKind && !res.wasFallback && !forceBusy {
+	if !wantRestart {
 		resp["switched"] = false
 		resp["mode"] = "model"
 		writeJSON(w, http.StatusOK, resp)
@@ -504,9 +509,8 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	if res.wasQuotaErr {
 		sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
 	}
-	if err := sp.RestartRouter(ctx); err != nil {
-		log.Printf("engine switch restart: %v", err)
-	}
+	sp.restartRouterGuarded(ctx, "engine switch restart")
+	releaseBarrier()
 	resp["mode"] = "restart"
 	writeJSON(w, http.StatusAccepted, resp)
 }
@@ -522,13 +526,15 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	a, alive := live[routerName]
 	sp.mu.Lock()
 	ps := sp.pendingEngineSwitch
-	if ps == nil || sp.hubUpdating || sp.hasReadyPendingUpdateLocked() || sp.routerHandoverBlockedLocked() {
+	if ps == nil || sp.hubUpdating || sp.hasReadyPendingUpdateLocked() ||
+		sp.routerDeliveryBlockedLocked() || len(sp.routerPendingAck) > 0 || sp.routerLaunching {
 		sp.mu.Unlock()
 		return false
 	}
 	routerDown := !alive || isRouterDeadStatus(a.Status)
 	routerIdle := routerAtIdleBoundary(a.Status, sp.routerStaleForPaneLocked(a))
-	if !routerDown && (!routerIdle || !sp.routerAskedAt.IsZero()) {
+	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
+	if !routerDown && !sp.routerRetrying && (!routerIdle || !sp.routerAskedAt.IsZero()) {
 		sp.mu.Unlock()
 		return false
 	}
@@ -539,7 +545,6 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
-	wasFatalRouterErr := sp.routerErr != nil && (sp.routerErr.Code == "quota" || sp.routerErr.Code == "auth" || sp.routerErr.Code == "region" || sp.routerErr.Code == "network")
 	sp.broadcastSSELocked()
 	sp.mu.Unlock()
 
@@ -559,15 +564,26 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 
 	// Already on the target engine (e.g. switched elsewhere while queued).
 	if curKind == webKind && !wasFallback {
-		res := sp.applyRouterEngineSwitchWithOptions(webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now)
+		res, wantRestart, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
+			webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now,
+			func(string, bool) bool { return wasFaultOrRetry || routerDown },
+		)
+		defer releaseBarrier()
 		sp.syncResolvedEngineSwitchCards(res, webKind)
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
+		if wantRestart {
+			if res.wasQuotaErr {
+				sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
+			}
+			sp.restartRouterGuarded(ctx, "queued model switch restart ("+webKind+")")
+			releaseBarrier()
+		}
 		return true
 	}
 
-	needDirectRestart := routerDown || wasFatalRouterErr
+	needDirectRestart := routerDown || wasFaultOrRetry
 	if !needDirectRestart {
 		if _, err := sp.RequestHandover(ctx); err != nil {
 			switch {
@@ -601,7 +617,11 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 		}
 	}
 
-	res := sp.applyRouterEngineSwitchWithOptions(webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now)
+	res, _, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
+		webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now,
+		func(string, bool) bool { return true },
+	)
+	defer releaseBarrier()
 	sp.syncResolvedEngineSwitchCards(res, webKind)
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
@@ -609,9 +629,8 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	if res.wasQuotaErr {
 		sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
 	}
-	if err := sp.RestartRouter(ctx); err != nil {
-		log.Printf("queued engine switch restart (%s): %v", webKind, err)
-	}
+	sp.restartRouterGuarded(ctx, "queued engine switch restart ("+webKind+")")
+	releaseBarrier()
 	return true
 }
 
@@ -632,8 +651,23 @@ func (sp *Super) applyRouterEngineSwitch(webKind, rawModel, rawEffort string, no
 }
 
 func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort string, effortExplicit bool, plugin *AgentPluginSpec, now time.Time) routerEngineSwitchResult {
+	res, _, _ := sp.applyRouterEngineSwitchForRestart(webKind, rawModel, rawEffort, effortExplicit, plugin, now, nil)
+	return res
+}
+
+// applyRouterEngineSwitchForRestart applies the engine/model change and, when
+// shouldRestart(prevKind, wasFallback) returns true, atomically acquires the
+// router single-writer barrier (routerOverlappedClosings++) and pushes back
+// pendingHandoverRetryAfter under the same lock so checkHandoverAt cannot race
+// unlocked file/archive I/O before RestartRouter executes.
+func (sp *Super) applyRouterEngineSwitchForRestart(
+	webKind, rawModel, rawEffort string,
+	effortExplicit bool,
+	plugin *AgentPluginSpec,
+	now time.Time,
+	shouldRestart func(prevKind string, wasFallback bool) bool,
+) (routerEngineSwitchResult, bool, func()) {
 	sp.mu.Lock()
-	defer sp.mu.Unlock()
 	prev := sp.st.Settings
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
@@ -692,11 +726,31 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 		sp.requeueTriggersForRouterLocked(blocked)
 		sp.clearBlockedTriggersLocked()
 	}
+	wantRestart := shouldRestart != nil && shouldRestart(curKind, wasFallback)
+	if wantRestart {
+		sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
+		sp.routerOverlappedClosings++
+	}
 	respSettings := sp.st.Settings
 	respSettings.RouterArgs = slices.Clone(respSettings.RouterArgs)
 	respSettings.EngineOverrides = cloneEngineOverrides(respSettings.EngineOverrides)
 	respSettings.MorningBrief, respSettings.WeeklyReview, respSettings.StaleFollow, respSettings.ProactiveCheckin = respSettings.effectiveRoutines()
 	sp.changedLocked()
+	sp.mu.Unlock()
+
+	released := !wantRestart
+	releaseBarrier := func() {
+		if released {
+			return
+		}
+		released = true
+		sp.mu.Lock()
+		if sp.routerOverlappedClosings > 0 {
+			sp.routerOverlappedClosings--
+		}
+		sp.notifyPendingUpdateWakeLocked()
+		sp.mu.Unlock()
+	}
 	return routerEngineSwitchResult{
 		prevKind:          curKind,
 		model:             model,
@@ -707,6 +761,28 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 		resolvedSwitchIDs: resolvedSwitchIDs,
 		integrations:      sp.integrations,
 		settings:          respSettings,
+	}, wantRestart, releaseBarrier
+}
+
+// restartRouterGuarded re-checks live router lifecycle guards under sp.mu
+// immediately before calling RestartRouter. If an overlapped launch is already
+// active, it queues a follow-up restart instead of closing an in-flight
+// temporary router workspace.
+func (sp *Super) restartRouterGuarded(ctx context.Context, logTag string) {
+	sp.mu.Lock()
+	if sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() || sp.st.Settings.Paused {
+		sp.mu.Unlock()
+		return
+	}
+	if sp.routerLaunching {
+		sp.routerRestartQueued = true
+		sp.routerRestartQueuedSilent = false
+		sp.mu.Unlock()
+		return
+	}
+	sp.mu.Unlock()
+	if err := sp.RestartRouter(ctx); err != nil {
+		log.Printf("%s: %v", logTag, err)
 	}
 }
 

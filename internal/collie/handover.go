@@ -1050,6 +1050,9 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	eff := sp.effectiveRouterSettingsLocked()
 	pending := sp.routerPendingLocked(a.Kind, eff)
 	launching, retrying := sp.routerLaunching, sp.routerRetrying
+	overlappedClosing := sp.routerOverlappedClosings > 0
+	delivering := len(sp.routerDelivering) > 0
+	faultOrRetry := sp.routerInFaultOrRetryLocked()
 	pendingAck := len(sp.routerPendingAck) > 0
 	nudgeInFlight := sp.routerNudgeInFlight != nil
 	typing := now.Before(sp.webTypingUntil)
@@ -1109,11 +1112,16 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 		}
 		return
 	}
-	// Automatically and silently apply pending router settings (e.g. model switch)
-	// in the first safe idle window without requiring a manual banner click.
-	if pending && !paused && !hubUpdating && idle && !queued && asked.IsZero() && !pendingAck && !launching && !retrying && !nudgeInFlight && !typing &&
+	// Automatically and silently apply pending router settings (e.g. model switch).
+	// Healthy sessions wait for the first safe idle window and hand memory over
+	// when an active session exists; faulted, retrying, or dead panes restart
+	// directly so a model fix never deadlocks on a broken session.
+	dead := isRouterDeadStatus(a.Status)
+	if pending && !paused && !hubUpdating && !launching && !overlappedClosing && !nudgeInFlight &&
 		(retryAfter.IsZero() || !now.Before(retryAfter)) && sp.s != nil && sp.s.herdr != nil {
-		if sess != "" {
+		directRestart := dead || retrying || (faultOrRetry && !delivering && asked.IsZero())
+		healthyIdle := idle && !queued && asked.IsZero() && !pendingAck && !retrying && !delivering && !typing
+		if !directRestart && healthyIdle && sess != "" {
 			release, preUserCnt, preHandoffHash, err := sp.sendHandoverPrompt(ctx, a, u)
 			if err != nil {
 				log.Printf("pending auto-handover prompt: %v", err)
@@ -1133,17 +1141,32 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			sp.setActiveHandover(hNew)
 			return
 		}
-		sp.mu.Lock()
-		sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
-		sp.mu.Unlock()
-		if err := sp.RestartRouter(ctx); err != nil {
-			log.Printf("pending auto-restart: %v", err)
-		} else {
+		if directRestart || healthyIdle {
 			sp.mu.Lock()
-			sp.pendingHandoverRetryAfter = time.Time{}
+			if sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() || sp.st.Settings.Paused ||
+				sp.routerLaunching || sp.routerOverlappedClosings > 0 ||
+				(!dead && !sp.routerRetrying && (len(sp.routerDelivering) > 0 || !sp.routerAskedAt.IsZero())) {
+				sp.mu.Unlock()
+				return
+			}
+			sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
+			sp.routerOverlappedClosings++
 			sp.mu.Unlock()
+			err := sp.RestartRouter(ctx)
+			sp.mu.Lock()
+			if sp.routerOverlappedClosings > 0 {
+				sp.routerOverlappedClosings--
+			}
+			if err == nil {
+				sp.pendingHandoverRetryAfter = time.Time{}
+			}
+			sp.notifyPendingUpdateWakeLocked()
+			sp.mu.Unlock()
+			if err != nil {
+				log.Printf("pending auto-restart: %v", err)
+			}
+			return
 		}
-		return
 	}
 	// Only between conversations: the last batch answered, and not right after
 	// a (re)start. Background events (worker/timer/system) remain safely queued
