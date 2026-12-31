@@ -369,7 +369,7 @@ func classifyRouterErrorCode(detail string) string {
 	case has("quota", "insufficient balance", "balance", "billing", "payment", "credit",
 		"out of credits", "usage limit", "额度", "余额", "欠费", "账单", "充值", "配额"):
 		return "quota"
-	case networkTransportErrRe.MatchString(detail) || has("network", "timeout", "timed out", "dns", "connection", "网络", "超时"):
+	case networkTransportErrRe.MatchString(detail) || isTimeBudgetTimeoutError(detail) || has("network", "timeout", "timed out", "dns", "connection", "网络", "超时"):
 		return "network"
 	case has("agent_not_ready", "failed to start", "failed to launch", "start agent",
 		"launch failed", "启动失败", "无法启动", "启动 agent", "启动代理"):

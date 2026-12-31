@@ -1180,11 +1180,12 @@ func (p *pluginProvider) effectiveEffort(cfg acpBridgeConfig) string {
 	if !p.spec.supportsEffort() {
 		return ""
 	}
+	model := p.effectiveModel(cfg)
 	if e := strings.TrimSpace(cfg.Effort); e != "" {
-		return e
+		return clampPluginModelEffort(p.spec, model, e)
 	}
 	if cfg.Resume == "" {
-		return p.spec.DefaultEffort
+		return clampPluginModelEffort(p.spec, model, p.spec.DefaultEffort)
 	}
 	return ""
 }
@@ -1257,7 +1258,7 @@ func (p *pluginProvider) DefaultBannerEffort(cfg acpBridgeConfig) string {
 	if !p.spec.supportsEffort() {
 		return ""
 	}
-	return orStr(cfg.Effort, p.spec.DefaultEffort)
+	return clampPluginModelEffort(p.spec, p.effectiveModel(cfg), orStr(cfg.Effort, p.spec.DefaultEffort))
 }
 
 func (p *pluginProvider) FormatSessionOpenError(op string, err error) error {
@@ -1625,11 +1626,39 @@ func (s *Server) launchRemoteNodeAgent(ctx context.Context, machine, kind, name,
 	return paneID, wsID, nil
 }
 
+func clampPluginModelEffort(spec *AgentPluginSpec, model, effort string) string {
+	if spec == nil || !spec.supportsEffort() {
+		return ""
+	}
+	e := effectiveEffort(spec.ID, model, effort)
+	if e == "" {
+		return ""
+	}
+	info := cachedPluginModelInfo(spec)
+	if choices, declared := modelAllowedEfforts(model, spec, info); declared {
+		if len(choices) == 0 {
+			return ""
+		}
+		return alignEffortToChoices(choices, e)
+	}
+	return e
+}
+
 // modelArgsForPlugin synthesizes Collie-internal launch args for a standalone plugin.
 // For ACP plugins, these go to `collie _bridge <id>` (`--model`, `--effort`), which
 // pluginProvider translates into the child binary's flags/env. For TUI plugins,
 // these use the plugin's own model_flag / effort_flag directly.
 func modelArgsForPlugin(spec *AgentPluginSpec, model, effort string) []string {
+	return modelArgsForPluginWithDefault(spec, model, effort, true)
+}
+
+// modelArgsForPluginResolved builds plugin launch args from an already-resolved
+// effort value without falling back to spec.DefaultEffort when effort is "".
+func modelArgsForPluginResolved(spec *AgentPluginSpec, model, resolvedEffort string) []string {
+	return modelArgsForPluginWithDefault(spec, model, resolvedEffort, false)
+}
+
+func modelArgsForPluginWithDefault(spec *AgentPluginSpec, model, effort string, fallbackDefault bool) []string {
 	if spec == nil {
 		return nil
 	}
@@ -1639,7 +1668,7 @@ func modelArgsForPlugin(spec *AgentPluginSpec, model, effort string) []string {
 			out = append(out, "--model", m)
 		}
 		if spec.supportsEffort() {
-			if e := strings.TrimSpace(effort); e != "" {
+			if e := clampPluginModelEffort(spec, model, effort); e != "" {
 				out = append(out, "--effort", e)
 			}
 		}
@@ -1655,10 +1684,10 @@ func modelArgsForPlugin(spec *AgentPluginSpec, model, effort string) []string {
 	}
 	if spec.supportsEffort() {
 		e := strings.TrimSpace(effort)
-		if e == "" {
+		if e == "" && fallbackDefault {
 			e = spec.DefaultEffort
 		}
-		if e != "" && spec.EffortFlag != "" {
+		if e = clampPluginModelEffort(spec, m, e); e != "" && spec.EffortFlag != "" {
 			out = append(out, spec.EffortFlag, e)
 		}
 	}
@@ -1690,6 +1719,16 @@ func withBypassPlugin(args []string, spec *AgentPluginSpec, ask bool) []string {
 // applyTUIPluginEnv injects model_env / effort_env / bypass_env into a TUI
 // plugin's launch override for one concrete launch.
 func applyTUIPluginEnv(ov EngineLaunchOverride, spec *AgentPluginSpec, model, effort string, bypass bool) EngineLaunchOverride {
+	return applyTUIPluginEnvWithDefault(ov, spec, model, effort, bypass, true)
+}
+
+// applyTUIPluginEnvResolved injects TUI plugin env vars from an already-resolved
+// effort value without falling back to spec.DefaultEffort when effort is "".
+func applyTUIPluginEnvResolved(ov EngineLaunchOverride, spec *AgentPluginSpec, model, resolvedEffort string, bypass bool) EngineLaunchOverride {
+	return applyTUIPluginEnvWithDefault(ov, spec, model, resolvedEffort, bypass, false)
+}
+
+func applyTUIPluginEnvWithDefault(ov EngineLaunchOverride, spec *AgentPluginSpec, model, effort string, bypass, fallbackDefault bool) EngineLaunchOverride {
 	if spec == nil {
 		return ov
 	}
@@ -1705,22 +1744,20 @@ func applyTUIPluginEnv(ov EngineLaunchOverride, spec *AgentPluginSpec, model, ef
 			env[k] = v
 		}
 	}
-	if spec.ModelEnv != "" {
-		m := strings.TrimSpace(model)
-		if m == "" {
-			m = spec.DefaultModel
-		}
-		if m != "" {
-			ensure()
-			env[spec.ModelEnv] = m
-		}
+	m := strings.TrimSpace(model)
+	if m == "" {
+		m = spec.DefaultModel
+	}
+	if spec.ModelEnv != "" && m != "" {
+		ensure()
+		env[spec.ModelEnv] = m
 	}
 	if spec.EffortEnv != "" && spec.supportsEffort() {
 		e := strings.TrimSpace(effort)
-		if e == "" {
+		if e == "" && fallbackDefault {
 			e = spec.DefaultEffort
 		}
-		if e != "" {
+		if e = clampPluginModelEffort(spec, m, e); e != "" {
 			ensure()
 			env[spec.EffortEnv] = e
 		}

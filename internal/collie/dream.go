@@ -847,7 +847,7 @@ func isDreamNonRetryableError(msg string, isAuthWall bool) bool {
 	if isRegionRestrictedError(clean) || isTransientNotFoundError(clean) {
 		return false
 	}
-	return isWorkerContentBlockedError(clean) || workerNonRetryableRe.MatchString(clean) || isQuotaExhaustedError(clean)
+	return isWorkerContentBlockedError(clean) || matchesWorkerNonRetryable(clean) || isQuotaExhaustedError(clean)
 }
 
 // checkDream runs every tick: drives a dream in progress, or starts the nightly one.

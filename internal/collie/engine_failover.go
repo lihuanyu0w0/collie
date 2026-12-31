@@ -342,10 +342,13 @@ func (sp *Super) executeAutoFailureFallback(
 ) {
 	_, fromB, toB := sp.s.canAutoColdSwitchBoundary(fromKind, toKind, overrides)
 	sp.mu.Lock()
+	primaryEffort := sp.st.Settings.RouterEffort
 	sp.routerLastFailureSwitchAt = now
 	guard := sp.takeInstructionsGuardLocked()
 	sp.mu.Unlock()
 	sp.enforceInstructionsGuard(guard)
+
+	toEffort, toEffortUnsupported := sp.resolveFallbackTargetEffort(ctx, toKind, toModel, primaryEffort)
 
 	histRef := sp.archiveRouterSessionBeforeSwitchWithReason(
 		ctx,
@@ -362,6 +365,9 @@ func (sp *Super) executeAutoFailureFallback(
 	nextFB.FromModel = fromModel
 	nextFB.ToKind = toKind
 	nextFB.ToModel = toModel
+	nextFB.ToEffort = toEffort
+	nextFB.ToEffortSet = true
+	nextFB.ToEffortUnsupported = toEffortUnsupported
 	nextFB.ActivatedAt = now
 	nextFB.AutoSwitchUsed = true
 	nextFB.TriggerClass = failClass

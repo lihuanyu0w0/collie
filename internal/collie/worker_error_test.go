@@ -1716,3 +1716,128 @@ for (const [name, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
 		t.Fatalf("frontend contract failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestWorkerErrorTimeBudgetNotMisclassifiedAsQuota(t *testing.T) {
+	t.Parallel()
+
+	timeBudgetCases := []string{
+		"time budget exhausted",
+		"Error: time budget exhausted",
+		"API Error: request time budget exhausted",
+		"deadline budget exhausted",
+		"Error: deadline budget exceeded",
+		"timeout budget exhausted",
+		"Error: timeout budget limit reached",
+		"request time budget",
+		"Error: request time budget exceeded",
+		"Error: request time budget limit reached",
+		"Error: request time budget: exhausted",
+		"Error: exceeded the request time budget",
+		"Error: exceeded your time budget",
+		"Error: out of time budget",
+		"rpc error: code = DeadlineExceeded desc = request_time_budget_exhausted",
+		"Error: time_budget_exhausted",
+		"Error: wall-clock time budget exhausted",
+		"Error: execution time budget depleted",
+		"Error: retry time budget exhausted",
+		"请求失败：时间预算已耗尽",
+		"超时预算耗尽",
+		"执行时间预算超限",
+	}
+	for _, msg := range timeBudgetCases {
+		if isHardBudgetOr402Error(msg) {
+			t.Errorf("isHardBudgetOr402Error(%q) = true, want false", msg)
+		}
+		if hardQuotaLineMatches(msg) {
+			t.Errorf("hardQuotaLineMatches(%q) = true, want false", msg)
+		}
+		if isQuotaExhaustedError(msg) {
+			t.Errorf("isQuotaExhaustedError(%q) = true, want false", msg)
+		}
+		if exhausted, _ := classifyRouterQuotaError(msg); exhausted {
+			t.Errorf("classifyRouterQuotaError(%q) exhausted=true, want false", msg)
+		}
+		if kind := classifyEngineFailureKind(msg); kind == engineFailQuota {
+			t.Errorf("classifyEngineFailureKind(%q) = %q, must not be quota", msg, kind)
+		}
+		if code := classifyRouterErrorCode(msg); code == "quota" {
+			t.Errorf("classifyRouterErrorCode(%q) = %q, must not be quota", msg, code)
+		}
+		if cls := classifyRouterTurnError(msg); cls == routerErrPermanent {
+			t.Errorf("classifyRouterTurnError(%q) = routerErrPermanent, want transient", msg)
+		}
+		if isDreamNonRetryableError(msg, false) {
+			t.Errorf("isDreamNonRetryableError(%q) = true, want false", msg)
+		}
+		if todayKind, _ := todayFriendlyError(msg); todayKind == "quota" {
+			t.Errorf("todayFriendlyError(%q) = quota, must not be quota", msg)
+		}
+	}
+
+	// Explicit error-framed time-budget timeouts should be caught as retryable
+	// timeout failures (not quota, not permanent), while plain prose stays quiet.
+	for _, raw := range []string{
+		"Error: time budget exhausted",
+		"⚠ Error: request time budget exhausted",
+		"Error: deadline budget exhausted",
+		"Error: timeout budget exhausted",
+	} {
+		werr := classifyWorkerAPIError(raw)
+		if !werr.Retryable || werr.Kind == engineFailQuota {
+			t.Errorf("classifyWorkerAPIError(%q) = %+v, want retryable non-quota", raw, werr)
+		}
+		if got := workerSummaryError(raw); got == "" {
+			t.Errorf("workerSummaryError(%q) = empty, want retryable timeout detection", raw)
+		}
+		if todayKind, _ := todayFriendlyError(raw); todayKind != "timeout" {
+			t.Errorf("todayFriendlyError(%q) = %q, want timeout", raw, todayKind)
+		}
+		if code := classifyRouterErrorCode(raw); code != "network" {
+			t.Errorf("classifyRouterErrorCode(%q) = %q, want network", raw, code)
+		}
+	}
+	if got := workerSummaryError("Increased the time budget exhausted threshold for slow probes."); got != "" {
+		t.Errorf("workerSummaryError false-positive on prose: %q", got)
+	}
+	if isTimeBudgetTimeoutError("The request time budget is 30s.") {
+		t.Error("isTimeBudgetTimeoutError false-positive on non-exhausted prose")
+	}
+
+	// Real billing / quota budget exhaustion and HTTP 402 must remain detected.
+	billingCases := []string{
+		`API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
+		"API Error: 402 Payment Required",
+		"API Error: 402 Payment Required; time budget exhausted",
+		"Error: Budget exhausted",
+		"Your monthly budget has been exhausted",
+		"Error: billing budget exhausted",
+		"Error: spending budget exceeded",
+		"Error: api budget depleted",
+		"Error: budget_exceeded",
+		"out of budget; please top up billing",
+		"insufficient_budget",
+		"Error: time budget exhausted; monthly budget exhausted",
+		"当前预算已耗尽，请切换模型",
+		"请求失败：预算不足",
+	}
+	for _, msg := range billingCases {
+		if !isHardBudgetOr402Error(msg) {
+			t.Errorf("isHardBudgetOr402Error(%q) = false, want true", msg)
+		}
+		if !isQuotaExhaustedError(msg) {
+			t.Errorf("isQuotaExhaustedError(%q) = false, want true", msg)
+		}
+		if exhausted, _ := classifyRouterQuotaError(msg); !exhausted {
+			t.Errorf("classifyRouterQuotaError(%q) exhausted=false, want true", msg)
+		}
+		if code := classifyRouterErrorCode(msg); code != "quota" {
+			t.Errorf("classifyRouterErrorCode(%q) = %q, want quota", msg, code)
+		}
+		if cls := classifyRouterTurnError(msg); cls != routerErrPermanent {
+			t.Errorf("classifyRouterTurnError(%q) = %v, want routerErrPermanent", msg, cls)
+		}
+		if werr := classifyWorkerAPIError(msg); werr.Retryable || werr.Kind != engineFailQuota {
+			t.Errorf("classifyWorkerAPIError(%q) = %+v, want non-retryable quota", msg, werr)
+		}
+	}
+}

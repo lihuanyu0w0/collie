@@ -36,20 +36,23 @@ const (
 // dreams without overwriting the user's primary Settings.RouterKind/RouterModel
 // and without bouncing back into an exhausted model loop.
 type routerFallbackState struct {
-	Active         bool      `json:"active"`
-	FromKind       string    `json:"from_kind,omitempty"`
-	FromModel      string    `json:"from_model,omitempty"`
-	ToKind         string    `json:"to_kind,omitempty"`
-	ToModel        string    `json:"to_model,omitempty"`
-	ActivatedAt    time.Time `json:"activated_at,omitempty"`
-	ResetHint      string    `json:"reset_hint,omitempty"`
-	AutoSwitchUsed bool      `json:"auto_switch_used,omitempty"`
-	ExhaustedKeys  []string  `json:"exhausted_keys,omitempty"`
-	TriggerClass   string    `json:"trigger_class,omitempty"`
-	TriggerDetail  string    `json:"trigger_detail,omitempty"`
-	FromBoundary   string    `json:"from_boundary,omitempty"`
-	ToBoundary     string    `json:"to_boundary,omitempty"`
-	AuditEventID   string    `json:"audit_event_id,omitempty"`
+	Active              bool      `json:"active"`
+	FromKind            string    `json:"from_kind,omitempty"`
+	FromModel           string    `json:"from_model,omitempty"`
+	ToKind              string    `json:"to_kind,omitempty"`
+	ToModel             string    `json:"to_model,omitempty"`
+	ToEffort            string    `json:"to_effort,omitempty"`
+	ToEffortSet         bool      `json:"to_effort_set,omitempty"`
+	ToEffortUnsupported bool      `json:"to_effort_unsupported,omitempty"`
+	ActivatedAt         time.Time `json:"activated_at,omitempty"`
+	ResetHint           string    `json:"reset_hint,omitempty"`
+	AutoSwitchUsed      bool      `json:"auto_switch_used,omitempty"`
+	ExhaustedKeys       []string  `json:"exhausted_keys,omitempty"`
+	TriggerClass        string    `json:"trigger_class,omitempty"`
+	TriggerDetail       string    `json:"trigger_detail,omitempty"`
+	FromBoundary        string    `json:"from_boundary,omitempty"`
+	ToBoundary          string    `json:"to_boundary,omitempty"`
+	AuditEventID        string    `json:"audit_event_id,omitempty"`
 }
 
 func (f *routerFallbackState) clone() *routerFallbackState {
@@ -144,6 +147,90 @@ func (sp *Super) clearRouterFallbackLocked() bool {
 	return wasActive
 }
 
+// cachedModelInfoForKind returns any loaded standalone plugin spec and
+// already-cached (or test-injected) ModelInfo for webKind without running
+// subprocess probes, making it safe to call while holding sp.mu.
+func (sp *Super) cachedModelInfoForKind(webKind string) (*AgentPluginSpec, *ModelInfo) {
+	wk := normalizeRouterWebKind(webKind)
+	if wk == "" {
+		return nil, nil
+	}
+	canon := kinds[wk]
+	var plugin *AgentPluginSpec
+	if canon == "" && sp != nil {
+		plugin = sp.localStandalonePluginFor(wk)
+		if plugin != nil {
+			canon = plugin.ID
+		} else {
+			canon = wk
+		}
+	}
+	if sp != nil && sp.quotaModelProbe != nil {
+		return plugin, sp.quotaModelProbe(context.Background(), canon)
+	}
+	if canon == "" {
+		return plugin, nil
+	}
+	cacheKey := canon
+	if plugin != nil {
+		cacheKey = "plugin:" + plugin.fingerprint()
+	}
+	modelCache.Lock()
+	info := modelCache.m[cacheKey].info
+	modelCache.Unlock()
+	return plugin, info
+}
+
+func (sp *Super) clampFallbackEffortLocked(kind, model, prevEffort string) string {
+	plugin, info := sp.cachedModelInfoForKind(kind)
+	return fallbackRouterEffortWithCapabilities(kind, model, prevEffort, plugin, info)
+}
+
+func (sp *Super) clampSettingsEffortLocked(kind, model, rawEffort string) string {
+	e := effectiveEffort(kind, model, rawEffort)
+	if e == "" {
+		return ""
+	}
+	plugin, info := sp.cachedModelInfoForKind(kind)
+	if choices, declared := modelAllowedEfforts(model, plugin, info); declared {
+		if len(choices) == 0 {
+			return ""
+		}
+		return alignEffortToChoices(choices, e)
+	}
+	return e
+}
+
+// resolveFallbackTargetEffort resolves the thinking effort to carry onto
+// (toKind, toModel) during automatic cold-switch or one-click recovery,
+// performing a bounded model-capability probe outside sp.mu when no catalog is
+// cached yet. unsupported reports whether the target explicitly rejects
+// independent effort settings.
+func (sp *Super) resolveFallbackTargetEffort(ctx context.Context, toKind, toModel, prevEffort string) (effort string, unsupported bool) {
+	plugin, info := sp.cachedModelInfoForKind(toKind)
+	if info == nil && sp != nil && sp.quotaModelProbe == nil {
+		canProbe := sp.s != nil && (sp.s.engineLookup == nil || (plugin != nil && len(plugin.ModelsCommand) > 0))
+		if canProbe {
+			info = sp.quickModelsForKind(ctx, toKind)
+		}
+	}
+	if choices, declared := modelAllowedEfforts(toModel, plugin, info); declared && len(choices) == 0 {
+		return "", true
+	}
+	return fallbackRouterEffortWithCapabilities(toKind, toModel, prevEffort, plugin, info), false
+}
+
+// resolveRouterEffortLocked resolves the effective thinking effort for the
+// router launch settings eff, honoring persisted ToEffortUnsupported across
+// restarts even while modelCache is cold. Caller holds sp.mu.
+func (sp *Super) resolveRouterEffortLocked(eff Settings) string {
+	if fb := sp.routerFallbackLocked(); fb != nil && fb.Active && fb.ToEffortUnsupported &&
+		sameRouterTarget(eff.RouterKind, eff.RouterModel, fb.ToKind, fb.ToModel) {
+		return ""
+	}
+	return sp.resolveEffortForEngine(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
+}
+
 // effectiveRouterSettingsLocked returns the router launch settings currently in
 // effect: when an automatic quota fallback is active, its runtime kind/model
 // override is applied without mutating the user's persisted primary Settings.
@@ -152,7 +239,14 @@ func (sp *Super) effectiveRouterSettingsLocked() Settings {
 	if fb := sp.routerFallbackLocked(); fb != nil && fb.Active && strings.TrimSpace(fb.ToKind) != "" {
 		st.RouterKind = fb.ToKind
 		st.RouterModel = fb.ToModel
-		st.RouterEffort = fallbackRouterEffort(fb.ToKind, fb.ToModel, st.RouterEffort)
+		switch {
+		case fb.ToEffortUnsupported:
+			st.RouterEffort = ""
+		case fb.ToEffortSet:
+			st.RouterEffort = sp.clampFallbackEffortLocked(fb.ToKind, fb.ToModel, fb.ToEffort)
+		default:
+			st.RouterEffort = sp.clampFallbackEffortLocked(fb.ToKind, fb.ToModel, st.RouterEffort)
+		}
 	}
 	return st
 }
@@ -1140,10 +1234,13 @@ func (sp *Super) executeAutoRefusalFallback(
 ) {
 	_, fromB, toB := sp.s.canAutoColdSwitchBoundary(fromKind, toKind, overrides)
 	sp.mu.Lock()
+	primaryEffort := sp.st.Settings.RouterEffort
 	sp.routerLastRefusalSwitchAt = now
 	guard := sp.takeInstructionsGuardLocked()
 	sp.mu.Unlock()
 	sp.enforceInstructionsGuard(guard)
+
+	toEffort, toEffortUnsupported := sp.resolveFallbackTargetEffort(ctx, toKind, toModel, primaryEffort)
 
 	histRef := sp.archiveRouterSessionBeforeSwitchWithReason(
 		ctx,
@@ -1160,6 +1257,9 @@ func (sp *Super) executeAutoRefusalFallback(
 	nextFB.FromModel = fromModel
 	nextFB.ToKind = toKind
 	nextFB.ToModel = toModel
+	nextFB.ToEffort = toEffort
+	nextFB.ToEffortSet = true
+	nextFB.ToEffortUnsupported = toEffortUnsupported
 	nextFB.ActivatedAt = now
 	nextFB.AutoSwitchUsed = true
 	nextFB.TriggerClass = engineFailRefusal
@@ -1406,6 +1506,11 @@ func (sp *Super) executeAutoQuotaFallback(
 	now time.Time,
 ) {
 	_, fromB, toB := sp.s.canAutoColdSwitchBoundary(fromKind, toKind, overrides)
+	sp.mu.Lock()
+	primaryEffort := sp.st.Settings.RouterEffort
+	sp.mu.Unlock()
+	toEffort, toEffortUnsupported := sp.resolveFallbackTargetEffort(ctx, toKind, toModel, primaryEffort)
+
 	histRef := sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切至备用前的会话（"+now.Format("01-02 15:04")+"）")
 
 	nextFB := prevFB.clone()
@@ -1417,6 +1522,9 @@ func (sp *Super) executeAutoQuotaFallback(
 	nextFB.FromModel = fromModel
 	nextFB.ToKind = toKind
 	nextFB.ToModel = toModel
+	nextFB.ToEffort = toEffort
+	nextFB.ToEffortSet = true
+	nextFB.ToEffortUnsupported = toEffortUnsupported
 	nextFB.ActivatedAt = now
 	nextFB.ResetHint = reset.Text
 	nextFB.AutoSwitchUsed = true
@@ -1699,6 +1807,14 @@ func (sp *Super) ApplyQuotaSwitchRecovery(ctx context.Context, entryID string, o
 	histRef := sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
 	_ = histRef
 
+	toPlugin, toInfo := sp.cachedModelInfoForKind(webKind)
+	if toInfo == nil && sp.quotaModelProbe == nil {
+		canProbe := sp.s != nil && (sp.s.engineLookup == nil || (toPlugin != nil && len(toPlugin.ModelsCommand) > 0))
+		if canProbe {
+			toInfo = sp.quickModelsForKind(ctx, webKind)
+		}
+	}
+
 	sp.mu.Lock()
 	// Re-check idempotency under lock against concurrent double-clicks.
 	entry = sp.findEntryLocked(entryID)
@@ -1724,9 +1840,9 @@ func (sp *Super) ApplyQuotaSwitchRecovery(ctx context.Context, entryID string, o
 	}
 	ns.RouterModel = model
 	if effort == "" {
-		ns.RouterEffort = fallbackRouterEffort(webKind, model, prev.RouterEffort)
+		ns.RouterEffort = fallbackRouterEffortWithCapabilities(webKind, model, prev.RouterEffort, toPlugin, toInfo)
 	} else {
-		ns.RouterEffort = effectiveEffort(webKind, model, effort)
+		ns.RouterEffort = fallbackRouterEffortWithCapabilities(webKind, model, effort, toPlugin, toInfo)
 	}
 	sp.st.Settings = ns
 	sp.clearRouterFallbackLocked()
@@ -2198,8 +2314,8 @@ func (sp *Super) cachedDefaultModelForKind(ctx context.Context, webKind string) 
 	canon := kinds[wk]
 	var plugin *AgentPluginSpec
 	if canon == "" {
-		if sp != nil && sp.s != nil {
-			plugin = sp.s.localStandalonePlugin(wk)
+		if sp != nil {
+			plugin = sp.localStandalonePluginFor(wk)
 		}
 		if plugin != nil {
 			canon = plugin.ID
@@ -2239,8 +2355,8 @@ func (sp *Super) quickModelsForKind(ctx context.Context, webKind string) *ModelI
 	canon := kinds[wk]
 	var plugin *AgentPluginSpec
 	if canon == "" {
-		if sp != nil && sp.s != nil {
-			plugin = sp.s.localStandalonePlugin(wk)
+		if sp != nil {
+			plugin = sp.localStandalonePluginFor(wk)
 		}
 		if plugin != nil {
 			canon = plugin.ID

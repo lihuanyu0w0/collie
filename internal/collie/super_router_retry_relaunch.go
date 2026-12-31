@@ -343,12 +343,11 @@ func (sp *Super) localStandalonePluginFor(kind string) *AgentPluginSpec {
 // resolveEffortForEngine resolves the effective thinking effort across both
 // built-in engines and local standalone plugins using:
 // explicitEffort > Settings.EngineDefaultEfforts[kind] > manifest default,
-// strictly returning "" when a plugin declares supports_effort=false.
+// clamping against declared model/plugin capabilities and strictly returning ""
+// when a plugin or target model declares no effort support.
 func (sp *Super) resolveEffortForEngine(kind, model, explicitEffort string, configured map[string]string) string {
-	if p := sp.localStandalonePluginFor(kind); p != nil {
-		return resolvePluginEffort(kind, model, explicitEffort, p.supportsEffort(), p.DefaultEffort, configured)
-	}
-	return resolveEngineEffort(kind, model, explicitEffort, configured)
+	p, info := sp.cachedModelInfoForKind(kind)
+	return resolveEffortWithCapabilities(kind, model, explicitEffort, p, info, configured)
 }
 
 func (sp *Super) startRouterProcess(ctx context.Context, rkind string, eff Settings, resolvedEffort string, args []string) (paneID, wsID string, err error) {
@@ -364,7 +363,7 @@ func (sp *Super) startRouterProcessWithName(ctx context.Context, rkind string, e
 			if err := sp.s.agentMissing("", p.ID); err != nil {
 				return "", "", err
 			}
-			ov := applyTUIPluginEnv(p.toLaunchOverride(), p, eff.RouterModel, resolvedEffort, !eff.AskPermissions)
+			ov := applyTUIPluginEnvResolved(p.toLaunchOverride(), p, eff.RouterModel, resolvedEffort, !eff.AskPermissions)
 			return sp.s.startCustomCommandAgentWithPrompt(ctx, "", p.ID, ov, launchName, sp.routerDir(), routerLabel, args, "")
 		}
 	}
@@ -470,15 +469,15 @@ func (sp *Super) routerArgsLocked() []string {
 			autoFallbackModel = fm
 		}
 	}
+	effort := sp.resolveRouterEffortLocked(st)
 	if p != nil {
-		effort := resolvePluginEffort(st.RouterKind, st.RouterModel, st.RouterEffort, p.supportsEffort(), p.DefaultEffort, st.EngineDefaultEfforts)
-		args := append(extra, modelArgsForPlugin(p, st.RouterModel, effort)...)
+		args := append(extra, modelArgsForPluginResolved(p, st.RouterModel, effort)...)
 		if autoFallbackModel != "" {
 			args = append(args, "--fallback-model", autoFallbackModel)
 		}
 		return withBypassPlugin(args, p, st.AskPermissions)
 	}
-	args := append(extra, modelArgsWithDefaults(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)...)
+	args := append(extra, modelArgsResolved(st.RouterKind, st.RouterModel, effort)...)
 	if autoFallbackModel != "" {
 		args = append(args, "--fallback-model", autoFallbackModel)
 	}
@@ -554,7 +553,7 @@ func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind,
 		sp.routerBypassSession = ""
 	}
 	routerArgs := sp.routerArgsLocked()
-	routerEffort := sp.resolveEffortForEngine(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
+	routerEffort := sp.resolveRouterEffortLocked(eff)
 	launchCfg := sp.routerLaunchConfigFor(eff)
 	runCfg := [2]string{eff.RouterModel, routerEffort}
 	sp.mu.Unlock()

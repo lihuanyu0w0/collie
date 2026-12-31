@@ -2284,3 +2284,422 @@ func TestRouter402TranscriptOnlyAndWatchRouterWorkingFastCheck(t *testing.T) {
 		}
 	})
 }
+
+func TestQuotaTimeBudgetDoesNotSkipCacheCheckOrTriggerQuotaFallback(t *testing.T) {
+	now := time.Now()
+	qSnap := QuotaSnapshot{
+		UpdatedAt: now.UTC().Format(time.RFC3339),
+		Agents: []AgentQuota{
+			{
+				Kind:   "agy",
+				Status: "ok",
+				Pools: []QuotaPool{
+					{Group: "Gemini", Models: []string{"gemini-4-neon-medium"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 80}}},
+					{Group: "Claude / GPT", Models: []string{"claude-opus-4-6-thinking"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 0}}},
+				},
+			},
+		},
+	}
+
+	// Time-budget timeout texts must NOT bypass the cached quota pool guard.
+	for _, msg := range []string{
+		"Error: time budget exhausted",
+		"API Error: request time budget exhausted",
+		"Error: deadline budget exhausted",
+		"Error: timeout budget exhausted",
+		"Error: exceeded the request time budget",
+	} {
+		if quotaErrorMatchesActivePool(qSnap, true, "antigravity", "gemini-4-neon-medium", msg, now) {
+			t.Fatalf("quotaErrorMatchesActivePool(%q) = true, must NOT skip cached quota check", msg)
+		}
+	}
+
+	// Genuine billing/quota budget exhaustion still skips the cached cross-pool veto.
+	for _, msg := range []string{
+		`API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
+		"Error: Budget exhausted",
+		"Your monthly budget has been exhausted",
+	} {
+		if !quotaErrorMatchesActivePool(qSnap, true, "antigravity", "gemini-4-neon-medium", msg, now) {
+			t.Fatalf("quotaErrorMatchesActivePool(%q) = false, genuine budget exhaustion must skip cross-pool veto", msg)
+		}
+	}
+
+	// End-to-end routerSettled: "Error: time budget exhausted" enters normal
+	// transient retry instead of "额度已满" / auto quota fallback.
+	oldWait := routerRetryWait
+	routerRetryWait = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time.Second}
+	defer func() { routerRetryWait = oldWait }()
+
+	screen := "reply with collie reply if needed.\nError: request time budget exhausted\n❯ \n"
+	_, sp, _, _ := newQuotaFallbackTestEnv(t, screen)
+	t.Cleanup(sp.cancelRouterRetry)
+	sp.mu.Lock()
+	sp.st.Settings.RouterKind = "antigravity"
+	sp.st.Settings.RouterModel = "claude-opus-4-6-thinking"
+	sp.st.Settings.RouterFallbackKind = "codex"
+	sp.st.Settings.RouterFallbackModel = "gpt-5.4"
+	sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+	sp.mu.Unlock()
+
+	sp.routerSettled(context.Background(), "w1:p1")
+
+	sp.mu.Lock()
+	retries := sp.routerRetries
+	retrying := sp.routerRetrying
+	fb := sp.routerFallbackLocked().clone()
+	rErr := sp.routerErr
+	entries := append([]*Entry(nil), sp.st.Entries...)
+	sp.mu.Unlock()
+
+	if retries != 1 || !retrying {
+		t.Fatalf("time budget exhausted should enter transient retry: retries=%d retrying=%v", retries, retrying)
+	}
+	if fb != nil && fb.Active {
+		t.Fatalf("time budget exhausted must not trigger quota auto-fallback: %+v", fb)
+	}
+	if rErr != nil {
+		t.Fatalf("time budget exhausted must not immediately hard-fail on attempt 1: %+v", rErr)
+	}
+	for _, e := range entries {
+		if e.Tone == "quota-switch" || strings.Contains(e.Text, "额度已满") {
+			t.Fatalf("time budget exhausted must not emit quota notice/card: %+v", e)
+		}
+	}
+}
+
+func TestRouterFallbackEffortClampingEndToEnd(t *testing.T) {
+	t.Run("auto quota cold-switch downgrades max to xhigh and high and persists across restart", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			fbModel     string
+			wantEffort  string
+			wantArgSub  string
+			forbidArg   string
+			modelEffort []string
+		}{
+			{
+				name:        "max downgrades to xhigh",
+				fbModel:     "gpt-5.4",
+				wantEffort:  "xhigh",
+				wantArgSub:  `model_reasoning_effort="xhigh"`,
+				forbidArg:   `model_reasoning_effort="max"`,
+				modelEffort: []string{"low", "medium", "high", "xhigh"},
+			},
+			{
+				name:        "max downgrades to high",
+				fbModel:     "gpt-5.3",
+				wantEffort:  "high",
+				wantArgSub:  `model_reasoning_effort="high"`,
+				forbidArg:   `model_reasoning_effort="max"`,
+				modelEffort: []string{"low", "medium", "high"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+				srv, sp, mock, dbPath := newQuotaFallbackTestEnv(t, screenQuota)
+				sp.quotaModelProbe = func(_ context.Context, canonKind string) *ModelInfo {
+					switch canonKind {
+					case "claude":
+						return &ModelInfo{Kind: "claude", Default: "opus", Efforts: allEfforts, Models: []ModelOpt{{ID: "opus"}}}
+					case "codex":
+						return &ModelInfo{
+							Kind:    "codex",
+							Default: tc.fbModel,
+							Efforts: tc.modelEffort,
+							Models:  []ModelOpt{{ID: tc.fbModel, Label: tc.fbModel, Efforts: tc.modelEffort}},
+						}
+					default:
+						return &ModelInfo{Kind: canonKind}
+					}
+				}
+
+				sp.mu.Lock()
+				sp.st.Settings.RouterKind = "claude"
+				sp.st.Settings.RouterModel = "opus"
+				sp.st.Settings.RouterEffort = "max"
+				sp.st.Settings.RouterFallbackKind = "codex"
+				sp.st.Settings.RouterFallbackModel = tc.fbModel
+				sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+				sp.mu.Unlock()
+
+				sp.routerSettled(context.Background(), "w1:p1")
+				waitRouterLaunchSettled(t, sp)
+				mock.mu.Lock()
+				mock.panes[0].kind = "codex"
+				mock.mu.Unlock()
+
+				sp.mu.Lock()
+				eff := sp.effectiveRouterSettingsLocked()
+				args := strings.Join(sp.routerArgsLocked(), " ")
+				launch := sp.routerLaunchConfigFor(eff)
+				fb := sp.routerFallbackLocked().clone()
+				sp.mu.Unlock()
+
+				if eff.RouterKind != "codex" || eff.RouterModel != tc.fbModel || eff.RouterEffort != tc.wantEffort {
+					t.Fatalf("effective settings = (%s, %s, %s), want (codex, %s, %s)", eff.RouterKind, eff.RouterModel, eff.RouterEffort, tc.fbModel, tc.wantEffort)
+				}
+				if launch.Effort != tc.wantEffort {
+					t.Fatalf("launch.Effort = %q, want %q", launch.Effort, tc.wantEffort)
+				}
+				if !strings.Contains(args, tc.wantArgSub) || strings.Contains(args, tc.forbidArg) {
+					t.Fatalf("routerArgsLocked = %q, want %q and no %q", args, tc.wantArgSub, tc.forbidArg)
+				}
+				if fb == nil || !fb.Active || !fb.ToEffortSet || fb.ToEffort != tc.wantEffort {
+					t.Fatalf("persisted fallback = %+v, want ToEffort=%q", fb, tc.wantEffort)
+				}
+				snap := srv.superState(context.Background())
+				if snap.Router.Effort != tc.wantEffort || snap.Router.Pending {
+					t.Fatalf("superState router = (effort=%q pending=%v), want (%q, false)", snap.Router.Effort, snap.Router.Pending, tc.wantEffort)
+				}
+
+				// Reopen SQLite with cold cache (no quotaModelProbe) -> clamped effort persists.
+				sp.flush()
+				db2, err := openDB(dbPath)
+				if err != nil {
+					t.Fatalf("reopen db: %v", err)
+				}
+				defer db2.Close()
+				st2, err := loadState(db2, sp.dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sp2 := &Super{db: db2, st: st2, subs: map[chan struct{}]bool{}}
+				sp2.mu.Lock()
+				eff2 := sp2.effectiveRouterSettingsLocked()
+				args2 := strings.Join(sp2.routerArgsLocked(), " ")
+				sp2.mu.Unlock()
+				if eff2.RouterEffort != tc.wantEffort || !strings.Contains(args2, tc.wantArgSub) {
+					t.Fatalf("after restart: effort=%q args=%q, want %q", eff2.RouterEffort, args2, tc.wantEffort)
+				}
+				waitRouterFilesSettled(t, sp.dir)
+			})
+		}
+	})
+
+	t.Run("auto cold-switch to target without effort clears effort even with EngineDefaultEfforts", func(t *testing.T) {
+		screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+		_, sp, _, dbPath := newQuotaFallbackTestEnv(t, screenQuota)
+		sp.quotaModelProbe = func(_ context.Context, canonKind string) *ModelInfo {
+			switch canonKind {
+			case "claude":
+				return &ModelInfo{
+					Kind:    "claude",
+					Default: "opus",
+					Efforts: allEfforts,
+					Models:  []ModelOpt{{ID: "opus", Efforts: allEfforts}},
+				}
+			case "codex":
+				return &ModelInfo{
+					Kind:    "codex",
+					Default: "gpt-noeff",
+					Efforts: []string{"low", "medium", "high"},
+					Models: []ModelOpt{
+						{ID: "gpt-noeff", Efforts: []string{}},
+						{ID: "gpt-5.3", Efforts: []string{"low", "medium", "high"}},
+					},
+				}
+			default:
+				return &ModelInfo{Kind: canonKind}
+			}
+		}
+
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.RouterEffort = "max"
+		sp.st.Settings.EngineDefaultEfforts = map[string]string{"codex": "high"}
+		sp.st.Settings.RouterFallbackKind = "codex"
+		sp.st.Settings.RouterFallbackModel = "gpt-noeff"
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		eff := sp.effectiveRouterSettingsLocked()
+		args := strings.Join(sp.routerArgsLocked(), " ")
+		launch := sp.routerLaunchConfigFor(eff)
+		fb := sp.routerFallbackLocked().clone()
+		sp.mu.Unlock()
+
+		if eff.RouterKind != "codex" || eff.RouterModel != "gpt-noeff" || eff.RouterEffort != "" || launch.Effort != "" {
+			t.Fatalf("no-effort fallback leaked effort: kind=%q model=%q eff=%q launch=%q", eff.RouterKind, eff.RouterModel, eff.RouterEffort, launch.Effort)
+		}
+		if strings.Contains(args, "model_reasoning_effort") || strings.Contains(args, "--effort") {
+			t.Fatalf("routerArgsLocked must omit effort flag for no-effort model: %q", args)
+		}
+		if fb == nil || !fb.ToEffortUnsupported {
+			t.Fatalf("expected ToEffortUnsupported=true on fallback state: %+v", fb)
+		}
+
+		// Reopen SQLite with cold cache -> must still suppress EngineDefaultEfforts.
+		sp.flush()
+		db2, err := openDB(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db2.Close()
+		st2, err := loadState(db2, sp.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp2 := &Super{db: db2, st: st2, subs: map[chan struct{}]bool{}}
+		sp2.mu.Lock()
+		eff2 := sp2.effectiveRouterSettingsLocked()
+		args2 := strings.Join(sp2.routerArgsLocked(), " ")
+		sp2.mu.Unlock()
+		if eff2.RouterEffort != "" || strings.Contains(args2, "model_reasoning_effort") || strings.Contains(args2, "--effort") {
+			t.Fatalf("after restart no-effort fallback leaked effort: eff=%q args=%q", eff2.RouterEffort, args2)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("auto cold-switch to undeclared target preserves backward-compatible effort", func(t *testing.T) {
+		screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+		_, sp, _, _ := newQuotaFallbackTestEnv(t, screenQuota)
+		// Default newQuotaFallbackTestEnv probe leaves codex Efforts nil (undeclared).
+
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.RouterEffort = "max"
+		sp.st.Settings.RouterFallbackKind = "codex"
+		sp.st.Settings.RouterFallbackModel = "gpt-5.4"
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		eff := sp.effectiveRouterSettingsLocked()
+		args := strings.Join(sp.routerArgsLocked(), " ")
+		sp.mu.Unlock()
+		if eff.RouterEffort != "max" || !strings.Contains(args, `model_reasoning_effort="max"`) {
+			t.Fatalf("undeclared target should preserve backward-compatible max: eff=%q args=%q", eff.RouterEffort, args)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("standalone plugin fallback clamps per-model efforts and suppresses no-effort plugin models", func(t *testing.T) {
+		home := t.TempDir()
+		agentsDir := filepath.Join(home, "agents")
+		if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fakeBin := filepath.Join(home, "fake-cli")
+		if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeSpec := func(name string, m map[string]any) {
+			b, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(agentsDir, name), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeSpec("plug-a.json", map[string]any{
+			"id":              "plug-a",
+			"protocol":        "acp",
+			"command":         fakeBin,
+			"supports_effort": true,
+			"efforts":         []string{"low", "medium", "high", "xhigh", "max"},
+			"models":          []map[string]any{{"id": "a-max"}},
+		})
+		writeSpec("plug-b.json", map[string]any{
+			"id":              "plug-b",
+			"protocol":        "tui",
+			"command":         fakeBin,
+			"detect_as":       "none",
+			"model_flag":      "--model",
+			"effort_flag":     "--effort",
+			"effort_env":      "PLUG_B_EFFORT",
+			"supports_effort": true,
+			"efforts":         []string{"low", "medium", "high"},
+			"default_effort":  "high",
+			"models": []map[string]any{
+				{"id": "b-std", "efforts": []string{"low", "medium", "high"}},
+				{"id": "b-noeff", "efforts": []string{}},
+			},
+		})
+		invalidateAgentPluginCatalogCache()
+		t.Cleanup(invalidateAgentPluginCatalogCache)
+
+		_, sp, _, _ := newQuotaFallbackTestEnv(t, "")
+		sp.dir = home
+		sp.s.home = home
+		sp.s.dataDir = home
+		sp.quotaModelProbe = nil
+		sp.s.engineLookup = nil
+
+		// 1) Downgrade max -> high on plug-b/b-std via auto failure fallback.
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "plug-a"
+		sp.st.Settings.RouterModel = "a-max"
+		sp.st.Settings.RouterEffort = "max"
+		sp.st.Settings.RouterFallbackKind = "plug-b"
+		sp.st.Settings.RouterFallbackModel = "b-std"
+		sp.st.Settings.RouterFallbackOn = []string{engineFailQuota, engineFailRefusal, engineFailOverloaded}
+		sp.mu.Unlock()
+
+		if !sp.tryAutoFailureFallback(context.Background(), "w1:p1", engineFailOverloaded, "API Error: 529 overloaded", nil, 3) {
+			t.Fatal("expected tryAutoFailureFallback to switch plug-a -> plug-b")
+		}
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		effStd := sp.effectiveRouterSettingsLocked()
+		argsStd := strings.Join(sp.routerArgsLocked(), " ")
+		sp.mu.Unlock()
+		if effStd.RouterKind != "plug-b" || effStd.RouterModel != "b-std" || effStd.RouterEffort != "high" {
+			t.Fatalf("plug-b/b-std effective = (%s, %s, %s), want (plug-b, b-std, high)", effStd.RouterKind, effStd.RouterModel, effStd.RouterEffort)
+		}
+		if !strings.Contains(argsStd, "--effort high") || strings.Contains(argsStd, "--effort max") {
+			t.Fatalf("plug-b/b-std args = %q, want --effort high", argsStd)
+		}
+
+		// 2) Clear effort on plug-b/b-noeff (explicit empty efforts=[]) via one-click recovery & engine switch.
+		sp.mu.Lock()
+		sp.clearRouterFallbackLocked()
+		sp.st.Settings.RouterKind = "plug-a"
+		sp.st.Settings.RouterModel = "a-max"
+		sp.st.Settings.RouterEffort = "max"
+		card := sp.addEntryLocked("collie", mainThread, "额度已用完", "", "quota-switch")
+		card.Options = []string{"切到 plug-b b-noeff", "切到 plug-b b-std"}
+		card.SwitchOptions = []RouterSwitchOption{
+			{Label: "切到 plug-b b-noeff", Kind: "plug-b", Model: "b-noeff"},
+			{Label: "切到 plug-b b-std", Kind: "plug-b", Model: "b-std"},
+		}
+		cardID := card.ID
+		sp.mu.Unlock()
+
+		picked, _, err := sp.ApplyQuotaSwitchRecovery(context.Background(), cardID, 0)
+		if err != nil {
+			t.Fatalf("ApplyQuotaSwitchRecovery(b-noeff): %v", err)
+		}
+		waitRouterLaunchSettled(t, sp)
+		sp.mu.Lock()
+		argsNoEff := strings.Join(sp.routerArgsLocked(), " ")
+		gotEffNoEff := sp.st.Settings.RouterEffort
+		sp.mu.Unlock()
+		if picked.Effort != "" || gotEffNoEff != "" || strings.Contains(argsNoEff, "--effort") {
+			t.Fatalf("recovery to b-noeff leaked effort: picked=%q settings=%q args=%q", picked.Effort, gotEffNoEff, argsNoEff)
+		}
+
+		// Manual engine switch from plug-a (max) to plug-b/b-std converges max -> high.
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "plug-a"
+		sp.st.Settings.RouterModel = "a-max"
+		sp.st.Settings.RouterEffort = "max"
+		sp.mu.Unlock()
+		res := sp.applyRouterEngineSwitch("plug-b", "b-std", "", time.Now())
+		if res.settings.RouterEffort != "high" {
+			t.Fatalf("applyRouterEngineSwitch(plug-b, b-std) effort = %q, want high", res.settings.RouterEffort)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+}

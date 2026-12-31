@@ -67,7 +67,7 @@ func routerLaunchOf(st Settings) routerLaunchConfig {
 func (sp *Super) routerLaunchConfigFor(st Settings) routerLaunchConfig {
 	cfg := routerLaunchOf(st)
 	if sp != nil {
-		cfg.Effort = sp.resolveEffortForEngine(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)
+		cfg.Effort = sp.resolveRouterEffortLocked(st)
 	}
 	return cfg
 }

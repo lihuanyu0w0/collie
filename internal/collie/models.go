@@ -264,11 +264,12 @@ func effectiveEffort(kind, model, effort string) string {
 }
 
 var effortDowngradeOrder = map[string][]string{
-	"ultra":  {"max", "xhigh", "high", "medium", "low"},
-	"max":    {"xhigh", "high", "medium", "low"},
-	"xhigh":  {"high", "medium", "low"},
-	"high":   {"medium", "low"},
-	"medium": {"low"},
+	"ultra":  {"max", "xhigh", "high", "medium", "low", "minimal"},
+	"max":    {"xhigh", "high", "medium", "low", "minimal"},
+	"xhigh":  {"high", "medium", "low", "minimal"},
+	"high":   {"medium", "low", "minimal"},
+	"medium": {"low", "minimal"},
+	"low":    {"minimal"},
 }
 
 // alignEffortToChoices matches rawEffort against an explicit allow-list of
@@ -292,6 +293,181 @@ func alignEffortToChoices(choices []string, rawEffort string) string {
 			if c != "" && strings.EqualFold(c, cand) {
 				return c
 			}
+		}
+	}
+	return ""
+}
+
+func findModelOpt(models []ModelOpt, want string) *ModelOpt {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return nil
+	}
+	for i := range models {
+		if strings.EqualFold(strings.TrimSpace(models[i].ID), want) {
+			return &models[i]
+		}
+	}
+	for i := range models {
+		if lbl := strings.TrimSpace(models[i].Label); lbl != "" && strings.EqualFold(lbl, want) {
+			return &models[i]
+		}
+	}
+	return nil
+}
+
+func findPluginModel(models []AgentPluginModel, want string) *AgentPluginModel {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return nil
+	}
+	for i := range models {
+		if strings.EqualFold(strings.TrimSpace(models[i].ID), want) {
+			return &models[i]
+		}
+	}
+	for i := range models {
+		if lbl := strings.TrimSpace(models[i].Label); lbl != "" && strings.EqualFold(lbl, want) {
+			return &models[i]
+		}
+	}
+	return nil
+}
+
+// modelAllowedEfforts resolves the declared thinking effort allow-list for a
+// target (model, plugin, info) tuple, matching ModelOpt.Efforts semantics:
+//   - (non-empty, true): target restricts efforts to the returned allow-list
+//   - (empty, true):     target explicitly does not support independent effort
+//   - (nil, false):      no capability restriction was declared
+func modelAllowedEfforts(model string, plugin *AgentPluginSpec, info *ModelInfo) (choices []string, declared bool) {
+	if plugin != nil && !plugin.supportsEffort() {
+		return []string{}, true
+	}
+	explicitModel := strings.TrimSpace(model)
+
+	// 1) Per-model declaration in ModelInfo (dynamic or probed catalog).
+	if info != nil {
+		lookup := explicitModel
+		if lookup == "" {
+			lookup = strings.TrimSpace(info.Default)
+		}
+		if m := findModelOpt(info.Models, lookup); m != nil && m.Efforts != nil {
+			return m.Efforts, true
+		}
+		// For agy base-family models (e.g. "gemini-4-carbon"), recover the
+		// family's available effort levels from its suffixed catalog entries.
+		if explicitModel != "" && canonicalEngineKind(info.Kind) == "agy" && findModelOpt(info.Models, explicitModel) == nil && !agyRejectsEffort(explicitModel) {
+			fam := map[string]bool{}
+			for _, m := range info.Models {
+				if base, eff, ok := splitAgyModelEffort(m.ID); ok && strings.EqualFold(base, explicitModel) {
+					fam[eff] = true
+				}
+			}
+			if ordered := orderedAgyEfforts(fam); len(ordered) > 0 {
+				return ordered, true
+			}
+			if len(info.Models) > 0 {
+				return nil, false
+			}
+		}
+	}
+
+	// 2) Per-model and engine-level declarations in static plugin manifest.
+	if plugin != nil {
+		lookup := explicitModel
+		if lookup == "" {
+			lookup = strings.TrimSpace(plugin.DefaultModel)
+		}
+		if m := findPluginModel(plugin.Models, lookup); m != nil && m.Efforts != nil {
+			return m.Efforts, true
+		}
+		if len(plugin.Efforts) > 0 {
+			return plugin.Efforts, true
+		}
+	}
+
+	// 3) Engine/catalog-level declaration in ModelInfo.
+	if info != nil && info.Efforts != nil {
+		if len(info.Efforts) > 0 {
+			return info.Efforts, true
+		}
+		// info.Efforts is explicitly empty ([]): apply it when using the
+		// default model, when the requested model inherits info.Efforts, or
+		// when no model in the catalog supports effort. If an unlisted model
+		// was explicitly requested on an engine where other models DO support
+		// effort (e.g. Pi/Omp with a non-thinking default), treat as undeclared.
+		if explicitModel == "" || findModelOpt(info.Models, explicitModel) != nil {
+			return []string{}, true
+		}
+		for _, m := range info.Models {
+			if len(m.Efforts) > 0 {
+				return nil, false
+			}
+		}
+		return []string{}, true
+	}
+
+	return nil, false
+}
+
+// fallbackRouterEffortWithCapabilities carries prevEffort onto (kind, model)
+// during automatic cold-switch or engine/model switches, converging downward
+// along effortDowngradeOrder (or clearing to "") whenever the target plugin or
+// model catalog declares an explicit effort allow-list or disables effort,
+// while preserving backward-compatible fallbackRouterEffort when undeclared.
+func fallbackRouterEffortWithCapabilities(kind, model, prevEffort string, plugin *AgentPluginSpec, info *ModelInfo) string {
+	e := effectiveEffort(kind, model, prevEffort)
+	if e == "" {
+		return ""
+	}
+	if choices, declared := modelAllowedEfforts(model, plugin, info); declared {
+		if len(choices) == 0 {
+			return ""
+		}
+		return alignEffortToChoices(choices, e)
+	}
+	return fallbackRouterEffort(kind, model, e)
+}
+
+// resolveEffortWithCapabilities resolves the effective thinking effort for
+// (kind, model) using precedence:
+// explicitEffort > configured[kind] > plugin/builtin default,
+// while clamping against declared model/plugin effort capabilities so
+// unsupported levels step down cleanly (or clear to "" when unsupported).
+func resolveEffortWithCapabilities(
+	kind, model, explicitEffort string,
+	plugin *AgentPluginSpec,
+	info *ModelInfo,
+	configured map[string]string,
+) string {
+	if plugin != nil && !plugin.supportsEffort() {
+		return ""
+	}
+	choices, declared := modelAllowedEfforts(model, plugin, info)
+	if declared && len(choices) == 0 {
+		return ""
+	}
+	clamp := func(raw string) string {
+		e := effectiveEffort(kind, model, raw)
+		if e == "" {
+			return ""
+		}
+		if declared {
+			return alignEffortToChoices(choices, e)
+		}
+		return e
+	}
+	if e := clamp(explicitEffort); e != "" {
+		return e
+	}
+	if def := defaultEngineEffort(kind, model, configured); def != "" {
+		if e := clamp(def); e != "" {
+			return e
+		}
+	}
+	if plugin != nil {
+		if e := clamp(plugin.DefaultEffort); e != "" {
+			return e
 		}
 	}
 	return ""
@@ -352,11 +528,22 @@ func fallbackRouterEffort(kind, model, prevEffort string) string {
 // modelArgsWithDefaults builds launch flags while applying per-engine default
 // efforts when explicit effort is omitted.
 func modelArgsWithDefaults(kind, model, effort string, engineDefaults map[string]string) []string {
-	return modelArgs(kind, model, resolveEngineEffort(kind, model, effort, engineDefaults))
+	return modelArgsResolved(kind, model, resolveEngineEffort(kind, model, effort, engineDefaults))
 }
 
 // modelArgs are the launch flags for a model and effort ("" = the agent's own default).
 func modelArgs(kind, model, effort string) []string {
+	return modelArgsWithFallbackDefault(kind, model, effort, true)
+}
+
+// modelArgsResolved builds launch flags from an effort value already resolved
+// by resolveEngineEffort / resolveEffortForEngine, without re-injecting a
+// built-in default when the resolved effort was intentionally cleared to "".
+func modelArgsResolved(kind, model, resolvedEffort string) []string {
+	return modelArgsWithFallbackDefault(kind, model, resolvedEffort, false)
+}
+
+func modelArgsWithFallbackDefault(kind, model, effort string, fallbackDefault bool) []string {
 	effort = effectiveEffort(kind, model, effort)
 	var a []string
 	switch kinds[kind] {
@@ -378,7 +565,7 @@ func modelArgs(kind, model, effort string) []string {
 		if model == "" {
 			model = defaultDoubaoModel
 		}
-		if effort == "" {
+		if effort == "" && fallbackDefault {
 			effort = defaultEngineEffort("doubao", model, nil)
 		}
 		a = append(a, "--model", model)
@@ -800,17 +987,23 @@ type modelMark struct {
 	info *ModelInfo
 }
 
-// cachedPluginModelWindow reads per-model or catalog-level context window
-// metadata from the in-memory modelCache for spec without running subprocesses.
-func cachedPluginModelWindow(spec *AgentPluginSpec, modelID string) contextWindowSpec {
+// cachedPluginModelInfo reads any already-cached ModelInfo for spec from the
+// in-memory modelCache without running subprocesses.
+func cachedPluginModelInfo(spec *AgentPluginSpec) *ModelInfo {
 	if spec == nil {
-		return contextWindowSpec{}
+		return nil
 	}
 	cacheKey := "plugin:" + spec.fingerprint()
 	modelCache.Lock()
-	mk := modelCache.m[cacheKey]
-	info := mk.info
+	info := modelCache.m[cacheKey].info
 	modelCache.Unlock()
+	return info
+}
+
+// cachedPluginModelWindow reads per-model or catalog-level context window
+// metadata from the in-memory modelCache for spec without running subprocesses.
+func cachedPluginModelWindow(spec *AgentPluginSpec, modelID string) contextWindowSpec {
+	info := cachedPluginModelInfo(spec)
 	if info == nil {
 		return contextWindowSpec{}
 	}

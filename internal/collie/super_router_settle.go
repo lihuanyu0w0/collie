@@ -434,10 +434,10 @@ func classifyRouterTurnError(msg string) routerErrorClass {
 	if isWorkerContentBlockedError(s) {
 		return routerErrPermanent
 	}
-	if routerPermanentErrRe.MatchString(s) || isCLIAuthNotSignedIn(s) {
+	if routerPermanentErrRe.MatchString(stripTimeBudgetPhrases(s)) || isCLIAuthNotSignedIn(s) {
 		return routerErrPermanent
 	}
-	if routerServerBackoffErrRe.MatchString(s) {
+	if routerServerBackoffErrRe.MatchString(s) || isTimeBudgetTimeoutError(s) {
 		return routerErrServerTransient
 	}
 	if routerQuickTransientErrRe.MatchString(s) {

@@ -1636,3 +1636,216 @@ async function runSuite(label, appSrc, panelsSrc) {
 		t.Fatalf("web effortsFor default model fallback test failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestModelCapabilityEffortClamping(t *testing.T) {
+	t.Parallel()
+
+	boolPtr := func(v bool) *bool { return &v }
+
+	t.Run("target model supports downgrade", func(t *testing.T) {
+		codexInfo := &ModelInfo{
+			Kind:    "codex",
+			Default: "gpt-5.4",
+			Efforts: []string{"low", "medium", "high", "xhigh"},
+			Models: []ModelOpt{
+				{ID: "gpt-5.4", Efforts: []string{"low", "medium", "high", "xhigh"}},
+				{ID: "gpt-5.3", Efforts: []string{"low", "medium", "high"}},
+				{ID: "gpt-5.2-lite", Efforts: []string{"low", "medium"}},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.4", "max", nil, codexInfo); got != "xhigh" {
+			t.Fatalf("max -> xhigh downgrade got %q, want xhigh", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.3", "max", nil, codexInfo); got != "high" {
+			t.Fatalf("max -> high downgrade got %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.3", "xhigh", nil, codexInfo); got != "high" {
+			t.Fatalf("xhigh -> high downgrade got %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.2-lite", "high", nil, codexInfo); got != "medium" {
+			t.Fatalf("high -> medium downgrade got %q, want medium", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "", "max", nil, codexInfo); got != "xhigh" {
+			t.Fatalf("empty model uses info.Default(gpt-5.4): got %q, want xhigh", got)
+		}
+
+		// Doubao label lookup ("Auto" -> ID "9" with low/medium/high).
+		doubaoInfo := &ModelInfo{
+			Kind:    "doubao",
+			Default: "9",
+			Efforts: []string{"low", "medium", "high"},
+			Models: []ModelOpt{
+				{ID: "9", Label: "Auto", Efforts: []string{"low", "medium", "high"}},
+				{ID: "5101", Label: "Fast Max", Efforts: []string{"low", "high", "max"}},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("doubao", "Auto", "max", nil, doubaoInfo); got != "high" {
+			t.Fatalf("doubao Auto max -> %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("doubao", "5101", "max", nil, doubaoInfo); got != "max" {
+			t.Fatalf("doubao 5101 max -> %q, want max", got)
+		}
+
+		// Agy unsuffixed base family derives allowed efforts from suffixed entries.
+		agyInfo := &ModelInfo{
+			Kind:    "agy",
+			Efforts: []string{},
+			Models: []ModelOpt{
+				{ID: "gemini-4-carbon-low", Efforts: []string{}},
+				{ID: "gemini-4-carbon-medium", Efforts: []string{}},
+				{ID: "gemini-4-carbon-high", Efforts: []string{}},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "gemini-4-carbon", "max", nil, agyInfo); got != "high" {
+			t.Fatalf("agy base family max -> %q, want high", got)
+		}
+
+		// Plugin with top-level and per-model effort lists.
+		plug := &AgentPluginSpec{
+			ID:             "demo-tui",
+			Protocol:       "tui",
+			Command:        "demo-cli",
+			ModelFlag:      "--model",
+			EffortFlag:     "--effort",
+			EffortEnv:      "DEMO_EFFORT",
+			SupportsEffort: boolPtr(true),
+			Efforts:        []string{"low", "medium", "high"},
+			DefaultEffort:  "high",
+			Models: []AgentPluginModel{
+				{ID: "m-xhigh", Efforts: []string{"low", "medium", "high", "xhigh"}},
+				{ID: "m-std", Efforts: []string{"low", "medium", "high"}},
+				{ID: "m-inherit"}, // nil -> inherits plugin.Efforts
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-tui", "m-xhigh", "max", plug, nil); got != "xhigh" {
+			t.Fatalf("plugin m-xhigh max -> %q, want xhigh", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-tui", "m-std", "max", plug, nil); got != "high" {
+			t.Fatalf("plugin m-std max -> %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-tui", "m-inherit", "max", plug, nil); got != "high" {
+			t.Fatalf("plugin m-inherit max -> %q, want high", got)
+		}
+		if args := modelArgsForPlugin(plug, "m-std", "max"); !reflect.DeepEqual(args, []string{"--model", "m-std", "--effort", "high"}) {
+			t.Fatalf("modelArgsForPlugin(m-std, max) = %#v", args)
+		}
+		if ov := applyTUIPluginEnv(EngineLaunchOverride{}, plug, "m-std", "max", false); ov.Env["DEMO_EFFORT"] != "high" {
+			t.Fatalf("applyTUIPluginEnv(m-std, max) DEMO_EFFORT = %q, want high", ov.Env["DEMO_EFFORT"])
+		}
+	})
+
+	t.Run("target model does not support effort clears to empty", func(t *testing.T) {
+		// Explicit empty ModelOpt.Efforts ([]string{}).
+		claudeInfo := &ModelInfo{
+			Kind:    "claude",
+			Efforts: allEfforts,
+			Models: []ModelOpt{
+				{ID: "gw/noeff", Efforts: []string{}},
+				{ID: "gw/std", Efforts: []string{"low", "medium", "high"}},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("claude", "gw/noeff", "max", nil, claudeInfo); got != "" {
+			t.Fatalf("gw/noeff max -> %q, want empty", got)
+		}
+		if got := resolveEffortWithCapabilities("claude", "gw/noeff", "max", nil, claudeInfo, map[string]string{"claude": "high"}); got != "" {
+			t.Fatalf("resolveEffortWithCapabilities(gw/noeff) = %q, want empty even with EngineDefaultEfforts", got)
+		}
+
+		// Plugin with supports_effort=true overall, default_effort="high", and one model with efforts=[].
+		plug := &AgentPluginSpec{
+			ID:             "demo-acp",
+			Protocol:       "acp",
+			Command:        "demo-acp",
+			ModelFlag:      "--model",
+			EffortFlag:     "--effort",
+			EffortEnv:      "DEMO_EFFORT",
+			SupportsEffort: boolPtr(true),
+			Efforts:        []string{"low", "medium", "high"},
+			DefaultEffort:  "high",
+			Models: []AgentPluginModel{
+				{ID: "fast-noeff", Efforts: []string{}},
+				{ID: "std", Efforts: []string{"low", "medium", "high"}},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-acp", "fast-noeff", "max", plug, nil); got != "" {
+			t.Fatalf("plugin fast-noeff max -> %q, want empty", got)
+		}
+		if got := resolveEffortWithCapabilities("demo-acp", "fast-noeff", "", plug, nil, map[string]string{"demo-acp": "high"}); got != "" {
+			t.Fatalf("resolveEffortWithCapabilities(fast-noeff) = %q, want empty", got)
+		}
+		if args := modelArgsForPlugin(plug, "fast-noeff", "max"); !reflect.DeepEqual(args, []string{"--model", "fast-noeff"}) {
+			t.Fatalf("modelArgsForPlugin(fast-noeff, max) = %#v, want no --effort", args)
+		}
+		tuiPlug := *plug
+		tuiPlug.Protocol = "tui"
+		if args := modelArgsForPlugin(&tuiPlug, "fast-noeff", ""); !reflect.DeepEqual(args, []string{"--model", "fast-noeff"}) {
+			t.Fatalf("TUI modelArgsForPlugin(fast-noeff, empty) = %#v, must not re-inject default_effort", args)
+		}
+		if ov := applyTUIPluginEnv(EngineLaunchOverride{}, &tuiPlug, "fast-noeff", "", false); ov.Env["DEMO_EFFORT"] != "" {
+			t.Fatalf("TUI applyTUIPluginEnv(fast-noeff) leaked DEMO_EFFORT=%q", ov.Env["DEMO_EFFORT"])
+		}
+		prov := &pluginProvider{spec: plug}
+		if got := prov.effectiveEffort(acpBridgeConfig{Model: "fast-noeff", Effort: "max"}); got != "" {
+			t.Fatalf("pluginProvider.effectiveEffort(fast-noeff, max) = %q, want empty", got)
+		}
+		if got := prov.effectiveEffort(acpBridgeConfig{Model: "std", Effort: "max"}); got != "high" {
+			t.Fatalf("pluginProvider.effectiveEffort(std, max) = %q, want high", got)
+		}
+
+		// Plugin with supports_effort=false.
+		noEffPlug := &AgentPluginSpec{
+			ID:             "demo-noeff",
+			Protocol:       "acp",
+			Command:        "demo-noeff",
+			SupportsEffort: boolPtr(false),
+			DefaultEffort:  "high",
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-noeff", "any", "max", noEffPlug, nil); got != "" {
+			t.Fatalf("supports_effort=false max -> %q, want empty", got)
+		}
+	})
+
+	t.Run("target model undeclared preserves backward compatibility", func(t *testing.T) {
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.4", "max", nil, nil); got != "max" {
+			t.Fatalf("nil info max -> %q, want max", got)
+		}
+		undeclaredInfo := &ModelInfo{
+			Kind:    "codex",
+			Default: "gpt-5.4",
+			Models:  []ModelOpt{{ID: "gpt-5.4"}}, // both m.Efforts and info.Efforts are nil
+		}
+		if got := fallbackRouterEffortWithCapabilities("codex", "gpt-5.4", "max", nil, undeclaredInfo); got != "max" {
+			t.Fatalf("undeclared info max -> %q, want max", got)
+		}
+		undeclaredPlug := &AgentPluginSpec{
+			ID:             "demo-open",
+			Protocol:       "acp",
+			Command:        "demo-open",
+			SupportsEffort: boolPtr(true),
+			Models:         []AgentPluginModel{{ID: "m-open"}}, // nil Efforts, nil plugin.Efforts
+		}
+		if got := fallbackRouterEffortWithCapabilities("demo-open", "m-open", "max", undeclaredPlug, nil); got != "max" {
+			t.Fatalf("undeclared plugin max -> %q, want max", got)
+		}
+		// Unlisted explicit model on an engine whose default model is non-thinking
+		// (info.Efforts=[]) but other models support effort stays backward-compatible.
+		piInfo := &ModelInfo{
+			Kind:    "pi",
+			Default: "openai/gpt-4o",
+			Efforts: []string{},
+			Models: []ModelOpt{
+				{ID: "openai/gpt-4o", Efforts: []string{}},
+				{ID: "anthropic/claude-sonnet-4-5", Efforts: piEfforts},
+			},
+		}
+		if got := fallbackRouterEffortWithCapabilities("pi", "openai/gpt-4o", "max", nil, piInfo); got != "" {
+			t.Fatalf("pi non-thinking model max -> %q, want empty", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("pi", "", "max", nil, piInfo); got != "" {
+			t.Fatalf("pi non-thinking default max -> %q, want empty", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("pi", "custom/unlisted-thinking", "max", nil, piInfo); got != "max" {
+			t.Fatalf("pi unlisted explicit model max -> %q, want max", got)
+		}
+	})
+}

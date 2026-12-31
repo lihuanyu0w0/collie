@@ -686,19 +686,19 @@ func (sp *Super) applyRouterEngineSwitchForRestart(
 		effort = ""
 	}
 	ns.RouterModel = model
+	targetPlugin, targetInfo := sp.cachedModelInfoForKind(webKind)
+	if plugin != nil {
+		targetPlugin = plugin
+	}
 	switch {
-	case plugin != nil && !plugin.supportsEffort():
+	case targetPlugin != nil && !targetPlugin.supportsEffort():
 		ns.RouterEffort = ""
 	case effortExplicit && effort == "", explicitDefault:
 		ns.RouterEffort = ""
 	case effort == "":
-		if plugin != nil && len(plugin.Efforts) > 0 {
-			ns.RouterEffort = alignEffortToChoices(plugin.Efforts, prev.RouterEffort)
-		} else {
-			ns.RouterEffort = fallbackRouterEffort(webKind, model, prev.RouterEffort)
-		}
+		ns.RouterEffort = fallbackRouterEffortWithCapabilities(webKind, model, prev.RouterEffort, targetPlugin, targetInfo)
 	default:
-		ns.RouterEffort = effectiveEffort(webKind, model, effort)
+		ns.RouterEffort = fallbackRouterEffortWithCapabilities(webKind, model, effort, targetPlugin, targetInfo)
 	}
 	// Keep the launch-snapshot bookkeeping in sync with superSaveSettings so
 	// router.pending is accurate for a pre-upgrade running router.

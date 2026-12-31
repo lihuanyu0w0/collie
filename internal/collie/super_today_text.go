@@ -514,7 +514,7 @@ func looksLikeTodayRawError(raw string) bool {
 	if strings.HasPrefix(firstRaw, "{") && todayErrRawJSONRe.MatchString(prose) {
 		return true
 	}
-	if todayErrStructLeadRe.MatchString(firstRaw) || workerSummaryLeadRe.MatchString(firstRaw) || todayErrBareLeadRe.MatchString(firstRaw) {
+	if todayErrStructLeadRe.MatchString(firstRaw) || workerSummaryLeadRe.MatchString(firstRaw) || todayErrBareLeadRe.MatchString(firstRaw) || isTimeBudgetTimeoutError(firstRaw) {
 		return true
 	}
 	return false
@@ -541,7 +541,7 @@ func todayFriendlyError(raw string) (kind string, summary string) {
 		return "", ""
 	}
 	switch {
-	case hardQuotaLineMatches(s) || todayErrBudgetRe.MatchString(s) || (isQuotaExhaustedError(s) && !todayErrRateLimitRe.MatchString(s)):
+	case hardQuotaLineMatches(s) || todayErrBudgetRe.MatchString(stripTimeBudgetPhrases(s)) || (isQuotaExhaustedError(s) && !todayErrRateLimitRe.MatchString(s)):
 		kind = "quota"
 	case isRegionRestrictedError(s):
 		kind = "region"
@@ -557,7 +557,7 @@ func todayFriendlyError(raw string) (kind string, summary string) {
 		kind = "stream_cut"
 	case isWorkerCLIAuthError(s) || todayErrAuthRe.MatchString(s):
 		kind = "auth"
-	case todayErrTimeoutRe.MatchString(s):
+	case todayErrTimeoutRe.MatchString(s) || isTimeBudgetTimeoutError(s):
 		kind = "timeout"
 	case networkTransportErrRe.MatchString(s):
 		kind = "network"

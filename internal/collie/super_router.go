@@ -52,7 +52,7 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 	eff := sp.effectiveRouterSettingsLocked()
 	kind := eff.RouterKind
 	args := sp.routerArgsLocked()
-	routerEffort := sp.resolveEffortForEngine(kind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
+	routerEffort := sp.resolveRouterEffortLocked(eff)
 	sp.setRouterRun([2]string{eff.RouterModel, routerEffort})
 	sp.setRouterLaunch(sp.routerLaunchConfigFor(eff))
 	sp.changedLocked()

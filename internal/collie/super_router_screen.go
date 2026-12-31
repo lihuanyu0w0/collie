@@ -108,6 +108,10 @@ var routerQuotaProseVetoRe = regexp.MustCompile(`(?i)(?:\b(?:remaining|remains?\
 // distinguishing them from normal assistant narrative prose ("● Checked status: ...").
 var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt|openai|model|account|plan|individual)\s+)?quota\s+(?:reached|exceeded|exhausted)\b`)
 
+func matchesAgentWarnHardAPIErr(s string) bool {
+	return agentWarnHardAPIErrRe.MatchString(stripTimeBudgetPhrases(s))
+}
+
 // isAgentErrLine reports whether a single terminal line looks like a fatal
 // agent/API error rather than normal output, thinking chrome, tool JSON stdout,
 // quota-status discussion prose, or a non-fatal CLI warning.
@@ -123,7 +127,7 @@ func isAgentErrLine(line string) bool {
 		return false
 	}
 	if agentWarnRe.MatchString(l) {
-		return agentWarnHardAPIErrRe.MatchString(l)
+		return matchesAgentWarnHardAPIErr(l)
 	}
 	body := trimWorkerErrorLine(l)
 	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
@@ -131,11 +135,12 @@ func isAgentErrLine(line string) bool {
 		isContentBlockErrorBanner(body) {
 		return true
 	}
-	if !agentQuotaErrRe.MatchString(l) {
+	stripped := stripTimeBudgetPhrases(l)
+	if !agentQuotaErrRe.MatchString(stripped) {
 		return false
 	}
-	if workerHardQuotaNegEnRe.MatchString(l) ||
-		(workerHardQuotaNegZhRe.MatchString(l) && !workerHardQuotaExplicitZhRe.MatchString(l)) ||
+	if workerHardQuotaNegEnRe.MatchString(stripped) ||
+		(workerHardQuotaNegZhRe.MatchString(stripped) && !workerHardQuotaExplicitZhRe.MatchString(stripped)) ||
 		routerQuotaProseVetoRe.MatchString(l) {
 		return false
 	}
@@ -334,13 +339,13 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 			isToolOutputLine(l) || isCodeOrDiffLine(l) || routerThinkingLineRe.MatchString(l) {
 			continue
 		}
-		if agentWarnRe.MatchString(l) && !agentWarnHardAPIErrRe.MatchString(l) {
+		if agentWarnRe.MatchString(l) && !matchesAgentWarnHardAPIErr(l) {
 			for i+1 < len(lines) {
 				next := strings.TrimSpace(lines[i+1])
 				if boundary.relayLines[i+1] || !isWarnContinuation(next) {
 					break
 				}
-				if agentWarnHardAPIErrRe.MatchString(next) {
+				if matchesAgentWarnHardAPIErr(next) {
 					return formatErrBlock(i+1, next, false)
 				}
 				i++

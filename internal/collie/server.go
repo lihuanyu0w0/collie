@@ -1427,24 +1427,28 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(body.Model) == "" && !contains(body.Args, "--resume") {
 			body.Model = s.pluginDefaultModel(ctx, plugin)
 		}
-		effort = resolvePluginEffort(kind, body.Model, body.Effort, plugin.supportsEffort(), plugin.DefaultEffort, engDefaults)
+		effort = resolveEffortWithCapabilities(kind, body.Model, body.Effort, plugin, cachedPluginModelInfo(plugin), engDefaults)
 		if !(plugin.Protocol == "acp" && body.Model == "" && body.Effort == "" && effort == "" && contains(body.Args, "--resume")) {
-			mArgs = modelArgsForPlugin(plugin, body.Model, effort)
+			mArgs = modelArgsForPluginResolved(plugin, body.Model, effort)
 		}
 		mArgs = withBypassPlugin(mArgs, plugin, !body.Bypass)
 		args := append(slices.Clone(body.Args), mArgs...)
 		if plugin.Protocol == "tui" {
 			if err = s.agentMissing("", kind); err == nil {
-				ov := applyTUIPluginEnv(plugin.toLaunchOverride(), plugin, body.Model, effort, body.Bypass)
+				ov := applyTUIPluginEnvResolved(plugin.toLaunchOverride(), plugin, body.Model, effort, body.Bypass)
 				paneID, wsID, err = s.startCustomCommandAgentWithPrompt(ctx, "", kind, ov, body.Name, cwd, label, args, initialPrompt)
 			}
 		} else {
 			paneID, wsID, err = s.startAgentWithPrompt(ctx, "", kind, body.Name, cwd, label, args, initialPrompt)
 		}
 	} else {
-		effort = resolveEngineEffort(body.Kind, body.Model, body.Effort, engDefaults)
+		var cachedInfo *ModelInfo
+		if s.sup != nil {
+			_, cachedInfo = s.sup.cachedModelInfoForKind(body.Kind)
+		}
+		effort = resolveEffortWithCapabilities(body.Kind, body.Model, body.Effort, nil, cachedInfo, engDefaults)
 		if !(isBridgeKind(kind) && body.Model == "" && body.Effort == "" && effort == "" && contains(body.Args, "--resume")) {
-			mArgs = modelArgs(body.Kind, body.Model, effort)
+			mArgs = modelArgsResolved(body.Kind, body.Model, effort)
 		}
 		args := append(mArgs, body.Args...)
 		paneID, wsID, err = s.startAgentWithPrompt(ctx, "", kind, body.Name, cwd, label, args, initialPrompt)

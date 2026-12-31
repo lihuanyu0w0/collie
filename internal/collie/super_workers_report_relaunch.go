@@ -327,10 +327,13 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 	resolvedEffort := wEffort
 	switch {
 	case localPlugin != nil:
-		resolvedEffort = resolvePluginEffort(canon, wModel, wEffort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, engDefaults)
-		wargs = withBypassPlugin(modelArgsForPlugin(localPlugin, wModel, resolvedEffort), localPlugin, askPerms)
+		resolvedEffort = sp.resolveEffortForEngine(canon, wModel, wEffort, engDefaults)
+		wargs = withBypassPlugin(modelArgsForPluginResolved(localPlugin, wModel, resolvedEffort), localPlugin, askPerms)
 	case remotePlugin != nil:
 		resolvedEffort = resolvePluginEffort(canon, wModel, wEffort, remotePlugin.supportsEffort(), remotePlugin.DefaultEffort, engDefaults)
+		if resolvedEffort != "" && len(remotePlugin.Efforts) > 0 {
+			resolvedEffort = alignEffortToChoices(remotePlugin.Efforts, resolvedEffort)
+		}
 		if remotePlugin.Protocol == "acp" {
 			if m := strings.TrimSpace(wModel); m != "" {
 				wargs = append(wargs, "--model", m)
@@ -343,8 +346,8 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 			}
 		}
 	default:
-		resolvedEffort = resolveEngineEffort(wKind, wModel, wEffort, engDefaults)
-		wargs = withBypass(modelArgs(wKind, wModel, resolvedEffort), wKind, askPerms)
+		resolvedEffort = sp.resolveEffortForEngine(wKind, wModel, wEffort, engDefaults)
+		wargs = withBypass(modelArgsResolved(wKind, wModel, resolvedEffort), wKind, askPerms)
 	}
 	args := append(resumeArgs(canon, sessionID), wargs...)
 	if canon == "claude" {
@@ -366,7 +369,7 @@ func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, cano
 			sp.s.markCustomCommandPane(newPane)
 		}
 	case localPlugin != nil && localPlugin.Protocol == "tui":
-		ov := applyTUIPluginEnv(localPlugin.toLaunchOverride(), localPlugin, wModel, resolvedEffort, !askPerms)
+		ov := applyTUIPluginEnvResolved(localPlugin.toLaunchOverride(), localPlugin, wModel, resolvedEffort, !askPerms)
 		newPane, newWS, err = sp.s.startCustomCommandAgentWithPrompt(lctx, "", localPlugin.ID, ov, name, cwd, name, args, "")
 	default:
 		newPane, newWS, err = sp.s.startAgent(lctx, machine, canon, name, cwd, name, args)

@@ -545,8 +545,13 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 		ns.RouterFallbackModel = ""
 	}
 	ns.RouterFallbackOn = normalizeRouterFallbackOn(ns.RouterFallbackOn)
-	ns.RouterEffort = effectiveEffort(ns.RouterKind, ns.RouterModel, ns.RouterEffort)
-	ns.WorkerEffort = effectiveEffort(ns.WorkerKind, ns.WorkerModel, ns.WorkerEffort)
+	if s.sup != nil {
+		ns.RouterEffort = s.sup.clampSettingsEffortLocked(ns.RouterKind, ns.RouterModel, ns.RouterEffort)
+		ns.WorkerEffort = s.sup.clampSettingsEffortLocked(ns.WorkerKind, ns.WorkerModel, ns.WorkerEffort)
+	} else {
+		ns.RouterEffort = effectiveEffort(ns.RouterKind, ns.RouterModel, ns.RouterEffort)
+		ns.WorkerEffort = effectiveEffort(ns.WorkerKind, ns.WorkerModel, ns.WorkerEffort)
+	}
 	if len(ns.EngineDefaultEfforts) > 0 {
 		if norm, err := normalizeAndValidateEngineDefaultEfforts(ns.EngineDefaultEfforts); err == nil {
 			ns.EngineDefaultEfforts = norm

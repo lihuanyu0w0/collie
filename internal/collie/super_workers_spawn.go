@@ -306,11 +306,14 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		model = dynModel
 	}
 	if localPlugin != nil {
-		effort = resolvePluginEffort(kind, model, effort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, sp.st.Settings.EngineDefaultEfforts)
+		effort = sp.resolveEffortForEngine(kind, model, effort, sp.st.Settings.EngineDefaultEfforts)
 	} else if remotePlugin != nil {
 		effort = resolvePluginEffort(kind, model, effort, remotePlugin.supportsEffort(), remotePlugin.DefaultEffort, sp.st.Settings.EngineDefaultEfforts)
+		if effort != "" && len(remotePlugin.Efforts) > 0 {
+			effort = alignEffortToChoices(remotePlugin.Efforts, effort)
+		}
 	} else {
-		effort = resolveEngineEffort(kind, model, effort, sp.st.Settings.EngineDefaultEfforts)
+		effort = sp.resolveEffortForEngine(kind, model, effort, sp.st.Settings.EngineDefaultEfforts)
 	}
 	w.Run = &[2]string{model, effort}
 	ask := sp.st.Settings.AskPermissions
@@ -319,7 +322,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 	var wargs []string
 	switch {
 	case localPlugin != nil:
-		wargs = withBypassPlugin(modelArgsForPlugin(localPlugin, model, effort), localPlugin, ask)
+		wargs = withBypassPlugin(modelArgsForPluginResolved(localPlugin, model, effort), localPlugin, ask)
 	case remotePlugin != nil:
 		if remotePlugin.Protocol == "acp" {
 			if strings.TrimSpace(model) != "" {
@@ -333,7 +336,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			}
 		}
 	default:
-		wargs = withBypass(modelArgs(kind, model, effort), kind, ask)
+		wargs = withBypass(modelArgsResolved(kind, model, effort), kind, ask)
 	}
 
 	// started answers whoever is still waiting on the spawn (superSpawn waits
@@ -460,7 +463,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 				}
 				return p, wsID, false, e
 			case localPlugin != nil && localPlugin.Protocol == "tui":
-				ov := applyTUIPluginEnv(localPlugin.toLaunchOverride(), localPlugin, model, effort, !ask)
+				ov := applyTUIPluginEnvResolved(localPlugin.toLaunchOverride(), localPlugin, model, effort, !ask)
 				args := append(resumeArgs(canon, resume), wargs...)
 				p, wsID, e := sp.s.startCustomCommandAgentWithPrompt(ctx, "", canon, ov, name, launchDir, name, args, initialPrompt)
 				return p, wsID, false, e
