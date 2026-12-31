@@ -19,8 +19,8 @@ import (
 func TestHarness1227OneShotUnifiedGraceMemGuardAndPostReportCleanup(t *testing.T) {
 	resetHistoryForTest(t)
 
-	if defaultWorkerOneShotGrace != 2*time.Minute {
-		t.Fatalf("defaultWorkerOneShotGrace = %v, want 2m (120s)", defaultWorkerOneShotGrace)
+	if defaultWorkerOneShotGrace != 5*time.Minute {
+		t.Fatalf("defaultWorkerOneShotGrace = %v, want 5m (300s)", defaultWorkerOneShotGrace)
 	}
 
 	newEnv := func(t *testing.T, grace time.Duration) (*Server, *Super, *gcMockNode) {

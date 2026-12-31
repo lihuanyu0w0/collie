@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -45,6 +46,42 @@ func (sp *Super) queueStallNotifyThresholdLocked() time.Duration {
 
 func queueStallNotifyKey(triggerID, target string) string {
 	return triggerID + "\x00" + target
+}
+
+func triggerQueueStalledNotified(t *Trigger, target string) bool {
+	if t == nil || target == "" || len(t.Meta) == 0 {
+		return false
+	}
+	raw := strings.TrimSpace(t.Meta[triggerMetaQueueStalledNotified])
+	if raw == "" {
+		return false
+	}
+	for _, part := range strings.Split(raw, ",") {
+		if strings.TrimSpace(part) == target {
+			return true
+		}
+	}
+	return false
+}
+
+// markTriggerQueueStalledNotified records that target has already received a
+// one-time queue_stalled alert for t, using copy-on-write on t.Meta so
+// concurrent flush snapshots never race on the prior map.
+func markTriggerQueueStalledNotified(t *Trigger, target string) bool {
+	if t == nil || target == "" || triggerQueueStalledNotified(t, target) {
+		return false
+	}
+	nextMeta := maps.Clone(t.Meta)
+	if nextMeta == nil {
+		nextMeta = make(map[string]string, 1)
+	}
+	if prev := strings.TrimSpace(nextMeta[triggerMetaQueueStalledNotified]); prev != "" {
+		nextMeta[triggerMetaQueueStalledNotified] = prev + "," + target
+	} else {
+		nextMeta[triggerMetaQueueStalledNotified] = target
+	}
+	t.Meta = nextMeta
+	return true
 }
 
 func (sp *Super) scanQueueTimeouts() {
@@ -105,7 +142,7 @@ func (sp *Super) queueTimeoutsLocked(scan bool) queueTimeoutCounts {
 			if scan && stallThreshold > 0 && waited >= stallThreshold && t.ID != "" &&
 				w != nil && !w.Ended && !w.Hibernating && !sp.isWorkerSlotWaitingLocked(w) {
 				nkey := queueStallNotifyKey(t.ID, target)
-				if !sp.queueStalledNotified[nkey] {
+				if !sp.queueStalledNotified[nkey] && !triggerQueueStalledNotified(t, target) {
 					stalled = append(stalled, stalledNotice{trigger: t, worker: w, waited: waited})
 				}
 			}
@@ -130,10 +167,12 @@ func (sp *Super) queueTimeoutsLocked(scan bool) queueTimeoutCounts {
 			bin := sp.cliBin()
 			for _, st := range stalled {
 				nkey := queueStallNotifyKey(st.trigger.ID, st.worker.Name)
-				if sp.queueStalledNotified[nkey] {
+				if sp.queueStalledNotified[nkey] || triggerQueueStalledNotified(st.trigger, st.worker.Name) {
+					sp.queueStalledNotified[nkey] = true
 					continue
 				}
 				sp.queueStalledNotified[nkey] = true
+				markTriggerQueueStalledNotified(st.trigger, st.worker.Name)
 				summary := fmt.Sprintf("queued message %s for worker %s waited %s (%s).", st.trigger.ID, st.worker.Name, st.waited.Round(time.Second), orStr(st.worker.Status, workerStatusUnknown))
 				preview := clip(oneLine(st.trigger.Text), 120)
 				text := fmt.Sprintf("queue_stalled: %s Preview: %q. Use `%s send --interrupt %s ...` to steer immediately, `%s queue cancel %s` to drop, or wait.",
@@ -162,6 +201,61 @@ func workerWatchdogThreshold(base time.Duration, alerts int) time.Duration {
 	default:
 		return base * 5
 	}
+}
+
+func isExtendedThinkingEffort(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
+// workerWatchdogUsesExtendedQuiet reports whether a worker legitimately spends
+// longer quiet stretches without terminal output (high-reasoning xhigh/max
+// thinking runs or ACP/bridge remote-orchestrated turns) and should start its
+// silent stall check at 2.5× base (30m → 60m for the default 12m setting).
+// Fast API error / hard-quota / auth-wall checks and dead-pane checks remain
+// unaffected.
+func workerWatchdogUsesExtendedQuiet(s *Server, w *Worker, liveKind string) bool {
+	if w == nil {
+		return false
+	}
+	if isBridgeOrACPWorkerKind(s, firstNonEmpty(liveKind, w.Kind)) {
+		return true
+	}
+	model, effort, _ := resolveWorkerEffectiveRun(w)
+	if isExtendedThinkingEffort(effort) {
+		return true
+	}
+	if _, baked, ok := splitAgyModelEffort(model); ok && isExtendedThinkingEffort(baked) {
+		return true
+	}
+	if _, baked, ok := splitPiModelThinking(model); ok && isExtendedThinkingEffort(baked) {
+		return true
+	}
+	if baked, ok := cursorModelBakedEffort(model); ok && isExtendedThinkingEffort(baked) {
+		return true
+	}
+	return false
+}
+
+// workerWatchdogThresholdFor returns the silent stall threshold for a worker's
+// Nth reminder. Extended-quiet workers (xhigh/max thinking or ACP/bridge) start
+// at 2.5× base (30m → 60m), while standard native TUIs keep the 1× base
+// (12m → 30m → 60m) curve.
+func workerWatchdogThresholdFor(base time.Duration, alerts int, extended bool) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	if extended {
+		if alerts <= 0 {
+			return base * 5 / 2
+		}
+		return base * 5
+	}
+	return workerWatchdogThreshold(base, alerts)
 }
 
 // workerWatchdogActiveThreshold returns the deadlock safety threshold when a
@@ -445,7 +539,8 @@ func (sp *Super) watchWorkerAt(ctx context.Context, obs workerObservation, a liv
 			sp.lastScreen[obs.name] = m
 		}
 	}
-	baseThreshold := workerWatchdogThreshold(stall, ws.alerts)
+	extendedQuiet := workerWatchdogUsesExtendedQuiet(sp.s, &snapshot, a.Kind)
+	baseThreshold := workerWatchdogThresholdFor(stall, ws.alerts, extendedQuiet)
 	if baseThreshold <= 0 || now.Sub(m.since) < baseThreshold || (!ws.lastAlertAt.IsZero() && now.Sub(ws.lastAlertAt) < baseThreshold) {
 		sp.workerWatchdog[obs.name] = ws
 		sp.mu.Unlock()

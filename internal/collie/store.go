@@ -40,25 +40,26 @@ type Trigger struct {
 	Channel       string    `json:"channel,omitempty"`        // originating human channel (e.g. "feishu"); empty for Web UI
 	ApprovalToken string    `json:"approval_token,omitempty"` // hub-activated deferred approval token for one external write
 
-	Meta map[string]string `json:"meta,omitempty"` // immutable after ingestion
+	Meta map[string]string `json:"meta,omitempty"` // copy-on-write if updated after ingestion
 }
 
 const (
-	triggerMetaKind            = "kind"
-	triggerMetaSummary         = "summary"
-	triggerMetaSubject         = "subject"
-	triggerMetaChannelTag      = "channel_tag"
-	triggerMetaWorkerID        = "worker_id"
-	triggerMetaQuoteWho        = "quote_who"
-	triggerMetaQuoteText       = "quote_text"
-	triggerMetaOneShotState    = "oneshot_state"
-	triggerMetaReportDone      = "report_done"
-	triggerMetaBroadcastID     = "broadcast_id"
-	triggerMetaCircleID        = "circle_id"
-	triggerMetaCircleName      = "circle_name"
-	triggerMetaApprovalAction  = "approval_action"
-	triggerMetaApprovalTarget  = "approval_target"
-	triggerMetaApprovalPayload = "approval_payload_sha256"
+	triggerMetaKind                 = "kind"
+	triggerMetaSummary              = "summary"
+	triggerMetaSubject              = "subject"
+	triggerMetaChannelTag           = "channel_tag"
+	triggerMetaWorkerID             = "worker_id"
+	triggerMetaQuoteWho             = "quote_who"
+	triggerMetaQuoteText            = "quote_text"
+	triggerMetaOneShotState         = "oneshot_state"
+	triggerMetaReportDone           = "report_done"
+	triggerMetaBroadcastID          = "broadcast_id"
+	triggerMetaCircleID             = "circle_id"
+	triggerMetaCircleName           = "circle_name"
+	triggerMetaApprovalAction       = "approval_action"
+	triggerMetaApprovalTarget       = "approval_target"
+	triggerMetaApprovalPayload      = "approval_payload_sha256"
+	triggerMetaQueueStalledNotified = "queue_stalled_notified"
 )
 
 type Thread struct {

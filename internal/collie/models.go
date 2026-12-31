@@ -85,13 +85,24 @@ var builtinEngineDefaultEfforts = map[string]string{
 	"doubao": defaultDoubaoEffort,
 }
 
-var cursorBakedEffortRe = regexp.MustCompile(`(?i)\[[^\]]*\beffort\s*=`)
+var (
+	cursorBakedEffortRe      = regexp.MustCompile(`(?i)\[[^\]]*\beffort\s*=`)
+	cursorBakedEffortValueRe = regexp.MustCompile(`(?i)\[[^\]]*\beffort\s*=\s*([a-z0-9_-]+)`)
+)
 
 // cursorModelHasBakedEffort reports whether a Cursor parameterized model ID
 // already embeds an explicit effort=... parameter (e.g.
 // "claude-opus-4-8[context=1m,effort=high,fast=false]").
 func cursorModelHasBakedEffort(model string) bool {
 	return cursorBakedEffortRe.MatchString(strings.TrimSpace(model))
+}
+
+func cursorModelBakedEffort(model string) (string, bool) {
+	m := cursorBakedEffortValueRe.FindStringSubmatch(strings.TrimSpace(model))
+	if len(m) < 2 {
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(m[1])), true
 }
 
 func canonicalEngineKind(kind string) string {

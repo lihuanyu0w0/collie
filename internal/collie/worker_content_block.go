@@ -35,6 +35,8 @@ const workerContentBlockPattern = `(?:` +
 	`|not\s+run\s*:[^\n]{0,120}\bsafety\s+classifier\b` +
 	`|this\s+model['’]s\s+safeguards\s+flagged\s+this\s+(?:message|request|response)\b` +
 	`|\bprohibited_content\b` +
+	`|\b(?:Input|Output)(?:Text|Image)?SensitiveContentDetected\b` +
+	`|(?:the\s+)?(?:request|response|output|prompt|message)\s+failed\s+because\s+(?:the\s+)?content\s+may\s+contain\s+sensitive\s+information\b` +
 	`|\b(?:finish_reason|block_reason|stop_reason|code|status|error)["']?\s*[:=]\s*["']?(?:PROHIBITED_CONTENT|RECITATION|SAFETY|CONTENT_FILTER|REFUSAL)\b` +
 	`|violat(?:es?|ed|ing)\s+(?:our\s+|the\s+)?(?:usage|content|safety)\s+polic(?:y|ies)\b` +
 	`|触发风控|内容审核(?:拦截|未通过|不通过|拒绝)?|敏感内容(?:拦截|拒绝)?` +
@@ -50,6 +52,8 @@ const contentBlockBannerPattern = `^(?:(?:api\s+error(?:\s*:\s*\d{3})?\s*[:\-—
 	`|this\s+model['’]s\s+safeguards\s+flagged\s+this\s+(?:message|request|response)\b` +
 	`|blocked\s+(?:due\s+to|by)\s+(?:the\s+)?(?:copyright|recitation|prohibited|safety(?:\s+(?:filter|filters|settings|policy|guidelines?|classifier))?|content\s+(?:filter|filtering|moderation|policy|guidelines?|management\s+policy)|usage\s+policy)\b` +
 	`|prohibited_content\b` +
+	`|(?:Input|Output)(?:Text|Image)?SensitiveContentDetected\b` +
+	`|(?:the\s+)?(?:request|response|output|prompt|message)\s+failed\s+because\s+(?:the\s+)?content\s+may\s+contain\s+sensitive\s+information\b` +
 	`|(?:finish_reason|block_reason|stop_reason)\s*[:=]\s*["']?(?:PROHIBITED_CONTENT|RECITATION|SAFETY|CONTENT_FILTER|REFUSAL)\b` +
 	`|(?:your\s+(?:request|message|prompt)\s+)?violat(?:es?|ed|ing)\s+(?:our\s+|the\s+)?(?:usage|content|safety)\s+polic(?:y|ies)\b` +
 	`|触发风控|内容审核(?:拦截|未通过|不通过|拒绝)|敏感内容(?:拦截|拒绝)` +

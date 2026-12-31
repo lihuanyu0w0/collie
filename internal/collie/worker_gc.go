@@ -117,7 +117,7 @@ func isManagedWorker(w *Worker) bool {
 }
 
 // isOneShotGCIdleEligibleLocked reports whether w is eligible for the shorter
-// unified defaultWorkerOneShotGrace (120s) idle window — or immediate lossless
+// unified defaultWorkerOneShotGrace (5m) idle window — or immediate lossless
 // reclamation under mem_guard emergency pressure. It shares the exact same
 // oneShotReportEligibleLocked predicate as worker_oneshot.go (excluding workers
 // resumed via `collie send` into a newer turn) and vetoes un-settled post-report

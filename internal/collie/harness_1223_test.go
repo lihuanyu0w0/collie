@@ -525,7 +525,7 @@ func TestHarness1223ACPWatchdogActiveToolFloor(t *testing.T) {
 		}
 	})
 
-	t.Run("local ACP worker with completed tools still alerts promptly at 12m when truly hung", func(t *testing.T) {
+	t.Run("local ACP worker with completed tools stays quiet at 12m and alerts at 30m when truly hung", func(t *testing.T) {
 		t.Parallel()
 		doneTx := []map[string]any{
 			{"type": "user", "text": "analyze"},
@@ -538,8 +538,14 @@ func TestHarness1223ACPWatchdogActiveToolFloor(t *testing.T) {
 		ts12 := t0.Add(12 * time.Minute)
 		setNow(ts12)
 		sp.watchdogAt(ctx, live, false, false, ts12)
+		if got := len(getWD()); got != 0 {
+			t.Fatalf("unexpected 12m stall alert for ACP worker under 2.5x quiet threshold, got %d", got)
+		}
+		ts30 := t0.Add(30 * time.Minute)
+		setNow(ts30)
+		sp.watchdogAt(ctx, live, false, false, ts30)
 		if got := len(getWD()); got != 1 {
-			t.Fatalf("expected 12m stall alert when no ACP tool is running, got %d", got)
+			t.Fatalf("expected 30m stall alert when no ACP tool is running, got %d", got)
 		}
 	})
 
@@ -761,12 +767,12 @@ func TestHarness1223OneShotReportGuardAndGCFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("worker_gc hibernates reported idle oneshot workers after 2m while keeping all safety vetoes", func(t *testing.T) {
+	t.Run("worker_gc hibernates reported idle oneshot workers after 5m while keeping all safety vetoes", func(t *testing.T) {
 		t.Parallel()
 		now := time.Date(2026, 12, 23, 16, 0, 0, 0, time.UTC)
-		idle2m10s := now.Add(-2*time.Minute - 10*time.Second)
-		idle1m30s := now.Add(-1*time.Minute - 30*time.Second)
-		idle5m := now.Add(-5 * time.Minute)
+		idle5m10s := now.Add(-5*time.Minute - 10*time.Second)
+		idle4m30s := now.Add(-4*time.Minute - 30*time.Second)
+		idle10m := now.Add(-10 * time.Minute)
 
 		var closedMu sync.Mutex
 		closedWS := map[string]int{}
@@ -820,21 +826,21 @@ func TestHarness1223OneShotReportGuardAndGCFallback(t *testing.T) {
 			sp.mu.Unlock()
 		}
 
-		// Eligible: reported non-blocked oneshot idle >= 2m.
-		addW("os-due", "ws-os-due", "ws-os-due:p1", "sess-1", "All tests passed.", true, idle2m10s, idle2m10s)
-		// Not yet 2m idle.
-		addW("os-fresh", "ws-os-fresh", "ws-os-fresh:p1", "sess-2", "Done.", true, idle1m30s, idle1m30s)
-		// BLOCKED report -> exempt from 2m fallback.
-		addW("os-blk", "ws-os-blk", "ws-os-blk:p1", "sess-3", "BLOCKED: need credentials", true, idle5m, idle5m)
+		// Eligible: reported non-blocked oneshot idle >= 5m.
+		addW("os-due", "ws-os-due", "ws-os-due:p1", "sess-1", "All tests passed.", true, idle5m10s, idle5m10s)
+		// Not yet 5m idle.
+		addW("os-fresh", "ws-os-fresh", "ws-os-fresh:p1", "sess-2", "Done.", true, idle4m30s, idle4m30s)
+		// BLOCKED report -> exempt from 5m fallback.
+		addW("os-blk", "ws-os-blk", "ws-os-blk:p1", "sess-3", "BLOCKED: need credentials", true, idle10m, idle10m)
 		// Has queued trigger -> vetoed.
-		addW("os-queued", "ws-os-q", "ws-os-q:p1", "sess-4", "Done.", true, idle5m, idle5m)
+		addW("os-queued", "ws-os-q", "ws-os-q:p1", "sess-4", "Done.", true, idle10m, idle10m)
 		sp.Ingest("router", mainThread, routerName, "follow up", "", "os-queued", "")
 		// No resumable session -> vetoed.
-		addW("os-nosess", "ws-os-nosess", "ws-os-nosess:p1", "", "Done.", true, idle5m, idle5m)
+		addW("os-nosess", "ws-os-nosess", "ws-os-nosess:p1", "", "Done.", true, idle10m, idle10m)
 		// Active terminal footer -> vetoed by workerGCQuiet.
-		addW("os-busyscr", "ws-os-busyscr", "ws-os-busyscr:p1", "sess-5", "Done.", true, idle5m, idle5m)
-		// Non-oneshot worker idle 5m (<120m) -> stays awake.
-		addW("normal-wk", "ws-normal", "ws-normal:p1", "sess-6", "Done.", false, idle5m, idle5m)
+		addW("os-busyscr", "ws-os-busyscr", "ws-os-busyscr:p1", "sess-5", "Done.", true, idle10m, idle10m)
+		// Non-oneshot worker idle 10m (<120m) -> stays awake.
+		addW("normal-wk", "ws-normal", "ws-normal:p1", "sess-6", "Done.", false, idle10m, idle10m)
 
 		live := map[string]liveAgent{
 			"os-due":     {Name: "os-due", Pane: "ws-os-due:p1", Status: "done", Session: "sess-1"},

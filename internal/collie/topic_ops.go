@@ -1637,7 +1637,7 @@ func (sp *Super) publishTopicChangesLocked(to string, p topicChanges, revision i
 }
 
 // isTopicWarmGraceExemptWorkerLocked reports whether an online worker is a
-// completed oneshot / `--done` worker resting in its 120s warm keep-alive
+// completed oneshot / `--done` worker resting in its 5m warm keep-alive
 // grace window with no queued messages or post-report lifecycle work.
 // Such workers do not block topic closure and must not pull a closed topic
 // back into Active topics, handoff, or cold-topic recall.

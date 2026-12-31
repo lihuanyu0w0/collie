@@ -966,9 +966,12 @@ func (t *transcript) acpLine(line []byte) bool {
 		} else if stLow == "completed" || stLow == "done" {
 			m.Status = "done"
 		} else if stLow == "in_progress" || stLow == "pending" || stLow == "running" {
-			if m.Status == "" {
-				m.Status = "running"
-			}
+			// Some ACP providers reuse a fixed tool_call_id across sequential
+			// calls (in_progress -> completed -> in_progress). Unconditionally
+			// resetting status and clearing prior error ensures live turn
+			// rendering and watchdog active-tool detection stay accurate.
+			m.Error = false
+			m.Status = "running"
 		} else if m.Output != "" {
 			m.Status = "done"
 		}

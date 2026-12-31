@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	// defaultWorkerOneShotGrace is the unified warm keep-alive window (120s)
+	// defaultWorkerOneShotGrace is the unified warm keep-alive window (5m)
 	// before an opted-in oneshot worker (--oneshot or report --done) auto-
 	// hibernates losslessly after settling. Done workers release engine
 	// concurrency slots immediately, remain warm for fast follow-up `send`,
 	// auto-hibernate once idle past this window, and skip grace immediately
 	// under mem_guard pressure.
-	defaultWorkerOneShotGrace = 2 * time.Minute
+	defaultWorkerOneShotGrace = 5 * time.Minute
 )
 
 func (sp *Super) workerOneShotGraceLocked() time.Duration {

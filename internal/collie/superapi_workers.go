@@ -58,7 +58,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 			old, err := s.sup.resumeFrom(body.Resume)
 			if err != nil {
 				// Implicitly route steady-state done/idle warm workers to `send`
-				// even when `--or-send` was omitted (e.g. during the 120s grace
+				// even when `--or-send` was omitted (e.g. during the 5m grace
 				// window), while rejecting conflicting cold-resume overrides and
 				// using strict IfBusy:"fail" so concurrent double-sends or stale
 				// cached status never queue onto an active/errored pane.
@@ -377,6 +377,8 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	now := sp.now()
 	status, queued, busySec := sp.workerSendBusySnapshotLocked(wk, live, probeFailed, now)
 	busy := queued > 0 || (status != workerStatusIdle && status != workerStatusDone && status != "hibernating")
+	const acpSerialTurnHint = "ACP engine is single-turn serial; queued until turn ends (use send --interrupt to steer now)"
+	serialACPWorking := !body.Interrupt && status == workerStatusWorking && isBridgeOrACPWorkerKind(s, firstNonEmpty(live.Kind, wk.Kind))
 	result := map[string]any{"worker_status": status, "busy": busy, "busy_for_sec": busySec, "queued": queued}
 	if status == "stopping" {
 		result["error"] = "worker is stopping, message not queued"
@@ -384,6 +386,8 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		hint := fmt.Sprintf("worker %s is %s (busy for %ds, %d queued)", body.To, status, busySec, queued)
 		if body.IfBusy == "fail" {
 			result["error"] = hint + ", message not queued"
+		} else if serialACPWorking {
+			result["busy_warning"] = hint + ", message queued; " + acpSerialTurnHint
 		} else {
 			result["busy_warning"] = hint + ", message queued"
 		}
@@ -392,6 +396,10 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		sp.mu.Unlock()
 		writeJSON(w, 409, result)
 		return true
+	}
+	if serialACPWorking {
+		result["serial_turn"] = true
+		result["serial_turn_hint"] = acpSerialTurnHint
 	}
 
 	if body.Interrupt && !wk.Hibernating && !sp.isWorkerSpawningLocked(wk) && wk.PaneID != "" && s.herdr != nil {
