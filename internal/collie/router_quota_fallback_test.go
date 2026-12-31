@@ -2702,4 +2702,225 @@ func TestRouterFallbackEffortClampingEndToEnd(t *testing.T) {
 		}
 		waitRouterFilesSettled(t, sp.dir)
 	})
+
+	t.Run("agy default model preserves and converges effort across settings save and cold-switch", func(t *testing.T) {
+		screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+		_, sp, _, _ := newQuotaFallbackTestEnv(t, screenQuota)
+		agyRaw := strings.Join([]string{
+			"gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+			"gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+			"gemini-4-carbon-high\tGemini 4 Carbon (High)",
+		}, "\n")
+		agyInfo := &ModelInfo{Kind: "agy", Models: parseAgyModels(agyRaw)}
+		applyAgyModelCapabilities(agyInfo, "Gemini 4 Carbon (High)")
+		sp.quotaModelProbe = func(_ context.Context, canonKind string) *ModelInfo {
+			if canonKind == "agy" {
+				return agyInfo
+			}
+			return &ModelInfo{Kind: canonKind, Default: "opus", Efforts: allEfforts, Models: []ModelOpt{{ID: "opus"}}}
+		}
+
+		// Saving settings with agy model=="" must keep supported effort and clamp unsupported max -> high.
+		sp.mu.Lock()
+		if got := sp.clampSettingsEffortLocked("antigravity", "", "high"); got != "high" {
+			sp.mu.Unlock()
+			t.Fatalf("clampSettingsEffortLocked(agy, default, high) = %q, want high", got)
+		}
+		if got := sp.clampSettingsEffortLocked("antigravity", "", "max"); got != "high" {
+			sp.mu.Unlock()
+			t.Fatalf("clampSettingsEffortLocked(agy, default, max) = %q, want high", got)
+		}
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.RouterEffort = "max"
+		sp.st.Settings.RouterFallbackKind = "antigravity"
+		sp.st.Settings.RouterFallbackModel = ""
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		eff := sp.effectiveRouterSettingsLocked()
+		args := strings.Join(sp.routerArgsLocked(), " ")
+		fb := sp.routerFallbackLocked().clone()
+		sp.mu.Unlock()
+
+		if eff.RouterKind != "antigravity" || eff.RouterModel != "" || eff.RouterEffort != "high" {
+			t.Fatalf("agy default fallback effective = (%s, %q, %q), want (antigravity, \"\", high)", eff.RouterKind, eff.RouterModel, eff.RouterEffort)
+		}
+		if !strings.Contains(args, "--effort high") || strings.Contains(args, "--effort max") {
+			t.Fatalf("agy default fallback args = %q, want --effort high", args)
+		}
+		if fb == nil || fb.ToEffortUnsupported || fb.ToEffort != "high" {
+			t.Fatalf("agy default fallback state = %+v, want ToEffort=high ToEffortUnsupported=false", fb)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("model probe timeout returning empty catalog does not mark ToEffortUnsupported", func(t *testing.T) {
+		oldTimeout := quotaModelProbeTimeout
+		quotaModelProbeTimeout = 60 * time.Millisecond
+		defer func() { quotaModelProbeTimeout = oldTimeout }()
+
+		screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+		srv, sp, _, _ := newQuotaFallbackTestEnv(t, screenQuota)
+		sp.quotaModelProbe = nil
+		srv.engineLookup = nil
+		srv.customCommandReadyTimeout = 150 * time.Millisecond
+		srv.customCommandPollInterval = 10 * time.Millisecond
+
+		// Clear any cached agy catalog so quickModelsForKind actually invokes probeModels.
+		modelCache.Lock()
+		prevAgy, hadPrevAgy := modelCache.m["agy"]
+		delete(modelCache.m, "agy")
+		modelCache.Unlock()
+		defer func() {
+			modelCache.Lock()
+			if hadPrevAgy {
+				modelCache.m["agy"] = prevAgy
+			} else {
+				delete(modelCache.m, "agy")
+			}
+			modelCache.Unlock()
+		}()
+
+		// Configure a slow agy command override that exceeds quotaModelProbeTimeout
+		// so probeModels returns empty Models=[] + empty Efforts=[].
+		slowBin := filepath.Join(sp.dir, "slow-agy")
+		if err := os.WriteFile(slowBin, []byte("#!/bin/sh\nexec sleep 2\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Match trust boundary (custom -> custom) by also pointing claude override to slowBin.
+		sp.mu.Lock()
+		sp.st.Settings.EngineOverrides = map[string]EngineLaunchOverride{
+			"claude": {Command: slowBin},
+			"agy":    {Command: slowBin},
+		}
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.RouterEffort = "high"
+		sp.st.Settings.RouterFallbackKind = "antigravity"
+		sp.st.Settings.RouterFallbackModel = ""
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		eff := sp.effectiveRouterSettingsLocked()
+		args := strings.Join(sp.routerArgsLocked(), " ")
+		fb := sp.routerFallbackLocked().clone()
+		sp.mu.Unlock()
+
+		if fb == nil || !fb.Active {
+			t.Fatalf("expected active fallback after timeout probe, got %+v", fb)
+		}
+		if fb.ToEffortUnsupported {
+			t.Fatalf("timed-out empty probe must NOT persist ToEffortUnsupported=true: %+v", fb)
+		}
+		if fb.ToEffort != "high" || eff.RouterEffort != "high" {
+			t.Fatalf("timed-out empty probe must preserve effort: fb.ToEffort=%q eff.RouterEffort=%q", fb.ToEffort, eff.RouterEffort)
+		}
+		if !strings.Contains(args, "--effort high") {
+			t.Fatalf("timed-out empty probe args = %q, want --effort high", args)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("RestorePrimaryRouter preserves primary RouterEffort after downgraded and no-effort fallback", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			fbModel    string
+			fbEfforts  []string
+			wantFBEff  string
+			wantUnsupp bool
+		}{
+			{
+				name:       "after downgraded fallback max -> high",
+				fbModel:    "gpt-5.3",
+				fbEfforts:  []string{"low", "medium", "high"},
+				wantFBEff:  "high",
+				wantUnsupp: false,
+			},
+			{
+				name:       "after no-effort fallback max -> empty",
+				fbModel:    "gpt-noeff",
+				fbEfforts:  []string{},
+				wantFBEff:  "",
+				wantUnsupp: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				screenQuota := "reply with collie reply if needed.\nError: credit balance is too low\n❯ \n"
+				srv, sp, mock, _ := newQuotaFallbackTestEnv(t, screenQuota)
+				sp.quotaModelProbe = func(_ context.Context, canonKind string) *ModelInfo {
+					switch canonKind {
+					case "claude":
+						return &ModelInfo{Kind: "claude", Default: "opus", Efforts: allEfforts, Models: []ModelOpt{{ID: "opus", Efforts: allEfforts}}}
+					case "codex":
+						return &ModelInfo{Kind: "codex", Default: tc.fbModel, Efforts: []string{"low", "medium", "high"}, Models: []ModelOpt{{ID: tc.fbModel, Efforts: tc.fbEfforts}}}
+					default:
+						return &ModelInfo{Kind: canonKind}
+					}
+				}
+
+				sp.mu.Lock()
+				sp.st.Settings.RouterKind = "claude"
+				sp.st.Settings.RouterModel = "opus"
+				sp.st.Settings.RouterEffort = "max"
+				sp.st.Settings.RouterFallbackKind = "codex"
+				sp.st.Settings.RouterFallbackModel = tc.fbModel
+				sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+				sp.mu.Unlock()
+
+				sp.routerSettled(context.Background(), "w1:p1")
+				waitRouterLaunchSettled(t, sp)
+
+				sp.mu.Lock()
+				fbBefore := sp.routerFallbackLocked().clone()
+				effBefore := sp.effectiveRouterSettingsLocked()
+				sp.mu.Unlock()
+				if fbBefore == nil || !fbBefore.Active || fbBefore.ToEffortUnsupported != tc.wantUnsupp || effBefore.RouterEffort != tc.wantFBEff {
+					t.Fatalf("fallback state before restore = (%+v, eff=%q), want (unsupp=%v, eff=%q)", fbBefore, effBefore.RouterEffort, tc.wantUnsupp, tc.wantFBEff)
+				}
+
+				// Simulate router down so RestorePrimaryRouter restarts cleanly onto primary.
+				mock.mu.Lock()
+				mock.panes = nil
+				mock.mu.Unlock()
+
+				kind, model, mode, err := sp.RestorePrimaryRouter(context.Background())
+				if err != nil {
+					t.Fatalf("RestorePrimaryRouter: %v", err)
+				}
+				if kind != "claude" || model != "opus" || mode != "restart" {
+					t.Fatalf("RestorePrimaryRouter = (%q, %q, %q), want (claude, opus, restart)", kind, model, mode)
+				}
+				waitRouterLaunchSettled(t, sp)
+
+				sp.mu.Lock()
+				stAfter := sp.st.Settings
+				effAfter := sp.effectiveRouterSettingsLocked()
+				launchAfter := sp.routerLaunchConfigFor(effAfter)
+				argsAfter := strings.Join(sp.routerArgsLocked(), " ")
+				fbAfter := sp.routerFallbackLocked()
+				sp.mu.Unlock()
+
+				if fbAfter != nil {
+					t.Fatalf("RestorePrimaryRouter did not clear fallback: %+v", fbAfter)
+				}
+				if stAfter.RouterEffort != "max" || effAfter.RouterEffort != "max" || launchAfter.Effort != "max" {
+					t.Fatalf("primary RouterEffort not preserved on restore: settings=%q eff=%q launch=%q", stAfter.RouterEffort, effAfter.RouterEffort, launchAfter.Effort)
+				}
+				if !strings.Contains(argsAfter, "--model opus") || !strings.Contains(argsAfter, "--effort max") {
+					t.Fatalf("restored router args = %q, want --model opus --effort max", argsAfter)
+				}
+				_ = srv
+				waitRouterFilesSettled(t, sp.dir)
+			})
+		}
+	})
 }

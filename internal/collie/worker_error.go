@@ -109,7 +109,7 @@ const workerHardQuotaZh = `(?:额度|用量|配额)(?:已|已经)?(?:用完|用�
 const (
 	timeBudgetScopePrefix = `(?:request|turn|step|tool|execution|exec|run|running|retry|wait|waiting|response|stream|rpc|call|operation|task|session|startup|init|probe|poll(?:ing)?|read|write|connect(?:ion)?|idle|elapsed|remaining|total|overall|per[_\s-]*(?:request|step|turn|call|tool)|wall(?:[_\s-]*clock)?)`
 	timeBudgetQualifier   = `(?:(?:` + timeBudgetScopePrefix + `[_\s-]+)?(?:time|deadline|timeout|latency|duration)|wall[_\s-]*clock|walltime|runtime)`
-	timeBudgetPredSuffix  = `(?:\s*\([^)\n]{0,24}\))?(?:[_\s-]+limit)?(?:\s*[:：]\s*|[_\s-]+)(?:(?:has\s+been|is|was)[_\s-]+)?(?:exhausted|exceeded|reached|depleted|expired|overrun)\b`
+	timeBudgetPredSuffix  = `(?:\s*\([^)\n]{0,24}\))?(?:(?:\s*[:：]\s*|[_\s-]+)limit)?(?:\s*[:：]\s*|[_\s-]+)(?:(?:has\s+been|is|was)[_\s-]+)?(?:exhausted|exceeded|reached|depleted|expired|overrun)\b`
 )
 
 var (
@@ -136,7 +136,29 @@ var (
 		`|(?:^|[^a-z0-9])(?:deadline|timeout|latency|duration|wall[_\s-]*clock|walltime|runtime)[_\s-]+budget` + timeBudgetPredSuffix +
 		`|(?:(?:请求|执行|运行|等待|重试|响应|单次|总)?(?:时间|超时|耗时|截止时间))预算(?:已|已经)?(?:用完|用尽|耗尽|超限|超出|不足|达到上限)` +
 		`)`)
+
+	// timeBudgetBareLeadRe matches a standalone time-budget timeout error
+	// anchored at the start of a line (optional CLI error badge/prefix only),
+	// so unmarked engineering prose mentioning "time budget exhausted" mid-line
+	// is never misread as a raw error in looksLikeTodayRawError.
+	timeBudgetBareLeadRe = regexp.MustCompile(`(?i)^\s*(?:[⚠■✖✗]\s*|\[error\]\s*)?(?:` +
+		`(?:exceeded|exhausted|depleted|reached|hit|out\s+of|insufficient)[_\s-]+(?:(?:your|the|its|our|a)\s+)?` + timeBudgetQualifier + `[_\s-]+budget(?:[_\s-]+limit)?\b` +
+		`|` + timeBudgetScopePrefix + `[_\s-]+(?:time|deadline|timeout|latency|duration)[_\s-]+budget` + timeBudgetPredSuffix +
+		`|time[_\s-]+budget` + timeBudgetPredSuffix +
+		`|(?:deadline|timeout|latency|duration|wall[_\s-]*clock|walltime|runtime)[_\s-]+budget` + timeBudgetPredSuffix +
+		`|(?:(?:请求|执行|运行|等待|重试|响应|单次|总)?(?:时间|超时|耗时|截止时间))预算(?:已|已经)?(?:用完|用尽|耗尽|超限|超出|不足|达到上限)` +
+		`)`)
 )
+
+// isTimeBudgetBareLead reports whether msg begins with a bare time-budget
+// timeout error (with optional leading CLI badge / [error] tag).
+func isTimeBudgetBareLead(msg string) bool {
+	s := strings.TrimSpace(msg)
+	if s == "" {
+		return false
+	}
+	return timeBudgetBareLeadRe.MatchString(s)
+}
 
 // stripTimeBudgetPhrases neutralizes timeout/deadline time-budget phrases
 // before billing/quota regex matching while preserving surrounding text.

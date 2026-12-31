@@ -335,10 +335,11 @@ func findPluginModel(models []AgentPluginModel, want string) *AgentPluginModel {
 }
 
 // modelAllowedEfforts resolves the declared thinking effort allow-list for a
-// target (model, plugin, info) tuple, matching ModelOpt.Efforts semantics:
+// target (model, plugin, info) tuple, matching ModelOpt.Efforts and frontend
+// effortsFor() semantics:
 //   - (non-empty, true): target restricts efforts to the returned allow-list
 //   - (empty, true):     target explicitly does not support independent effort
-//   - (nil, false):      no capability restriction was declared
+//   - (nil, false):      no capability restriction was declared (or probe was empty)
 func modelAllowedEfforts(model string, plugin *AgentPluginSpec, info *ModelInfo) (choices []string, declared bool) {
 	if plugin != nil && !plugin.supportsEffort() {
 		return []string{}, true
@@ -346,12 +347,17 @@ func modelAllowedEfforts(model string, plugin *AgentPluginSpec, info *ModelInfo)
 	explicitModel := strings.TrimSpace(model)
 
 	// 1) Per-model declaration in ModelInfo (dynamic or probed catalog).
+	// Align with frontend effortsFor(): when explicitModel is empty (engine
+	// default) and the matched default model entry carries an empty slice []
+	// (such as agy's suffixed default ID whose family efforts live in
+	// info.Efforts), fall through to catalog-level info.Efforts instead of
+	// falsely treating the default model as effort-disabled.
 	if info != nil {
 		lookup := explicitModel
 		if lookup == "" {
 			lookup = strings.TrimSpace(info.Default)
 		}
-		if m := findModelOpt(info.Models, lookup); m != nil && m.Efforts != nil {
+		if m := findModelOpt(info.Models, lookup); m != nil && m.Efforts != nil && (explicitModel != "" || len(m.Efforts) > 0) {
 			return m.Efforts, true
 		}
 		// For agy base-family models (e.g. "gemini-4-carbon"), recover the
@@ -378,7 +384,7 @@ func modelAllowedEfforts(model string, plugin *AgentPluginSpec, info *ModelInfo)
 		if lookup == "" {
 			lookup = strings.TrimSpace(plugin.DefaultModel)
 		}
-		if m := findPluginModel(plugin.Models, lookup); m != nil && m.Efforts != nil {
+		if m := findPluginModel(plugin.Models, lookup); m != nil && m.Efforts != nil && (explicitModel != "" || len(m.Efforts) > 0) {
 			return m.Efforts, true
 		}
 		if len(plugin.Efforts) > 0 {
@@ -391,11 +397,18 @@ func modelAllowedEfforts(model string, plugin *AgentPluginSpec, info *ModelInfo)
 		if len(info.Efforts) > 0 {
 			return info.Efforts, true
 		}
-		// info.Efforts is explicitly empty ([]): apply it when using the
-		// default model, when the requested model inherits info.Efforts, or
-		// when no model in the catalog supports effort. If an unlisted model
-		// was explicitly requested on an engine where other models DO support
-		// effort (e.g. Pi/Omp with a non-thinking default), treat as undeclared.
+		// An empty catalog with empty efforts (e.g. a failed or timed-out
+		// probe returning Models=[], Efforts=[]) indicates unknown capabilities,
+		// not that the target explicitly rejects all efforts.
+		if len(info.Models) == 0 {
+			return nil, false
+		}
+		// info.Efforts is explicitly empty ([]) on a populated catalog: apply
+		// it when using the default model, when the requested model inherits
+		// info.Efforts, or when no model in the catalog supports effort. If an
+		// unlisted model was explicitly requested on an engine where other
+		// models DO support effort (e.g. Pi/Omp with a non-thinking default),
+		// treat as undeclared.
 		if explicitModel == "" || findModelOpt(info.Models, explicitModel) != nil {
 			return []string{}, true
 		}

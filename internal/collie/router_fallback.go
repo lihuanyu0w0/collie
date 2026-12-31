@@ -19,7 +19,11 @@ const (
 	kvRouterFallbackKey        = "router_fallback"
 	kvRouterBlockedTriggersKey = "router_blocked_triggers"
 	quotaSwitchMaxOptions      = 3
-	quotaModelProbeTimeout     = 2500 * time.Millisecond
+)
+
+var quotaModelProbeTimeout = 2500 * time.Millisecond
+
+const (
 
 	// Bounded one-shot transcript tail extraction for 0-quota cold switches.
 	coldSwitchTranscriptReadMaxBytes = 1 << 20   // cap disk read to the trailing 1 MiB of a JSONL log
@@ -2387,6 +2391,10 @@ func (sp *Super) quickModelsForKind(ctx context.Context, webKind string) *ModelI
 		modelCache.Lock()
 		modelCache.m[cacheKey] = modelMark{at: time.Now(), info: info}
 		modelCache.Unlock()
+		return info
 	}
-	return info
+	if info != nil && len(info.Efforts) > 0 {
+		return info
+	}
+	return nil
 }

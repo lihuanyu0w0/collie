@@ -514,7 +514,7 @@ func looksLikeTodayRawError(raw string) bool {
 	if strings.HasPrefix(firstRaw, "{") && todayErrRawJSONRe.MatchString(prose) {
 		return true
 	}
-	if todayErrStructLeadRe.MatchString(firstRaw) || workerSummaryLeadRe.MatchString(firstRaw) || todayErrBareLeadRe.MatchString(firstRaw) || isTimeBudgetTimeoutError(firstRaw) {
+	if todayErrStructLeadRe.MatchString(firstRaw) || workerSummaryLeadRe.MatchString(firstRaw) || todayErrBareLeadRe.MatchString(firstRaw) || isTimeBudgetBareLead(firstRaw) {
 		return true
 	}
 	return false

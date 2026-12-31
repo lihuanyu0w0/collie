@@ -1732,6 +1732,11 @@ func TestWorkerErrorTimeBudgetNotMisclassifiedAsQuota(t *testing.T) {
 		"Error: request time budget exceeded",
 		"Error: request time budget limit reached",
 		"Error: request time budget: exhausted",
+		"time budget: limit reached",
+		"Error: request time budget: limit exceeded",
+		"time budget limit: reached",
+		"time budget (30s): limit reached",
+		"time budget：limit reached",
 		"Error: exceeded the request time budget",
 		"Error: exceeded your time budget",
 		"Error: out of time budget",
@@ -1781,6 +1786,8 @@ func TestWorkerErrorTimeBudgetNotMisclassifiedAsQuota(t *testing.T) {
 		"⚠ Error: request time budget exhausted",
 		"Error: deadline budget exhausted",
 		"Error: timeout budget exhausted",
+		"Error: time budget: limit reached",
+		"Error: request time budget: limit exceeded",
 	} {
 		werr := classifyWorkerAPIError(raw)
 		if !werr.Retryable || werr.Kind == engineFailQuota {
@@ -1801,6 +1808,34 @@ func TestWorkerErrorTimeBudgetNotMisclassifiedAsQuota(t *testing.T) {
 	}
 	if isTimeBudgetTimeoutError("The request time budget is 30s.") {
 		t.Error("isTimeBudgetTimeoutError false-positive on non-exhausted prose")
+	}
+
+	// looksLikeTodayRawError must anchor bare time-budget errors to line start
+	// so ordinary mid-line prose is never rewritten by todayFriendlyErrorStrict.
+	for _, raw := range []string{
+		"time budget exhausted",
+		"⚠ request time budget: limit reached",
+		"[error] deadline budget exhausted",
+		"时间预算已耗尽",
+	} {
+		if !looksLikeTodayRawError(raw) {
+			t.Errorf("looksLikeTodayRawError(%q) = false, want true", raw)
+		}
+		if kind, _ := todayFriendlyErrorStrict(raw); kind != "timeout" {
+			t.Errorf("todayFriendlyErrorStrict(%q) = %q, want timeout", raw, kind)
+		}
+	}
+	for _, prose := range []string{
+		"Our retry middleware handles time budget exhausted gracefully.",
+		"When request time budget exhausted occurs, retry later.",
+		"该服务遇到时间预算已耗尽时会自动降级。",
+	} {
+		if looksLikeTodayRawError(prose) {
+			t.Errorf("looksLikeTodayRawError(%q) = true, must stay false for mid-line prose", prose)
+		}
+		if kind, _ := todayFriendlyErrorStrict(prose); kind != "" {
+			t.Errorf("todayFriendlyErrorStrict(%q) = %q, want empty for prose", prose, kind)
+		}
 	}
 
 	// Real billing / quota budget exhaustion and HTTP 402 must remain detected.

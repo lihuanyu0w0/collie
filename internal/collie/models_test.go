@@ -1700,6 +1700,41 @@ func TestModelCapabilityEffortClamping(t *testing.T) {
 			t.Fatalf("agy base family max -> %q, want high", got)
 		}
 
+		// Agy default model (model == "") inherits catalog info.Efforts even
+		// though info.Default is a concrete suffixed ID with m.Efforts == [].
+		agyDefaultRaw := strings.Join([]string{
+			"gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+			"gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+			"gemini-4-carbon-high\tGemini 4 Carbon (High)",
+			"gemini-pro-orchestrator\tOrchestrator (Carbon)",
+		}, "\n")
+		agyDefaultInfo := &ModelInfo{Kind: "agy", Models: parseAgyModels(agyDefaultRaw)}
+		applyAgyModelCapabilities(agyDefaultInfo, "Gemini 4 Carbon (High)")
+		if choices, declared := modelAllowedEfforts("", nil, agyDefaultInfo); !declared || !reflect.DeepEqual(choices, []string{"low", "medium", "high"}) {
+			t.Fatalf("agy default modelAllowedEfforts = (%#v, %v), want ([low medium high], true)", choices, declared)
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "", "max", nil, agyDefaultInfo); got != "high" {
+			t.Fatalf("agy default model max -> %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "", "high", nil, agyDefaultInfo); got != "high" {
+			t.Fatalf("agy default model high -> %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "", "medium", nil, agyDefaultInfo); got != "medium" {
+			t.Fatalf("agy default model medium -> %q, want medium", got)
+		}
+		if got := resolveEffortWithCapabilities("agy", "", "max", nil, agyDefaultInfo, nil); got != "high" {
+			t.Fatalf("agy default model resolveEffortWithCapabilities(max) = %q, want high", got)
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "gemini-4-carbon-high", "high", nil, agyDefaultInfo); got != "" {
+			t.Fatalf("agy explicit suffixed model high -> %q, want empty", got)
+		}
+		// Agy orchestrator default has empty info.Efforts on a populated catalog -> clears effort.
+		agyOrchInfo := &ModelInfo{Kind: "agy", Models: parseAgyModels(agyDefaultRaw)}
+		applyAgyModelCapabilities(agyOrchInfo, "Orchestrator (Carbon)")
+		if got := fallbackRouterEffortWithCapabilities("agy", "", "high", nil, agyOrchInfo); got != "" {
+			t.Fatalf("agy orchestrator default high -> %q, want empty", got)
+		}
+
 		// Plugin with top-level and per-model effort lists.
 		plug := &AgentPluginSpec{
 			ID:             "demo-tui",
@@ -1846,6 +1881,19 @@ func TestModelCapabilityEffortClamping(t *testing.T) {
 		}
 		if got := fallbackRouterEffortWithCapabilities("pi", "custom/unlisted-thinking", "max", nil, piInfo); got != "max" {
 			t.Fatalf("pi unlisted explicit model max -> %q, want max", got)
+		}
+
+		// Empty probe result (len(Models)==0 && len(Efforts)==0, e.g. agy timeout/failure)
+		// must be treated as capability unknown (declared=false), never as effort unsupported.
+		emptyProbe := &ModelInfo{Kind: "agy", Models: []ModelOpt{}, Efforts: []string{}}
+		if choices, declared := modelAllowedEfforts("", nil, emptyProbe); declared || choices != nil {
+			t.Fatalf("empty probe modelAllowedEfforts = (%#v, %v), want (nil, false)", choices, declared)
+		}
+		if got := fallbackRouterEffortWithCapabilities("agy", "", "high", nil, emptyProbe); got != "high" {
+			t.Fatalf("empty probe agy default high -> %q, want high", got)
+		}
+		if got := resolveEffortWithCapabilities("agy", "", "high", nil, emptyProbe, nil); got != "high" {
+			t.Fatalf("empty probe resolveEffortWithCapabilities(high) = %q, want high", got)
 		}
 	})
 }
