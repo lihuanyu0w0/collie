@@ -53,7 +53,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
 		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID,
 		TopicReadFloor: sp.st.TopicReadFloor, TopicReadCursors: maps.Clone(sp.st.TopicReadCursors),
-		offWindowAcks: maps.Clone(sp.st.offWindowAcks), offWindowEntries: maps.Clone(sp.st.offWindowEntries), routerKV: maps.Clone(sp.st.routerKV),
+		offWindowAcks: maps.Clone(sp.st.offWindowAcks), offWindowEntries: cloneEntryMap(sp.st.offWindowEntries), routerKV: maps.Clone(sp.st.routerKV),
 	}
 	for i, e := range sp.st.Entries {
 		if e != nil {
@@ -353,6 +353,18 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 	sp.routerBlockedTriggers, sp.routerBlockedLoaded = next.routerBlockedTriggers, next.routerBlockedLoaded
 	sp.entryCache, sp.notifyBuf = next.entryCache, next.notifyBuf
 	sp.approvalLoaded, sp.approvalTokens = next.approvalLoaded, next.approvalTokens
+	// Clear deferred off-window entry/approval writes that this human commit just
+	// persisted durably so a subsequent sp.flush() cannot overwrite them with stale copies.
+	if len(sp.st.offWindowEntries) > 0 {
+		for id := range h.entries {
+			delete(sp.st.offWindowEntries, id)
+		}
+	}
+	if len(sp.st.pendingApprovalWrites) > 0 {
+		for tok := range h.approvals {
+			delete(sp.st.pendingApprovalWrites, tok)
+		}
+	}
 	if sp.saved != nil {
 		// Invalidate previously flushed values which this receipt overwrote.
 		for id := range h.entries {

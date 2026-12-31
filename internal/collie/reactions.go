@@ -555,13 +555,21 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 		}, nil
 	}
 
-	// Copy-on-write so any concurrent JSON marshaling of a previous superView snapshot stays race-free.
-	cp := *target
+	// Deep-copy before unlocking so concurrent in-place mutations on *target
+	// (e.g. dismiss, supersede, silent_ack) cannot race with SQLite marshaling.
+	cp := *cloneEntry(target)
 	cp.Reactions = next
 	cp.Claps = 0
 	cp.Downvoted = false
 	cp.SilentAck = nextSilentAck
+	origTopic := target.Topic
 	origSilentAck := target.SilentAck
+	silentAckChanged := nextSilentAck != origSilentAck
+	var origPick *DecisionPick
+	if target.Pick != nil {
+		pk := *target.Pick
+		origPick = &pk
+	}
 	origPtr := target
 	prevOffEntry := sp.st.offWindowEntries[id]
 	pinned := sp.pinnedSetLocked()
@@ -569,6 +577,7 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	writeFn := sp.reactWriteFn
 
 	if db == nil && writeFn == nil {
+		cp.feishuOriginChain = slices.Clone(target.feishuOriginChain)
 		sp.dirty = true
 		if memIdx >= 0 {
 			sp.st.Entries[memIdx] = &cp
@@ -605,35 +614,45 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 
 	sp.mu.Lock()
 	muLocked = true
-	// Re-locate entry under sp.mu and preserve any concurrent non-reaction edits
-	// (such as Topic backbind or Pick) that landed while sp.mu was released.
+	// Always merge onto a deep copy of the live entry so concurrent in-place
+	// mutations on *origPtr (dismiss, DismissAll, markCardSupersededLocked,
+	// stageSilentAckLocked) and copy-on-write edits (Topic backbind) are never
+	// clobbered when sp.mu is re-acquired.
+	mergeLiveEntry := func(cur *Entry) (*Entry, bool) {
+		merged := cloneEntry(cur)
+		merged.feishuOriginChain = slices.Clone(cur.feishuOriginChain)
+		merged.Reactions = next
+		merged.Claps = 0
+		merged.Downvoted = false
+		if silentAckChanged {
+			merged.SilentAck = nextSilentAck
+		}
+		concurrentEdit := cur != origPtr ||
+			cur.Topic != origTopic ||
+			cur.SilentAck != origSilentAck ||
+			!decisionPickEqual(cur.Pick, origPick)
+		return merged, concurrentEdit
+	}
+
 	published := &cp
 	curIdx := -1
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		if sp.st.Entries[i] != nil && sp.st.Entries[i].ID == id {
 			curIdx = i
-			if cur := sp.st.Entries[i]; cur != origPtr {
-				merged := *cur
-				merged.Reactions = next
-				merged.Claps = 0
-				merged.Downvoted = false
-				merged.SilentAck = nextSilentAck
-				published = &merged
+			merged, concurrentEdit := mergeLiveEntry(sp.st.Entries[i])
+			published = merged
+			sp.st.Entries[i] = published
+			if concurrentEdit {
 				sp.markDirtyLocked()
 			}
-			sp.st.Entries[i] = published
 			break
 		}
 	}
 	if curIdx < 0 && sp.st.offWindowEntries != nil {
 		if curOff := sp.st.offWindowEntries[id]; curOff != nil {
-			if curOff != prevOffEntry {
-				merged := *curOff
-				merged.Reactions = next
-				merged.Claps = 0
-				merged.Downvoted = false
-				merged.SilentAck = nextSilentAck
-				published = &merged
+			merged, concurrentEdit := mergeLiveEntry(curOff)
+			published = merged
+			if concurrentEdit || curOff != prevOffEntry {
 				sp.st.offWindowEntries[id] = published
 				sp.markDirtyLocked()
 			} else {
@@ -641,9 +660,11 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 			}
 		}
 	}
-	if _, pending := sp.st.offWindowAcks[id]; pending {
-		sp.st.offWindowAcks[id] = nextSilentAck
-		sp.markDirtyLocked()
+	if silentAckChanged {
+		if _, pending := sp.st.offWindowAcks[id]; pending {
+			sp.st.offWindowAcks[id] = nextSilentAck
+			sp.markDirtyLocked()
+		}
 	}
 	if sp.entryCache != nil {
 		if _, ok := sp.entryCache[id]; ok {
@@ -657,9 +678,20 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	return ReactEntryResult{
 		EntryID:   id,
 		Reactions: cloneEntryReactions(next),
-		SilentAck: nextSilentAck,
+		SilentAck: published.SilentAck,
 		Claps:     reactionsClapCount(next),
 		Downvoted: reactionsDownvoted(next),
 		Changed:   true,
 	}, nil
+}
+
+func decisionPickEqual(a, b *DecisionPick) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.State == b.State &&
+		a.Text == b.Text &&
+		a.At.Equal(b.At) &&
+		a.InPlace == b.InPlace &&
+		a.By == b.By
 }

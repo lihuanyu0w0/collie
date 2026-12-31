@@ -1508,6 +1508,270 @@ func TestReactApprovalOffWindowAndHumanIngestDecoupledFromPrimaryDB(t *testing.T
 	})
 }
 
+func TestReactEntryPreservesConcurrentInPlacePickAndSilentAck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("in_place_dismiss_pick_on_same_pointer_not_resurrected_after_react", func(t *testing.T) {
+		t.Parallel()
+		_, sp, _ := newFlushUnlockTestEnv(t)
+
+		now := time.Now().Truncate(time.Second)
+		card := &Entry{
+			ID:      "e1",
+			Role:    "collie",
+			Thread:  mainThread,
+			Text:    "Confirm action?",
+			Options: []string{"Approve", "Cancel"},
+			At:      now,
+		}
+		sp.mu.Lock()
+		sp.st.Entries = []*Entry{card}
+		sp.st.Seq = 1
+		sp.trackPendingLocked("e1")
+		sp.changedLocked()
+		sp.mu.Unlock()
+		if err := sp.flushErr(); err != nil {
+			t.Fatalf("initial flush: %v", err)
+		}
+
+		writeEntered := make(chan struct{})
+		writeRelease := make(chan struct{})
+		sp.reactWriteFn = func(db *sql.DB, e *Entry, pinned map[string]bool) error {
+			close(writeEntered)
+			<-writeRelease
+			return upsertEntryPinned(db, e, pinned)
+		}
+
+		resCh := make(chan error, 1)
+		go func() {
+			_, err := sp.ReactEntry(ReactEntryOpts{Target: "e1", Kind: ReactionClap, By: ReactionByYou})
+			resCh <- err
+		}()
+		select {
+		case <-writeEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for ReactEntry to enter SQLite write")
+		}
+
+		// Mutate *card IN PLACE (same pointer, matching dismiss / DismissAll /
+		// markCardSupersededLocked) while ReactEntry holds flushMu and has unlocked sp.mu.
+		sp.mu.Lock()
+		livePtr := sp.st.Entries[0]
+		if livePtr != card {
+			sp.mu.Unlock()
+			t.Fatal("expected same *Entry pointer in sp.st.Entries[0]")
+		}
+		livePtr.Pick = &DecisionPick{State: "dismissed", At: now.Add(time.Second)}
+		sp.st.Dismissed["e1"] = true
+		sp.untrackPendingLocked("e1")
+		sp.mu.Unlock()
+
+		close(writeRelease)
+		if err := <-resCh; err != nil {
+			t.Fatalf("ReactEntry: %v", err)
+		}
+
+		sp.mu.Lock()
+		inMem := sp.st.Entries[0]
+		dirty := sp.dirty
+		sp.mu.Unlock()
+		if inMem.Pick == nil || inMem.Pick.State != "dismissed" {
+			t.Fatalf("ReactEntry resurrected dismissed card in memory: pick=%+v", inMem.Pick)
+		}
+		if inMem.clapCount() != 1 {
+			t.Fatalf("ReactEntry clap count = %d, want 1", inMem.clapCount())
+		}
+		if !dirty {
+			t.Fatal("expected sp.dirty=true so subsequent flush persists merged Pick + Reaction")
+		}
+
+		if err := sp.flushErr(); err != nil {
+			t.Fatalf("flush merged entry: %v", err)
+		}
+		got := loadEntryByID(sp.db, "e1")
+		if got == nil || got.Pick == nil || got.Pick.State != "dismissed" || got.clapCount() != 1 {
+			t.Fatalf("SQLite e1 after flush = %+v, want Pick.State=dismissed and claps=1", got)
+		}
+	})
+
+	t.Run("in_place_silent_ack_not_clobbered_by_unrelated_reaction", func(t *testing.T) {
+		t.Parallel()
+		_, sp, _ := newFlushUnlockTestEnv(t)
+
+		now := time.Now().Truncate(time.Second)
+		entry := &Entry{
+			ID:     "e2",
+			Role:   "collie",
+			Thread: mainThread,
+			Text:   "Ack target",
+			At:     now,
+		}
+		sp.mu.Lock()
+		sp.st.Entries = []*Entry{entry}
+		sp.st.Seq = 2
+		sp.changedLocked()
+		sp.mu.Unlock()
+		if err := sp.flushErr(); err != nil {
+			t.Fatalf("initial flush: %v", err)
+		}
+
+		writeEntered := make(chan struct{})
+		writeRelease := make(chan struct{})
+		sp.reactWriteFn = func(db *sql.DB, e *Entry, pinned map[string]bool) error {
+			close(writeEntered)
+			<-writeRelease
+			return upsertEntryPinned(db, e, pinned)
+		}
+
+		type reactOut struct {
+			res ReactEntryResult
+			err error
+		}
+		resCh := make(chan reactOut, 1)
+		go func() {
+			r, err := sp.ReactEntry(ReactEntryOpts{Target: "e2", Kind: ReactionClap, By: ReactionByYou})
+			resCh <- reactOut{res: r, err: err}
+		}()
+		select {
+		case <-writeEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for ReactEntry to enter SQLite write")
+		}
+
+		// Concurrently stage SilentAck=true IN PLACE on the same *Entry pointer.
+		sp.mu.Lock()
+		sp.stageSilentAckLocked(sp.st.Entries[0], true)
+		sp.mu.Unlock()
+
+		close(writeRelease)
+		out := <-resCh
+		if out.err != nil {
+			t.Fatalf("ReactEntry: %v", out.err)
+		}
+		if !out.res.SilentAck {
+			t.Fatalf("ReactEntryResult.SilentAck = false, want true (concurrent SilentAck clobbered)")
+		}
+		sp.mu.Lock()
+		inMem := sp.st.Entries[0]
+		sp.mu.Unlock()
+		if !inMem.SilentAck || inMem.clapCount() != 1 {
+			t.Fatalf("live e2 = (SilentAck=%v claps=%d), want (true, 1)", inMem.SilentAck, inMem.clapCount())
+		}
+
+		if err := sp.flushErr(); err != nil {
+			t.Fatalf("flush merged silent_ack + reaction: %v", err)
+		}
+		got := loadEntryByID(sp.db, "e2")
+		if got == nil || !got.SilentAck || got.clapCount() != 1 {
+			t.Fatalf("SQLite e2 after flush = %+v, want SilentAck=true and claps=1", got)
+		}
+	})
+}
+
+func TestHumanCommitClearsStaleOffWindowEntryAndApprovalWritesBeforeFlush(t *testing.T) {
+	t.Parallel()
+	_, sp, _ := newFlushUnlockTestEnv(t)
+
+	now := time.Now().Truncate(time.Second)
+	coldCard := &Entry{
+		ID:      "e10",
+		Role:    "collie",
+		Thread:  mainThread,
+		Text:    "Cold option card",
+		Options: []string{"Approve", "Cancel"},
+		At:      now.Add(-2 * time.Hour),
+	}
+	if err := upsertEntryPinned(sp.db, coldCard, nil); err != nil {
+		t.Fatalf("seed coldCard: %v", err)
+	}
+	tokRec := &approvalToken{
+		Token:     "apv_cold_human_1",
+		EntryID:   "e10",
+		Thread:    mainThread,
+		Action:    "github_comment",
+		Target:    "org/repo#10",
+		Options:   []string{"Approve", "Cancel"},
+		Status:    approvalStatusPending,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+	if err := writeApprovalToken(sp.db, tokRec); err != nil {
+		t.Fatalf("seed approval token: %v", err)
+	}
+
+	// 1) Queue an unflushed off-window bind (Pick=nil) and a deferred approval write.
+	sp.mu.Lock()
+	sp.st.Seq = 20
+	if !sp.bindEntryTopicLocked("e10", "Cold Bound Topic") {
+		sp.mu.Unlock()
+		t.Fatal("bindEntryTopicLocked failed for coldCard")
+	}
+	sp.queueApprovalTokenWriteLocked(cloneApprovalToken(tokRec))
+	if sp.st.offWindowEntries["e10"] == nil || sp.st.pendingApprovalWrites["apv_cold_human_1"] == nil {
+		sp.mu.Unlock()
+		t.Fatal("expected pending offWindowEntries and pendingApprovalWrites before human commit")
+	}
+	sp.mu.Unlock()
+
+	// 2) Before sp.flush() runs, commit a human pick + approval activation via human_ingest.
+	unlock := sp.lockHumanWrite()
+	next := sp.stageHumanWriteLocked()
+	pickTarget := next.findEntryLocked("e10")
+	if pickTarget == nil {
+		unlock()
+		t.Fatal("staged findEntryLocked(e10) returned nil")
+	}
+	if pickTarget.Topic != "Cold Bound Topic" {
+		unlock()
+		t.Fatalf("staged cold entry topic = %q, want Cold Bound Topic", pickTarget.Topic)
+	}
+	pickTarget.Pick = &DecisionPick{State: "picked", Text: "Approve", At: now}
+	// Verify stageHumanWriteLocked deep-cloned offWindowEntries (live still Pick=nil pre-commit).
+	if sp.st.offWindowEntries["e10"].Pick != nil {
+		unlock()
+		t.Fatal("stageHumanWriteLocked aliased live sp.st.offWindowEntries pointer")
+	}
+	next.persistEntryMutationLocked(pickTarget)
+	tok, ok := next.activateApprovalOnPickLocked("e10", "Approve", "t21", now)
+	if !ok || tok != "apv_cold_human_1" {
+		unlock()
+		t.Fatalf("activateApprovalOnPickLocked = (%q, %v), want (apv_cold_human_1, true)", tok, ok)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	committed, err := sp.commitHumanWriteLocked(ctx, next, humanKey{})
+	cancel()
+	if err != nil || !committed {
+		unlock()
+		t.Fatalf("commitHumanWriteLocked = (%v, %v)", committed, err)
+	}
+	if _, stillQueued := sp.st.offWindowEntries["e10"]; stillQueued {
+		unlock()
+		t.Fatal("commitHumanWriteLocked left stale e10 in sp.st.offWindowEntries")
+	}
+	if _, stillQueued := sp.st.pendingApprovalWrites["apv_cold_human_1"]; stillQueued {
+		unlock()
+		t.Fatal("commitHumanWriteLocked left stale apv_cold_human_1 in sp.st.pendingApprovalWrites")
+	}
+	unlock()
+
+	// 3) Run a subsequent sp.flushErr(); it must NOT overwrite the committed Pick or Active token.
+	sp.mu.Lock()
+	sp.markDirtyLocked()
+	sp.mu.Unlock()
+	if err := sp.flushErr(); err != nil {
+		t.Fatalf("subsequent flushErr: %v", err)
+	}
+
+	gotEntry := loadEntryByID(sp.db, "e10")
+	if gotEntry == nil || gotEntry.Topic != "Cold Bound Topic" || gotEntry.Pick == nil || gotEntry.Pick.State != "picked" || gotEntry.Pick.Text != "Approve" {
+		t.Fatalf("SQLite e10 after flush = %+v, want Topic='Cold Bound Topic' and Pick=(picked, Approve)", gotEntry)
+	}
+	gotTok := loadApprovalTokenByToken(sp.db, "apv_cold_human_1")
+	if gotTok == nil || gotTok.Status != approvalStatusActive {
+		t.Fatalf("SQLite approval token after flush = %+v, want status=active", gotTok)
+	}
+}
+
 func TestBackfillMentionedBareWorkersConcurrentWithFlushRaceFree(t *testing.T) {
 	t.Parallel()
 	_, sp, _ := newFlushUnlockTestEnv(t)
