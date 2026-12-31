@@ -47,6 +47,9 @@
       setA("aria-label", ov && want ? tx("side.primaryNav", "主导航") : null);
     }
     appEl.classList.toggle("side-overlay-open", want);
+    if (want && view === "collie" && (notesOpen || sidePaneOverlay) && !opts.fromNotebook && typeof _onSideOverlayOpenCloseNotebook === "function") {
+      _onSideOverlayOpenCloseNotebook({ immediate: !!opts.immediate });
+    }
     if (want && booted && !document.hidden) setTimeout(() => { if (booted && !document.hidden && sideOverlayOpen) loadExternal({ minIntervalMs: 12000 }); }, 0);
     if (!want && typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (!want && typeof closeHubSwitchPop === "function") closeHubSwitchPop();
@@ -637,8 +640,10 @@
       if (document.hidden) return true;
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
-      const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
+      const dockedNotes = typeof isDockedNotesViewport === "function"
+        ? isDockedNotesViewport()
+        : (typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true);
+      return (!dockedNotes && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
         || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
     },
     isMainObscuredForRead(allowSide = false) {
@@ -652,7 +657,8 @@
         if (activeWorkerKey && typeof closeWorkerDrawer === "function") closeWorkerDrawer({ immediate: true });
         if (($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") closeFilePane({ immediate: true });
       }
-      if (notesOpen) this.clearNotesOverlay({ sync: true });
+      const dockedNotes = typeof isDockedNotesViewport === "function" && isDockedNotesViewport();
+      if (notesOpen && !dockedNotes) this.clearNotesOverlay({ sync: true });
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");

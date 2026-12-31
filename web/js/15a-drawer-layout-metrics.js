@@ -10,6 +10,7 @@
   let drawerLeftSlot = normalizeDrawerLeftSlot(store.get("drawerLeftSlot", "notes"));
   let sidebarAutoCollapsedByNotes = false;
   var _onSideExpandCloseNotebook = null;
+  var _onSideOverlayOpenCloseNotebook = null;
   var _onSideCollapseRecallNotebook = null;
   var _canRecallLeftNotes = null;
   function setDrawerLeftSlot(next) {

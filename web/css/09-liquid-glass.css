@@ -780,8 +780,8 @@
     .notepane .np-ref { border-top-color: var(--glass-rim); }
     .notepane > .np-inner::after { border-radius: 0 0 17px 17px; }
   }
-  /* iPad & overlay-drawer Notebook sheet (>=761px, <1280px or touch tablet): floating rounded thick-frosted glass */
-  @media (min-width: 761px) and (max-width: 1279px), (min-width: 761px) and (hover: none), (min-width: 761px) and (pointer: coarse) {
+  /* Narrow desktop & large touch tablet (>=1001px, <1280px or touch tablet): floating rounded thick-frosted glass */
+  @media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse) {
     #notes-pane.notepane,
     #notes-pane.notepane:not(.is-hidden),
     #notes-pane.notepane.is-expanded {
@@ -891,6 +891,22 @@
       border-top-color: var(--glass-side-sep);
     }
   }
+  @media (min-width: 761px) and (max-width: 1000px) {
+    #notes-pane.notepane,
+    #notes-pane.notepane:not(.is-hidden),
+    #notes-pane.notepane.is-expanded {
+      background: var(--bg);
+      border-left-color: var(--glass-side-edge);
+      box-shadow: none;
+    }
+    #notes-pane.notepane .np-head {
+      background: transparent;
+      border-bottom-color: var(--glass-side-sep);
+    }
+    #notes-pane.notepane .np-ref {
+      border-top-color: var(--glass-side-sep);
+    }
+  }
 }
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
@@ -937,6 +953,11 @@
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
   .side-drawer { border-left-color: var(--line); }
+  @media (min-width: 761px) and (max-width: 1000px) {
+    #notes-pane.notepane { border-left-color: var(--line); }
+    #notes-pane.notepane .np-head { border-bottom-color: var(--line); }
+    #notes-pane.notepane .np-ref { border-top-color: var(--line); }
+  }
   .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
   .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }

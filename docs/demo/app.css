@@ -1491,7 +1491,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   .app > .main { height: 100%; }
   .app > .main, .side-drawer { padding-top: var(--kb-top, 0px); padding-bottom: var(--kb-inset, 0px); }
 }
-@media (min-width: 761px) and (max-width: 1279px), (min-width: 761px) and (hover: none), (min-width: 761px) and (pointer: coarse) {
+@media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse) {
   .notepane { padding-top: var(--kb-top, 0px); padding-bottom: var(--kb-inset, 0px); }
 }
 @media (max-width: 760px) {
@@ -23486,8 +23486,90 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-wk-sub.is-exp,
   .notepane .th-wk-toggle { min-block-size: 34px; }
 }
+/* Mid-width / half-screen & iPad (761-1000px): unmasked right-docked 1px hairline rail pushing main conversation */
+@keyframes np-mid-dock-in {
+  from { opacity: 0; transform: translate3d(12px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  #v-collie {
+    --notes-mid-w: clamp(272px, calc(196px + 10vw), 296px);
+    grid-template-columns: minmax(0, 1fr) 0px;
+  }
+  #v-collie.has-notes {
+    grid-template-columns: minmax(0, 1fr) var(--notes-mid-w);
+  }
+  #v-collie.has-notes:not(.is-parked),
+  #v-collie.is-notes-closing:not(.is-parked) {
+    contain: layout style;
+    z-index: 1;
+  }
+  .notes-scrim {
+    display: none !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded {
+    grid-column: 2 / 3;
+    grid-row: 1 / 4;
+    position: relative;
+    inset: auto;
+    z-index: 4;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-radius: 0;
+    border: 0;
+    border-left: 1px solid var(--line);
+    --np-bg: var(--bg);
+    --bg-2: inherit;
+    --bg-3: inherit;
+    background: var(--bg);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    isolation: auto;
+    contain: layout style;
+    overflow: hidden;
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition: none;
+  }
+  #notes-pane.notepane.is-hidden {
+    width: 0;
+    border-left-width: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: none;
+    transition: none;
+  }
+  #notes-pane.notepane .np-head {
+    min-height: calc(var(--head-h) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right, 0px)) 0 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  #notes-pane.notepane .np-body,
+  #notes-pane.notepane.is-expanded .np-body {
+    padding: 10px max(14px, env(safe-area-inset-right, 0px)) 18px 14px;
+  }
+  #notes-pane.notepane .np-plan-cue { max-width: 82px; }
+  @media (prefers-reduced-motion: no-preference) {
+    #v-collie.has-notes:not(.no-notes-anim) #notes-pane.notepane:not(.is-hidden) > .np-inner {
+      animation: np-mid-dock-in 180ms var(--np-ease);
+    }
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
+  .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
   .np-handle-pill, .np-sec-panel.is-mode-entering, .is-np-reveal, .np-skel-bar, .np-slash-tab,
   #v-collie .thread, #v-collie .working-row, #v-collie .composer,
   .np-fold, .np-fold > .np-fold-inner,
@@ -34620,8 +34702,8 @@ html.is-composer-focus #super-thread .tl-spin::after {
     .notepane .np-ref { border-top-color: var(--glass-rim); }
     .notepane > .np-inner::after { border-radius: 0 0 17px 17px; }
   }
-  /* iPad & overlay-drawer Notebook sheet (>=761px, <1280px or touch tablet): floating rounded thick-frosted glass */
-  @media (min-width: 761px) and (max-width: 1279px), (min-width: 761px) and (hover: none), (min-width: 761px) and (pointer: coarse) {
+  /* Narrow desktop & large touch tablet (>=1001px, <1280px or touch tablet): floating rounded thick-frosted glass */
+  @media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse) {
     #notes-pane.notepane,
     #notes-pane.notepane:not(.is-hidden),
     #notes-pane.notepane.is-expanded {
@@ -34731,6 +34813,22 @@ html.is-composer-focus #super-thread .tl-spin::after {
       border-top-color: var(--glass-side-sep);
     }
   }
+  @media (min-width: 761px) and (max-width: 1000px) {
+    #notes-pane.notepane,
+    #notes-pane.notepane:not(.is-hidden),
+    #notes-pane.notepane.is-expanded {
+      background: var(--bg);
+      border-left-color: var(--glass-side-edge);
+      box-shadow: none;
+    }
+    #notes-pane.notepane .np-head {
+      background: transparent;
+      border-bottom-color: var(--glass-side-sep);
+    }
+    #notes-pane.notepane .np-ref {
+      border-top-color: var(--glass-side-sep);
+    }
+  }
 }
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
@@ -34777,6 +34875,11 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
   .side-drawer { border-left-color: var(--line); }
+  @media (min-width: 761px) and (max-width: 1000px) {
+    #notes-pane.notepane { border-left-color: var(--line); }
+    #notes-pane.notepane .np-head { border-bottom-color: var(--line); }
+    #notes-pane.notepane .np-ref { border-top-color: var(--line); }
+  }
   .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
   .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }

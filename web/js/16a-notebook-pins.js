@@ -108,7 +108,7 @@
     syncNotebookPinCurrentMark();
     clearTimeout(_npPinJumpTimer);
     _npPinJumpTimer = 0;
-    if (!isWideNotesViewport()) {
+    if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) {
       if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
       DrawerShell.clearNotesOverlay({ force: true, sync: true });
       const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
