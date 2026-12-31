@@ -703,7 +703,7 @@
     const rootId = item.dataset.thPick, rowTopic = topicDisp(item.dataset.thTopic || "");
     if (activeThreadRoot && ((rootId && rootId === activeThreadRoot) || (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
     if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false, ...(fromMobHomeNotes ? { immediate: true } : {}) }); return; }
-    const latestId = item.dataset.thLatest || "", coexist = typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport();
+    const latestId = item.dataset.thLatest || "", coexist = isWideNotesViewport();
     if (!coexist) DrawerShell.clearNotesOverlay({ sync: true, immediate: fromMobHomeNotes });
     enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(fromMobHomeNotes ? { immediate: true } : {}), ...(coexist ? { focusInput: false } : {}) });
   }
@@ -2812,7 +2812,7 @@
     const lruRec = tsLRUGet("", topic, savedAnchorId);
     if (lruRec) {
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true, immediate: !!opts.immediate });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: !!opts.immediate });
       enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: !!opts.immediate });
       return;
     }
@@ -2822,7 +2822,7 @@
       const targetRoot = localMatch?.root_id || `topic:${topic}`;
       const targetAnchor = localMatch?.latest_id || localMatch?.root_id || targetRoot;
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true, immediate: true });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: true });
       enterTopicFilter(targetRoot, "", targetAnchor, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: true });
       return;
     }
@@ -2841,7 +2841,7 @@
       if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true }); return; }
       const departSnap = clearPendingTopicSwitch({ skipScrollRestore: true });
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
       commitStagedTopic(staged, "", staged.topic.latest_id, topic, { defaultBottom: true, skipHash: !!opts.skipHash, ...(departSnap ? { _departSnap: departSnap } : null) }, prev);
     } catch (err) {
       if (!stillCur()) return;
@@ -3181,6 +3181,7 @@
     if (had && opts.restoreFocus) _focusStageRenameTarget(prev, opts.nextTopic || "");
   }
   function cancelNotesTopicRename(opts = {}) {
+    if (!opts.preserveDraft && typeof _nbDropdownRenameDraft !== "undefined") _nbDropdownRenameDraft = null;
     const st = nbRenameState;
     if (!st) return;
     nbRenameState = null;
@@ -3411,7 +3412,7 @@
     if (appEl?.classList?.contains?.("has-worker") || appEl?.classList?.contains?.("has-file")) return false;
     const fv = $("#file-view");
     if (fv && !fv.hidden) return false;
-    if (notesOpen && typeof isDockedNotesViewport === "function" && !isDockedNotesViewport()) return false;
+    if (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport()) return false;
     const openDlg = document.querySelector?.("dialog[open]");
     if (openDlg && (openDlg.open || openDlg.hasAttribute?.("open"))) return false;
     return true;

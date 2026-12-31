@@ -499,7 +499,6 @@
     min-width: 40px;
     justify-content: center;
   }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts:has(> #open-notes-btn.is-card-open) { padding: 0 3px; gap: 0; }
   #v-collie.is-mob-home-bar #open-today-btn { display: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn {
     position: relative;
@@ -528,7 +527,6 @@
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn:where(:active, .on) { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot { position: static; width: 5.5px; height: 5.5px; margin: 0; box-shadow: none; flex: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot.is-unread-only { width: 4.5px; height: 4.5px; }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 150ms var(--glass-ease-out), transform 150ms var(--glass-ease-out), visibility 0ms linear 150ms; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered).no-notes-anim #open-notes-btn { transition: none; }
   #v-collie.is-mob-home-bar #super-search-btn {
     width: 32px;

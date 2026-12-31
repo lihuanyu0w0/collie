@@ -923,7 +923,7 @@
     if (typeof devRename !== "undefined" && devRename?.key) return true;
     if (activeWorkerKey && $("#worker-drawer") && !$("#worker-drawer").hidden) return true;
     if ($("#file-view") && !$("#file-view").hidden) return true;
-    if (notesOpen && (typeof isDockedNotesViewport === "function" ? !isDockedNotesViewport() : (typeof isWideNotesViewport === "function" && !isWideNotesViewport()))) return true;
+    if (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport()) return true;
     return false;
   }
 

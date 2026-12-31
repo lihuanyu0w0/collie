@@ -1219,10 +1219,93 @@ html.is-idle .np-skel-bar { animation: none; }
   }
 }
 
-/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
+/* Mid-width & mobile (<= 1000px): unified top-right dropdown floating card anchored below #open-notes-btn */
+@media (max-width: 1000px) {
+  #v-collie.has-notes:not(.is-parked),
+  #v-collie.is-notes-closing:not(.is-parked) {
+    contain: style;
+    z-index: 1;
+  }
+  .notes-scrim {
+    display: none !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded {
+    position: fixed;
+    top: var(--np-drop-top, calc(var(--collie-top-h, var(--head-h, 60px)) + 4px));
+    right: var(--np-drop-right, max(12px, env(safe-area-inset-right, 0px)));
+    left: auto;
+    bottom: auto;
+    z-index: var(--z-header-pop);
+    width: min(380px, calc(100vw - 24px));
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+    height: auto;
+    min-height: 0;
+    max-height: min(
+      72dvh,
+      560px,
+      calc(var(--vh, 100dvh) - var(--np-drop-top, calc(var(--collie-top-h, var(--head-h, 60px)) + 4px)) - var(--kb-inset, 0px) - max(12px, env(safe-area-inset-bottom, 0px)))
+    );
+    padding-top: 0;
+    padding-bottom: 0;
+    border-radius: 16px;
+    border: 1px solid var(--pin-list-line);
+    --np-bg: var(--pin-list-bg);
+    --bg-2: inherit;
+    --bg-3: inherit;
+    background: var(--pin-list-bg);
+    box-shadow: var(--pin-list-shadow);
+    contain: layout style;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    cursor: default;
+    transform-origin: top right;
+    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 180ms var(--glass-ease-in),
+      transform 180ms var(--glass-ease-in),
+      visibility 0ms,
+      content-visibility 0ms allow-discrete;
+  }
+  #notes-pane.notepane.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, -6px, 0) scale(.985);
+    pointer-events: none;
+    transition:
+      opacity 130ms var(--glass-ease-out),
+      transform 130ms var(--glass-ease-out),
+      visibility 0ms linear 130ms,
+      content-visibility 0ms linear 130ms allow-discrete;
+  }
+  #notes-pane.notepane > .np-inner {
+    max-height: inherit;
+  }
+  #notes-pane.notepane .np-handle { display: none; }
+  #notes-pane.notepane .np-head {
+    height: auto;
+    min-height: 44px;
+    padding: 10px 10px 9px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  #notes-pane.notepane .np-body,
+  #notes-pane.notepane.is-expanded .np-body {
+    scrollbar-gutter: auto;
+    padding: 10px 14px 14px;
+  }
+  #notes-pane.notepane .np-plan-cue { max-width: 110px; }
+}
+
+/* Mobile (<= 760px): symmetric 12px horizontal margins matching top-left Collie dropdown */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
-  /* When opened directly from Mobile Home, keep Home visible under the scrim and never expose main chat behind or before the sheet. */
+  /* When opened directly from Mobile Home, keep Home visible beneath the floating card. */
   body.show-main.is-mob-home-notes .side {
     z-index: 1;
     display: flex;
@@ -1238,72 +1321,13 @@ html.is-idle .np-skel-bar { animation: none; }
     visibility: hidden;
     pointer-events: none;
   }
-  .notes-scrim {
-    background: rgba(10, 10, 12, .38);
-    transition: opacity var(--sheet-dismiss-dur, 230ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1));
-  }
-  #v-collie.has-notes .notes-scrim {
-    transition: opacity 320ms var(--np-ease);
-  }
-  :root[data-theme="dark"] .notes-scrim { background: rgba(0, 0, 0, .62); }
-  .notepane,
-  .notepane:not(.is-hidden),
-  .notepane.is-expanded {
-    position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: var(--z-sheet);
-    width: 100%; max-width: 100%; max-height: none;
-    height: min(calc(var(--vh) * 0.92), calc(var(--vh) - max(36px, env(safe-area-inset-top) + 10px)));
-    border: 0; border-top: 1px solid var(--line-2); border-radius: 20px 20px 0 0;
-    background: var(--bg);
-    box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);
-    contain: layout style;
-    overscroll-behavior: contain;
-    cursor: default;
-    transform-origin: center bottom;
-    opacity: 1; visibility: visible;
-    transform: translate3d(0, 0, 0);
-    will-change: auto;
-    transition: transform 350ms var(--np-ease), visibility 0ms, content-visibility 0ms allow-discrete;
-  }
-  :root[data-theme="dark"] .notepane,
-  :root[data-theme="dark"] .notepane.is-expanded {
-    --np-bg: var(--bg);
-    --bg-2: #151518;
-    --bg-3: #1b1b1f;
-    background: var(--bg);
-    border-color: var(--line-2);
-    box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
-  }
-  .notepane.is-hidden {
-    opacity: 1; visibility: hidden;
-    transform: translate3d(0, 100%, 0);
-    pointer-events: none;
-    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms), content-visibility 0ms linear var(--sheet-dismiss-dur, 240ms) allow-discrete;
-  }
-  .notepane.is-drag-dismissing {
-    pointer-events: none;
-    will-change: transform;
-  }
-  .notepane.is-hidden .np-body { opacity: 0; }
-  .notepane .np-body { opacity: 1; transition: opacity 180ms var(--np-ease-close); }
-  .notepane:not(.is-hidden) .np-body { opacity: 1; transition: opacity 280ms var(--np-ease); }
-  .notepane.is-dragging .np-body { opacity: 1; transition: none !important; }
-  .notepane.is-dragging,
-  .notepane.is-dragging:not(.is-hidden),
-  .notepane.is-dragging.is-expanded { transition: none !important; animation: none !important; will-change: transform; }
-  .notes-scrim.is-dragging { transition: none !important; will-change: opacity; }
-  .np-handle {
-    display: flex; align-items: center; justify-content: center; flex: none;
-    width: 100%; height: 24px; padding: 8px 0 4px;
-    border: 0; background: transparent; touch-action: none; cursor: grab;
-  }
-  .np-handle:focus-visible { outline: none; }
-  .np-handle:focus-visible .np-handle-pill,
-  .np-handle:active .np-handle-pill,
-  .notepane.is-dragging .np-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }
-  .notepane .np-head {
-    gap: 10px;
-    padding: 2px 10px 10px 16px; height: auto; min-height: 46px; padding-top: 2px;
-    touch-action: none;
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    width: auto;
+    max-width: calc(100vw - 24px);
   }
   .notepane .np-title { font-size: 14.5px; }
   .notepane .np-sub { font-size: 12px; }
@@ -1313,11 +1337,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-slash-tab { min-block-size: 28px; padding: 4px 0; margin: 0; font-size: 13.5px; }
   .notepane .np-slash-sep { font-size: 11.5px; }
   .notepane .np-tab-cnt { font-size: 11.5px; }
-  .notepane .np-body,
-  .notepane.is-expanded .np-body {
-    scrollbar-gutter: auto;
-    padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left, 0px));
-  }
   .notepane .np-item-title, .notepane .np-file-title { font-size: 13px; line-height: 1.45; }
   .notepane .np-item-note { font-size: 12px; line-height: 1.45; }
 }
@@ -1325,13 +1344,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-act-btn { min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px; }
 }
 @media (max-width: 760px) and (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .notes-scrim { background: rgba(0, 0, 0, .62); }
-  :root:not([data-theme="light"]) .notepane,
-  :root:not([data-theme="light"]) .notepane.is-expanded {
-    background: var(--bg);
-    border-color: var(--line-2);
-    box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
-  }
   :root:not([data-theme="light"]) .sheet,
   :root:not([data-theme="light"]) dialog.int-sheet,
   :root:not([data-theme="light"]) dialog.tm-sheet,
@@ -1349,88 +1361,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-wk-fold-btn,
   .notepane .th-wk-sub.is-exp,
   .notepane .th-wk-toggle { min-block-size: 34px; }
-}
-/* Mid-width / half-screen & iPad (761-1000px): unmasked right-docked 1px hairline rail pushing main conversation */
-@keyframes np-mid-dock-in {
-  from { opacity: 0; transform: translate3d(12px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@media (min-width: 761px) and (max-width: 1000px) {
-  #v-collie {
-    --notes-mid-w: clamp(272px, calc(196px + 10vw), 296px);
-    grid-template-columns: minmax(0, 1fr) 0px;
-  }
-  #v-collie.has-notes {
-    grid-template-columns: minmax(0, 1fr) var(--notes-mid-w);
-  }
-  #v-collie.has-notes:not(.is-parked),
-  #v-collie.is-notes-closing:not(.is-parked) {
-    contain: layout style;
-    z-index: 1;
-  }
-  .notes-scrim {
-    display: none !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-  }
-  #notes-pane.notepane,
-  #notes-pane.notepane:not(.is-hidden),
-  #notes-pane.notepane.is-expanded {
-    grid-column: 2 / 3;
-    grid-row: 1 / 4;
-    position: relative;
-    inset: auto;
-    z-index: 4;
-    width: 100%;
-    min-width: 0;
-    max-width: none;
-    height: 100%;
-    min-height: 0;
-    max-height: none;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-radius: 0;
-    border: 0;
-    border-left: 1px solid var(--line);
-    --np-bg: var(--bg);
-    --bg-2: inherit;
-    --bg-3: inherit;
-    background: var(--bg);
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    isolation: auto;
-    contain: layout style;
-    overflow: hidden;
-    opacity: 1;
-    visibility: visible;
-    transform: none;
-    transition: none;
-  }
-  #notes-pane.notepane.is-hidden {
-    width: 0;
-    border-left-width: 0;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transform: none;
-    transition: none;
-  }
-  #notes-pane.notepane .np-head {
-    min-height: calc(var(--head-h) + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right, 0px)) 0 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  #notes-pane.notepane .np-body,
-  #notes-pane.notepane.is-expanded .np-body {
-    padding: 10px max(14px, env(safe-area-inset-right, 0px)) 18px 14px;
-  }
-  #notes-pane.notepane .np-plan-cue { max-width: 82px; }
-  @media (prefers-reduced-motion: no-preference) {
-    #v-collie.has-notes:not(.no-notes-anim) #notes-pane.notepane:not(.is-hidden) > .np-inner {
-      animation: np-mid-dock-in 180ms var(--np-ease);
-    }
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,

@@ -13,10 +13,10 @@ import (
 //     #rail-search-btn, or Ctrl+K/Cmd+K must keep #notes-pane continuously open
 //     without hiding it or triggering a secondary slide-in on Escape, while
 //     still hiding #notes-pane for top-right Collie menu and on narrow screens.
-//  2. Mobile (<=760px): opening #notes-pane adds .is-card-open to #open-notes-btn;
-//     the button must collapse its inline footprint (width/padding/gap -> 0) and
-//     .d-head-acts must shrink cleanly to a centered 40x40 circular pill around
-//     the remaining icon with no empty dead zone on the left.
+//  2. Mobile (<=760px): opening #notes-pane opens the unified top-right dropdown
+//     anchored beneath #open-notes-btn, keeping #open-notes-btn visible & active
+//     (.on, without .is-card-open) so tapping it again toggles closed, and
+//     dismisses cleanly when Search opens.
 func TestWideSearchKeepsNotesAndMobilePillShrink(t *testing.T) {
 	t.Parallel()
 
@@ -36,16 +36,17 @@ func TestWideSearchKeepsNotesAndMobilePillShrink(t *testing.T) {
 	}
 	mobCSS := string(mobRaw)
 	for _, want := range []string{
-		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts:has(> #open-notes-btn.is-card-open) { padding: 0 3px; gap: 0; }",
 		"min-width: 40px;",
 		"justify-content: center;",
 		"clip-path: inset(-6px 0);",
-		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none;",
 		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn,",
 	} {
 		if !strings.Contains(mobCSS, want) {
-			t.Fatalf("web/css/01d-mobile-nav.css missing required mobile right-pill shrink rule %q", want)
+			t.Fatalf("web/css/01d-mobile-nav.css missing required mobile right-pill rule %q", want)
 		}
+	}
+	if strings.Contains(mobCSS, "#open-notes-btn.is-card-open") {
+		t.Fatalf("web/css/01d-mobile-nav.css must not collapse #open-notes-btn with .is-card-open on <=760px dropdown mode")
 	}
 	if strings.Contains(mobCSS, "width 160ms") || strings.Contains(mobCSS, "padding 160ms") {
 		t.Fatalf("web/css/01d-mobile-nav.css must not transition width/padding inside frosted mobile right pill")
@@ -62,7 +63,7 @@ func TestWideSearchKeepsNotesAndMobilePillShrink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read docs/demo/app.css: %v", err)
 	}
-	if !strings.Contains(string(demoCSS), ".d-head > .d-head-acts:has(> #open-notes-btn.is-card-open)") {
+	if strings.Contains(string(demoCSS), ".d-head > .d-head-acts:has(> #open-notes-btn.is-card-open)") {
 		t.Fatalf("docs/demo/app.css is out of sync; run sh scripts/demo.sh")
 	}
 
@@ -232,11 +233,17 @@ const ctx = vm.createContext({
   matchMedia: (q) => ({
     matches: q.includes("min-width: 1px")
       ? true
-      : (q.includes("pointer: coarse") || q.includes("hover: none"))
-        ? isCoarse
-        : q.includes("pointer: fine")
-          ? !isCoarse
-          : false,
+      : q.includes("max-width: 760px")
+        ? ctx.innerWidth <= 760
+        : q.includes("max-width: 1000px")
+          ? ctx.innerWidth <= 1000
+          : q.includes("max-width: 1279px")
+            ? ctx.innerWidth <= 1279
+            : (q.includes("pointer: coarse") || q.includes("hover: none"))
+              ? isCoarse
+              : q.includes("pointer: fine")
+                ? !isCoarse
+                : false,
     addEventListener() {},
   }),
   getComputedStyle: () => ({ display: "flex", visibility: "visible", getPropertyValue: () => "" }),
@@ -341,20 +348,22 @@ T.syncNotes();
 assert.equal(T.isNotesOpen(), true, "closing collieMenuOpen restores wide #notes-pane");
 assert.equal(notesPane.classList.contains("is-hidden"), false);
 
-// 5. Contrast: narrow mobile viewport (390x844) STILL dismisses #notes-pane overlay when Search opens.
+// 5. Contrast: narrow mobile viewport (390x844) keeps #open-notes-btn visible (.on, not .is-card-open) for dropdown toggle and dismisses #notes-pane when Search opens.
 ctx.innerWidth = 390;
 ctx.innerHeight = 844;
 isCoarse = true;
 T.setSidePaneOverlay("threads");
 T.syncNotes({ immediate: true });
-assert.equal(T.isWideNotes(), false, "390x844 coarse pointer is narrow drawer mode");
-assert.equal(T.isNotesOpen(), true, "mobile #notes-pane opens via overlay");
-assert.equal(openNotesBtn.classList.contains("is-card-open"), true, "#open-notes-btn gets .is-card-open on mobile");
+assert.equal(T.isWideNotes(), false, "390x844 coarse pointer is narrow dropdown mode");
+assert.equal(T.isNotesOpen(), true, "mobile #notes-pane opens via dropdown overlay");
+assert.equal(openNotesBtn.classList.contains("on"), true, "#open-notes-btn gets .on when dropdown opens on mobile");
+assert.equal(openNotesBtn.classList.contains("is-card-open"), false, "#open-notes-btn stays visible (no .is-card-open) on mobile dropdown");
 superSearchBtn.dispatch("click");
 assert.equal(T.getSearchOpen(), true, "mobile #super-search-btn opens search");
-assert.equal(T.isNotesOpen(), false, "mobile search still dismisses #notes-pane overlay");
+assert.equal(T.isNotesOpen(), false, "mobile search still dismisses #notes-pane dropdown");
 assert.equal(notesPane.classList.contains("is-hidden"), true);
-assert.equal(openNotesBtn.classList.contains("is-card-open"), false, "#open-notes-btn clears .is-card-open when overlay closes");
+assert.equal(openNotesBtn.classList.contains("on"), false, "#open-notes-btn clears .on when dropdown closes");
+assert.equal(openNotesBtn.classList.contains("is-card-open"), false, "#open-notes-btn keeps .is-card-open clear");
 
 console.log("WIDE_SEARCH_NOTES_AND_MOBILE_PILL_OK");
 `

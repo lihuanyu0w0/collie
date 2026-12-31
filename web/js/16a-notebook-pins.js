@@ -108,10 +108,10 @@
     syncNotebookPinCurrentMark();
     clearTimeout(_npPinJumpTimer);
     _npPinJumpTimer = 0;
-    if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) {
+    if (!isWideNotesViewport()) {
       if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
       DrawerShell.clearNotesOverlay({ force: true, sync: true });
-      const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
+      const delay = ((typeof isDropdownNotesViewport === "function" && isDropdownNotesViewport()) || (typeof prefersReducedMotion === "function" && prefersReducedMotion())) ? 0 : 180;
       if (delay > 0) { _npPinJumpTimer = setTimeout(() => { _npPinJumpTimer = 0; jumpToEntry(id); }, delay); return; }
     }
     jumpToEntry(id);

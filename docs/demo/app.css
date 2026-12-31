@@ -10434,7 +10434,6 @@ html.is-idle .td-live-upd::after {
     min-width: 40px;
     justify-content: center;
   }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts:has(> #open-notes-btn.is-card-open) { padding: 0 3px; gap: 0; }
   #v-collie.is-mob-home-bar #open-today-btn { display: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn {
     position: relative;
@@ -10463,7 +10462,6 @@ html.is-idle .td-live-upd::after {
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn:where(:active, .on) { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot { position: static; width: 5.5px; height: 5.5px; margin: 0; box-shadow: none; flex: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot.is-unread-only { width: 4.5px; height: 4.5px; }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 150ms var(--glass-ease-out), transform 150ms var(--glass-ease-out), visibility 0ms linear 150ms; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered).no-notes-anim #open-notes-btn { transition: none; }
   #v-collie.is-mob-home-bar #super-search-btn {
     width: 32px;
@@ -23355,10 +23353,93 @@ html.is-idle .np-skel-bar { animation: none; }
   }
 }
 
-/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
+/* Mid-width & mobile (<= 1000px): unified top-right dropdown floating card anchored below #open-notes-btn */
+@media (max-width: 1000px) {
+  #v-collie.has-notes:not(.is-parked),
+  #v-collie.is-notes-closing:not(.is-parked) {
+    contain: style;
+    z-index: 1;
+  }
+  .notes-scrim {
+    display: none !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded {
+    position: fixed;
+    top: var(--np-drop-top, calc(var(--collie-top-h, var(--head-h, 60px)) + 4px));
+    right: var(--np-drop-right, max(12px, env(safe-area-inset-right, 0px)));
+    left: auto;
+    bottom: auto;
+    z-index: var(--z-header-pop);
+    width: min(380px, calc(100vw - 24px));
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+    height: auto;
+    min-height: 0;
+    max-height: min(
+      72dvh,
+      560px,
+      calc(var(--vh, 100dvh) - var(--np-drop-top, calc(var(--collie-top-h, var(--head-h, 60px)) + 4px)) - var(--kb-inset, 0px) - max(12px, env(safe-area-inset-bottom, 0px)))
+    );
+    padding-top: 0;
+    padding-bottom: 0;
+    border-radius: 16px;
+    border: 1px solid var(--pin-list-line);
+    --np-bg: var(--pin-list-bg);
+    --bg-2: inherit;
+    --bg-3: inherit;
+    background: var(--pin-list-bg);
+    box-shadow: var(--pin-list-shadow);
+    contain: layout style;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    cursor: default;
+    transform-origin: top right;
+    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 180ms var(--glass-ease-in),
+      transform 180ms var(--glass-ease-in),
+      visibility 0ms,
+      content-visibility 0ms allow-discrete;
+  }
+  #notes-pane.notepane.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, -6px, 0) scale(.985);
+    pointer-events: none;
+    transition:
+      opacity 130ms var(--glass-ease-out),
+      transform 130ms var(--glass-ease-out),
+      visibility 0ms linear 130ms,
+      content-visibility 0ms linear 130ms allow-discrete;
+  }
+  #notes-pane.notepane > .np-inner {
+    max-height: inherit;
+  }
+  #notes-pane.notepane .np-handle { display: none; }
+  #notes-pane.notepane .np-head {
+    height: auto;
+    min-height: 44px;
+    padding: 10px 10px 9px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  #notes-pane.notepane .np-body,
+  #notes-pane.notepane.is-expanded .np-body {
+    scrollbar-gutter: auto;
+    padding: 10px 14px 14px;
+  }
+  #notes-pane.notepane .np-plan-cue { max-width: 110px; }
+}
+
+/* Mobile (<= 760px): symmetric 12px horizontal margins matching top-left Collie dropdown */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
-  /* When opened directly from Mobile Home, keep Home visible under the scrim and never expose main chat behind or before the sheet. */
+  /* When opened directly from Mobile Home, keep Home visible beneath the floating card. */
   body.show-main.is-mob-home-notes .side {
     z-index: 1;
     display: flex;
@@ -23374,72 +23455,13 @@ html.is-idle .np-skel-bar { animation: none; }
     visibility: hidden;
     pointer-events: none;
   }
-  .notes-scrim {
-    background: rgba(10, 10, 12, .38);
-    transition: opacity var(--sheet-dismiss-dur, 230ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1));
-  }
-  #v-collie.has-notes .notes-scrim {
-    transition: opacity 320ms var(--np-ease);
-  }
-  :root[data-theme="dark"] .notes-scrim { background: rgba(0, 0, 0, .62); }
-  .notepane,
-  .notepane:not(.is-hidden),
-  .notepane.is-expanded {
-    position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: var(--z-sheet);
-    width: 100%; max-width: 100%; max-height: none;
-    height: min(calc(var(--vh) * 0.92), calc(var(--vh) - max(36px, env(safe-area-inset-top) + 10px)));
-    border: 0; border-top: 1px solid var(--line-2); border-radius: 20px 20px 0 0;
-    background: var(--bg);
-    box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);
-    contain: layout style;
-    overscroll-behavior: contain;
-    cursor: default;
-    transform-origin: center bottom;
-    opacity: 1; visibility: visible;
-    transform: translate3d(0, 0, 0);
-    will-change: auto;
-    transition: transform 350ms var(--np-ease), visibility 0ms, content-visibility 0ms allow-discrete;
-  }
-  :root[data-theme="dark"] .notepane,
-  :root[data-theme="dark"] .notepane.is-expanded {
-    --np-bg: var(--bg);
-    --bg-2: #151518;
-    --bg-3: #1b1b1f;
-    background: var(--bg);
-    border-color: var(--line-2);
-    box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
-  }
-  .notepane.is-hidden {
-    opacity: 1; visibility: hidden;
-    transform: translate3d(0, 100%, 0);
-    pointer-events: none;
-    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms), content-visibility 0ms linear var(--sheet-dismiss-dur, 240ms) allow-discrete;
-  }
-  .notepane.is-drag-dismissing {
-    pointer-events: none;
-    will-change: transform;
-  }
-  .notepane.is-hidden .np-body { opacity: 0; }
-  .notepane .np-body { opacity: 1; transition: opacity 180ms var(--np-ease-close); }
-  .notepane:not(.is-hidden) .np-body { opacity: 1; transition: opacity 280ms var(--np-ease); }
-  .notepane.is-dragging .np-body { opacity: 1; transition: none !important; }
-  .notepane.is-dragging,
-  .notepane.is-dragging:not(.is-hidden),
-  .notepane.is-dragging.is-expanded { transition: none !important; animation: none !important; will-change: transform; }
-  .notes-scrim.is-dragging { transition: none !important; will-change: opacity; }
-  .np-handle {
-    display: flex; align-items: center; justify-content: center; flex: none;
-    width: 100%; height: 24px; padding: 8px 0 4px;
-    border: 0; background: transparent; touch-action: none; cursor: grab;
-  }
-  .np-handle:focus-visible { outline: none; }
-  .np-handle:focus-visible .np-handle-pill,
-  .np-handle:active .np-handle-pill,
-  .notepane.is-dragging .np-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }
-  .notepane .np-head {
-    gap: 10px;
-    padding: 2px 10px 10px 16px; height: auto; min-height: 46px; padding-top: 2px;
-    touch-action: none;
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    width: auto;
+    max-width: calc(100vw - 24px);
   }
   .notepane .np-title { font-size: 14.5px; }
   .notepane .np-sub { font-size: 12px; }
@@ -23449,11 +23471,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-slash-tab { min-block-size: 28px; padding: 4px 0; margin: 0; font-size: 13.5px; }
   .notepane .np-slash-sep { font-size: 11.5px; }
   .notepane .np-tab-cnt { font-size: 11.5px; }
-  .notepane .np-body,
-  .notepane.is-expanded .np-body {
-    scrollbar-gutter: auto;
-    padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left, 0px));
-  }
   .notepane .np-item-title, .notepane .np-file-title { font-size: 13px; line-height: 1.45; }
   .notepane .np-item-note { font-size: 12px; line-height: 1.45; }
 }
@@ -23461,13 +23478,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-act-btn { min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px; }
 }
 @media (max-width: 760px) and (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .notes-scrim { background: rgba(0, 0, 0, .62); }
-  :root:not([data-theme="light"]) .notepane,
-  :root:not([data-theme="light"]) .notepane.is-expanded {
-    background: var(--bg);
-    border-color: var(--line-2);
-    box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
-  }
   :root:not([data-theme="light"]) .sheet,
   :root:not([data-theme="light"]) dialog.int-sheet,
   :root:not([data-theme="light"]) dialog.tm-sheet,
@@ -23485,88 +23495,6 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-wk-fold-btn,
   .notepane .th-wk-sub.is-exp,
   .notepane .th-wk-toggle { min-block-size: 34px; }
-}
-/* Mid-width / half-screen & iPad (761-1000px): unmasked right-docked 1px hairline rail pushing main conversation */
-@keyframes np-mid-dock-in {
-  from { opacity: 0; transform: translate3d(12px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@media (min-width: 761px) and (max-width: 1000px) {
-  #v-collie {
-    --notes-mid-w: clamp(272px, calc(196px + 10vw), 296px);
-    grid-template-columns: minmax(0, 1fr) 0px;
-  }
-  #v-collie.has-notes {
-    grid-template-columns: minmax(0, 1fr) var(--notes-mid-w);
-  }
-  #v-collie.has-notes:not(.is-parked),
-  #v-collie.is-notes-closing:not(.is-parked) {
-    contain: layout style;
-    z-index: 1;
-  }
-  .notes-scrim {
-    display: none !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-  }
-  #notes-pane.notepane,
-  #notes-pane.notepane:not(.is-hidden),
-  #notes-pane.notepane.is-expanded {
-    grid-column: 2 / 3;
-    grid-row: 1 / 4;
-    position: relative;
-    inset: auto;
-    z-index: 4;
-    width: 100%;
-    min-width: 0;
-    max-width: none;
-    height: 100%;
-    min-height: 0;
-    max-height: none;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-radius: 0;
-    border: 0;
-    border-left: 1px solid var(--line);
-    --np-bg: var(--bg);
-    --bg-2: inherit;
-    --bg-3: inherit;
-    background: var(--bg);
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    isolation: auto;
-    contain: layout style;
-    overflow: hidden;
-    opacity: 1;
-    visibility: visible;
-    transform: none;
-    transition: none;
-  }
-  #notes-pane.notepane.is-hidden {
-    width: 0;
-    border-left-width: 0;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transform: none;
-    transition: none;
-  }
-  #notes-pane.notepane .np-head {
-    min-height: calc(var(--head-h) + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right, 0px)) 0 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  #notes-pane.notepane .np-body,
-  #notes-pane.notepane.is-expanded .np-body {
-    padding: 10px max(14px, env(safe-area-inset-right, 0px)) 18px 14px;
-  }
-  #notes-pane.notepane .np-plan-cue { max-width: 82px; }
-  @media (prefers-reduced-motion: no-preference) {
-    #v-collie.has-notes:not(.no-notes-anim) #notes-pane.notepane:not(.is-hidden) > .np-inner {
-      animation: np-mid-dock-in 180ms var(--np-ease);
-    }
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
@@ -28432,11 +28360,8 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 #collie-head-model { min-width: 0; }
 .chp-effort { flex: none; white-space: nowrap; font-weight: 400; color: var(--fg-3); opacity: .76; }
 .chp-effort[hidden] { display: none; }
-#collie-head-btn .hdr-chev { flex: none; width: 10.5px; height: 10.5px; color: var(--fg-3); opacity: .72; transition: transform .18s var(--ease-out-expo), opacity .14s ease-out, color .14s ease-out; }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .chp-sub, #collie-head-btn[aria-expanded="true"] .chp-sub { color: var(--fg-2); }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .chp-eng, #collie-head-btn[aria-expanded="true"] .chp-eng { opacity: .8; }
-#collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .hdr-chev, #collie-head-btn[aria-expanded="true"] .hdr-chev { opacity: 1; color: var(--fg-2); }
-#collie-head-btn[aria-expanded="true"] .hdr-chev { transform: rotate(180deg); }
 @container collie-top (inline-size <= 430px) {
   #v-collie .d-head { gap: 5px; }
   #collie-head-btn { padding: 3px 6px; margin-left: -6px; max-width: calc(100% + 6px); gap: 1px; }
@@ -28445,7 +28370,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   .chp-sub { font-size: 11px; min-height: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #collie-head-btn, .chp-state-hit.is-term-trig, .chp-sub, .chp-eng, #collie-head-btn .hdr-chev, .chp-warn .c-ring-fill { transition: none; }
+  #collie-head-btn, .chp-state-hit.is-term-trig, .chp-sub, .chp-eng, .chp-warn .c-ring-fill { transition: none; }
   #collie-head-btn:active { scale: none; }
 }
 @media (forced-colors: active) {
@@ -33716,9 +33641,6 @@ dialog::backdrop {
     padding-right: max(24px, calc((100% - var(--duo-port-col)) / 2), env(safe-area-inset-right, 0px));
   }
   .msg.user { max-width: min(80%, 480px); }
-  .notepane,
-  .notepane:not(.is-hidden),
-  .notepane.is-expanded,
   .side-drawer,
   .filepane,
   .workerpane {
@@ -34187,11 +34109,11 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie #collie-head-btn {
     flex-direction: row;
     align-items: center;
-    gap: 5px;
+    gap: 0;
     height: 36px;
     min-height: 36px;
     margin-left: 0;
-    padding: 0 11px 0 13px;
+    padding: 0 13px;
     box-sizing: border-box;
     border-radius: 999px;
   }
@@ -34212,20 +34134,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   }
   #v-collie #collie-head-btn .chp-sub,
   #v-collie.is-topic-filtered #collie-head-btn .chp-sub {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    min-height: 0;
-    gap: 0;
-  }
-  #v-collie #collie-head-btn .chp-sub > :is(.chp-eng, .chp-model, .chp-effort) {
     display: none;
-  }
-  #v-collie #collie-head-btn .hdr-chev {
-    width: 11px;
-    height: 11px;
-    color: var(--glass-ink-sub);
-    opacity: .85;
   }
 }
 
@@ -34813,20 +34722,30 @@ html.is-composer-focus #super-thread .tl-spin::after {
       border-top-color: var(--glass-side-sep);
     }
   }
-  @media (min-width: 761px) and (max-width: 1000px) {
+  /* Mid-width & mobile (<= 1000px): top-right dropdown floating card aligned with .chp-pop thick frosted glass */
+  @media (max-width: 1000px) {
     #notes-pane.notepane,
     #notes-pane.notepane:not(.is-hidden),
     #notes-pane.notepane.is-expanded {
-      background: var(--bg);
-      border-left-color: var(--glass-side-edge);
-      box-shadow: none;
+      --np-bg: var(--glass-bg-thick);
+      border: 1px solid var(--glass-rim-strong);
+      border-radius: 16px;
+      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      box-shadow: var(--glass-shadow-thick);
+      -webkit-backdrop-filter: var(--glass-blur-thick);
+      backdrop-filter: var(--glass-blur-thick);
+      isolation: isolate;
+    }
+    #notes-pane.notepane.is-hidden {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
     }
     #notes-pane.notepane .np-head {
       background: transparent;
-      border-bottom-color: var(--glass-side-sep);
+      border-bottom-color: var(--glass-rim);
     }
     #notes-pane.notepane .np-ref {
-      border-top-color: var(--glass-side-sep);
+      border-top-color: var(--glass-rim);
     }
   }
 }
@@ -34875,11 +34794,6 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
   .side-drawer { border-left-color: var(--line); }
-  @media (min-width: 761px) and (max-width: 1000px) {
-    #notes-pane.notepane { border-left-color: var(--line); }
-    #notes-pane.notepane .np-head { border-bottom-color: var(--line); }
-    #notes-pane.notepane .np-ref { border-top-color: var(--line); }
-  }
   .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
   .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }

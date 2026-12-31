@@ -2320,6 +2320,7 @@
       syncChpExpanded(true);
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
+      try { if (typeof closeNotesDropdownIfOpen === "function") closeNotesDropdownIfOpen(); } catch {}
       chpHydrateFromCache(chpCurrentKind());
       const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
       renderCollieHead();

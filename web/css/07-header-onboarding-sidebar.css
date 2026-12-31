@@ -30,11 +30,8 @@
 #collie-head-model { min-width: 0; }
 .chp-effort { flex: none; white-space: nowrap; font-weight: 400; color: var(--fg-3); opacity: .76; }
 .chp-effort[hidden] { display: none; }
-#collie-head-btn .hdr-chev { flex: none; width: 10.5px; height: 10.5px; color: var(--fg-3); opacity: .72; transition: transform .18s var(--ease-out-expo), opacity .14s ease-out, color .14s ease-out; }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .chp-sub, #collie-head-btn[aria-expanded="true"] .chp-sub { color: var(--fg-2); }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .chp-eng, #collie-head-btn[aria-expanded="true"] .chp-eng { opacity: .8; }
-#collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)) .hdr-chev, #collie-head-btn[aria-expanded="true"] .hdr-chev { opacity: 1; color: var(--fg-2); }
-#collie-head-btn[aria-expanded="true"] .hdr-chev { transform: rotate(180deg); }
 @container collie-top (inline-size <= 430px) {
   #v-collie .d-head { gap: 5px; }
   #collie-head-btn { padding: 3px 6px; margin-left: -6px; max-width: calc(100% + 6px); gap: 1px; }
@@ -43,7 +40,7 @@
   .chp-sub { font-size: 11px; min-height: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #collie-head-btn, .chp-state-hit.is-term-trig, .chp-sub, .chp-eng, #collie-head-btn .hdr-chev, .chp-warn .c-ring-fill { transition: none; }
+  #collie-head-btn, .chp-state-hit.is-term-trig, .chp-sub, .chp-eng, .chp-warn .c-ring-fill { transition: none; }
   #collie-head-btn:active { scale: none; }
 }
 @media (forced-colors: active) {

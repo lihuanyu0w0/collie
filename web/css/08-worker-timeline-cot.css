@@ -2401,9 +2401,6 @@ dialog::backdrop {
     padding-right: max(24px, calc((100% - var(--duo-port-col)) / 2), env(safe-area-inset-right, 0px));
   }
   .msg.user { max-width: min(80%, 480px); }
-  .notepane,
-  .notepane:not(.is-hidden),
-  .notepane.is-expanded,
   .side-drawer,
   .filepane,
   .workerpane {

@@ -16697,6 +16697,7 @@
       syncChpExpanded(true);
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
+      try { if (typeof closeNotesDropdownIfOpen === "function") closeNotesDropdownIfOpen(); } catch {}
       chpHydrateFromCache(chpCurrentKind());
       const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
       renderCollieHead();
@@ -55658,7 +55659,6 @@
   let drawerLeftSlot = normalizeDrawerLeftSlot(store.get("drawerLeftSlot", "notes"));
   let sidebarAutoCollapsedByNotes = false;
   var _onSideExpandCloseNotebook = null;
-  var _onSideOverlayOpenCloseNotebook = null;
   var _onSideCollapseRecallNotebook = null;
   var _canRecallLeftNotes = null;
   function setDrawerLeftSlot(next) {
@@ -59122,9 +59122,6 @@
       setA("aria-label", ov && want ? tx("side.primaryNav", "主导航") : null);
     }
     appEl.classList.toggle("side-overlay-open", want);
-    if (want && view === "collie" && (notesOpen || sidePaneOverlay) && !opts.fromNotebook && typeof _onSideOverlayOpenCloseNotebook === "function") {
-      _onSideOverlayOpenCloseNotebook({ immediate: !!opts.immediate });
-    }
     if (want && booted && !document.hidden) setTimeout(() => { if (booted && !document.hidden && sideOverlayOpen) loadExternal({ minIntervalMs: 12000 }); }, 0);
     if (!want && typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (!want && typeof closeHubSwitchPop === "function") closeHubSwitchPop();
@@ -59715,10 +59712,8 @@
       if (document.hidden) return true;
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
-      const dockedNotes = typeof isDockedNotesViewport === "function"
-        ? isDockedNotesViewport()
-        : (typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true);
-      return (!dockedNotes && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
+      const wideNotes = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
+      return (!wideNotes && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
         || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
     },
     isMainObscuredForRead(allowSide = false) {
@@ -59732,8 +59727,7 @@
         if (activeWorkerKey && typeof closeWorkerDrawer === "function") closeWorkerDrawer({ immediate: true });
         if (($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") closeFilePane({ immediate: true });
       }
-      const dockedNotes = typeof isDockedNotesViewport === "function" && isDockedNotesViewport();
-      if (notesOpen && !dockedNotes) this.clearNotesOverlay({ sync: true });
+      if (notesOpen && !(typeof isWideNotesViewport === "function" && isWideNotesViewport())) this.clearNotesOverlay({ sync: true });
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
@@ -59867,6 +59861,7 @@
   var _lastSuperCompH = 0;
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
+  var _nbDropdownRenameDraft = null;
   let _lastNpExpandedSig = "", _lastNpRefSig = "";
   var _npScrollEdgeRAF = 0;
   function isNotebookTopicMode() {
@@ -60086,14 +60081,50 @@
   function isWideNotesViewport() {
     return getViewportSnap().wideNotes;
   }
-  function isMidDockNotesViewport() {
-    return typeof isOverlaySidebarViewport === "function" && isOverlaySidebarViewport();
+  function isDropdownNotesViewport() {
+    const s = getViewportSnap();
+    return s.hasRealMQ ? s.max1000 : (s.vw > 0 && s.vw <= 1000);
   }
-  function isDockedNotesViewport() {
-    return isWideNotesViewport() || isMidDockNotesViewport();
+  function closeNotesDropdownIfOpen() {
+    if (!notesOpen || !isDropdownNotesViewport()) return false;
+    DrawerShell.clearNotesOverlay({ force: true, sync: true });
+    return true;
   }
   function currentNotesLayoutMode() {
-    return isWideNotesViewport() ? "wide" : (isMidDockNotesViewport() ? "mid-dock" : "drawer");
+    return isWideNotesViewport() ? "wide" : (isDropdownNotesViewport() ? "dropdown" : "drawer");
+  }
+  function clearNotesDropdownPos() {
+    if (!notesPane?.style) return;
+    notesPane.style.removeProperty?.("--np-drop-top");
+    notesPane.style.removeProperty?.("--np-drop-right");
+  }
+  function positionNotesDropdown() {
+    if (!notesPane?.style || !isDropdownNotesViewport()) {
+      clearNotesDropdownPos();
+      return;
+    }
+    const btn = notesBtn;
+    const vw = vpWidth() || window.innerWidth || document.documentElement?.clientWidth || 0;
+    const btnRect = typeof btn?.getBoundingClientRect === "function" ? btn.getBoundingClientRect() : null;
+    const actsRect = typeof btn?.parentElement?.getBoundingClientRect === "function" ? btn.parentElement.getBoundingClientRect() : null;
+    if (btnRect && (btnRect.width > 0 || btnRect.height > 0)) {
+      const anchorBottom = (narrow() && actsRect && actsRect.bottom > btnRect.bottom)
+        ? actsRect.bottom
+        : btnRect.bottom;
+      const topPx = Math.max(8, Math.round(anchorBottom + 8));
+      notesPane.style.setProperty?.("--np-drop-top", `${topPx}px`);
+      if (!narrow() && vw > 0) {
+        const cardMaxW = Math.min(380, Math.max(0, vw - 24));
+        const rawRight = Math.round(vw - btnRect.right);
+        const maxRight = Math.max(12, vw - cardMaxW - 12);
+        const rightPx = Math.max(12, Math.min(maxRight, rawRight));
+        notesPane.style.setProperty?.("--np-drop-right", `${rightPx}px`);
+      } else {
+        notesPane.style.removeProperty?.("--np-drop-right");
+      }
+    } else {
+      clearNotesDropdownPos();
+    }
   }
   function isNotesDrawerMode() { return !isWideNotesViewport(); }
   function isNotebookExpanded() { return !!notesExpanded || isNotesDrawerMode(); }
@@ -60969,9 +61000,9 @@
     const immediate = !!opts.immediate, appEl = $("#app");
     const hasRightDrawer = isAnyRightDrawerOpen();
     const wideNotes = isWideNotesViewport(), drawerMode = !wideNotes;
-    const midDockNotes = !wideNotes && isMidDockNotesViewport();
-    const modalDrawerMode = drawerMode && !midDockNotes;
-    const notesLayoutMode = wideNotes ? "wide" : (midDockNotes ? "mid-dock" : "drawer");
+    const dropdownNotes = !wideNotes && isDropdownNotesViewport();
+    const modalDrawerMode = drawerMode && !dropdownNotes;
+    const notesLayoutMode = wideNotes ? "wide" : (dropdownNotes ? "dropdown" : "drawer");
     const blockedByDrawer = hasRightDrawer && !wideNotes;
     const blockedByPopover = wideNotes ? !!collieMenuOpen : hasTopRightOverlay();
     if (view !== "collie" && wideNotes) {
@@ -61011,18 +61042,16 @@
     const notesLeft = view === "collie" && wideNotes && hasRightDrawer && keepSlot;
     const wantLeftNotes = notesLeft && keepSlot;
     const autoCollapseSide = wantLeftNotes && sideExpandedNow && !opts.fromSidebar;
-    const autoCollapseOverlaySide = midDockNotes && wantOpen && sideOverlayOpen && !opts.fromSidebar;
     const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !overlaySide;
     const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== hideNotesBtn);
     const stateUnchanged = (wasHidden === !wantOpen) && (hadNotes === keepSlot) && (wasNotesLeft === notesLeft), modeChanged = prevMode !== sidePaneActiveMode;
-    if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide && !autoCollapseOverlaySide) {
+    if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide) {
       if (_lastNotesDrawerMode === null) _lastNotesDrawerMode = drawerMode;
       if (_lastNotesLayoutMode === null) _lastNotesLayoutMode = notesLayoutMode;
       notesOpen = false;
       return;
     }
-    const midDockToggled = midDockNotes && (hadNotes !== keepSlot);
-    const notesClassChanging = view === "collie" && !opts.skipScrollAnchor && !(opts.fromDrawer && opts.deferShift) && (wasNotesLeft !== notesLeft || autoCollapseSide || autoRestoreSide || midDockToggled);
+    const notesClassChanging = view === "collie" && !opts.skipScrollAnchor && !(opts.fromDrawer && opts.deferShift) && (wasNotesLeft !== notesLeft || autoCollapseSide || autoRestoreSide);
     if (notesClassChanging && !opts.fromDrawer && !opts.fromSidebar && collieLayoutLock) cancelCollieLayoutLock();
     const notesSc = notesClassChanging && !collieInitialAnchor && !activeJump ? viewScroller("collie") : null;
     const notesScrollSnap = notesSc && notesSc.clientHeight > 0
@@ -61031,9 +61060,6 @@
     if (autoCollapseSide) {
       sidebarAutoCollapsedByNotes = true;
       setSideCollapsed(true, { skipPersist: true, immediate: !!opts.fromDrawer || immediate, fromNotebook: true, fromDrawer: !!opts.fromDrawer, deferShift: !!opts.deferShift, leftNotesDock: true });
-    }
-    if (autoCollapseOverlaySide) {
-      setSideOverlayOpen(false, { immediate, fromNotebook: true });
     }
     if (autoRestoreSide) {
       sidebarAutoCollapsedByNotes = false;
@@ -61044,7 +61070,13 @@
     _lastNotesDrawerMode = drawerMode;
     _lastNotesLayoutMode = notesLayoutMode;
     if (!wantOpen) {
-      if (typeof cancelNotesTopicRename === "function") cancelNotesTopicRename({ skipRender: true });
+      if (dropdownNotes && typeof nbRenameState !== "undefined" && nbRenameState?.input) {
+        const draftVal = String(nbRenameState.input.value ?? "");
+        if (draftVal && draftVal !== String(nbRenameState.fromTopic || "")) {
+          _nbDropdownRenameDraft = { rootId: nbRenameState.rootId, fromTopic: nbRenameState.fromTopic, value: draftVal };
+        }
+      }
+      if (typeof cancelNotesTopicRename === "function") cancelNotesTopicRename({ skipRender: true, preserveDraft: dropdownNotes });
       if (typeof hideTopicMergeBar === "function") hideTopicMergeBar("notes");
     }
     const leftHidingAutoRestore = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !opts.fromSidebar && autoRestoreSide && !opts.fromDrawer && !opts.deferShift && !immediate;
@@ -61089,10 +61121,16 @@
       const ae = document.activeElement;
       if (ae && notesPane.contains?.(ae) && typeof ae.blur === "function") ae.blur();
     }
-    if ((wantOpen || hideNotesBtn) && notesBtn && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
+    const hideOpenBtn = wantOpen && !dropdownNotes;
+    if ((hideOpenBtn || hideNotesBtn) && notesBtn && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     notesOpen = wantOpen;
     if (wasNotesLeft !== notesLeft) col.classList.toggle("notes-left", notesLeft);
     if (hadNotes !== keepSlot) col.classList.toggle("has-notes", keepSlot);
+    if (dropdownNotes) {
+      if (wantOpen) positionNotesDropdown();
+    } else {
+      clearNotesDropdownPos();
+    }
     const shiftMode = view === "collie" && !hasRightDrawer && keepSlot ? "notes" : "none";
     if (opts.deferShift) {
       _collieShiftMode = shiftMode;
@@ -61102,7 +61140,7 @@
       applyColliePos(notesSc, notesScrollSnap);
       syncCollieResizeBaseline();
     }
-    if (keepSlot || wideNotes || midDockNotes || immediate || reducedMotion) {
+    if (keepSlot || wideNotes || dropdownNotes || immediate || reducedMotion) {
       if (col.classList.contains("is-notes-closing") || _notesClosingTimer || _notesCloseOnEnd) {
         clearNotesDismissMotion(col);
       }
@@ -61132,11 +61170,11 @@
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
     if (wasHidden !== !wantOpen) {
-      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : (midDockNotes ? 200 : 370));
+      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : (dropdownNotes ? 200 : 370));
       notesPane._slideSettleAt = (!immediate && wantOpen) ? performance.now() + openSettleMs : 0;
-      if (immediate || reducedMotion || midDockNotes) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
-      else if (wideNotes) {
-        promoteSheetWillChange(notesPane, "transform, opacity", wantOpen ? 280 : 220);
+      if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
+      else if (wideNotes || dropdownNotes) {
+        promoteSheetWillChange(notesPane, "transform, opacity", wantOpen ? (dropdownNotes ? 210 : 280) : (dropdownNotes ? 160 : 220));
       } else if (vpWidth() <= 760 || !wantOpen) {
         const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
         promoteSheetWillChange(notesPane, "transform", wcMs);
@@ -61192,10 +61230,11 @@
     if (notesBtn) {
       notesBtn.hidden = hideNotesBtn;
       notesBtn.classList.toggle("on", wantOpen);
-      notesBtn.classList.toggle("is-card-open", wantOpen);
+      notesBtn.classList.toggle("is-card-open", hideOpenBtn);
       notesBtn.setAttribute("aria-pressed", wantOpen ? "true" : "false");
-      notesBtn.setAttribute("aria-hidden", (wantOpen || hideNotesBtn) ? "true" : "false");
-      notesBtn.tabIndex = (wantOpen || hideNotesBtn) ? -1 : 0;
+      notesBtn.setAttribute("aria-expanded", wantOpen ? "true" : "false");
+      notesBtn.setAttribute("aria-hidden", (hideOpenBtn || hideNotesBtn) ? "true" : "false");
+      notesBtn.tabIndex = (hideOpenBtn || hideNotesBtn) ? -1 : 0;
     }
     if (wantOpen) {
       if (immediate && wideNotes && isNotebookColdLoading()) {
@@ -61209,6 +61248,15 @@
       renderNotebook({ noMorph: true, skipSyncExpanded: true });
       if (mode === "threads") renderCollieThreadsMenu();
       if (typeof renderNotebookPins === "function") renderNotebookPins();
+      if (dropdownNotes) {
+        positionNotesDropdown();
+        if (mode === "threads" && _nbDropdownRenameDraft && typeof startNotesTopicRename === "function" && typeof CSS?.escape === "function") {
+          const draft = _nbDropdownRenameDraft;
+          _nbDropdownRenameDraft = null;
+          const renameBtn = thPopList?.querySelector?.(`.th-rename-btn[data-th-rename-root="${CSS.escape(draft.rootId)}"]`);
+          if (renameBtn) startNotesTopicRename(renameBtn, { initialValue: draft.value });
+        }
+      }
       if (opts.animateModeSwap && modeChanged && !wasHidden && !immediate) {
         const incoming = tabMap[mode][2];
         for (const k of NOTES_TABS) if (k !== mode) tabMap[k][2]?.classList?.remove("is-mode-entering");
@@ -61220,10 +61268,6 @@
         if (swapDone) swapDone();
       }
     } else if (drawerChanged && typeof renderNotebookPins === "function") renderNotebookPins();
-    if ((midDockToggled || (midDockNotes && drawerChanged)) && view === "collie" && !col.hidden && !col.classList.contains("is-parked")) {
-      scheduleCollieLayoutBatch({ topHeight: true });
-      if (typeof scheduleSuperCompHeightSync === "function") scheduleSuperCompHeightSync();
-    }
     syncNotebookExpanded();
     scheduleNotebookScrollEdge();
     if (hasRightDrawer) syncDrawerBackButtons();
@@ -61422,6 +61466,7 @@
     return had;
   }
   function openNotesSheetFromMobile(tab = "threads", opts = null) {
+    closeAllColliePopovers();
     sidePaneOverlay = normalizeNotesTab(tab);
     syncNotebookVisibility(opts?.immediate ? { immediate: true } : undefined);
     loadNotebook(true);
@@ -61478,10 +61523,21 @@
     notesPane,
     notesScrim,
     [$("#np-handle"), npHeadEl],
-    () => notesOpen && !isDockedNotesViewport(),
+    () => notesOpen && !isWideNotesViewport() && !isDropdownNotesViewport(),
     () => { fileNavStack = []; clearDrawerReturnStack({ syncHistory: true }); hideNotebookFromCard(); },
     { scrollAreas: [$("#np-body")] },
   );
+  let _npPointerDownInside = false;
+  document.addEventListener("pointerdown", (ev) => {
+    _npPointerDownInside = !!(notesOpen && isDropdownNotesViewport() && ev.target?.closest?.("#notes-pane"));
+  }, true);
+  document.addEventListener("click", (ev) => {
+    const downInside = _npPointerDownInside;
+    _npPointerDownInside = false;
+    if (!notesOpen || !isDropdownNotesViewport() || downInside) return;
+    if (ev.target?.closest?.("#notes-pane, #open-notes-btn")) return;
+    hideNotebookFromCard();
+  }, true);
   for (const [k, btn] of [["threads", npTabThreadsBtn], ["pins", npTabPinsBtn]]) {
     btn?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(k); });
   }
@@ -61504,12 +61560,12 @@
   });
   npTodosListEl?.addEventListener("click", (ev) => {
     const go = ev.target.closest("[data-goto-pending]");
-    if (go && !isDockedNotesViewport()) {
+    if (go && !isWideNotesViewport()) {
       ev.preventDefault(); ev.stopPropagation();
       if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
       DrawerShell.clearNotesOverlay({ force: true, sync: true });
       const id = go.dataset.gotoPending;
-      const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
+      const delay = (isDropdownNotesViewport() || (typeof prefersReducedMotion === "function" && prefersReducedMotion())) ? 0 : 180;
       if (delay > 0) setTimeout(() => jumpToEntry(id), delay);
       else jumpToEntry(id);
       return;
@@ -61595,7 +61651,12 @@
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
-    if (!isWideNotesViewport()) { ev.preventDefault(); hideNotebookFromCard(); }
+    if (!isWideNotesViewport()) {
+      ev.preventDefault();
+      const wasDropdown = isDropdownNotesViewport();
+      hideNotebookFromCard();
+      if (wasDropdown) notesBtn?.focus?.({ preventScroll: true });
+    }
     else if (notesExpanded && !activeThreadRoot) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
@@ -61635,11 +61696,6 @@
     if (view !== "collie" || !isWideNotesViewport() || !isAnyRightDrawerOpen() || isTodaySuppressingNotebook()) return;
     syncNotebookVisibility({ immediate: !!opts.immediate, fromSidebar: true, sideExitDx: opts.exitDx, skipScrollAnchor: !!opts.skipScrollAnchor });
   };
-  _onSideOverlayOpenCloseNotebook = (opts = {}) => {
-    if (view !== "collie" || !isMidDockNotesViewport() || (!notesOpen && !sidePaneOverlay)) return;
-    sidePaneOverlay = "";
-    syncNotebookVisibility({ immediate: !!opts.immediate, fromSidebar: true });
-  };
   _canRecallLeftNotes = () => sidePanePref !== "none" && !isTodaySuppressingNotebook();
   _onSideCollapseRecallNotebook = (opts = {}) => {
     if (view !== "collie" || !isWideNotesViewport() || !isAnyRightDrawerOpen()) return false;
@@ -61657,6 +61713,7 @@
     if (!wChanged && !nbModeChanged && !activeWorkerKey && (!pane || pane.hidden)) return;
     finishDrawerGlide(true); finishSideGlide(true);
     if (view === "collie" && (wChanged || nbModeChanged)) { stopNotebookTransition(); clearCollieShiftInline(); syncCollieTopHeight(); syncNotebookVisibility({ immediate: true }); }
+    else if (view === "collie" && notesOpen && isDropdownNotesViewport()) positionNotesDropdown();
     if (wChanged) {
       const histSyncNow = isDrawerHistorySyncEnabled();
       if (histSyncNow !== drawerHistorySyncActive) { drawerHistorySyncActive = histSyncNow; if (!histSyncNow) drawerHistoryGen++; }
@@ -61777,10 +61834,10 @@
     syncNotebookPinCurrentMark();
     clearTimeout(_npPinJumpTimer);
     _npPinJumpTimer = 0;
-    if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) {
+    if (!isWideNotesViewport()) {
       if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
       DrawerShell.clearNotesOverlay({ force: true, sync: true });
-      const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
+      const delay = ((typeof isDropdownNotesViewport === "function" && isDropdownNotesViewport()) || (typeof prefersReducedMotion === "function" && prefersReducedMotion())) ? 0 : 180;
       if (delay > 0) { _npPinJumpTimer = setTimeout(() => { _npPinJumpTimer = 0; jumpToEntry(id); }, delay); return; }
     }
     jumpToEntry(id);
@@ -62506,7 +62563,7 @@
     const rootId = item.dataset.thPick, rowTopic = topicDisp(item.dataset.thTopic || "");
     if (activeThreadRoot && ((rootId && rootId === activeThreadRoot) || (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
     if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false, ...(fromMobHomeNotes ? { immediate: true } : {}) }); return; }
-    const latestId = item.dataset.thLatest || "", coexist = typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport();
+    const latestId = item.dataset.thLatest || "", coexist = isWideNotesViewport();
     if (!coexist) DrawerShell.clearNotesOverlay({ sync: true, immediate: fromMobHomeNotes });
     enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(fromMobHomeNotes ? { immediate: true } : {}), ...(coexist ? { focusInput: false } : {}) });
   }
@@ -64615,7 +64672,7 @@
     const lruRec = tsLRUGet("", topic, savedAnchorId);
     if (lruRec) {
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true, immediate: !!opts.immediate });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: !!opts.immediate });
       enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: !!opts.immediate });
       return;
     }
@@ -64625,7 +64682,7 @@
       const targetRoot = localMatch?.root_id || `topic:${topic}`;
       const targetAnchor = localMatch?.latest_id || localMatch?.root_id || targetRoot;
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true, immediate: true });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: true });
       enterTopicFilter(targetRoot, "", targetAnchor, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: true });
       return;
     }
@@ -64644,7 +64701,7 @@
       if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true }); return; }
       const departSnap = clearPendingTopicSwitch({ skipScrollRestore: true });
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!(typeof isDockedNotesViewport === "function" ? isDockedNotesViewport() : isWideNotesViewport())) DrawerShell.clearNotesOverlay({ sync: true });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
       commitStagedTopic(staged, "", staged.topic.latest_id, topic, { defaultBottom: true, skipHash: !!opts.skipHash, ...(departSnap ? { _departSnap: departSnap } : null) }, prev);
     } catch (err) {
       if (!stillCur()) return;
@@ -64984,6 +65041,7 @@
     if (had && opts.restoreFocus) _focusStageRenameTarget(prev, opts.nextTopic || "");
   }
   function cancelNotesTopicRename(opts = {}) {
+    if (!opts.preserveDraft && typeof _nbDropdownRenameDraft !== "undefined") _nbDropdownRenameDraft = null;
     const st = nbRenameState;
     if (!st) return;
     nbRenameState = null;
@@ -65214,7 +65272,7 @@
     if (appEl?.classList?.contains?.("has-worker") || appEl?.classList?.contains?.("has-file")) return false;
     const fv = $("#file-view");
     if (fv && !fv.hidden) return false;
-    if (notesOpen && typeof isDockedNotesViewport === "function" && !isDockedNotesViewport()) return false;
+    if (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport()) return false;
     const openDlg = document.querySelector?.("dialog[open]");
     if (openDlg && (openDlg.open || openDlg.hasAttribute?.("open"))) return false;
     return true;
@@ -82800,7 +82858,7 @@
     if (typeof devRename !== "undefined" && devRename?.key) return true;
     if (activeWorkerKey && $("#worker-drawer") && !$("#worker-drawer").hidden) return true;
     if ($("#file-view") && !$("#file-view").hidden) return true;
-    if (notesOpen && (typeof isDockedNotesViewport === "function" ? !isDockedNotesViewport() : (typeof isWideNotesViewport === "function" && !isWideNotesViewport()))) return true;
+    if (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport()) return true;
     return false;
   }
 

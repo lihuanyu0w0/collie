@@ -774,10 +774,13 @@ function createEnv(opts = {}) {
   const { T, flushRAF, advanceTime, setViewport, setTrackReflow, getReflowReads, assertCleanDismissStyles } = env;
   const { collieView, notesPane, notesScrim, npHandle, filePane, fileScrim } = env.els;
 
-  // 4a) Mobile vertical drag on .notepane preserves ", 0ms" visibility duration
+  // 4a) Mobile 390x844 (<=1000px): .notepane is now a unified top-right dropdown card
+  //     (not a modal bottom sheet), so vertical drag on #np-handle must NOT drag-dismiss it.
   T.setNotesOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
   assert.equal(notesPane.classList.contains("is-hidden"), false);
+  assert.equal(notesPane.getAttribute("role"), null, "mobile dropdown notepane drops dialog role");
+  assert.equal(notesPane.getAttribute("aria-modal"), null, "mobile dropdown notepane drops aria-modal");
   npHandle.dispatch("pointerdown", { pointerId: 20, pointerType: "touch", clientX: 195, clientY: 120 });
   setTrackReflow(true);
   advanceTime(14);
@@ -785,19 +788,18 @@ function createEnv(opts = {}) {
   flushRAF(14);
   npHandle.dispatch("pointerup", { pointerId: 20, pointerType: "touch", clientX: 195, clientY: 290 });
   setTrackReflow(false);
-  assert.equal(getReflowReads().length, 0, "notebook mobile drag must trigger 0 forced reflows");
-  assert.equal(notesPane.classList.contains("is-drag-dismissing"), true);
-  assert.equal(notesScrim.classList.contains("is-drag-dismissing"), true);
-  assert.match(notesPane.style.transitionDuration, /^\d+ms, 0ms$/, "notepane keeps visibility at 0ms duration: " + notesPane.style.transitionDuration);
-  assert.match(notesPane.style.transitionTimingFunction, /^cubic-bezier\([^)]+\), linear$/, "notepane keeps visibility timing linear");
-  const npMobDur = parseInt(notesPane.style.transitionDuration, 10);
-  assert.equal(notesScrim.style.transitionDuration, npMobDur + "ms", "notesScrim syncs fade duration with notepane");
-  notesPane.dispatch("transitionend", { propertyName: "transform" });
+  assert.equal(getReflowReads().length, 0, "notebook mobile touch must trigger 0 forced reflows");
+  assert.equal(notesPane.classList.contains("is-hidden"), false, "mobile dropdown notepane stays open on sheet drag attempt");
+  assert.equal(notesPane.classList.contains("is-drag-dismissing"), false);
+  assert.equal(notesScrim.classList.contains("is-drag-dismissing"), false);
   assert.equal(collieView.classList.contains("is-notes-closing"), false);
-  assertCleanDismissStyles(notesPane, "notesPane mobile after dismiss");
-  assertCleanDismissStyles(notesScrim, "notesScrim mobile after dismiss");
+  T.setNotesOverlay("");
+  T.syncNotebookVisibility({ immediate: true });
+  flushRAF(16);
+  assertCleanDismissStyles(notesPane, "notesPane mobile after close");
+  assertCleanDismissStyles(notesScrim, "notesScrim mobile after close");
 
-  // 4b) Tablet 820x1180 (761-1000px mid-dock): .notepane is an unmasked right-docked rail,
+  // 4b) Tablet 820x1180 (<=1000px dropdown): .notepane is an unmasked top-right dropdown card,
   //     NOT a modal overlay drawer, so horizontal right-swipe must not drag-dismiss it.
   setViewport(820, 1180, true);
   T.setNotesOverlay("threads");
@@ -883,15 +885,12 @@ function createEnv(opts = {}) {
   assert.equal(launchDialog.open, false, "reduced-motion closes dialog synchronously (0ms)");
   assertCleanDismissStyles(launchDialog, "launchDialog reduced-motion");
 
-  // 5c) Mobile vertical drag on notebook + tablet right-swipe on file drawer under reduced-motion
+  // 5c) Tablet right-swipe on file drawer under reduced-motion + dropdown notebook closes cleanly under reduced-motion
   T.setNotesOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
-  npHandle.dispatch("pointerdown", { pointerId: 32, pointerType: "touch", clientX: 195, clientY: 120 });
-  advanceTime(16);
-  npHandle.dispatch("pointermove", { pointerId: 32, pointerType: "touch", clientX: 195, clientY: 290 });
-  flushRAF(16);
-  npHandle.dispatch("pointerup", { pointerId: 32, pointerType: "touch", clientX: 195, clientY: 290 });
-  assert.equal(notesPane.classList.contains("is-hidden"), true, "reduced-motion hides mobile notepane synchronously");
+  T.setNotesOverlay("");
+  T.syncNotebookVisibility();
+  assert.equal(notesPane.classList.contains("is-hidden"), true, "reduced-motion hides mobile dropdown notepane synchronously");
   assertCleanDismissStyles(notesPane, "notesPane reduced-motion");
   assertCleanDismissStyles(notesScrim, "notesScrim reduced-motion");
 

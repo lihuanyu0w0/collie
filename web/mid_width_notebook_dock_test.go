@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestMidWidthNotebookDockAndSidebarCoordination(t *testing.T) {
+func TestNarrowDropdownNotebookAndTopbarSymmetry(t *testing.T) {
 	t.Parallel()
 
 	tmpDir := t.TempDir()
@@ -28,61 +28,72 @@ const vm = require("node:vm");
 
 const webJS = fs.readFileSync(process.argv[1], "utf8");
 const webCSS = fs.readFileSync(process.argv[2], "utf8");
+const webHTML = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
 const demoJS = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
 const demoCSS = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.css"), "utf8");
+const demoHTML = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "index.html"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 
-// 1. CSS contracts across both web/app.css and docs/demo/app.css
-for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
-  const dockComment = "/* Mid-width / half-screen & iPad (761-1000px): unmasked right-docked 1px hairline rail pushing main conversation */";
-  const dockIdx = css.indexOf(dockComment);
-  assert.ok(dockIdx >= 0, label + ": missing mid-width notebook dock CSS block");
-  const dockEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", dockIdx);
-  assert.ok(dockEnd > dockIdx, label + ": mid-width notebook dock CSS block must precede reduced-motion override");
-  const dockBlock = css.slice(dockIdx, dockEnd);
-
-  for (const needle of [
-    "@media (min-width: 761px) and (max-width: 1000px)",
-    "--notes-mid-w: clamp(272px, calc(196px + 10vw), 296px);",
-    "grid-template-columns: minmax(0, 1fr) 0px;",
-    "#v-collie.has-notes {",
-    "grid-template-columns: minmax(0, 1fr) var(--notes-mid-w);",
-    ".notes-scrim {",
-    "display: none !important;",
-    "grid-column: 2 / 3;",
-    "grid-row: 1 / 4;",
-    "position: relative;",
-    "border-radius: 0;",
-    "border-left: 1px solid var(--line);",
-    "background: var(--bg);",
-    "box-shadow: none;",
-    "backdrop-filter: none;",
-    "-webkit-backdrop-filter: none;",
-  ]) {
-    assert.ok(dockBlock.includes(needle), label + ": mid-width dock block missing " + needle);
-  }
-  assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(dockBlock), false, label + ": mid-width dock block must use theme tokens only (no hardcoded colors)");
-
-  // Liquid glass floating rounded overlay must be narrowed to >=1001px (never hijack 761-1000px)
-  assert.equal(
-    css.includes("@media (min-width: 761px) and (max-width: 1279px), (min-width: 761px) and (hover: none), (min-width: 761px) and (pointer: coarse)"),
-    false,
-    label + ": liquid-glass floating frosted sheet must not apply to 761-1000px"
-  );
-  assert.ok(
-    css.includes("@media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse)"),
-    label + ": liquid-glass floating frosted sheet must stay intact for >=1001px narrow/touch viewports"
-  );
-  assert.ok(
-    css.includes("border-left-color: var(--glass-side-edge);"),
-    label + ": mid-width dock aligns hairline border token with desktop side-drawer"
-  );
-  // Wide desktop & mobile <=760px rules remain intact
-  assert.ok(css.includes("@media (min-width: 1280px) and (hover: hover) and (pointer: fine)"), label + ": wide desktop notes media block preserved");
-  assert.ok(css.includes("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */"), label + ": mobile <=760px bottom sheet preserved");
+// 1. HTML contracts: zero chevron on #collie-head-btn and untouched #open-notes-btn across web/ and docs/demo/
+for (const [label, html] of [["web/index.html", webHTML], ["docs/demo/index.html", demoHTML]]) {
+  assert.equal(html.includes('class="hdr-chev"'), false, label + ": #collie-head-btn must not render a dropdown chevron");
+  const nbBtnStart = html.indexOf('id="open-notes-btn"');
+  assert.ok(nbBtnStart >= 0, label + ": missing #open-notes-btn");
+  const nbBtnEnd = html.indexOf("</button>", nbBtnStart);
+  const nbBtnHTML = html.slice(nbBtnStart, nbBtnEnd);
+  assert.equal(nbBtnHTML.includes("<svg"), false, label + ": #open-notes-btn must not add a caret/arrow SVG");
+  assert.ok(nbBtnHTML.includes("<span>小本本</span>"), label + ": #open-notes-btn keeps original copy");
 }
 
-// 2. Runtime VM tests across both web/app.js and docs/demo/app.js
+// 2. CSS contracts across both web/app.css and docs/demo/app.css
+for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
+  const dropComment = "/* Mid-width & mobile (<= 1000px): unified top-right dropdown floating card anchored below #open-notes-btn */";
+  const dropIdx = css.indexOf(dropComment);
+  assert.ok(dropIdx >= 0, label + ": missing unified <=1000px dropdown notebook CSS block");
+  const dropEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", dropIdx);
+  assert.ok(dropEnd > dropIdx, label + ": dropdown notebook CSS block must precede reduced-motion override");
+  const dropBlock = css.slice(dropIdx, dropEnd);
+
+  for (const needle of [
+    "@media (max-width: 1000px)",
+    ".notes-scrim {",
+    "display: none !important;",
+    "position: fixed;",
+    "top: var(--np-drop-top,",
+    "right: var(--np-drop-right,",
+    "width: min(380px, calc(100vw - 24px));",
+    "72dvh,",
+    "560px,",
+    "var(--kb-inset, 0px)",
+    "border-radius: 16px;",
+    "border: 1px solid var(--pin-list-line);",
+    "background: var(--pin-list-bg);",
+    "box-shadow: var(--pin-list-shadow);",
+    "transform-origin: top right;",
+    "@media (max-width: 760px)",
+    "left: max(12px, env(safe-area-inset-left, 0px));",
+    "right: max(12px, env(safe-area-inset-right, 0px));",
+  ]) {
+    assert.ok(dropBlock.includes(needle), label + ": dropdown block missing " + needle);
+  }
+  const pureDropOnly = dropBlock.slice(0, dropBlock.indexOf("@media (max-width: 760px) and (prefers-color-scheme: dark)"));
+  assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(pureDropOnly), false, label + ": <=1000px dropdown block must use theme tokens only (no hardcoded colors)");
+
+  // Old 761-1000px push-rail dock & mobile bottom sheet must be completely removed
+  assert.equal(css.includes("--notes-mid-w:"), false, label + ": obsolete mid-width push-rail variable must be removed");
+  assert.equal(css.includes("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */"), false, label + ": obsolete mobile bottom sheet block must be removed");
+  assert.equal(css.includes(".hdr-chev"), false, label + ": obsolete #collie-head-btn .hdr-chev CSS must be removed");
+
+  // Top-left Collie capsule symmetric padding & hidden .chp-sub on >=761px
+  assert.ok(css.includes("padding: 0 13px;"), label + ": desktop #collie-head-btn uses symmetric 13px horizontal padding");
+
+  // Thick frosted glass aligned with .chp-pop on <=1000px, and >1000px wide/tablet rules preserved
+  assert.ok(css.includes("/* Mid-width & mobile (<= 1000px): top-right dropdown floating card aligned with .chp-pop thick frosted glass */"), label + ": liquid-glass <=1000px frosted dropdown block present");
+  assert.ok(css.includes("@media (min-width: 1280px) and (hover: hover) and (pointer: fine)"), label + ": wide desktop notes media block preserved");
+  assert.ok(css.includes("@media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse)"), label + ": >1000px floating glass sheet preserved");
+}
+
+// 3. Runtime VM tests across both web/app.js and docs/demo/app.js
 function runRuntimeSuite(label, src) {
   let vpW = 820;
   let vpH = 1080;
@@ -111,7 +122,7 @@ function runRuntimeSuite(label, src) {
     const el = {
       id, tagName, value: "", textContent: "", innerHTML: "",
       hidden: false, disabled: false, checked: false, open: false, inert: false,
-      title: "", tabIndex: 0,
+      title: "", tabIndex: 0, parentElement: null, parentNode: null,
       scrollTop: 0, scrollHeight: 800, clientHeight: 600, clientWidth: 760, offsetWidth: 760, offsetHeight: 60,
       dataset: {},
       classList: makeClassList(classes),
@@ -129,7 +140,7 @@ function runRuntimeSuite(label, src) {
       addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
       removeEventListener(type, fn) { const a = listeners.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
       dispatch(type, ev = {}) {
-        const e = { type, target: el, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...ev };
+        const e = { type, target: el, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {}, ...ev };
         for (const fn of [...(listeners.get(type) || [])]) fn(e);
         return e;
       },
@@ -141,19 +152,37 @@ function runRuntimeSuite(label, src) {
         return el._qs[sel];
       },
       querySelectorAll() { return []; },
-      closest() { return null; },
-      contains(node) { return node === el; },
-      append(...nodes) { for (const n of nodes) if (n) el.children.push(n); },
-      appendChild(n) { if (n) el.children.push(n); return n; },
+      closest(sel) {
+        const parts = String(sel || "").split(",").map((s) => s.trim());
+        let cur = el;
+        while (cur) {
+          for (const p of parts) {
+            if (p.startsWith("#") && cur.id === p.slice(1)) return cur;
+            if (p.startsWith(".") && cur.classList?.contains(p.slice(1))) return cur;
+          }
+          cur = cur.parentElement || cur.parentNode;
+        }
+        return null;
+      },
+      contains(node) {
+        let cur = node;
+        while (cur) {
+          if (cur === el) return true;
+          cur = cur.parentElement || cur.parentNode;
+        }
+        return false;
+      },
+      append(...nodes) { for (const n of nodes) if (n) { n.parentElement = n.parentNode = el; el.children.push(n); } },
+      appendChild(n) { if (n) { n.parentElement = n.parentNode = el; el.children.push(n); } return n; },
       removeChild(n) { const i = el.children.indexOf(n); if (i >= 0) el.children.splice(i, 1); return n; },
-      insertBefore(n) { if (n) el.children.push(n); return n; },
+      insertBefore(n) { if (n) { n.parentElement = n.parentNode = el; el.children.push(n); } return n; },
       after() {},
       click() { el.dispatch("click"); },
       scrollIntoView() {},
       matches() { return false; },
       remove() {},
-      focus() {},
-      blur() {},
+      focus() { doc.activeElement = el; },
+      blur() { if (doc.activeElement === el) doc.activeElement = null; },
       getBoundingClientRect() { return { left: 0, top: 0, right: el.clientWidth, bottom: el.clientHeight, width: el.clientWidth, height: el.clientHeight }; },
     };
     if (id) bySel.set("#" + id, el);
@@ -165,7 +194,7 @@ function runRuntimeSuite(label, src) {
   bySel.set(".side", sideEl);
   const sideFullEl = makeEl("side-full", "DIV", ["side-full"]);
   bySel.set(".side .side-full", sideFullEl);
-  const sideScrimEl = makeEl("side-scrim", "DIV", ["side-scrim"]);
+  makeEl("side-scrim", "DIV", ["side-scrim"]);
   const colEl = makeEl("v-collie", "SECTION", ["view"]);
   const collieTopEl = makeEl("collie-top", "DIV", ["collie-top"]);
   bySel.set("#v-collie .collie-top", collieTopEl);
@@ -173,26 +202,44 @@ function runRuntimeSuite(label, src) {
   bySel.set("#v-collie .viewer.chatbg", viewerEl);
   const superThreadEl = makeEl("super-thread", "DIV", ["thread"]);
   superThreadEl.parentElement = viewerEl;
-  const superWorkingEl = makeEl("super-working", "DIV", ["working-row"]);
-  const superCompEl = makeEl("super-composer", "DIV", ["composer"]);
+  makeEl("super-working", "DIV", ["working-row"]);
+  makeEl("super-composer", "DIV", ["composer"]);
   const notesPane = makeEl("notes-pane", "ASIDE", ["notepane", "is-hidden"]);
   notesPane.inert = true;
   notesPane.setAttribute("aria-hidden", "true");
-  const notesScrim = makeEl("notes-scrim", "DIV", ["notes-scrim"]);
+  makeEl("notes-scrim", "DIV", ["notes-scrim"]);
+  const headActsEl = makeEl("d-head-acts", "DIV", ["d-head-acts"]);
+  headActsEl.getBoundingClientRect = () => ({ left: vpW - 104, top: 10, right: vpW - 14, bottom: 48, width: 90, height: 38 });
   const openNotesBtn = makeEl("open-notes-btn", "BUTTON", ["head-text-btn", "notes-head-btn"]);
+  openNotesBtn.parentElement = headActsEl;
+  openNotesBtn.getBoundingClientRect = () => ({ left: vpW - 86, top: 12, right: vpW - 16, bottom: 48, width: 70, height: 36 });
+  const chpBtn = makeEl("collie-head-btn", "BUTTON", ["hdr-btn"]);
+  const chpPop = makeEl("collie-head-pop", "DIV", ["chp-pop"]);
+  let chpNativeOpen = false;
+  chpPop.matches = (sel) => sel === ":popover-open" && chpNativeOpen;
+  chpPop.showPopover = () => {
+    chpNativeOpen = true;
+    chpPop.dispatch("beforetoggle", { newState: "open" });
+    chpPop.dispatch("toggle", { newState: "open" });
+  };
+  chpPop.hidePopover = () => {
+    chpNativeOpen = false;
+    chpPop.dispatch("beforetoggle", { newState: "closed" });
+    chpPop.dispatch("toggle", { newState: "closed" });
+  };
   const npCloseBtn = makeEl("np-close", "BUTTON", ["icon-btn", "np-act-btn"]);
-  const npExpBtn = makeEl("np-exp-btn", "BUTTON", ["icon-btn", "np-act-btn"]);
-  const npHeadEl = makeEl("np-head", "HEADER", ["np-head"]);
-  const npBodyEl = makeEl("np-body", "DIV", ["np-body"]);
-  const npRefEl = makeEl("np-ref", "DIV", ["np-ref"]);
-  const npTabsEl = makeEl("np-tabs", "DIV", ["np-slash-tabs"]);
-  const npTabThreads = makeEl("np-tab-threads", "BUTTON", ["np-slash-tab", "on"]);
-  const npTabPins = makeEl("np-tab-pins", "BUTTON", ["np-slash-tab"]);
-  const npSecTasks = makeEl("np-sec-tasks", "SECTION", ["np-sec"]);
-  const npPanelThreads = makeEl("np-panel-threads", "DIV", ["np-sec-panel"]);
-  const npPanelPins = makeEl("np-panel-pins", "DIV", ["np-sec-panel"]);
-  const npPinsList = makeEl("np-pins-list", "DIV", ["np-pins-list"]);
-  const thPopList = makeEl("collie-threads-list", "DIV", ["np-th-list"]);
+  makeEl("np-exp-btn", "BUTTON", ["icon-btn", "np-act-btn"]);
+  makeEl("np-head", "HEADER", ["np-head"]);
+  makeEl("np-body", "DIV", ["np-body"]);
+  makeEl("np-ref", "DIV", ["np-ref"]);
+  makeEl("np-tabs", "DIV", ["np-slash-tabs"]);
+  makeEl("np-tab-threads", "BUTTON", ["np-slash-tab", "on"]);
+  makeEl("np-tab-pins", "BUTTON", ["np-slash-tab"]);
+  makeEl("np-sec-tasks", "SECTION", ["np-sec"]);
+  makeEl("np-panel-threads", "DIV", ["np-sec-panel"]);
+  makeEl("np-panel-pins", "DIV", ["np-sec-panel"]);
+  makeEl("np-pins-list", "DIV", ["np-pins-list"]);
+  makeEl("collie-threads-list", "DIV", ["np-th-list"]);
   const filePane = makeEl("file-view", "ASIDE", ["filepane", "side-drawer"]);
   filePane.hidden = true;
   const fileScrim = makeEl("file-scrim", "DIV", ["file-scrim"]);
@@ -264,13 +311,18 @@ function runRuntimeSuite(label, src) {
     createTextNode(t) { return { textContent: String(t ?? "") }; },
     addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, []); docListeners.get(type).push(fn); },
     removeEventListener(type, fn) { const a = docListeners.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+    dispatch(type, ev = {}) {
+      const e = { type, target: body, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {}, ...ev };
+      for (const fn of [...(docListeners.get(type) || [])]) fn(e);
+      return e;
+    },
   };
 
   const sandbox = {
     console, Math, Date, JSON, Set, Map, WeakMap, WeakSet, Array, Object, Number, String, Boolean, RegExp, Error, Promise, Symbol, URL, URLSearchParams,
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
     performance: { now: () => 1000 },
-    setTimeout: (fn) => 1,
+    setTimeout: () => 1,
     clearTimeout() {},
     setInterval: () => 1,
     clearInterval() {},
@@ -310,7 +362,7 @@ function runRuntimeSuite(label, src) {
     AbortController: class { constructor() { this.signal = { aborted: false, addEventListener() {}, removeEventListener() {} }; } abort() { this.signal.aborted = true; } },
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    HTMLElement: class {},
+    HTMLElement: class { showPopover() {} hidePopover() {} },
     Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
     getSelection: () => ({ isCollapsed: true }),
     __collieDemo: true,
@@ -320,11 +372,12 @@ function runRuntimeSuite(label, src) {
   sandbox.globalThis = sandbox;
 
   const hook =
-    "  globalThis.__MID_DOCK_TEST = {\n" +
-    "    refreshViewportSnap, isWideNotesViewport, isMidDockNotesViewport, isDockedNotesViewport,\n" +
+    "  globalThis.__DROPDOWN_NB_TEST = {\n" +
+    "    refreshViewportSnap, isWideNotesViewport, isDropdownNotesViewport, closeNotesDropdownIfOpen,\n" +
     "    syncNotebookVisibility, syncSideOverlayMode, setSideOverlayOpen, DrawerShell,\n" +
+    "    initCollieHeadPop, isCollieHeadPopOpen, closeCollieHeadPop,\n" +
     "    setView: (v) => { view = v; },\n" +
-    "    getState: () => ({ notesOpen, sideOverlayOpen, sidePaneOverlay, sideCollapsed }),\n" +
+    "    getState: () => ({ notesOpen, sideOverlayOpen, sidePaneOverlay, sideCollapsed, chpOpen: isCollieHeadPopOpen() }),\n" +
     "  };\n";
   const idx = src.lastIndexOf("})();");
   assert.ok(idx > 0, label + ": expected IIFE footer");
@@ -334,9 +387,10 @@ function runRuntimeSuite(label, src) {
   vm.runInContext(i18nSrc, sandbox);
   vm.runInContext(patched, sandbox);
 
-  const T = sandbox.__MID_DOCK_TEST;
+  const T = sandbox.__DROPDOWN_NB_TEST;
   assert.ok(T, label + ": test hook missing");
   T.setView("collie");
+  T.initCollieHeadPop();
 
   function setViewport(w, h, isCoarse) {
     vpW = w; vpH = h; coarse = isCoarse;
@@ -345,82 +399,99 @@ function runRuntimeSuite(label, src) {
     for (const fn of winListeners.get("resize") || []) fn();
   }
 
-  // Case A: Mid-width 820px (desktop half-screen & iPad) defaults to closed
-  for (const [w, isCoarse, desc] of [[820, false, "820px desktop half-screen"], [820, true, "820px iPad coarse"], [960, false, "960px desktop half-screen"]]) {
-    setViewport(w, 1080, isCoarse);
+  // Case A: Unified <=1000px viewports (820px desktop/iPad, 960px, 390px mobile)
+  for (const [w, h, isCoarse, desc] of [
+    [820, 1080, false, "820px desktop half-screen"],
+    [820, 1080, true, "820px iPad coarse"],
+    [960, 1080, false, "960px desktop half-screen"],
+    [390, 844, true, "390px mobile"],
+  ]) {
+    setViewport(w, h, isCoarse);
     T.syncNotebookVisibility({ immediate: true });
     assert.equal(T.isWideNotesViewport(), false, label + " " + desc + ": wideNotes=false");
-    assert.equal(T.isMidDockNotesViewport(), true, label + " " + desc + ": midDockNotes=true");
-    assert.equal(T.isDockedNotesViewport(), true, label + " " + desc + ": dockedNotes=true");
-    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": notebook stays collapsed by default");
-    assert.equal(notesPane.classList.contains("is-hidden"), true, label + " " + desc + ": #notes-pane starts .is-hidden");
-    assert.equal(colEl.classList.contains("has-notes"), false, label + " " + desc + ": #v-collie starts without .has-notes");
+    assert.equal(T.isDropdownNotesViewport(), true, label + " " + desc + ": dropdownNotes=true");
+    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": collapsed by default");
+    assert.equal(notesPane.classList.contains("is-hidden"), true, label + " " + desc + ": starts hidden");
 
-    // Expand via topbar button -> unmasked right-docked rail, non-modal, main chat stays unblocked
+    // Open via #open-notes-btn -> anchored below button, button stays visible (.on, not .is-card-open), non-modal
     openNotesBtn.dispatch("click");
-    assert.equal(T.getState().notesOpen, true, label + " " + desc + ": click opens notebook");
-    assert.equal(notesPane.classList.contains("is-hidden"), false, label + " " + desc + ": #notes-pane visible");
-    assert.equal(colEl.classList.contains("has-notes"), true, label + " " + desc + ": #v-collie gets .has-notes for grid push");
-    assert.equal(notesPane.getAttribute("role"), null, label + " " + desc + ": docked rail has no modal dialog role");
-    assert.equal(notesPane.getAttribute("aria-modal"), null, label + " " + desc + ": docked rail has no aria-modal");
-    assert.equal(T.DrawerShell.isMainOverlayBlocked(), false, label + " " + desc + ": main conversation is not overlay-blocked");
+    assert.equal(T.getState().notesOpen, true, label + " " + desc + ": click opens dropdown");
+    assert.equal(notesPane.classList.contains("is-hidden"), false, label + " " + desc + ": visible");
+    assert.equal(notesPane.getAttribute("role"), null, label + " " + desc + ": non-modal dropdown has no dialog role");
+    assert.equal(notesPane.getAttribute("aria-modal"), null, label + " " + desc + ": non-modal dropdown has no aria-modal");
+    assert.equal(openNotesBtn.classList.contains("on"), true, label + " " + desc + ": trigger gets .on");
+    assert.equal(openNotesBtn.classList.contains("is-card-open"), false, label + " " + desc + ": trigger stays visible (no .is-card-open)");
+    assert.equal(openNotesBtn.getAttribute("aria-expanded"), "true", label + " " + desc + ": aria-expanded=true");
+    assert.equal(notesPane.style.getPropertyValue("--np-drop-top"), "56px", label + " " + desc + ": anchored 8px below trigger");
+    if (w > 760) {
+      assert.equal(notesPane.style.getPropertyValue("--np-drop-right"), "16px", label + " " + desc + ": mid-width right-aligned to trigger");
+    } else {
+      assert.equal(notesPane.style.getPropertyValue("--np-drop-right"), "", label + " " + desc + ": mobile defers to symmetric 12px CSS insets");
+    }
 
-    // Left sidebar coordination (Direction 2): opening left sidebar while notebook is docked closes notebook smoothly
-    T.DrawerShell.toggleSidebar();
-    assert.equal(T.getState().sideOverlayOpen, true, label + " " + desc + ": manual sidebar expand opens overlay");
-    assert.equal(appEl.classList.contains("side-overlay-open"), true, label + " " + desc + ": #app has .side-overlay-open");
-    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": expanding left sidebar closes docked notebook to prevent squish");
-    assert.equal(colEl.classList.contains("has-notes"), false, label + " " + desc + ": #v-collie drops .has-notes");
-
-    // Left sidebar coordination (Direction 1): opening notebook while left sidebar is expanded auto-collapses left sidebar back to icon rail
+    // Re-clicking #open-notes-btn toggles closed
     openNotesBtn.dispatch("click");
-    assert.equal(T.getState().notesOpen, true, label + " " + desc + ": notebook reopens docked");
-    assert.equal(colEl.classList.contains("has-notes"), true, label + " " + desc + ": #v-collie regains .has-notes");
-    assert.equal(T.getState().sideOverlayOpen, false, label + " " + desc + ": opening notebook auto-collapses left sidebar to icon rail");
-    assert.equal(appEl.classList.contains("side-overlay-open"), false, label + " " + desc + ": #app drops .side-overlay-open");
+    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": second click closes dropdown");
+    assert.equal(openNotesBtn.getAttribute("aria-expanded"), "false", label + " " + desc + ": aria-expanded=false");
 
-    // Close via #np-close
-    npCloseBtn.dispatch("click");
-    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": close button collapses notebook");
-    assert.equal(colEl.classList.contains("has-notes"), false, label + " " + desc + ": close removes .has-notes");
+    // Re-open -> topbar mutual exclusion with #collie-head-pop (both directions)
+    openNotesBtn.dispatch("click");
+    assert.equal(T.getState().notesOpen, true, label + " " + desc + ": reopened");
+    chpPop.showPopover();
+    assert.equal(T.getState().chpOpen, true, label + " " + desc + ": top-left Collie dropdown opened");
+    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": opening Collie dropdown auto-closes notebook dropdown");
+
+    openNotesBtn.dispatch("click");
+    assert.equal(T.getState().notesOpen, true, label + " " + desc + ": opening notebook dropdown succeeds");
+    assert.equal(T.getState().chpOpen, false, label + " " + desc + ": opening notebook dropdown auto-closes Collie dropdown");
+
+    // Mid-width left sidebar is NOT forcibly collapsed when notebook opens
+    if (w > 760) {
+      T.setSideOverlayOpen(true, { immediate: true });
+      assert.equal(T.getState().sideOverlayOpen, true, label + " " + desc + ": left sidebar expanded");
+      assert.equal(T.getState().notesOpen, true, label + " " + desc + ": expanding sidebar does not forcibly close dropdown");
+      openNotesBtn.dispatch("click"); // close
+      openNotesBtn.dispatch("click"); // reopen while sidebar is open
+      assert.equal(T.getState().sideOverlayOpen, true, label + " " + desc + ": opening notebook does not forcibly collapse sidebar");
+      T.setSideOverlayOpen(false, { immediate: true });
+    }
+
+    // Outside click dismisses dropdown (without losing custom input draft mounted inside #notes-pane)
+    const draftInput = makeEl("", "INPUT");
+    draftInput.value = "my unsaved draft";
+    notesPane.appendChild(draftInput);
+    doc.dispatch("pointerdown", { target: superThreadEl });
+    doc.dispatch("click", { target: superThreadEl });
+    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": clicking outside closes dropdown");
+    openNotesBtn.dispatch("click");
+    assert.equal(draftInput.value, "my unsaved draft", label + " " + desc + ": draft survives collapse and reopen");
+
+    // Escape closes dropdown and restores focus to #open-notes-btn
+    doc.dispatch("keydown", { key: "Escape" });
+    assert.equal(T.getState().notesOpen, false, label + " " + desc + ": Escape closes dropdown");
+    assert.equal(doc.activeElement, openNotesBtn, label + " " + desc + ": Escape restores focus to trigger");
   }
 
-  // Case B: Mobile 390px keeps modal bottom sheet semantics
-  setViewport(390, 844, true);
-  T.syncNotebookVisibility({ immediate: true });
-  assert.equal(T.isMidDockNotesViewport(), false, label + " 390px: midDockNotes=false");
-  assert.equal(T.isDockedNotesViewport(), false, label + " 390px: dockedNotes=false");
-  openNotesBtn.dispatch("click");
-  assert.equal(T.getState().notesOpen, true, label + " 390px: opens bottom sheet");
-  assert.equal(notesPane.getAttribute("role"), "dialog", label + " 390px: mobile sheet keeps role=dialog");
-  assert.equal(notesPane.getAttribute("aria-modal"), "true", label + " 390px: mobile sheet keeps aria-modal=true");
-  assert.equal(T.DrawerShell.isMainOverlayBlocked(), true, label + " 390px: mobile sheet blocks underlying main");
-
-  // Crossing 390px -> 820px switches seamlessly from modal sheet to unmasked mid-dock
-  setViewport(820, 1080, false);
-  assert.equal(T.getState().notesOpen, true, label + " 390->820: open notebook survives crossing");
-  assert.equal(notesPane.getAttribute("role"), null, label + " 390->820: drops dialog role on dock");
-  assert.equal(notesPane.getAttribute("aria-modal"), null, label + " 390->820: drops aria-modal on dock");
-  assert.equal(T.DrawerShell.isMainOverlayBlocked(), false, label + " 390->820: unblocks main conversation");
-
-  // Case C: Wide desktop 1440px keeps wide floating card behavior
+  // Case B: Wide desktop 1440px preserves persistent floating glass notebook and clears dropdown pos vars
   setViewport(1440, 900, false);
   assert.equal(T.isWideNotesViewport(), true, label + " 1440px: wideNotes=true");
-  assert.equal(T.isMidDockNotesViewport(), false, label + " 1440px: midDockNotes=false");
+  assert.equal(T.isDropdownNotesViewport(), false, label + " 1440px: dropdownNotes=false");
   assert.equal(T.getState().notesOpen, true, label + " 1440px: wide desktop opens notebook per pref");
-  assert.equal(colEl.classList.contains("has-notes"), true, label + " 1440px: #v-collie has .has-notes");
+  assert.equal(openNotesBtn.classList.contains("is-card-open"), true, label + " 1440px: wide desktop still hides trigger with .is-card-open");
+  assert.equal(notesPane.style.getPropertyValue("--np-drop-top"), "", label + " 1440px: clears --np-drop-top");
+  assert.equal(notesPane.style.getPropertyValue("--np-drop-right"), "", label + " 1440px: clears --np-drop-right");
 }
 
 runRuntimeSuite("web/app.js", webJS);
 runRuntimeSuite("docs/demo/app.js", demoJS);
-console.log("ALL_MID_WIDTH_NOTEBOOK_DOCK_OK");
+console.log("ALL_NARROW_DROPDOWN_NOTEBOOK_OK");
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)
 	if err != nil {
-		t.Fatalf("mid-width notebook dock test failed: %v\n%s", err, string(out))
+		t.Fatalf("narrow dropdown notebook test failed: %v\n%s", err, string(out))
 	}
-	if !strings.Contains(string(out), "ALL_MID_WIDTH_NOTEBOOK_DOCK_OK") {
+	if !strings.Contains(string(out), "ALL_NARROW_DROPDOWN_NOTEBOOK_OK") {
 		t.Fatalf("unexpected output:\n%s", string(out))
 	}
 }

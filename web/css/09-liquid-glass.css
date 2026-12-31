@@ -265,11 +265,11 @@
   #v-collie #collie-head-btn {
     flex-direction: row;
     align-items: center;
-    gap: 5px;
+    gap: 0;
     height: 36px;
     min-height: 36px;
     margin-left: 0;
-    padding: 0 11px 0 13px;
+    padding: 0 13px;
     box-sizing: border-box;
     border-radius: 999px;
   }
@@ -290,20 +290,7 @@
   }
   #v-collie #collie-head-btn .chp-sub,
   #v-collie.is-topic-filtered #collie-head-btn .chp-sub {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    min-height: 0;
-    gap: 0;
-  }
-  #v-collie #collie-head-btn .chp-sub > :is(.chp-eng, .chp-model, .chp-effort) {
     display: none;
-  }
-  #v-collie #collie-head-btn .hdr-chev {
-    width: 11px;
-    height: 11px;
-    color: var(--glass-ink-sub);
-    opacity: .85;
   }
 }
 
@@ -891,20 +878,30 @@
       border-top-color: var(--glass-side-sep);
     }
   }
-  @media (min-width: 761px) and (max-width: 1000px) {
+  /* Mid-width & mobile (<= 1000px): top-right dropdown floating card aligned with .chp-pop thick frosted glass */
+  @media (max-width: 1000px) {
     #notes-pane.notepane,
     #notes-pane.notepane:not(.is-hidden),
     #notes-pane.notepane.is-expanded {
-      background: var(--bg);
-      border-left-color: var(--glass-side-edge);
-      box-shadow: none;
+      --np-bg: var(--glass-bg-thick);
+      border: 1px solid var(--glass-rim-strong);
+      border-radius: 16px;
+      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      box-shadow: var(--glass-shadow-thick);
+      -webkit-backdrop-filter: var(--glass-blur-thick);
+      backdrop-filter: var(--glass-blur-thick);
+      isolation: isolate;
+    }
+    #notes-pane.notepane.is-hidden {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
     }
     #notes-pane.notepane .np-head {
       background: transparent;
-      border-bottom-color: var(--glass-side-sep);
+      border-bottom-color: var(--glass-rim);
     }
     #notes-pane.notepane .np-ref {
-      border-top-color: var(--glass-side-sep);
+      border-top-color: var(--glass-rim);
     }
   }
 }
@@ -953,11 +950,6 @@
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
   .side-drawer { border-left-color: var(--line); }
-  @media (min-width: 761px) and (max-width: 1000px) {
-    #notes-pane.notepane { border-left-color: var(--line); }
-    #notes-pane.notepane .np-head { border-bottom-color: var(--line); }
-    #notes-pane.notepane .np-ref { border-top-color: var(--line); }
-  }
   .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
   .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }
