@@ -452,26 +452,72 @@ func TestApprovalTokenImplicitRouterBindingV053CompatAndRotation(t *testing.T) {
 			t.Fatalf("post-rotation implicit consume (stale session_id) expected 403 session_mismatch, got %d %s", r.StatusCode, b)
 		}
 
-		// 3) Implicit token with new router pane header -> 403 session_mismatch.
-		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
-			"token":  actRot.Token,
-			"action": "plugin:notifier:rotate",
-			"target": "room:rotate",
-		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
-			t.Fatalf("post-rotation implicit consume (new pane) expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		// 3) Worker pane, unknown pane, and superseded old router pane are still rejected -> 403 session_mismatch.
+		for _, tc := range []struct {
+			name    string
+			pane    string
+			session string
+		}{
+			{"worker_pane", "p-worker-2", ""},
+			{"worker_pane_spoof_old_session", "p-worker-2", "sess-router-A"},
+			{"worker_pane_spoof_new_session", "p-worker-2", "sess-router-ROTATED"},
+			{"superseded_old_router_pane", "p-router-1", ""},
+			{"unknown_pane", "p-unknown-42", ""},
+		} {
+			body := map[string]any{
+				"token":  actRot.Token,
+				"action": "plugin:notifier:rotate",
+				"target": "room:rotate",
+			}
+			if tc.session != "" {
+				body["session_id"] = tc.session
+			}
+			if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", body, map[string]string{headerColliePaneID: tc.pane}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+				t.Fatalf("post-rotation %s expected 403 session_mismatch, got %d %s", tc.name, r.StatusCode, b)
+			}
 		}
 
-		// 4) Non-strict --confirm validation also invalidates post-rotation implicit token.
+		// 4) Non-strict --confirm validation omitting pane/session still invalidates post-rotation implicit token.
 		if err := hub.sup.validateApprovalTokenWithContext(actRot.Token, "plugin:notifier:rotate", "room:rotate", "", approvalContext{}); approvalErrCode(err) != "approval_session_mismatch" {
 			t.Fatalf("post-rotation implicit validate expected approval_session_mismatch, got err=%v", err)
 		}
 
-		// 5) Standalone explicit-session token still rejects missing session and succeeds with exact session.
+		// 5) Active new router pane CAN consume the router-role token across rotation
+		// while preserving strict action/target/single-use enforcement.
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actRot.Token,
+			"action": "plugin:notifier:wrong",
+			"target": "room:rotate",
+		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"action_mismatch"`) {
+			t.Fatalf("active new router pane with wrong action expected 403 action_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actRot.Token,
+			"action": "plugin:notifier:rotate",
+			"target": "room:rotate",
+		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+			t.Fatalf("post-rotation implicit consume by active new router pane expected 200 OK, got %d %s", r.StatusCode, b)
+		}
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actRot.Token,
+			"action": "plugin:notifier:rotate",
+			"target": "room:rotate",
+		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusConflict || !strings.Contains(string(b), `"code":"already_used"`) {
+			t.Fatalf("replay by active new router pane expected 409 already_used, got %d %s", r.StatusCode, b)
+		}
+
+		// 6) Standalone explicit-session token still rejects missing session and new router pane without matching session.
 		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
 			"token":  actStandalone.Token,
 			"action": "plugin:ops:standalone",
 		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
 			t.Fatalf("standalone explicit token omitting session expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actStandalone.Token,
+			"action": "plugin:ops:standalone",
+		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("standalone explicit token from active new router pane expected 403 session_mismatch, got %d %s", r.StatusCode, b)
 		}
 		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
 			"token":      actStandalone.Token,
@@ -523,6 +569,15 @@ func TestApprovalTokenImplicitRouterBindingV053CompatAndRotation(t *testing.T) {
 		sp.recordCanonicalRouterLaunchLocked("p-mem-2", "codex", "sess-mem-ROTATED", now.Add(time.Second))
 		if _, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit_rot", "plugin:mem:send", "", "", approvalContext{}); approvalErrCode(err) != "session_mismatch" {
 			t.Fatalf("in-memory post-rotation implicit omit expected session_mismatch, got %v", err)
+		}
+		sp.st.Workers = map[string]*Worker{
+			"wk-mem": {Name: "wk-mem", PaneID: "p-mem-worker", Session: "sess-mem-wk", Status: workerStatusWorking},
+		}
+		if _, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit_rot", "plugin:mem:send", "", "", approvalContext{PaneID: "p-mem-worker"}); approvalErrCode(err) != "session_mismatch" {
+			t.Fatalf("in-memory worker pane expected session_mismatch, got %v", err)
+		}
+		if res, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit_rot", "plugin:mem:send", "", "", approvalContext{PaneID: "p-mem-2"}); err != nil || res == nil {
+			t.Fatalf("in-memory active new router pane expected success, got res=%+v err=%v", res, err)
 		}
 	})
 }
@@ -906,5 +961,140 @@ func TestInteractiveAskBeforeToolSessionDialogBindingAndReplay(t *testing.T) {
 
 	if keysOK.Load() != 1 || keysReplayed.Load() != N-1 {
 		t.Fatalf("concurrent /keys race: ok=%d replayed=%d, want 1 and %d", keysOK.Load(), keysReplayed.Load(), N-1)
+	}
+}
+
+func TestApprovalTokenRouterPaneSwitchAllowsActiveRouterAndBlocksWorkers(t *testing.T) {
+	t.Parallel()
+	hub := newTestPeerHub(t, "approval-router-switch")
+	commentBody := "LGTM, ready to merge."
+	commentSHA := sha256HexString(commentBody)
+	target := "github:octodev/collie#42"
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA6F:p1", "claude", "sess-router-old", time.Now())
+	hub.sup.st.Workers["wk-active"] = &Worker{
+		ID: "w_act", Name: "wk-active", Kind: "codex", Thread: mainThread,
+		PaneID: "wB1C:p2", Session: "sess-worker-active", Status: workerStatusWorking,
+	}
+	hub.sup.st.Workers["wk-ended"] = &Worker{
+		ID: "w_end", Name: "wk-ended", Kind: "codex", Thread: mainThread,
+		PaneID: "wB2D:p3", Session: "sess-worker-ended", Status: workerStatusDone, Ended: true,
+	}
+	hub.sup.mu.Unlock()
+	hub.srv.herdr.Remember("wA6F:p1", routerName)
+	hub.srv.herdr.Remember("wD1E:p1", dreamName)
+
+	// Old router pane wA6F:p1 drafts an approval card for forge_comment.
+	entryID, pendRec := createReplyApprovalCard(t, hub, map[string]any{
+		"text":                    "Post PR comment?",
+		"pane":                    "wA6F:p1",
+		"thread":                  mainThread,
+		"options":                 []string{"Post", "Cancel"},
+		"approval_action":         approvalActionForgeComment,
+		"approval_target":         target,
+		"approval_payload_sha256": commentSHA,
+	})
+	if pendRec.PaneID != "wA6F:p1" || pendRec.ExplicitSession {
+		t.Fatalf("unexpected pending record: %+v", pendRec)
+	}
+
+	// Router restarts/switches to a brand-new pane wA7B:p1 and session before
+	// (or around) human approval.
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA7B:p1", "codex", "sess-router-new", time.Now())
+	hub.sup.mu.Unlock()
+	hub.srv.herdr.Remember("wA7B:p1", routerName)
+
+	// Human approves the old card; drop in-memory cache to prove SQLite reload works.
+	actRec := activateReplyApprovalCard(t, hub, entryID, "Post")
+	hub.sup.mu.Lock()
+	hub.sup.approvalTokens = nil
+	hub.sup.approvalLoaded = false
+	hub.sup.mu.Unlock()
+
+	// 1) Non-router panes MUST remain strictly rejected (token stays active).
+	deniedCases := []struct {
+		name string
+		actx approvalContext
+	}{
+		{"active_worker_pane", approvalContext{PaneID: "wB1C:p2"}},
+		{"active_worker_spoof_old_session", approvalContext{PaneID: "wB1C:p2", SessionID: "sess-router-old"}},
+		{"active_worker_spoof_new_session", approvalContext{PaneID: "wB1C:p2", SessionID: "sess-router-new"}},
+		{"ended_worker_pane", approvalContext{PaneID: "wB2D:p3"}},
+		{"dream_pane", approvalContext{PaneID: "wD1E:p1"}},
+		{"remote_machine_pane", approvalContext{PaneID: "wA7B:p1@remote-node"}},
+		{"unknown_pane", approvalContext{PaneID: "wZ9Z:p9"}},
+		{"superseded_old_router_pane", approvalContext{PaneID: "wA6F:p1"}},
+		{"new_router_pane_wrong_explicit_session", approvalContext{PaneID: "wA7B:p1", SessionID: "sess-wrong"}},
+		{"new_router_pane_stale_old_session", approvalContext{PaneID: "wA7B:p1", SessionID: "sess-router-old"}},
+		{"new_router_pane_wrong_thread", approvalContext{PaneID: "wA7B:p1", Thread: "chat:other"}},
+	}
+	for _, tc := range deniedCases {
+		if err := hub.sup.validateApprovalTokenWithContext(actRec.Token, approvalActionForgeComment, target, commentSHA, tc.actx); approvalErrCode(err) != "approval_session_mismatch" {
+			t.Fatalf("%s: validate expected approval_session_mismatch, got err=%v", tc.name, err)
+		}
+		if _, err := hub.sup.acquireApprovalLeaseWithContext(actRec.Token, approvalActionForgeComment, target, commentSHA, tc.actx); approvalErrCode(err) != "approval_session_mismatch" {
+			t.Fatalf("%s: lease expected approval_session_mismatch, got err=%v", tc.name, err)
+		}
+	}
+
+	// 2) Active new router pane STILL enforces action / target / payload_sha256 strictly.
+	if err := hub.sup.validateApprovalTokenWithContext(actRec.Token, approvalActionFeishuReply, target, commentSHA, approvalContext{PaneID: "wA7B:p1"}); approvalErrCode(err) != "approval_scope_mismatch" {
+		t.Fatalf("wrong action on new router pane expected approval_scope_mismatch, got %v", err)
+	}
+	if err := hub.sup.validateApprovalTokenWithContext(actRec.Token, approvalActionForgeComment, "github:octodev/collie#99", commentSHA, approvalContext{PaneID: "wA7B:p1"}); approvalErrCode(err) != "approval_target_mismatch" {
+		t.Fatalf("wrong target on new router pane expected approval_target_mismatch, got %v", err)
+	}
+	if err := hub.sup.validateApprovalTokenWithContext(actRec.Token, approvalActionForgeComment, target, sha256HexString("tampered"), approvalContext{PaneID: "wA7B:p1"}); approvalErrCode(err) != "approval_payload_mismatch" {
+		t.Fatalf("wrong payload on new router pane expected approval_payload_mismatch, got %v", err)
+	}
+
+	// 3) Active new router pane wA7B:p1 succeeds with pane-only header (normal CLI)
+	// AND with matching new router session; single-use still blocks replay.
+	if err := hub.sup.validateApprovalTokenWithContext(actRec.Token, approvalActionForgeComment, target, commentSHA, approvalContext{PaneID: "wA7B:p1", SessionID: "sess-router-new"}); err != nil {
+		t.Fatalf("active new router pane with matching new session failed validate: %v", err)
+	}
+	lease, err := hub.sup.acquireApprovalLeaseWithContext(actRec.Token, approvalActionForgeComment, target, commentSHA, approvalContext{PaneID: "wA7B:p1"})
+	if err != nil || lease == nil {
+		t.Fatalf("active new router pane acquireApprovalLease failed: lease=%+v err=%v", lease, err)
+	}
+	if err := lease.Commit(); err != nil {
+		t.Fatalf("lease commit failed: %v", err)
+	}
+	if _, err := hub.sup.acquireApprovalLeaseWithContext(actRec.Token, approvalActionForgeComment, target, commentSHA, approvalContext{PaneID: "wA7B:p1"}); approvalErrCode(err) != "approval_used" {
+		t.Fatalf("replay on active new router pane expected approval_used, got %v", err)
+	}
+
+	// 4) Session-less pane switch (canon.Session == "") and expiry check remain intact.
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wC11:p1", "codex", "", time.Now())
+	hub.sup.mu.Unlock()
+	entryNoSess, _ := createReplyApprovalCard(t, hub, map[string]any{
+		"text":            "Approve sessionless switch?",
+		"pane":            "wC11:p1",
+		"options":         []string{"Approve", "Cancel"},
+		"approval_action": approvalActionForgeComment,
+		"approval_target": target,
+	})
+	actNoSess := activateReplyApprovalCard(t, hub, entryNoSess, "Approve")
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wC22:p1", "codex", "", time.Now())
+	hub.sup.mu.Unlock()
+	if err := hub.sup.validateApprovalTokenWithContext(actNoSess.Token, approvalActionForgeComment, target, "", approvalContext{PaneID: "wB1C:p2"}); approvalErrCode(err) != "approval_session_mismatch" {
+		t.Fatalf("worker pane on sessionless switch expected approval_session_mismatch, got %v", err)
+	}
+	if err := hub.sup.validateApprovalTokenWithContext(actNoSess.Token, approvalActionForgeComment, target, "", approvalContext{PaneID: "wC22:p1"}); err != nil {
+		t.Fatalf("active new router pane on sessionless switch expected success, got %v", err)
+	}
+	// Expired token is still rejected even for the active new router pane.
+	hub.sup.mu.Lock()
+	if rec := hub.sup.lookupApprovalTokenLocked(actNoSess.Token); rec != nil {
+		rec.ExpiresAt = time.Now().Add(-time.Minute)
+		_ = hub.sup.persistApprovalTokenLocked(rec)
+	}
+	hub.sup.mu.Unlock()
+	if err := hub.sup.validateApprovalTokenWithContext(actNoSess.Token, approvalActionForgeComment, target, "", approvalContext{PaneID: "wC22:p1"}); approvalErrCode(err) != "approval_expired" {
+		t.Fatalf("expired token on active new router pane expected approval_expired, got %v", err)
 	}
 }

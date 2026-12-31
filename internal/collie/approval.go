@@ -724,19 +724,144 @@ const (
 	approvalContextCheckPick                                    // POST /api/super/say human option pick
 )
 
+func (sp *Super) isActiveWorkerPaneLocked(paneID string) bool {
+	paneID = strings.TrimSpace(paneID)
+	if sp == nil || paneID == "" {
+		return false
+	}
+	if sp.st != nil {
+		for _, w := range sp.st.Workers {
+			if w != nil && !w.Ended && !isManagedRouterName(strings.TrimSpace(w.Name)) && strings.TrimSpace(w.PaneID) == paneID {
+				return true
+			}
+		}
+	}
+	if sp.s != nil && sp.s.herdr != nil {
+		if nm := strings.TrimSpace(sp.s.herdr.namedFor(paneID)); nm != "" && !isManagedRouterName(nm) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) isEndedWorkerPaneLocked(paneID string) bool {
+	paneID = strings.TrimSpace(paneID)
+	if sp == nil || paneID == "" || sp.st == nil {
+		return false
+	}
+	for _, w := range sp.st.Workers {
+		if w != nil && w.Ended && !isManagedRouterName(strings.TrimSpace(w.Name)) && strings.TrimSpace(w.PaneID) == paneID {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) isWorkerSessionLocked(sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sp == nil || sessionID == "" || sp.st == nil {
+		return false
+	}
+	for _, w := range sp.st.Workers {
+		if w != nil && !isManagedRouterName(strings.TrimSpace(w.Name)) &&
+			strings.TrimSpace(w.Session) != "" &&
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(w.Session)), []byte(sessionID)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// isActiveRouterPaneLocked reports whether paneID is the currently active
+// hub-local router pane. Active worker panes, dream panes, remote machine
+// panes, and unknown panes always return false. Caller holds sp.mu.
+func (sp *Super) isActiveRouterPaneLocked(paneID string) bool {
+	paneID = strings.TrimSpace(paneID)
+	if sp == nil || paneID == "" || !isHubLocalPane(paneID) {
+		return false
+	}
+	if sp.isActiveWorkerPaneLocked(paneID) {
+		return false
+	}
+	canon := sp.routerCanonicalLocked()
+	canonPane := ""
+	if canon != nil {
+		canonPane = strings.TrimSpace(canon.PaneID)
+	}
+	if (canonPane != "" && paneID == canonPane) ||
+		strings.TrimSpace(sp.routerTurnPane) == paneID ||
+		strings.TrimSpace(sp.routerWorkingPane) == paneID ||
+		(sp.handover != nil && strings.TrimSpace(sp.handover.pane) == paneID) {
+		return true
+	}
+	if sp.s != nil && sp.s.herdr != nil {
+		nm := strings.TrimSpace(sp.s.herdr.namedFor(paneID))
+		if isManagedRouterName(nm) {
+			if strings.HasPrefix(nm, routerName+"-next-") || canonPane == "" || canonPane == paneID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isRouterOwnedApprovalTokenLocked reports whether rec is an implicitly bound
+// router/super-role token (not explicitly pinned via --approval-session and not
+// bound to a worker or remote pane). Caller holds sp.mu.
+func (sp *Super) isRouterOwnedApprovalTokenLocked(rec *approvalToken) bool {
+	if sp == nil || rec == nil || rec.ExplicitSession {
+		return false
+	}
+	if pane := strings.TrimSpace(rec.PaneID); pane != "" {
+		if !isHubLocalPane(pane) || sp.isActiveWorkerPaneLocked(pane) ||
+			(sp.isEndedWorkerPaneLocked(pane) && !sp.isActiveRouterPaneLocked(pane)) {
+			return false
+		}
+	}
+	if sess := strings.TrimSpace(rec.SessionID); sess != "" {
+		if sp.isWorkerSessionLocked(sess) {
+			return false
+		}
+	}
+	return true
+}
+
+func (sp *Super) matchesActiveRouterSessionLocked(reqPane string, rec *approvalToken, reqSess string) bool {
+	reqSess = strings.TrimSpace(reqSess)
+	if reqSess == "" {
+		return true
+	}
+	if canon := sp.routerCanonicalLocked(); canon != nil && strings.TrimSpace(canon.Session) != "" {
+		if strings.TrimSpace(canon.PaneID) == "" || strings.TrimSpace(canon.PaneID) == reqPane {
+			return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(canon.Session)), []byte(reqSess)) == 1
+		}
+	}
+	if strings.TrimSpace(sp.routerTurnPane) == reqPane && strings.TrimSpace(sp.routerTurnSession) != "" {
+		return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(sp.routerTurnSession)), []byte(reqSess)) == 1
+	}
+	if rec != nil && strings.TrimSpace(rec.SessionID) != "" {
+		return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(rec.SessionID)), []byte(reqSess)) == 1
+	}
+	return false
+}
+
 // verifyApprovalContextLocked enforces session, pane, and thread binding on an
 // approval token so approvals from one session/thread cannot be replayed or
-// hijacked from another session or after router rotation.
+// hijacked by worker panes or unauthorized callers.
 //
-// Backward compatibility:
+// Role & backward-compatibility rules:
 //   - Tokens with ExplicitSession == true (created via --approval-session /
-//     approval_session / session_id on /api/super/reply) fail closed on
-//     consume/use when session_id and pane_id are omitted.
-//   - Tokens implicitly bound to the active canonical router (ExplicitSession ==
-//     false) allow v0.5.3 callers (plugins, scripts, paired machines) to omit
-//     session_id/pane_id, while still rejecting any mismatched caller-supplied
-//     session_id/pane_id/thread and invalidating the token across router
-//     session rotation.
+//     approval_session / session_id on /api/super/reply) remain strictly pinned
+//     to their explicit session_id and fail closed when session_id/pane_id are
+//     omitted or mismatched.
+//   - Tokens implicitly bound to the router role (ExplicitSession == false and
+//     not worker-bound) may be consumed by the currently active hub-local router
+//     pane even after the router restarts or switches panes, while continuing to
+//     strictly reject any non-router worker/dream/unknown/superseded pane and
+//     all mismatched action/target/payload/thread/single-use/expiry checks.
+//   - Implicit router tokens also allow v0.5.3 callers (plugins, scripts, paired
+//     machines) to omit session_id/pane_id while the originating router session
+//     remains active.
 //
 // Caller holds sp.mu.
 func (sp *Super) verifyApprovalContextLocked(rec *approvalToken, actx approvalContext, mode approvalContextCheckMode) error {
@@ -761,6 +886,32 @@ func (sp *Super) verifyApprovalContextLocked(rec *approvalToken, actx approvalCo
 	}
 	reqSess := strings.TrimSpace(actx.SessionID)
 	reqPane := strings.TrimSpace(actx.PaneID)
+	if mode != approvalContextCheckPick && reqPane != "" && sp.isRouterOwnedApprovalTokenLocked(rec) {
+		if sp.isActiveWorkerPaneLocked(reqPane) {
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定窗格（%s）与当前调用窗格（%s）不一致，已拒绝跨会话使用", orStr(rec.PaneID, "router"), reqPane),
+			}
+		}
+		if sp.isActiveRouterPaneLocked(reqPane) {
+			if sp.matchesActiveRouterSessionLocked(reqPane, rec, reqSess) {
+				return nil
+			}
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: "审批令牌绑定会话与当前会话不一致，已拒绝跨会话复用",
+			}
+		}
+		if sp.isEndedWorkerPaneLocked(reqPane) {
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定窗格（%s）与当前调用窗格（%s）不一致，已拒绝跨会话使用", orStr(rec.PaneID, "router"), reqPane),
+			}
+		}
+	}
 	resolvedSess := reqSess
 	if resolvedSess == "" && reqPane != "" {
 		resolvedSess = sp.resolveCallerSessionForPaneLocked(reqPane)
