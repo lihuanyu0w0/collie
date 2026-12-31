@@ -2759,18 +2759,26 @@
             if (!e || e.role !== "collie" || !e.id) return null;
             const tTop = topOf(e);
             if (tTop && seenT.has(tTop)) return null;
-            if (tTop) seenT.add(tTop);
-            const text = !topicPend && !e.check && !entryConfirmOptions(e).length ? String(e.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim() : "";
+            const isCard = !!(e.check || entryConfirmOptions(e).length);
+            if (isCard && pend.some((p) => p.id === e.id)) {
+              if (tTop) seenT.add(tTop);
+              return null;
+            }
+            const text = !topicPend && !isCard ? String(e.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim() : "";
             if (!text || sg.sup.has(e.id)) return null;
             const tRoot = rootOf(e.id);
             if (isBlocked(e, tRoot, tTop)) return null;
             const kIdx = known.findIndex((x) => x === e || x.id === e.id), eNum = entryIdNum(e.id);
             if (isSuggestResolvedByUser(e, i, kIdx, eNum, tRoot, tTop, talk, known, ti, topOf)) return null;
+            if (tTop) seenT.add(tTop);
             return { entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id };
           };
-          for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 12); i >= lo; i--) {
+          for (let i = talk.length - 1, lo = Math.max(0, talk.length - 12); i >= lo; i--) {
             const item = evalEntry(talk[i], i);
-            if (item) out.push(item);
+            if (item) {
+              out.push(item);
+              if (activeThreadRoot) break;
+            }
           }
           // Keep the last valid suggest in the same view across >12 intervening
           // external forwards or background reports (without a newer suggest).
