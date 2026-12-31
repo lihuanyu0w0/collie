@@ -415,9 +415,7 @@
     return !(Array.isArray(entries) && entries.some((x) => x?.role === "user" && x.re?.entry === eid));
   }
   function citeEntrySummary(raw) {
-    const s = String(raw || "")
-      .replace(/```[\s\S]*?```/g, " ")
-      .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+    const s = stripInlineStatusBadges(String(raw || "").replace(/```[\s\S]*?```/g, " "))
       .replace(MD_MARK_RE, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/[*`~#>]+|__/g, "")
@@ -4265,9 +4263,7 @@
             }
             return any;
           });
-          const headPlain = head.map((c) => unesc(c)
-            .replace(/`([^`\n]+)`/g, "$1")
-            .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+          const headPlain = head.map((c) => stripInlineStatusBadges(unesc(c).replace(/`([^`\n]+)`/g, "$1"))
             .replace(MD_MARK_RE, "$1")
             .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
             .replace(/<br[ \t]*(?:\/[ \t]*)?>/gi, " ")

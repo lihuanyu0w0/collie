@@ -10,7 +10,7 @@
     return plainLine(threadEntryPlainText({ role: "user", text: String(text || "") }));
   }
   function stripThreadMarkdownLine(raw) {
-    return String(raw || "")
+    return stripInlineStatusBadges(raw)
       .replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "")
       .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
       .replace(/(\*\*|__|~~)/g, "")

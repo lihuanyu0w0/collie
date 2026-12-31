@@ -15,11 +15,11 @@
   const CITE_GENERIC_TOPICS = new Set(["话题线", "thread", "collie"]);
 
   function sanitizeCiteLabel(raw) {
-    let s = String(raw ?? "")
+    let s = stripInlineStatusBadges(String(raw ?? "")
       .replace(/[\r\n\t]+/g, " ")
       .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
       .replace(/```[\s\S]*?```/g, " ")
-      .replace(/\[image:[^\]]*\]/gi, " ")
+      .replace(/\[image:[^\]]*\]/gi, " "))
       .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
       .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
       .replace(/^\s*(?:[#>*•]+|[-+*]\s+|\d+[.)]\s+)+/, "")

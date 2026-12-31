@@ -41,7 +41,7 @@ window.__collieRegisterPanels = function(__H) {
     resetUpdateFlow, resolveThinkingPhrasePool, restoreSimpleScroll, route, ROUTER, runeCount,
     saveIdentityPatch, schedulePhraseCustomHubSync, scheduleUnparkSuperRows, seedPeerAvatarData,
     selectCoatPref, setLocalState, setMobileDrawerOpen, setMode, setText, shouldShowPeerSubject, showLogin,
-    SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripThreadMarkdownLine,
+    SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripInlineStatusBadges, stripThreadMarkdownLine,
     superWorkingPoolSig, supportsNativeAnchorPositioning, supportsTopLayerExit, syncCoatPickerUI,
     syncDevModeUI, syncDispatchBarSwitchUI, syncMobileNavHistoryDepth, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
     syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
@@ -144,7 +144,9 @@ window.__collieRegisterPanels = function(__H) {
 
   function cleanSearchHitSnippet(raw) {
     let s = scrubSearchPathsAndEmoji(raw);
-    if (s.includes("[!")) s = s.replace(SEARCH_CALLOUT_INLINE_RE, "$1");
+    if (s.includes("[!")) {
+      s = stripInlineStatusBadges(s).replace(SEARCH_CALLOUT_INLINE_RE, "$1");
+    }
     if (s.toLowerCase().includes("[image:")) {
       const imgs = [];
       s = s.replace(SEARCH_IMAGE_TOKEN_RE, (_, p) => {
@@ -241,7 +243,7 @@ window.__collieRegisterPanels = function(__H) {
   }
 
   function cleanSearchReplyInline(raw) {
-    let s = String(raw || "")
+    let s = stripInlineStatusBadges(raw)
       .replace(SEARCH_REPLY_HTML_TAG_RE, " ")
       .replace(SEARCH_REPLY_MD_IMG_RE, " ")
       .replace(SEARCH_IMAGE_TOKEN_RE, " ")

@@ -39,6 +39,12 @@
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const INLINE_STATUS_BADGE_RE = /(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n\u0000\u0001]{0,160})\]/gi;
+  function stripInlineStatusBadges(raw) {
+    const s = String(raw ?? "");
+    if (!s.includes("[!")) return s;
+    return s.replace(INLINE_STATUS_BADGE_RE, (_, lbl) => String(lbl || "").trim());
+  }
   const store = {
     get(k, d) { try { const v = localStorage.getItem("collie." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("collie." + k, JSON.stringify(v)); } catch {} },
@@ -6097,7 +6103,7 @@
       .replace(/\[image:[^\]]+\]/g, " ")
       .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1");
     for (const raw of cleaned.split("\n")) {
-      const line = raw.replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+      const line = stripInlineStatusBadges(raw).replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
       if (line) return line.length > 120 ? line.slice(0, 120) + "…" : line;
     }
     const fallback = plainLine(text);
@@ -21218,7 +21224,7 @@
     return plainLine(threadEntryPlainText({ role: "user", text: String(text || "") }));
   }
   function stripThreadMarkdownLine(raw) {
-    return String(raw || "")
+    return stripInlineStatusBadges(raw)
       .replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "")
       .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
       .replace(/(\*\*|__|~~)/g, "")
@@ -70459,9 +70465,7 @@
     return !(Array.isArray(entries) && entries.some((x) => x?.role === "user" && x.re?.entry === eid));
   }
   function citeEntrySummary(raw) {
-    const s = String(raw || "")
-      .replace(/```[\s\S]*?```/g, " ")
-      .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+    const s = stripInlineStatusBadges(String(raw || "").replace(/```[\s\S]*?```/g, " "))
       .replace(MD_MARK_RE, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/[*`~#>]+|__/g, "")
@@ -74309,9 +74313,7 @@
             }
             return any;
           });
-          const headPlain = head.map((c) => unesc(c)
-            .replace(/`([^`\n]+)`/g, "$1")
-            .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+          const headPlain = head.map((c) => stripInlineStatusBadges(unesc(c).replace(/`([^`\n]+)`/g, "$1"))
             .replace(MD_MARK_RE, "$1")
             .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
             .replace(/<br[ \t]*(?:\/[ \t]*)?>/gi, " ")
@@ -77176,13 +77178,13 @@
   }
   // Markdown as one plain line, for quotes: no marks, list dashes or breaks.
   function plainLine(t) {
-    return (t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" ")
+    return stripInlineStatusBadges((t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" "))
       .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
       .replace(/<kbd>([^<\n]{1,64})<\/kbd>/gi, "$1")
-      .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
       .replace(MD_MARK_RE, "$1")
       .replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/[ \t]{2,}/g, " ");
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
   }
   // A user message's attachments: images as thumbnails, other files by name
   // (not server paths).
@@ -80155,7 +80157,7 @@
         resetUpdateFlow, resolveThinkingPhrasePool, restoreSimpleScroll, route, ROUTER, runeCount,
         saveIdentityPatch, schedulePhraseCustomHubSync, scheduleUnparkSuperRows, seedPeerAvatarData,
         selectCoatPref, setLocalState, setMobileDrawerOpen, setMode, setText, shouldShowPeerSubject, showLogin,
-        SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripThreadMarkdownLine,
+        SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripInlineStatusBadges, stripThreadMarkdownLine,
         superWorkingPoolSig, supportsNativeAnchorPositioning, supportsTopLayerExit, syncCoatPickerUI,
         syncDevModeUI, syncDispatchBarSwitchUI, syncMobileNavHistoryDepth, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
         syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
@@ -81300,11 +81302,11 @@
   const CITE_GENERIC_TOPICS = new Set(["话题线", "thread", "collie"]);
 
   function sanitizeCiteLabel(raw) {
-    let s = String(raw ?? "")
+    let s = stripInlineStatusBadges(String(raw ?? "")
       .replace(/[\r\n\t]+/g, " ")
       .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g, "")
       .replace(/```[\s\S]*?```/g, " ")
-      .replace(/\[image:[^\]]*\]/gi, " ")
+      .replace(/\[image:[^\]]*\]/gi, " "))
       .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
       .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
       .replace(/^\s*(?:[#>*•]+|[-+*]\s+|\d+[.)]\s+)+/, "")

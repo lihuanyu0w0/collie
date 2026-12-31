@@ -36,6 +36,12 @@
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const INLINE_STATUS_BADGE_RE = /(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n\u0000\u0001]{0,160})\]/gi;
+  function stripInlineStatusBadges(raw) {
+    const s = String(raw ?? "");
+    if (!s.includes("[!")) return s;
+    return s.replace(INLINE_STATUS_BADGE_RE, (_, lbl) => String(lbl || "").trim());
+  }
   const store = {
     get(k, d) { try { const v = localStorage.getItem("collie." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("collie." + k, JSON.stringify(v)); } catch {} },

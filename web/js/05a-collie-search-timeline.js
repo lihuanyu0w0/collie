@@ -86,7 +86,9 @@
 
   function cleanSearchHitSnippet(raw) {
     let s = scrubSearchPathsAndEmoji(raw);
-    if (s.includes("[!")) s = s.replace(SEARCH_CALLOUT_INLINE_RE, "$1");
+    if (s.includes("[!")) {
+      s = stripInlineStatusBadges(s).replace(SEARCH_CALLOUT_INLINE_RE, "$1");
+    }
     if (s.toLowerCase().includes("[image:")) {
       const imgs = [];
       s = s.replace(SEARCH_IMAGE_TOKEN_RE, (_, p) => {
@@ -183,7 +185,7 @@
   }
 
   function cleanSearchReplyInline(raw) {
-    let s = String(raw || "")
+    let s = stripInlineStatusBadges(raw)
       .replace(SEARCH_REPLY_HTML_TAG_RE, " ")
       .replace(SEARCH_REPLY_MD_IMG_RE, " ")
       .replace(SEARCH_IMAGE_TOKEN_RE, " ")

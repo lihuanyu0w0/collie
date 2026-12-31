@@ -2017,7 +2017,7 @@
       .replace(/\[image:[^\]]+\]/g, " ")
       .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1");
     for (const raw of cleaned.split("\n")) {
-      const line = raw.replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+      const line = stripInlineStatusBadges(raw).replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
       if (line) return line.length > 120 ? line.slice(0, 120) + "…" : line;
     }
     const fallback = plainLine(text);
