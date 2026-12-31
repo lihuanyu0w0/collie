@@ -601,24 +601,64 @@ func TestForgeSelfCommentTrackerTTLAndRingBound(t *testing.T) {
 		t.Fatal("retained comments 102 and 104 should match case-insensitively")
 	}
 
-	// Notification match: comment reason within skew matches, non-comment reason or later timestamp does NOT.
-	if !tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(5*time.Second), base.Add(time.Minute)) {
-		t.Fatal("matching notification within skew should be absorbed")
+	// Zero notifAt MUST fail-open (never swallow).
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", time.Time{}, base.Add(time.Minute), true) {
+		t.Fatal("zero notifAt must fail-open and never be swallowed")
 	}
-	if tr.MatchNotification("github", "octodev/collie", 42, "104", "review_requested", base.Add(4*time.Second), base.Add(time.Minute)) {
+
+	// Non-comment reasons, out-of-window skew (> +3s or < -1s), and other comment_ids MUST NOT match.
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "review_requested", base.Add(4*time.Second), base.Add(time.Minute), true) {
 		t.Fatal("review_requested notification must never be swallowed")
 	}
-	if tr.MatchNotification("github", "octodev/collie", 42, "104", "state_change", base.Add(4*time.Second), base.Add(time.Minute)) {
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "state_change", base.Add(4*time.Second), base.Add(time.Minute), true) {
 		t.Fatal("state_change notification must never be swallowed")
 	}
-	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(30*time.Second), base.Add(time.Minute)) {
-		t.Fatal("later notification timestamp (e.g. subsequent commit/update) must never be swallowed")
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(7*time.Second), base.Add(time.Minute), true) {
+		t.Fatal("notification >3s after comment created_at must never be swallowed")
 	}
-	if tr.MatchNotification("github", "octodev/collie", 42, "105", "comment", base.Add(4*time.Second), base.Add(time.Minute)) {
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(1*time.Second), base.Add(time.Minute), true) {
+		t.Fatal("notification >1s before comment created_at must never be swallowed")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "105", "comment", base.Add(4*time.Second), base.Add(time.Minute), true) {
 		t.Fatal("different comment_id must never be swallowed")
 	}
 
+	// Read-only peek (consume=false) matches within tight skew without locking NotifAbsorbedAt.
+	if !tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(4*time.Second), base.Add(time.Minute), false) {
+		t.Fatal("peek within skew should match")
+	}
+	// Live consume locks onto exact updated_at (base+4s):
+	//   - exact same updated_at still matches (idempotent for unchanged snapshot),
+	//   - any subsequent update on the same comment_id even +1s later (base+5s, still inside +3s!) MUST pass through.
+	if !tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(4*time.Second), base.Add(time.Minute), true) {
+		t.Fatal("first live notification within tight skew should be absorbed")
+	}
+	if !tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(4*time.Second), base.Add(time.Minute), true) {
+		t.Fatal("exact same (comment_id, updated_at) snapshot should still match")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(5*time.Second), base.Add(time.Minute), true) {
+		t.Fatal("second notification with different updated_at on same comment_id must NOT be swallowed")
+	}
+	// Concurrent race smoke test across Record, MatchDirect, and MatchNotification.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cid := fmt.Sprintf("conc-%d", i%3)
+			for j := 0; j < 20; j++ {
+				ts := base.Add(time.Duration(j) * time.Second)
+				tr.Record("github", "octodev/collie", 42, cid, ts, ts)
+				_ = tr.MatchDirect("github", "octodev/collie", 42, cid, ts.Add(time.Second))
+				_ = tr.MatchNotification("github", "octodev/collie", 42, cid, "comment", ts.Add(time.Second), ts.Add(2*time.Second), j%2 == 0)
+			}
+		}()
+	}
+	wg.Wait()
+
 	// TTL expiry drops entry.
+	tr.Record("github", "octodev/collie", 42, "104", base.Add(3*time.Second), base.Add(3*time.Second))
 	afterTTL := base.Add(11 * time.Minute)
 	if tr.MatchDirect("github", "octodev/collie", 42, "104", afterTTL) {
 		t.Fatal("expired comment should not match after TTL")
@@ -677,7 +717,9 @@ func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
 				// Follow-up events from others MUST NEVER be swallowed:
 				// 1) New comment 9001002 posted even in the exact same second (+11s)
 				// 2) review_requested even while latest_comment_url still references 9001001
-				// 3) Later thread touch (+35s) even while latest_comment_url still references 9001001
+				// 3) Second update (+12s, just +1s after absorbed +11s and still inside 3s window!)
+				//    with same comment_id 9001001 (e.g. PR close/merge or comment-less review)
+				// 4) Notification with missing/zero updated_at (must fail-open)
 				_, _ = w.Write([]byte(fmt.Sprintf(`[
 					{
 						"id": "notif-42-newcomment",
@@ -704,9 +746,21 @@ func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
 						}
 					},
 					{
-						"id": "notif-42-later-update",
+						"id": "notif-42-second-update",
 						"reason": "comment",
 						"updated_at": %q,
+						"repository": {"full_name": "octodev/collie"},
+						"subject": {
+							"title": "Harden approval checks",
+							"url": "https://api.github.com/repos/octodev/collie/pulls/42",
+							"latest_comment_url": "https://api.github.com/repos/octodev/collie/issues/comments/9001001",
+							"type": "PullRequest"
+						}
+					},
+					{
+						"id": "notif-42-zero-time",
+						"reason": "comment",
+						"updated_at": "",
 						"repository": {"full_name": "octodev/collie"},
 						"subject": {
 							"title": "Harden approval checks",
@@ -718,7 +772,7 @@ func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
 				]`,
 					base.Add(11*time.Second).Format(time.RFC3339),
 					base.Add(12*time.Second).Format(time.RFC3339),
-					base.Add(35*time.Second).Format(time.RFC3339),
+					base.Add(12*time.Second).Format(time.RFC3339),
 				)))
 			}
 		case "/repos/octodev/collie/events":
@@ -835,15 +889,15 @@ func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
 		t.Fatalf("SamplePull mutated integration_dedup: before=%d after=%d", dedupBefore, dedupAfter)
 	}
 
-	// Switch to phase 2: other users' new comment, review_requested, later thread update,
-	// and new commit push MUST ALL be delivered as triggers.
+	// Switch to phase 2: other users' new comment, review_requested, second update on same
+	// comment_id (+1s later!), zero-time notification, and new commit push MUST ALL be delivered.
 	curNow.Store(base.Add(130 * time.Second).UnixNano())
 	phase.Store(2)
 	waitUntil(t, 3*time.Second, "phase 2 genuine events delivered", func() bool {
 		sp.mu.Lock()
 		n := len(sp.st.Triggers)
 		sp.mu.Unlock()
-		return n >= 4
+		return n >= 5
 	})
 
 	sp.mu.Lock()
@@ -856,7 +910,8 @@ func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
 	for _, wantKey := range []string{
 		"gh:notif:notif-42-newcomment:" + base.Add(11*time.Second).Format(time.RFC3339),
 		"gh:notif:notif-42-review:" + base.Add(12*time.Second).Format(time.RFC3339),
-		"gh:notif:notif-42-later-update:" + base.Add(35*time.Second).Format(time.RFC3339),
+		"gh:notif:notif-42-second-update:" + base.Add(12*time.Second).Format(time.RFC3339),
+		"gh:notif:notif-42-zero-time:",
 		"gh:evt:evt-commit-sync-42",
 	} {
 		if !keys[wantKey] {
@@ -928,6 +983,33 @@ func TestGitHubSelfCommentEchoWebhookAndCrossRouterPaneForgeComment(t *testing.T
 		"confirm": actRec.Token,
 	}, map[string]string{headerColliePaneID: "wB1C:p2"}); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("worker pane forge comment expected 403, got %d %s", r.StatusCode, b)
+	}
+
+	// Paired remote machine spoofing bare active router pane wA7B:p1 on forge comment MUST be rejected (403).
+	const remoteMachineTok = "tok-gh-forge-remote-machine"
+	remoteMachineHash := hashToken(remoteMachineTok)
+	hub.srv.auths.mu.Lock()
+	hub.srv.auths.devices[remoteMachineHash] = &Device{
+		ID: "dev-gh-remote", Name: "remote-cli", Kind: "machine", Hash: remoteMachineHash,
+	}
+	hub.srv.auths.mu.Unlock()
+	if rawBody, err := json.Marshal(map[string]any{
+		"thread":  "github:octodev/collie#42",
+		"body":    "Ship it!",
+		"confirm": actRec.Token,
+	}); err == nil {
+		req, _ := http.NewRequest(http.MethodPost, hub.http.URL+"/api/super/integrations/github/comment", strings.NewReader(string(rawBody)))
+		req.Header.Set("Authorization", "Bearer "+remoteMachineTok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(headerColliePaneID, "wA7B:p1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("remote machine forge comment req: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("remote machine spoofing router pane on forge comment expected 403, got %d", resp.StatusCode)
+		}
 	}
 
 	// New active router pane wA7B:p1 posts successfully and records self-comment 9002001.

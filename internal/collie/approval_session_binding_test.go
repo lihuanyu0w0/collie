@@ -1098,3 +1098,325 @@ func TestApprovalTokenRouterPaneSwitchAllowsActiveRouterAndBlocksWorkers(t *test
 		t.Fatalf("expired token on active new router pane expected approval_expired, got %v", err)
 	}
 }
+
+func TestApprovalTokenRemoteMachineCannotSpoofRouterPane(t *testing.T) {
+	t.Parallel()
+	hub := newTestPeerHub(t, "approval-machine-spoof")
+	now := time.Now()
+
+	const machineToken = "tok-paired-machine-r2-spoof"
+	machineHash := hashToken(machineToken)
+	hub.srv.auths.mu.Lock()
+	hub.srv.auths.devices[machineHash] = &Device{
+		ID: "dev-remote-r2", Name: "remote-node-1", Kind: "machine", Hash: machineHash,
+	}
+	hub.srv.auths.mu.Unlock()
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA6F:p1", "claude", "sess-router-old", now)
+	hub.sup.st.Workers["wk-local"] = &Worker{
+		ID: "w_loc", Name: "wk-local", Kind: "codex", Thread: mainThread,
+		PaneID: "wB1C:p2", Session: "sess-wk-local", Status: workerStatusWorking,
+	}
+	hub.sup.mu.Unlock()
+
+	entryID, _ := createReplyApprovalCard(t, hub, map[string]any{
+		"text":            "Approve sensitive plugin op?",
+		"pane":            "wA6F:p1",
+		"thread":          mainThread,
+		"options":         []string{"Approve", "Cancel"},
+		"approval_action": "plugin:ops:deploy",
+		"approval_target": "env:prod",
+	})
+	act := activateReplyApprovalCard(t, hub, entryID, "Approve")
+
+	// Rotate canonical router to wA7B:p1 (with empty session, standard freshly launched state).
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA7B:p1", "codex", "", now.Add(time.Second))
+	hub.sup.mu.Unlock()
+
+	doMachineReq := func(path string, body any, headers map[string]string) (*http.Response, []byte) {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		req, err := http.NewRequest(http.MethodPost, hub.http.URL+path, bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+machineToken)
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do request: %v", err)
+		}
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		return resp, buf.Bytes()
+	}
+
+	// 1) Paired machine passing bare active router pane in X-Collie-Pane-ID -> MUST be rejected (403).
+	if r, b := doMachineReq("/api/super/approvals/consume", map[string]any{
+		"token":  act.Token,
+		"action": "plugin:ops:deploy",
+		"target": "env:prod",
+	}, map[string]string{headerColliePaneID: "wA7B:p1"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("remote machine spoofing bare router pane header expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 2) Paired machine passing bare active router pane in JSON body -> MUST be rejected (403).
+	if r, b := doMachineReq("/api/super/approvals/consume", map[string]any{
+		"token":   act.Token,
+		"action":  "plugin:ops:deploy",
+		"target":  "env:prod",
+		"pane_id": "wA7B:p1",
+	}, nil); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("remote machine spoofing bare router pane body expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 3) Paired machine spoofing old router pane + old session_id -> MUST be rejected (403).
+	if r, b := doMachineReq("/api/super/approvals/consume", map[string]any{
+		"token":      act.Token,
+		"action":     "plugin:ops:deploy",
+		"target":     "env:prod",
+		"pane_id":    "wA6F:p1",
+		"session_id": "sess-router-old",
+	}, nil); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("remote machine spoofing old pane+session expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 4) Paired machine omitting pane/session after rotation (even with empty canon.Session) -> MUST be rejected (403).
+	if r, b := doMachineReq("/api/super/approvals/consume", map[string]any{
+		"token":  act.Token,
+		"action": "plugin:ops:deploy",
+		"target": "env:prod",
+	}, nil); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("remote machine omitting pane/session after rotation expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 5) Local worker pane header CANNOT be overridden by forging JSON body pane_id="wA7B:p1".
+	if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+		"token":   act.Token,
+		"action":  "plugin:ops:deploy",
+		"target":  "env:prod",
+		"pane_id": "wA7B:p1",
+	}, map[string]string{headerColliePaneID: "wB1C:p2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("worker header overridden by router body pane_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 6) Token remains active and genuine hub-local active router pane wA7B:p1 succeeds -> 200 OK.
+	if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+		"token":  act.Token,
+		"action": "plugin:ops:deploy",
+		"target": "env:prod",
+	}, map[string]string{headerColliePaneID: "wA7B:p1"}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+		t.Fatalf("genuine hub active router pane expected 200 OK, got %d %s", r.StatusCode, b)
+	}
+}
+
+func TestApprovalTokenEmptySessionRotationFailClosedAndStaleFields(t *testing.T) {
+	t.Parallel()
+	hub := newTestPeerHub(t, "approval-empty-sess-stale")
+	now := time.Now()
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA6F:p1", "claude", "sess-router-old", now)
+	hub.sup.mu.Unlock()
+	hub.srv.herdr.Remember("wA6F:p1", routerName)
+	hub.srv.herdr.Remember("w-post-dream:p1", dreamName)
+
+	entryID, _ := createReplyApprovalCard(t, hub, map[string]any{
+		"text":            "Approve deployment?",
+		"pane":            "wA6F:p1",
+		"thread":          mainThread,
+		"options":         []string{"Approve", "Cancel"},
+		"approval_action": "plugin:ops:ship",
+		"approval_target": "rel:v1",
+	})
+	act := activateReplyApprovalCard(t, hub, entryID, "Approve")
+
+	// Simulate router relaunch/handover where canonPane switched to wA7B:p1 with
+	// EMPTY canon.Session, while stale transitional fields still retain wA6F:p1
+	// and a non-launching collie-next-1 entry lingers in herdr.
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA7B:p1", "codex", "", now.Add(time.Second))
+	hub.sup.routerTurnPane = "wA6F:p1"
+	hub.sup.routerWorkingPane = "wA6F:p1"
+	hub.sup.handover = &handover{pane: "wA6F:p1"}
+	hub.sup.routerLaunching = false
+	hub.sup.mu.Unlock()
+	hub.srv.herdr.Remember("w-stale-next:p1", routerName+"-next-1")
+
+	// Every non-active-router caller MUST fail closed (403) even when canon.Session == "".
+	denied := []struct {
+		name string
+		actx approvalContext
+	}{
+		{"old_router_with_stale_fields", approvalContext{PaneID: "wA6F:p1"}},
+		{"old_router_with_stale_fields_and_old_session", approvalContext{PaneID: "wA6F:p1", SessionID: "sess-router-old"}},
+		{"non_launching_collie_next", approvalContext{PaneID: "w-stale-next:p1"}},
+		{"non_launching_collie_next_with_old_session", approvalContext{PaneID: "w-stale-next:p1", SessionID: "sess-router-old"}},
+		{"remote_node_pane_with_old_session", approvalContext{PaneID: "wA7B:p1@remote-node", SessionID: "sess-router-old"}},
+		{"unknown_pane_with_old_session", approvalContext{PaneID: "w-unknown:p9", SessionID: "sess-router-old"}},
+		{"post_dream_remembered_with_old_session", approvalContext{PaneID: "w-post-dream:p1", SessionID: "sess-router-old"}},
+		{"post_dream_forgotten_with_old_session", approvalContext{PaneID: "w-dream-gone:p1", SessionID: "sess-router-old"}},
+		{"omitted_pane_and_session", approvalContext{}},
+		{"omitted_pane_with_stale_old_session", approvalContext{SessionID: "sess-router-old"}},
+		{"active_new_router_passing_stale_old_session", approvalContext{PaneID: "wA7B:p1", SessionID: "sess-router-old"}},
+	}
+	for _, tc := range denied {
+		if err := hub.sup.validateApprovalTokenWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", tc.actx); approvalErrCode(err) != "approval_session_mismatch" {
+			t.Fatalf("%s: validate expected approval_session_mismatch, got %v", tc.name, err)
+		}
+		if _, err := hub.sup.consumeApprovalTokenStrictWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", tc.actx); approvalErrCode(err) != "session_mismatch" {
+			t.Fatalf("%s: consume expected session_mismatch, got %v", tc.name, err)
+		}
+	}
+
+	// collie-next-1 is recognized ONLY while routerLaunching == true.
+	hub.sup.mu.Lock()
+	hub.sup.routerLaunching = true
+	hub.sup.mu.Unlock()
+	if err := hub.sup.validateApprovalTokenWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", approvalContext{PaneID: "w-stale-next:p1"}); err != nil {
+		t.Fatalf("collie-next-1 during active routerLaunching expected validate success, got %v", err)
+	}
+	hub.sup.mu.Lock()
+	hub.sup.routerLaunching = false
+	hub.sup.mu.Unlock()
+	if err := hub.sup.validateApprovalTokenWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", approvalContext{PaneID: "w-stale-next:p1"}); approvalErrCode(err) != "approval_session_mismatch" {
+		t.Fatalf("collie-next-1 after routerLaunching=false expected approval_session_mismatch, got %v", err)
+	}
+
+	// Active new hub-local router pane wA7B:p1 succeeds and consumes once.
+	res, err := hub.sup.consumeApprovalTokenStrictWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", approvalContext{PaneID: "wA7B:p1"})
+	if err != nil || res == nil || res.Token != act.Token {
+		t.Fatalf("active new router pane consume failed: res=%+v err=%v", res, err)
+	}
+	if _, err := hub.sup.consumeApprovalTokenStrictWithContext(act.Token, "plugin:ops:ship", "rel:v1", "", approvalContext{PaneID: "wA7B:p1"}); approvalErrCode(err) != "already_used" {
+		t.Fatalf("replay after consume expected already_used, got %v", err)
+	}
+}
+
+func TestApprovalTokenRouterSwitchConcurrentRace(t *testing.T) {
+	t.Parallel()
+	hub := newTestPeerHub(t, "approval-switch-race")
+	now := time.Now()
+
+	const machineToken = "tok-race-machine-1"
+	machineHash := hashToken(machineToken)
+	hub.srv.auths.mu.Lock()
+	hub.srv.auths.devices[machineHash] = &Device{
+		ID: "dev-race-1", Name: "race-node", Kind: "machine", Hash: machineHash,
+	}
+	hub.srv.auths.mu.Unlock()
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA6F:p1", "claude", "sess-race-old", now)
+	hub.sup.st.Workers["wk-race"] = &Worker{
+		ID: "w_race", Name: "wk-race", Kind: "codex", Thread: mainThread,
+		PaneID: "wB1C:p2", Session: "sess-wk-race", Status: workerStatusWorking,
+	}
+	hub.sup.mu.Unlock()
+
+	entryID, _ := createReplyApprovalCard(t, hub, map[string]any{
+		"text":            "Approve race op?",
+		"pane":            "wA6F:p1",
+		"options":         []string{"Approve", "Cancel"},
+		"approval_action": "plugin:ops:race",
+		"approval_target": "job:race",
+	})
+	act := activateReplyApprovalCard(t, hub, entryID, "Approve")
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA7B:p1", "codex", "", now.Add(time.Second))
+	hub.sup.routerTurnPane = "wA6F:p1"
+	hub.sup.mu.Unlock()
+
+	const routerCallers = 6
+	const deniedCallers = 12
+	var okCount, usedCount, deniedCount atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(routerCallers + deniedCallers)
+
+	for i := 0; i < routerCallers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+				"token":  act.Token,
+				"action": "plugin:ops:race",
+				"target": "job:race",
+			}, map[string]string{headerColliePaneID: "wA7B:p1"})
+			switch {
+			case r.StatusCode == http.StatusOK:
+				okCount.Add(1)
+			case r.StatusCode == http.StatusConflict && strings.Contains(string(b), `"code":"already_used"`):
+				usedCount.Add(1)
+			default:
+				t.Errorf("router caller unexpected response: HTTP %d %s", r.StatusCode, b)
+			}
+		}()
+	}
+
+	for i := 0; i < deniedCallers; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			<-start
+			var (
+				r *http.Response
+				b []byte
+			)
+			switch i % 4 {
+			case 0: // worker pane
+				r, b = doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+					"token": act.Token, "action": "plugin:ops:race", "target": "job:race",
+				}, map[string]string{headerColliePaneID: "wB1C:p2"})
+			case 1: // superseded old router pane with stale routerTurnPane
+				r, b = doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+					"token": act.Token, "action": "plugin:ops:race", "target": "job:race",
+				}, map[string]string{headerColliePaneID: "wA6F:p1"})
+			case 2: // paired remote machine spoofing bare wA7B:p1
+				raw, _ := json.Marshal(map[string]any{
+					"token": act.Token, "action": "plugin:ops:race", "target": "job:race",
+				})
+				req, _ := http.NewRequest(http.MethodPost, hub.http.URL+"/api/super/approvals/consume", bytes.NewReader(raw))
+				req.Header.Set("Authorization", "Bearer "+machineToken)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set(headerColliePaneID, "wA7B:p1")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Errorf("machine req err: %v", err)
+					return
+				}
+				var buf bytes.Buffer
+				_, _ = buf.ReadFrom(resp.Body)
+				resp.Body.Close()
+				r, b = resp, buf.Bytes()
+			default: // unknown pane spoofing old session_id
+				r, b = doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+					"token": act.Token, "action": "plugin:ops:race", "target": "job:race", "session_id": "sess-race-old",
+				}, map[string]string{headerColliePaneID: "w-unknown:p9"})
+			}
+			if r.StatusCode == http.StatusForbidden && strings.Contains(string(b), `"code":"session_mismatch"`) {
+				deniedCount.Add(1)
+			} else {
+				t.Errorf("denied caller %d expected 403 session_mismatch, got HTTP %d %s", i, r.StatusCode, b)
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+
+	if okCount.Load() != 1 || usedCount.Load() != routerCallers-1 || deniedCount.Load() != deniedCallers {
+		t.Fatalf("concurrent race mismatch: ok=%d (want 1), used=%d (want %d), denied=%d (want %d)",
+			okCount.Load(), usedCount.Load(), routerCallers-1, deniedCount.Load(), deniedCallers)
+	}
+}

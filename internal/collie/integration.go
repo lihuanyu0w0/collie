@@ -490,14 +490,14 @@ func (m *IntegrationManager) isSelfForgeCommentDirectAt(provider, repo string, n
 	return m.selfComments.MatchDirect(provider, repo, number, commentID, now)
 }
 
-func (m *IntegrationManager) isSelfForgeCommentNotificationAt(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time) bool {
+func (m *IntegrationManager) isSelfForgeCommentNotificationAt(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time, consume bool) bool {
 	if m == nil || m.selfComments == nil {
 		return false
 	}
 	if now.IsZero() {
 		now = m.now()
 	}
-	return m.selfComments.MatchNotification(provider, repo, number, commentID, notifReason, notifAt, now)
+	return m.selfComments.MatchNotification(provider, repo, number, commentID, notifReason, notifAt, now, consume)
 }
 
 func (m *IntegrationManager) Register(adapter Integration) {

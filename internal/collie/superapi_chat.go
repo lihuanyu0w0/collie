@@ -667,7 +667,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope.action != "" {
 		explicitSess := strings.TrimSpace(firstNonEmpty(body.ApprovalSession, body.SessionID))
-		actx := extractApprovalContext(r, explicitSess, callerPane, body.Thread)
+		actx := s.extractApprovalContext(r, explicitSess, callerPane, body.Thread)
 		scope.sessionID = actx.SessionID
 		scope.paneID = actx.PaneID
 		scope.explicitSession = explicitSess != ""

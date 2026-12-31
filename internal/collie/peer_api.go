@@ -666,7 +666,7 @@ func (s *Server) superPeersSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	confirmed, tok := resolveConfirmToken(rawReq.Confirm, rawReq.ApprovalToken)
-	actx := extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
+	actx := s.extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
 	req := PeerSendRequest{
 		TopicID:         rawReq.TopicID,
 		Topic:           rawReq.Topic,
@@ -843,7 +843,7 @@ func (s *Server) superPeersCirclesSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	confirmed, tok := resolveConfirmToken(rawReq.Confirm, rawReq.ApprovalToken)
-	actx := extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
+	actx := s.extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
 	topicID := strings.TrimSpace(rawReq.TopicID)
 	if topicID == "" {
 		topicID = strings.TrimSpace(rawReq.Topic)

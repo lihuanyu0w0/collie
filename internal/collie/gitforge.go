@@ -25,10 +25,11 @@ const (
 	forgeMaxPollInterval     = time.Hour
 	forgeDefaultSampleLimit  = 3
 
-	forgeSelfCommentTTL            = 30 * time.Minute
-	forgeSelfCommentMaxEntries     = 256
-	forgeSelfCommentNotifSkewExact = 10 * time.Second
-	forgeSelfCommentNotifSkewLocal = 15 * time.Second
+	forgeSelfCommentTTL                = 30 * time.Minute
+	forgeSelfCommentMaxEntries         = 256
+	forgeSelfCommentNotifBackSkewExact = 1 * time.Second
+	forgeSelfCommentNotifFwdSkewExact  = 3 * time.Second
+	forgeSelfCommentNotifSkewLocal     = 5 * time.Second
 )
 
 type forgeSelfCommentKey struct {
@@ -39,9 +40,10 @@ type forgeSelfCommentKey struct {
 }
 
 type forgeSelfCommentEntry struct {
-	Key       forgeSelfCommentKey
-	CommentAt time.Time // provider server-side comment creation time (optional)
-	PostedAt  time.Time // Hub wall clock when PostComment succeeded
+	Key             forgeSelfCommentKey
+	CommentAt       time.Time // provider server-side comment creation time (optional)
+	PostedAt        time.Time // Hub wall clock when PostComment succeeded
+	NotifAbsorbedAt time.Time // exact notification updated_at already absorbed (zero until first live hit)
 }
 
 // forgeSelfCommentTracker records recently posted outbound forge comments in a
@@ -201,8 +203,8 @@ func (t *forgeSelfCommentTracker) MatchDirect(provider, repo string, number int,
 	return found
 }
 
-func (t *forgeSelfCommentTracker) MatchNotification(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time) bool {
-	if t == nil || !isSelfCommentEchoNotifReason(notifReason) {
+func (t *forgeSelfCommentTracker) MatchNotification(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time, consume bool) bool {
+	if t == nil || notifAt.IsZero() || !isSelfCommentEchoNotifReason(notifReason) {
 		return false
 	}
 	key, ok := makeForgeSelfCommentKey(provider, repo, number, commentID)
@@ -212,24 +214,38 @@ func (t *forgeSelfCommentTracker) MatchNotification(provider, repo string, numbe
 	if now.IsZero() {
 		now = time.Now()
 	}
+	notifUTC := notifAt.UTC()
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	ent, found := t.lookupLocked(key, now)
-	t.mu.Unlock()
 	if !found {
 		return false
 	}
-	if !notifAt.IsZero() {
-		if !ent.CommentAt.IsZero() {
-			delta := notifAt.UTC().Sub(ent.CommentAt)
-			if delta > forgeSelfCommentNotifSkewExact || delta < -forgeSelfCommentNotifSkewExact {
-				return false
-			}
-		} else if !ent.PostedAt.IsZero() {
-			delta := notifAt.UTC().Sub(ent.PostedAt)
-			if delta > forgeSelfCommentNotifSkewLocal || delta < -forgeSelfCommentNotifSkewLocal {
-				return false
-			}
+	// Once a live notification snapshot has been absorbed for this comment_id,
+	// only the exact same updated_at snapshot may match again; any subsequent
+	// update on the same PR (even within seconds, e.g. close/merge/review
+	// retaining latest_comment_url) carries a different updated_at and MUST
+	// pass through.
+	if !ent.NotifAbsorbedAt.IsZero() {
+		return notifUTC.Equal(ent.NotifAbsorbedAt)
+	}
+	switch {
+	case !ent.CommentAt.IsZero():
+		delta := notifUTC.Sub(ent.CommentAt)
+		if delta < -forgeSelfCommentNotifBackSkewExact || delta > forgeSelfCommentNotifFwdSkewExact {
+			return false
 		}
+	case !ent.PostedAt.IsZero():
+		delta := notifUTC.Sub(ent.PostedAt)
+		if delta < -forgeSelfCommentNotifSkewLocal || delta > forgeSelfCommentNotifSkewLocal {
+			return false
+		}
+	default:
+		return false
+	}
+	if consume {
+		ent.NotifAbsorbedAt = notifUTC
+		t.entries[key] = ent
 	}
 	return true
 }
@@ -685,7 +701,7 @@ func (g *GitForgeAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 
 		maxAt := cursor.Watermark
 		for _, item := range filtered {
-			if g.isSelfCommentEcho(item) {
+			if g.isSelfCommentEcho(item, true) {
 				if key := g.itemDedupKey(item); key != "" && g.mgr != nil {
 					_, _ = dedupInsert(g.mgr.db, g.Kind(), key, g.now())
 				}
@@ -966,12 +982,12 @@ func (g *GitForgeAdapter) itemDedupKey(it ForgeItem) string {
 	return dedup
 }
 
-func (g *GitForgeAdapter) isSelfCommentEcho(it ForgeItem) bool {
+func (g *GitForgeAdapter) isSelfCommentEcho(it ForgeItem, consume bool) bool {
 	if g == nil || g.mgr == nil || strings.TrimSpace(it.CommentID) == "" || it.Number <= 0 {
 		return false
 	}
 	if it.FromNotif {
-		return g.mgr.isSelfForgeCommentNotificationAt(g.Kind(), it.Repo, it.Number, it.CommentID, it.NotifReason, it.At, g.now())
+		return g.mgr.isSelfForgeCommentNotificationAt(g.Kind(), it.Repo, it.Number, it.CommentID, it.NotifReason, it.At, g.now(), consume)
 	}
 	return g.mgr.isSelfForgeCommentDirectAt(g.Kind(), it.Repo, it.Number, it.CommentID, g.now())
 }
@@ -982,7 +998,7 @@ func (g *GitForgeAdapter) dropSelfCommentEchoes(items []ForgeItem) []ForgeItem {
 	}
 	out := make([]ForgeItem, 0, len(items))
 	for _, it := range items {
-		if g.isSelfCommentEcho(it) {
+		if g.isSelfCommentEcho(it, false) {
 			continue
 		}
 		out = append(out, it)
@@ -1051,7 +1067,7 @@ func (g *GitForgeAdapter) describeAction(mode string, it ForgeItem) string {
 
 func (g *GitForgeAdapter) emitItem(ctx context.Context, fc ForgeConfig, it ForgeItem, sink EventSink) (bool, error) {
 	dedup := g.itemDedupKey(it)
-	if g.isSelfCommentEcho(it) {
+	if g.isSelfCommentEcho(it, true) {
 		if dedup != "" && g.mgr != nil {
 			_, _ = dedupInsert(g.mgr.db, g.Kind(), dedup, g.now())
 		}

@@ -53,7 +53,7 @@ func (s *Server) superConsumeApproval(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	actx := extractApprovalContext(r, req.SessionID, req.PaneID, req.Thread)
+	actx := s.extractApprovalContext(r, req.SessionID, req.PaneID, req.Thread)
 	res, err := s.sup.consumeApprovalTokenStrictWithContext(req.Token, req.Action, req.Target, req.PayloadSHA256, actx)
 	if err != nil {
 		resp := map[string]any{
@@ -398,7 +398,7 @@ func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "必须先获主人明确确认并传入有效审批令牌（confirm / approval_token）才能向飞书群回复"})
 		return
 	}
-	actx := extractApprovalContext(r, body.SessionID, body.PaneID, body.Thread)
+	actx := s.extractApprovalContext(r, body.SessionID, body.PaneID, body.Thread)
 	targetKey := strings.TrimSpace(body.ChatID) + ":" + strings.TrimSpace(body.ReplyToMessageID)
 	payloadSHA := sha256HexString(strings.TrimSpace(body.Text))
 	autoApproved := token == "" && s.sup.isFeishuChatAutoApproved(body.ChatID)
@@ -477,7 +477,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "必须先获主人明确确认并传入有效审批令牌（confirm / approval_token）才能在远端发表评论"})
 		return
 	}
-	actx := extractApprovalContext(r, req.SessionID, req.PaneID, "")
+	actx := s.extractApprovalContext(r, req.SessionID, req.PaneID, "")
 	commentBody := strings.TrimSpace(req.Body)
 	if commentBody == "" {
 		commentBody = strings.TrimSpace(req.Text)
