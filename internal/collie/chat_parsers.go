@@ -833,6 +833,7 @@ func (t *transcript) acpLine(line []byte) bool {
 			return false
 		}
 		t.finishRunningThoughts(e.TS)
+		clear(t.tools)
 		t.add(&Message{Kind: "user", Text: e.Text, StartedAt: e.TS})
 		if e.ID != "" {
 			t.lastID = "u:" + e.ID
@@ -900,6 +901,7 @@ func (t *transcript) acpLine(line []byte) bool {
 		t.noteRawAssistant(e.TS)
 		t.finishRunningThoughts(e.TS)
 		t.markTurnAssistantsInterim()
+		stLow := strings.ToLower(strings.TrimSpace(e.Status))
 		var m *Message
 		if e.ID != "" {
 			m = t.tools[e.ID]
@@ -916,6 +918,20 @@ func (t *transcript) acpLine(line []byte) bool {
 			}
 			t.add(m)
 			t.lastID = ""
+		} else if !e.Error && (stLow == "in_progress" || stLow == "pending" || stLow == "running") && (m.Status == "done" || m.Status == "error") {
+			// Some ACP providers reuse a fixed tool_call_id across sequential
+			// calls within the same turn (in_progress -> completed -> in_progress).
+			// Reset prior completion/error fields before applying the new event
+			// so later status-less updates cannot flip Status back to "done" via
+			// stale Output and timestamps/duration reflect the new invocation.
+			m.Output = ""
+			m.Diff = ""
+			m.DiffStat = nil
+			m.Detail = ""
+			m.Error = false
+			m.Status = "running"
+			m.StartedAt = e.TS
+			m.DurationMs = 0
 		}
 		title := strings.TrimSpace(e.Title)
 		if title != "" && (m.Name == "" || title != doubaoPlaceholderTool) {
@@ -959,17 +975,13 @@ func (t *transcript) acpLine(line []byte) bool {
 			m.Diff = clip(d, maxDiff)
 			m.DiffStat = diffStatFromUnified(m.Diff)
 		}
-		stLow := strings.ToLower(strings.TrimSpace(e.Status))
 		if e.Error || stLow == "failed" || stLow == "error" {
 			m.Error = true
 			m.Status = "error"
 		} else if stLow == "completed" || stLow == "done" {
+			m.Error = false
 			m.Status = "done"
 		} else if stLow == "in_progress" || stLow == "pending" || stLow == "running" {
-			// Some ACP providers reuse a fixed tool_call_id across sequential
-			// calls (in_progress -> completed -> in_progress). Unconditionally
-			// resetting status and clearing prior error ensures live turn
-			// rendering and watchdog active-tool detection stay accurate.
 			m.Error = false
 			m.Status = "running"
 		} else if m.Output != "" {

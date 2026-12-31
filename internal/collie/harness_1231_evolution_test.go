@@ -16,14 +16,13 @@ import (
 func TestHarness1231ACPToolCallIDReentryAndExtendedWatchdogThresholds(t *testing.T) {
 	t.Parallel()
 
-	t.Run("acpLine resets status to running and clears error on reused tool_call_id reentry", func(t *testing.T) {
+	t.Run("acpLine resets status, artifacts, and timing on reused tool_call_id reentry and stays running across statusless updates", func(t *testing.T) {
 		t.Parallel()
 		tr := newTranscript("", "acp")
 		lines := []string{
 			`{"type":"user","text":"run multi-step job","ts":1000}`,
-			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","ts":2000}`,
-			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"completed","output":"phase 1 ok","ts":3000}`,
-			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","ts":4000}`,
+			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","input":"{\"command\":\"echo step1 && echo detail\",\"description\":\"step 1\"}","ts":2000}`,
+			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"completed","output":"phase 1 ok","diff":"--- a/file.go\n+++ b/file.go\n@@ -1 +1 @@\n-old\n+new\n","ts":3000}`,
 		}
 		for _, line := range lines {
 			tr.acpLine([]byte(line))
@@ -38,24 +37,90 @@ func TestHarness1231ACPToolCallIDReentryAndExtendedWatchdogThresholds(t *testing
 		if toolMsg == nil {
 			t.Fatalf("expected tool message in parsed transcript, got %+v", msgs)
 		}
-		if toolMsg.Status != "running" || toolMsg.Error {
-			t.Fatalf("reentered tool_call_id status=%q error=%v, want running / false", toolMsg.Status, toolMsg.Error)
+		if toolMsg.Status != "done" || toolMsg.Output == "" || toolMsg.Diff == "" || toolMsg.DiffStat == nil || toolMsg.DurationMs != 1000 {
+			t.Fatalf("pre-reentry state unexpected: status=%q out=%q diff=%q stat=%+v dur=%d",
+				toolMsg.Status, toolMsg.Output, toolMsg.Diff, toolMsg.DiffStat, toolMsg.DurationMs)
 		}
-		if !workerTranscriptHasActiveTool(msgs) {
-			t.Fatalf("workerTranscriptHasActiveTool = false after reused tool_call_id reentry, want true")
+		// Seed Detail to verify reentry clears it alongside Output/Diff/DiffStat.
+		toolMsg.Detail = "prior command detail"
+
+		// Reenter with same tool_call_id -> must clear prior artifacts and reset timing.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","ts":4000}`))
+		if toolMsg.Status != "running" || toolMsg.Error ||
+			toolMsg.Output != "" || toolMsg.Diff != "" || toolMsg.DiffStat != nil || toolMsg.Detail != "" ||
+			toolMsg.StartedAt != 4000 || toolMsg.DurationMs != 0 {
+			t.Fatalf("reentered tool_call_id not cleanly reset: %+v", toolMsg)
+		}
+		if !workerTranscriptHasActiveTool(tr.view()) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection = (%v, %v) after reentry, want (true, true)",
+				workerTranscriptHasActiveTool(tr.view()), tr.hasRunningToolInCurrentTurn())
 		}
 
-		// Also verify error -> pending/running clears previous error state.
-		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"failed","error":true,"ts":5000}`))
+		// Subsequent update without status field must keep Status="running" (never flip to "done" via stale Output)
+		// and compute DurationMs relative to the new StartedAt.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step (phase 2)","kind":"execute","ts":4650}`))
+		if toolMsg.Status != "running" || toolMsg.Error || toolMsg.StartedAt != 4000 || toolMsg.DurationMs != 650 {
+			t.Fatalf("statusless update after reentry corrupted state: status=%q error=%v start=%d dur=%d",
+				toolMsg.Status, toolMsg.Error, toolMsg.StartedAt, toolMsg.DurationMs)
+		}
+		if !workerTranscriptHasActiveTool(tr.view()) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection lost after statusless update")
+		}
+
+		// Error -> pending resets error/artifacts/timing; error -> completed clears m.Error.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"failed","error":true,"output":"boom","ts":5000}`))
 		if toolMsg.Status != "error" || !toolMsg.Error {
 			t.Fatalf("expected error state before reentry, got status=%q error=%v", toolMsg.Status, toolMsg.Error)
 		}
 		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"pending","ts":6000}`))
-		if toolMsg.Status != "running" || toolMsg.Error {
-			t.Fatalf("reentered after error: status=%q error=%v, want running / false", toolMsg.Status, toolMsg.Error)
+		if toolMsg.Status != "running" || toolMsg.Error || toolMsg.Output != "" || toolMsg.StartedAt != 6000 || toolMsg.DurationMs != 0 {
+			t.Fatalf("reentered after error not cleanly reset: %+v", toolMsg)
 		}
 		if !workerTranscriptHasActiveTool(tr.view()) {
 			t.Fatalf("workerTranscriptHasActiveTool = false after error -> pending reentry, want true")
+		}
+
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"failed","error":true,"ts":6200}`))
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"completed","output":"recovered","ts":6500}`))
+		if toolMsg.Status != "done" || toolMsg.Error {
+			t.Fatalf("completed after error should clear Error flag: status=%q error=%v", toolMsg.Status, toolMsg.Error)
+		}
+	})
+
+	t.Run("acpLine isolates reused tool_call_id across user turns without mutating prior turn", func(t *testing.T) {
+		t.Parallel()
+		tr := newTranscript("", "acp")
+		lines := []string{
+			`{"type":"user","text":"turn 1 task","ts":1000}`,
+			`{"type":"tool","id":"call-fixed","title":"step_one","kind":"execute","status":"in_progress","ts":1100}`,
+			`{"type":"tool","id":"call-fixed","title":"step_one","kind":"execute","status":"completed","output":"turn 1 output","ts":1500}`,
+			`{"type":"assistant","text":"turn 1 finished","ts":1600}`,
+			`{"type":"turn_end","ts":1700}`,
+			`{"type":"user","text":"turn 2 task","ts":2000}`,
+			`{"type":"tool","id":"call-fixed","title":"step_two","kind":"execute","status":"in_progress","ts":2100}`,
+		}
+		for _, line := range lines {
+			tr.acpLine([]byte(line))
+		}
+		msgs := tr.view()
+		var tools []*Message
+		for _, m := range msgs {
+			if m != nil && m.Kind == "tool" {
+				tools = append(tools, m)
+			}
+		}
+		if len(tools) != 2 {
+			t.Fatalf("expected 2 isolated tool messages across 2 turns, got %d (%+v)", len(tools), tools)
+		}
+		if tools[0].Name != "step_one" || tools[0].Status != "done" || tools[0].Output != "turn 1 output" || tools[0].StartedAt != 1100 || tools[0].DurationMs != 400 {
+			t.Fatalf("turn 1 tool was mutated by turn 2 reuse: %+v", tools[0])
+		}
+		if tools[1].Name != "step_two" || tools[1].Status != "running" || tools[1].Output != "" || tools[1].StartedAt != 2100 || tools[1].DurationMs != 0 {
+			t.Fatalf("turn 2 tool unexpected: %+v", tools[1])
+		}
+		if !workerTranscriptHasActiveTool(msgs) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection after cross-turn reuse = (%v, %v), want (true, true)",
+				workerTranscriptHasActiveTool(msgs), tr.hasRunningToolInCurrentTurn())
 		}
 	})
 
@@ -547,6 +612,9 @@ func TestHarness1231ACPSerialTurnHintQueueStalledDedupAndSensitiveRefusal(t *tes
 			`API Error: 400 {"error":{"code":"InputTextSensitiveContentDetected","message":"The request failed because the content may contain sensitive information."}}`,
 			"API Error: 400 The request failed because the content may contain sensitive information.",
 			"Error: request failed because content may contain sensitive information.",
+			"The request failed because the input text may contain sensitive information.",
+			"The response failed because output text may contain sensitive information.",
+			"The request failed because the input image may contain sensitive information.",
 		}
 		for _, msg := range positive {
 			cls := classifyWorkerAPIError(msg)
@@ -558,20 +626,52 @@ func TestHarness1231ACPSerialTurnHintQueueStalledDedupAndSensitiveRefusal(t *tes
 			}
 		}
 
-		for _, banner := range []string{
+		unprefixedBanners := []string{
 			"InputTextSensitiveContentDetected: The request failed because the content may contain sensitive information.",
+			"The request failed because the content may contain sensitive information.",
+			"The request failed because the input text may contain sensitive information.",
+			"The response failed because output text may contain sensitive information.",
+			"The request failed because the input image may contain sensitive information.",
+		}
+		for _, banner := range append([]string{
 			"⚠ InputTextSensitiveContentDetected: The request failed because the content may contain sensitive information.",
 			"API Error: 400 InputTextSensitiveContentDetected: The request failed because the content may contain sensitive information.",
-			"The request failed because the content may contain sensitive information.",
-		} {
+		}, unprefixedBanners...) {
 			if !isContentBlockErrorBanner(banner) {
 				t.Errorf("isContentBlockErrorBanner(%q) = false, want true", banner)
 			}
 		}
 
-		// Ordinary prose must NOT false-trigger classification or banner detection.
+		// End-to-end capture of unprefixed sensitive-content refusal banners across
+		// workerSummaryError, agentStopLine, and detectWorkerStaleAPIErrorWithLines.
+		sp, _, _ := newPendingTestEnv(t)
+		w := &Worker{Name: "wk-refuse", Kind: "doubao", Thread: mainThread, Status: workerStatusWorking, CreatedAt: sp.now()}
+		sp.mu.Lock()
+		sp.installWorkerGenerationLocked(w)
+		sp.mu.Unlock()
+
+		for _, banner := range unprefixedBanners {
+			if got := workerSummaryError(banner); got == "" {
+				t.Errorf("workerSummaryError(%q) = empty, want captured refusal banner", banner)
+			}
+			screen := banner + "\n❯ \n"
+			if got := agentStopLine(screen, banner); got == "" {
+				t.Errorf("agentStopLine(screen, banner) = empty for %q, want captured refusal banner", banner)
+			}
+			if got := agentStopLine("⏺ "+banner+"\n❯ \n", ""); got == "" {
+				t.Errorf("agentStopLine(bulleted screen, empty) = empty for %q, want captured refusal banner", banner)
+			}
+			info, ok := sp.detectWorkerStaleAPIErrorWithLines(context.Background(), w, screen, "", nil)
+			if !ok || info.Kind != engineFailRefusal || info.Retryable || !info.ContentBlocked {
+				t.Errorf("detectWorkerStaleAPIErrorWithLines(%q) = (%+v, %v), want ok=true refusal non-retryable ContentBlocked=true", banner, info, ok)
+			}
+		}
+
+		// Ordinary prose must NOT false-trigger classification, banner detection, or stale API detection.
 		for _, benign := range []string{
 			"Note: this file's content may contain sensitive information, so do not commit it.",
+			"Note: the input text may contain sensitive information, so mask tokens before logging.",
+			"Warning: output text may contain sensitive information in debug mode.",
 			"Warning: logs may contain sensitive information and should be redacted.",
 			"Ensure exported content does not contain sensitive information.",
 		} {
@@ -581,10 +681,19 @@ func TestHarness1231ACPSerialTurnHintQueueStalledDedupAndSensitiveRefusal(t *tes
 			if isContentBlockErrorBanner(benign) {
 				t.Errorf("isContentBlockErrorBanner(%q) = true, want false", benign)
 			}
+			if got := workerSummaryError(benign); got != "" {
+				t.Errorf("workerSummaryError(%q) = %q, want empty", benign, got)
+			}
+			if got := agentStopLine("⏺ "+benign+"\n❯ \n", benign); got != "" {
+				t.Errorf("agentStopLine(%q) = %q, want empty", benign, got)
+			}
+			if info, ok := sp.detectWorkerStaleAPIErrorWithLines(context.Background(), w, benign+"\n❯ \n", "", nil); ok {
+				t.Errorf("detectWorkerStaleAPIErrorWithLines(%q) = (%+v, true), want false", benign, info)
+			}
 		}
 
-		// Narrative assistant prose referencing the error code must not trigger banner/summary/stop false alarms.
-		prose := "I added unit tests covering InputTextSensitiveContentDetected and content may contain sensitive information refusals."
+		// Narrative assistant prose referencing the error code must not trigger banner/summary/stop/stale false alarms.
+		prose := "I added unit tests covering InputTextSensitiveContentDetected and input text may contain sensitive information refusals."
 		if isContentBlockErrorBanner(prose) {
 			t.Errorf("isContentBlockErrorBanner(prose) = true, want false")
 		}
@@ -594,13 +703,13 @@ func TestHarness1231ACPSerialTurnHintQueueStalledDedupAndSensitiveRefusal(t *tes
 		if got := agentStopLine("⏺ "+prose+"\n❯ ", prose); got != "" {
 			t.Errorf("agentStopLine(prose) = %q, want empty", got)
 		}
+		if info, ok := sp.detectWorkerStaleAPIErrorWithLines(context.Background(), w, prose+"\n❯ \n", "", nil); ok {
+			t.Errorf("detectWorkerStaleAPIErrorWithLines(prose) = (%+v, true), want false", info)
+		}
 
 		// failWorkerAPIErrorLocked emits tainted-session refusal guidance + failure_class=refusal metadata.
-		sp, _, _ := newPendingTestEnv(t)
-		w := &Worker{Name: "wk-refuse", Kind: "doubao", Thread: mainThread, Status: workerStatusWorking, CreatedAt: sp.now()}
 		sp.mu.Lock()
-		sp.installWorkerGenerationLocked(w)
-		ok := sp.failWorkerAPIErrorLocked(w, "InputTextSensitiveContentDetected: The request failed because the content may contain sensitive information.", "⚠ InputTextSensitiveContentDetected", 0)
+		ok := sp.failWorkerAPIErrorLocked(w, "InputTextSensitiveContentDetected: The request failed because the input text may contain sensitive information.", "⚠ InputTextSensitiveContentDetected", 0)
 		var lastTrig *Trigger
 		if len(sp.st.Triggers) > 0 {
 			lastTrig = sp.st.Triggers[len(sp.st.Triggers)-1]

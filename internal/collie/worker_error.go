@@ -1514,7 +1514,7 @@ func workerSummaryError(summary string) string {
 		if !fromExplicitJSON && !matchesWorkerErrorLine(line.trimmed, trimmed) {
 			continue
 		}
-		if fromExplicitJSON || hasExplicitErrorPrefix(line.trimmed) || workerSummaryLeadRe.MatchString(trimmed) {
+		if fromExplicitJSON || hasExplicitErrorPrefix(line.trimmed) || workerSummaryLeadRe.MatchString(trimmed) || isContentBlockErrorBanner(trimmed) {
 			return clip(trimmed, 200)
 		}
 	}
@@ -1598,7 +1598,7 @@ func workerStopLine(tail []screenLineInfo, summary string, summaryIsErr bool) st
 		if !fromExplicitJSON && !matchesWorkerErrorLine(l.trimmed, clean) {
 			continue
 		}
-		if !fromExplicitJSON && !hasExplicitErrorPrefix(l.trimmed) && !workerSummaryLeadRe.MatchString(clean) {
+		if !fromExplicitJSON && !hasExplicitErrorPrefix(l.trimmed) && !workerSummaryLeadRe.MatchString(clean) && !isContentBlockErrorBanner(clean) {
 			continue
 		}
 		if !summaryIsErr && !hasExplicitErrorPrefix(l.trimmed) && strings.Contains(summary, clean) {
