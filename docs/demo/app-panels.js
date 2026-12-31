@@ -2066,7 +2066,7 @@ window.__collieRegisterPanels = function(__H) {
           ? tx("fs.pairingWaitCodeHtml", "等待私信配对中（剩余约 {sec} 秒）：请用飞书向机器人发送包含一次性配对码 {code} 的私信，系统将自动锁定你的 OpenID。", { sec: esc(String(pairSec)), code: `<code class="int-pair-code">${esc(pairCode)}</code>` })
           : esc(tx("fs.pairingWait", "等待私信配对中（剩余约 {sec} 秒）：请用飞书给机器人发任意一条私信，系统将自动锁定你的 OpenID。", { sec: pairSec }))}</span>
         <div class="int-pair-acts">
-          ${pairCode ? `<button type="button" class="btn ghost small" data-copy="${esc(pairCode)}">${esc(tx("common.copy", "复制"))}</button>` : ""}
+          ${pairCode ? `<button type="button" class="btn ghost small" id="fs-pair-copy">${esc(tx("common.copy", "复制"))}</button>` : ""}
           <button type="button" class="btn ghost small" id="fs-pair-cancel">${esc(tx("common.cancel", "取消"))}</button>
         </div>
       </div>` : "";
@@ -2699,6 +2699,18 @@ window.__collieRegisterPanels = function(__H) {
           ? tx("fs.pairCodeStartedToast", "已开启 2 分钟私信配对，配对码：{code}", { code })
           : tx("fs.pairStartedToast", "已开启 2 分钟私信配对")));
       } catch (err) { toast(err.message, "attn"); }
+    });
+    $("#fs-pair-copy")?.addEventListener("click", async (e) => {
+      const code = String(d.pairing?.code || "").trim();
+      if (!code) return;
+      const btn = e.currentTarget;
+      const ok = await copyText(code);
+      if (ok) {
+        flashCopyButtonOk(btn, 1500);
+        toast(tx("common.copied", "已复制"));
+      } else {
+        toast(tx("common.copyFailed", "复制失败"), "attn");
+      }
     });
     $("#fs-pair-cancel")?.addEventListener("click", async () => {
       try {
