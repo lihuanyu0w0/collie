@@ -108,6 +108,9 @@ func (sp *Super) Run(ctx context.Context) {
 			if sp.feishuOnboard != nil {
 				sp.feishuOnboard.Close()
 			}
+			if sp.wechatOnboard != nil {
+				sp.wechatOnboard.Close()
+			}
 			if sp.integrations != nil {
 				sp.integrations.Stop(3 * time.Second)
 			}

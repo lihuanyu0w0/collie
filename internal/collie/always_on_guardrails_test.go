@@ -565,13 +565,23 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 	if err != nil {
 		t.Fatalf("postReplyWithRemind: %v", err)
 	}
+	if err := saveIntegrationMessage(hubA.sup.db, IntegrationMessage{
+		EntryID:    eExt.ID,
+		Kind:       feishuKind,
+		ChatID:     "oc_guardrail_ext",
+		ExternalID: "om_guardrail_ext_1",
+		CreatedAt:  time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage: %v", err)
+	}
 	if err := sink.EmitHuman(context.Background(), HumanEvent{
-		Source:    feishuKind,
-		Thread:    mainThread,
-		From:      "feishu",
-		Text:      "立即发信",
-		ReEntryID: eExt.ID,
-		Pick:      true,
+		Source:     feishuKind,
+		Thread:     mainThread,
+		From:       "feishu",
+		Text:       "立即发信",
+		ReEntryID:  eExt.ID,
+		Pick:       true,
+		cardAction: true,
 	}); err != nil {
 		t.Fatalf("EmitHuman pick: %v", err)
 	}

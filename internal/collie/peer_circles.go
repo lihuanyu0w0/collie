@@ -1480,6 +1480,7 @@ func (pm *PeerManager) SendToCircle(ctx context.Context, circleID string, req Pe
 		return PeerCircleSendResult{}, http.StatusBadRequest, fmt.Errorf("广播正文超过 16 KB 限制")
 	}
 	if kindLabel, leaked := detectOutboundSecretLeak(subject+"\n"+bodyText, pm.secrets, masterToken); leaked {
+		logOutboundDLPBlocked("peer:circle", kindLabel, circle.ID)
 		return PeerCircleSendResult{}, http.StatusBadRequest, fmt.Errorf("出站安全拦截：检测到疑似%s，整批广播已中止（0 人发出），请脱敏后重新确认", kindLabel)
 	}
 
@@ -1916,6 +1917,7 @@ func (pm *PeerManager) RetryBroadcast(ctx context.Context, broadcastID, masterTo
 	}
 
 	if kindLabel, leaked := detectOutboundSecretLeak(first.Subject+"\n"+first.Body, pm.secrets, masterToken); leaked {
+		logOutboundDLPBlocked("peer:circle_retry", kindLabel, broadcastID)
 		return PeerCircleSendResult{}, http.StatusBadRequest, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止重试", kindLabel)
 	}
 

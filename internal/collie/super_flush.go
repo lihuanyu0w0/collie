@@ -127,15 +127,23 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	}
 	sp.secrets = sec
 	sp.integrations = newIntegrationManager(sp, db, sec)
-	sp.feishu = newFeishuAdapter(sp, sp.integrations)
-	sp.feishuOnboard = newFeishuOnboarder(sp, sp.integrations)
-	sp.telegram = newTelegramAdapter(sp, sp.integrations)
-	sp.wechat = newWeChatAdapter(sp, sp.integrations)
-	sp.wechatOnboard = newWeChatOnboarder(sp, sp.integrations)
-	sp.integrations.Register(sp.feishu)
-	sp.integrations.Register(sp.telegram)
-	sp.integrations.Register(sp.wechat)
-	sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, newGitHubProvider()))
+	if !sp.integrations.IsKindDisabled(feishuKind) {
+		sp.feishu = newFeishuAdapter(sp, sp.integrations)
+		sp.feishuOnboard = newFeishuOnboarder(sp, sp.integrations)
+		sp.integrations.Register(sp.feishu)
+	}
+	if !sp.integrations.IsKindDisabled(telegramKind) {
+		sp.telegram = newTelegramAdapter(sp, sp.integrations)
+		sp.integrations.Register(sp.telegram)
+	}
+	if !sp.integrations.IsKindDisabled(wechatKind) {
+		sp.wechat = newWeChatAdapter(sp, sp.integrations)
+		sp.wechatOnboard = newWeChatOnboarder(sp, sp.integrations)
+		sp.integrations.Register(sp.wechat)
+	}
+	if !sp.integrations.IsKindDisabled("github") {
+		sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, newGitHubProvider()))
+	}
 	for _, cliProv := range DiscoverCLIProviders(dir) {
 		sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, cliProv))
 	}

@@ -40,6 +40,13 @@ func writeApprovalError(w http.ResponseWriter, err error) {
 	writeJSON(w, approvalHTTPStatus(err), resp)
 }
 
+func writeIntegrationPolicyError(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error": err.Error(),
+		"code":  "integration_disabled_by_policy",
+	})
+}
+
 func (s *Server) superConsumeApproval(w http.ResponseWriter, r *http.Request) {
 	if s.sup == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -87,11 +94,14 @@ func (s *Server) superIntegrations(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
 	var list []IntegrationView
 	var sum IntegrationsSummary
+	var policyView IntegrationPolicyView
 	if sp.integrations != nil {
 		list = sp.integrations.ListViews()
 		sum = sp.integrations.Summary()
+		policyView = sp.integrations.Policy().View()
 	} else {
 		list = []IntegrationView{}
+		policyView = loadIntegrationPolicyFromEnv().View()
 	}
 	sp.mu.Lock()
 	st := sp.st.Settings
@@ -99,6 +109,7 @@ func (s *Server) superIntegrations(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"integrations": list,
 		"summary":      sum,
+		"policy":       policyView,
 		"hook_key":     s.hookKey(),
 		"notify": map[string]any{
 			"notify_webhook": st.NotifyWebhook,
@@ -119,12 +130,20 @@ func (s *Server) superSaveIntegration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if err := s.sup.integrations.DisabledError(kind); err != nil {
+		writeIntegrationPolicyError(w, err)
+		return
+	}
 	var req SaveRequest
 	if !decode(w, r, &req) {
 		return
 	}
 	view, err := s.sup.integrations.Save(kind, req)
 	if err != nil {
+		if isIntegrationPolicyDisabledErr(err) {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
@@ -140,6 +159,10 @@ func (s *Server) superTestIntegration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if err := s.sup.integrations.DisabledError(kind); err != nil {
+		writeIntegrationPolicyError(w, err)
+		return
+	}
 	var req SaveRequest
 	// Allow empty body or partial JSON overlay.
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -153,6 +176,10 @@ func (s *Server) superTestIntegration(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res, err := s.sup.integrations.Test(ctx, kind, req)
 	if err != nil {
+		if isIntegrationPolicyDisabledErr(err) {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
 		writeJSON(w, 404, map[string]any{"error": err.Error()})
 		return
 	}
@@ -165,6 +192,10 @@ func (s *Server) superSampleIntegration(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if err := s.sup.integrations.DisabledError(kind); err != nil {
+		writeIntegrationPolicyError(w, err)
+		return
+	}
 	var req SaveRequest
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if len(strings.TrimSpace(string(raw))) > 0 {
@@ -226,6 +257,12 @@ func probeLocalLarkOpenID() (openID, who, problem string) {
 
 func (s *Server) superProbeIntegration(w http.ResponseWriter, r *http.Request) {
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(kind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	switch kind {
 	case feishuKind:
 		openID, who, problem := probeLocalLarkOpenID()
@@ -259,6 +296,12 @@ func (s *Server) superProbeIntegration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(feishuKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup.feishu == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu integration not available"})
 		return
@@ -289,6 +332,12 @@ func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superFeishuOnboardStart(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(feishuKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.feishuOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu onboard not available"})
 		return
@@ -315,6 +364,12 @@ func (s *Server) superFeishuOnboardStart(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) superFeishuOnboardStatus(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(feishuKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.feishuOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu onboard not available"})
 		return
@@ -323,6 +378,12 @@ func (s *Server) superFeishuOnboardStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) superFeishuOnboardCancel(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(feishuKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.feishuOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu onboard not available"})
 		return
@@ -332,6 +393,12 @@ func (s *Server) superFeishuOnboardCancel(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) superWeChatOnboardStart(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(wechatKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.wechatOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
 		return
@@ -358,6 +425,12 @@ func (s *Server) superWeChatOnboardStart(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) superWeChatOnboardStatus(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(wechatKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.wechatOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
 		return
@@ -366,6 +439,12 @@ func (s *Server) superWeChatOnboardStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) superWeChatOnboardCancel(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(wechatKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.wechatOnboard == nil {
 		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
 		return
@@ -375,6 +454,12 @@ func (s *Server) superWeChatOnboardCancel(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil {
+		if err := s.sup.integrations.DisabledError(feishuKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+	}
 	if s.sup == nil || s.sup.feishu == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu integration not available"})
 		return
@@ -457,6 +542,10 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	if err := s.sup.integrations.DisabledError(kind); err != nil {
+		writeIntegrationPolicyError(w, err)
+		return
+	}
 	var req struct {
 		Thread        string       `json:"thread"`
 		Repo          string       `json:"repo"`
@@ -563,6 +652,10 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superTestNotify(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil && s.sup.integrations.IsLocalOnly() {
+		writeIntegrationPolicyError(w, fmt.Errorf("outbound webhook notifications are disabled by %s=1 policy", collieLocalOnlyEnv))
+		return
+	}
 	var body struct {
 		URL string `json:"url"`
 	}

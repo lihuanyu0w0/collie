@@ -126,7 +126,9 @@ type wechatOnboarder struct {
 	mgr *IntegrationManager
 
 	mu      sync.Mutex
+	closed  bool
 	session *wechatOnboardSession
+	wg      sync.WaitGroup
 
 	defaultClient *http.Client
 
@@ -183,13 +185,41 @@ func (o *wechatOnboarder) Status() WeChatOnboardView {
 }
 
 func (o *wechatOnboarder) Cancel() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.session != nil && o.session.cancel != nil {
-		o.session.cancel()
-		o.session.cancel = nil
+	if o == nil {
+		return
 	}
-	o.session = nil
+	o.mu.Lock()
+	var cancel context.CancelFunc
+	if o.session != nil {
+		cancel = o.session.cancel
+		o.session.cancel = nil
+		o.session = nil
+	}
+	o.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Close cancels any active QR onboarding session, prevents new sessions from
+// starting, and waits synchronously for the background polling goroutine to exit.
+func (o *wechatOnboarder) Close() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.closed = true
+	var cancel context.CancelFunc
+	if o.session != nil {
+		cancel = o.session.cancel
+		o.session.cancel = nil
+		o.session = nil
+	}
+	o.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	o.wg.Wait()
 }
 
 func (o *wechatOnboarder) Start(ctx context.Context, req WeChatOnboardStartRequest) (WeChatOnboardView, error) {
@@ -255,11 +285,20 @@ func (o *wechatOnboarder) Start(ctx context.Context, req WeChatOnboardStartReque
 	}
 
 	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		cancel()
+		return WeChatOnboardView{}, errors.New("wechat onboard manager closed")
+	}
 	o.session = sess
 	view := sess.view(now)
+	o.wg.Add(1)
 	o.mu.Unlock()
 
-	go o.pollLoop(pollCtx, sess)
+	go func() {
+		defer o.wg.Done()
+		o.pollLoop(pollCtx, sess)
+	}()
 	return view, nil
 }
 

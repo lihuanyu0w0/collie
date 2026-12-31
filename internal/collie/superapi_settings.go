@@ -29,6 +29,10 @@ func (s *Server) superSettings(w http.ResponseWriter, r *http.Request) {
 
 // superLark says whom the hub's local lark-cli fallback would write to.
 func (s *Server) superLark(w http.ResponseWriter, r *http.Request) {
+	if s.sup != nil && s.sup.integrations != nil && (s.sup.integrations.IsLocalOnly() || s.sup.integrations.IsKindDisabled(feishuKind)) {
+		writeJSON(w, 200, map[string]any{"ready": false, "who": "", "problem": "disabled by deployment policy"})
+		return
+	}
 	_, _, who, problem := lark.get(r.URL.Query().Has("fresh"))
 	writeJSON(w, 200, map[string]any{"ready": problem == "", "who": who, "problem": problem})
 }

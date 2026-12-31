@@ -138,16 +138,6 @@ var (
 	peerQueryInviteRe        = regexp.MustCompile(`(?i)[?&#]peer_invite=([^&\s]+)`)
 	peerV2FragRe             = regexp.MustCompile(`^2\.([A-Za-z0-9_-]{16,}=*)$`)
 	peerRawB64Re             = regexp.MustCompile(`^[A-Za-z0-9_-]{16,}=*$`)
-	peerSecretLeakPatterns   = []struct {
-		label string
-		re    *regexp.Regexp
-	}{
-		{"私钥内容", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)},
-		{"好狗友令牌", regexp.MustCompile(`\bclp_[A-Za-z0-9_-]{32,}\b`)},
-		{"GitHub 令牌", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)},
-		{"API 密钥", regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b`)},
-		{"Bearer 凭据", regexp.MustCompile(`(?i)\bAuthorization:\s*Bearer\s+[A-Za-z0-9._-]{20,}`)},
-	}
 )
 
 // Peer represents one paired friend's Collie Hub stored in SQLite `peers`.

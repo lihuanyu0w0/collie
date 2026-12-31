@@ -1855,6 +1855,30 @@ window.__collieRegisterPanels = function(__H) {
       toast(ok ? tx("int.cliGuideCopiedToast", "已复制 AI 配置与自测提示词，可直接粘贴给本机 AI") : tx("common.copyFailed", "复制失败"), ok ? "" : "attn");
     });
   }
+  function renderCloudRelayNoticeHTML(kind, opts = {}) {
+    let domains = "";
+    if (kind === "feishu") {
+      if (opts.configured) {
+        domains = opts.region === "intl"
+          ? tx("int.cloudDomainsFeishuIntl", "<code>open.larksuite.com</code>、<code>accounts.larksuite.com</code>")
+          : tx("int.cloudDomainsFeishuCn", "<code>open.feishu.cn</code>、<code>accounts.feishu.cn</code>");
+      } else {
+        domains = tx("int.cloudDomainsFeishu", "<code>open.feishu.cn</code>、<code>accounts.feishu.cn</code>（海外 Lark：<code>open.larksuite.com</code>、<code>accounts.larksuite.com</code>）");
+      }
+    } else if (kind === "telegram") {
+      domains = tx("int.cloudDomainsTelegram", "<code>api.telegram.org</code>");
+    } else if (kind === "wechat") {
+      domains = tx("int.cloudDomainsWechat", "<code>ilinkai.weixin.qq.com</code>");
+    } else {
+      return "";
+    }
+    return `
+      <aside class="int-cloud-note" data-cloud-relay-note="${esc(kind)}" aria-label="${esc(tx("int.cloudRelayAria", "第三方云中转说明"))}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5.5M12 7.5h.01"/></svg>
+        <div class="int-cloud-note-txt">${tx("int.cloudRelayNoteHtml", "<strong>第三方云中转通道</strong>：启用后将连接官方域名 {domains}，消息经对应平台云端中转，非端到端加密。", { domains })}</div>
+      </aside>`;
+  }
+
   function renderIntModal(item) {
     if (!intModal || !__S.intModalDraft) return;
     if (__S.intModalDraft.kind === "cli-guide") {
@@ -2288,6 +2312,8 @@ window.__collieRegisterPanels = function(__H) {
             <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
           </div>` : ""}
 
+        ${renderCloudRelayNoticeHTML("feishu", { configured: false, region: d.region })}
+
         ${renderOnboardWizard(false)}
 
         <details class="int-manual-fold" id="fs-manual-fold" ${d.manualOpen ? "open" : ""}>
@@ -2322,6 +2348,8 @@ window.__collieRegisterPanels = function(__H) {
             <span class="sdot error" aria-hidden="true"></span>
             <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
           </div>` : ""}
+
+        ${renderCloudRelayNoticeHTML("feishu", { configured: true, region: d.region })}
 
         ${d.onboardDoneMsg ? `
           <div class="int-onboard-done" role="status">
@@ -3140,6 +3168,8 @@ window.__collieRegisterPanels = function(__H) {
           <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
         </div>` : ""}
 
+      ${renderCloudRelayNoticeHTML("telegram", { configured: isConfigured })}
+
       <section class="int-sec">
         <h3 class="int-sec-title">${esc(tx("tg.secCreds", "机器人凭据与目标会话"))}</h3>
         <div class="int-field">
@@ -3520,6 +3550,8 @@ window.__collieRegisterPanels = function(__H) {
           <span class="sdot error" aria-hidden="true"></span>
           <div><strong>${esc(tx("fs.connErrPrefix", "连接异常："))}</strong>${esc(d.health.last_error)}</div>
         </div>` : ""}
+
+      ${renderCloudRelayNoticeHTML("wechat", { configured: isBound })}
 
       ${d.onboardDoneMsg ? `
         <div class="int-pair-box" role="status">

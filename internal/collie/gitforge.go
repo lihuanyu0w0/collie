@@ -960,6 +960,10 @@ func (g *GitForgeAdapter) PostComment(ctx context.Context, target ForgeCommentTa
 	if len(body) > 65536 {
 		return ForgeCommentResult{}, errors.New("评论内容过长（不能超过 64KB）")
 	}
+	if label, leaked := detectOutboundSecretLeak(body, g.mgr.secrets, g.mgr.masterToken()); leaked {
+		logOutboundDLPBlocked("gitforge:"+g.Kind(), label, fmt.Sprintf("%s#%d", repo, target.Number))
+		return ForgeCommentResult{}, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止发表远端评论，请脱敏后重新确认", label)
+	}
 	target.Repo = repo
 	if strings.TrimSpace(target.Kind) == "" {
 		target.Kind = strings.ToLower(g.termPR())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -86,6 +87,18 @@ func larkLookup() (bin, openID, who, problem string) {
 // larkSend writes to the logged-in user, as the bot (a message from yourself
 // would not ring): a card, or plain text if the card is turned down.
 func larkSend(ns []notice, link string) error {
+	return larkSendWithSecrets(ns, link, nil, "")
+}
+
+func larkSendWithSecrets(ns []notice, link string, secrets *SecretStore, masterToken string) error {
+	safe, blocked, lastLabel := filterSafeOutboundNotices("lark_cli", ns, secrets, masterToken)
+	if len(safe) == 0 {
+		if blocked > 0 {
+			return fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止通过 lark-cli 外发", lastLabel)
+		}
+		return nil
+	}
+	ns = safe
 	bin, openID, _, problem := lark.get(false)
 	if problem != "" {
 		return errors.New(problem)

@@ -13,6 +13,9 @@ func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check boo
 }
 
 func (sp *Super) queueNotifyWithOriginLocked(role, text, tone string, re *Quote, check, externalOrigin bool, opts ...string) bool {
+	if sp.integrations != nil && sp.integrations.IsLocalOnly() {
+		return false
+	}
 	hasFeishuWS := sp.feishu != nil && sp.feishu.CanSendFallback()
 	hasNoticeInt := sp.integrations != nil && sp.integrations.HasNoticeChannel()
 	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark && !hasFeishuWS && !hasNoticeInt {

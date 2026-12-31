@@ -711,9 +711,9 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 		}
 		if len(cleanOpts) > 0 {
 			markup = buildTelegramOptionsMarkup(n.entryID, n.options)
-			hint := "（回复序号即可拍板）"
+			hint := "（请直接回复具体选项或意见）"
 			if markup != nil {
-				hint = "（点击下方按钮或回复序号即可拍板）"
+				hint = "（点击下方按钮拍板，或直接回复意见）"
 			}
 			optsText := strings.Join(cleanOpts, "\n") + "\n" + hint
 			optsPlain = optsText

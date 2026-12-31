@@ -5580,6 +5580,15 @@ func TestFeishuPickOptSilentReceiptRoutingSSEAndIdempotency(t *testing.T) {
 
 	// 1) P2P decision card: click option 0 in Feishu -> silent in-place pick.
 	optCard, _ := sp.Reply(mainThread, "发现线上异常，要怎么处理？", "", []string{"派人去修", "先观望"}, false)
+	if err := saveIntegrationMessage(sp.db, IntegrationMessage{
+		EntryID:    optCard.ID,
+		Kind:       feishuKind,
+		ChatID:     "oc_p2p_silent",
+		ExternalID: "om_card_silent_1",
+		CreatedAt:  time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage optCard: %v", err)
+	}
 	sp.mu.Lock()
 	entriesBefore := len(sp.st.Entries)
 	triggersBefore := len(sp.st.Triggers)
@@ -5759,6 +5768,14 @@ func TestFeishuPickOptSilentReceiptRoutingSSEAndIdempotency(t *testing.T) {
 	ff.waitForCall(t, func(c fakeFeishuCall) bool {
 		return c.Method == http.MethodPost && c.Path == "/open-apis/im/v1/messages/om_grp_user_1/reply"
 	})
+	// Wait for sendInstantReply to persist the delivery receipt before clicking the card.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rec, _ := getIntegrationMessage(sp.db, grpOpt.ID, feishuKind); rec != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	sp.mu.Lock()
 	grpEntriesBefore := len(sp.st.Entries)
@@ -5787,6 +5804,15 @@ func TestFeishuPickOptSilentReceiptRoutingSSEAndIdempotency(t *testing.T) {
 
 	// 4) Card already picked on Web UI before Feishu card PATCH arrives must be rejected idempotently.
 	webOpt, _ := sp.Reply(mainThread, "要顺手清缓存吗？", "", []string{"清理", "保留"}, false)
+	if err := saveIntegrationMessage(sp.db, IntegrationMessage{
+		EntryID:    webOpt.ID,
+		Kind:       feishuKind,
+		ChatID:     "oc_p2p_silent",
+		ExternalID: "om_web_picked_card",
+		CreatedAt:  time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage webOpt: %v", err)
+	}
 	sp.mu.Lock()
 	webOptTarget := sp.findEntryLocked(webOpt.ID)
 	webOptTarget.Pick = &DecisionPick{State: "picked", Text: "保留", At: time.Now()}

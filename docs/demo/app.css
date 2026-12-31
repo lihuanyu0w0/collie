@@ -19327,6 +19327,23 @@ dialog.int-sheet .seg button {
 .int-modal-alert .sdot { margin-top: 5px; }
 .int-modal-alert strong { color: var(--danger); font-weight: 500; }
 
+.int-cloud-note {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 9px 11px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--bg-2);
+  color: var(--fg-2); font-size: 12px; line-height: 1.5;
+}
+.int-cloud-note svg {
+  width: 14px; height: 14px; flex: none; margin-top: 2px;
+  stroke: var(--fg-3); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.int-cloud-note-txt { min-width: 0; overflow-wrap: anywhere; }
+.int-cloud-note-txt strong { color: var(--fg); font-weight: 500; }
+.int-cloud-note-txt code {
+  font: 11px var(--mono); background: var(--bg-3); color: var(--fg);
+  padding: 1px 4px; border-radius: 4px;
+}
+
 .int-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
 .int-sec + .int-sec { padding-top: 12px; border-top: 1px solid var(--line); }
 .int-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }

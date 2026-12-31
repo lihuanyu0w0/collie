@@ -27,10 +27,11 @@ const (
 )
 
 func (f *FeishuAdapter) allowSender(cfg FeishuConfig, openID string) bool {
-	if len(cfg.AllowOpenIDs) == 0 {
-		return true
+	openID = strings.TrimSpace(openID)
+	if openID == "" || len(cfg.AllowOpenIDs) == 0 {
+		return false
 	}
-	return openID != "" && slices.Contains(cfg.AllowOpenIDs, openID)
+	return slices.Contains(cfg.AllowOpenIDs, openID)
 }
 
 func (f *FeishuAdapter) isFeedbackChat(cfg FeishuConfig, chatID string) bool {

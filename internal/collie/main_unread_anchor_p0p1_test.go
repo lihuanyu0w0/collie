@@ -53,16 +53,26 @@ func TestEmitHumanFeishuGroupDoesNotClearMainUnread(t *testing.T) {
 	}
 
 	// 2) Silent option pick from group card still marks that specific picked entry read without jumping past e4.
+	if err := saveIntegrationMessage(db, IntegrationMessage{
+		EntryID:    "e3",
+		Kind:       feishuKind,
+		ChatID:     "oc_group_1",
+		ExternalID: "om_grp_card_e3",
+		CreatedAt:  now.Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage e3: %v", err)
+	}
 	if err := sink.EmitHuman(context.Background(), HumanEvent{
-		Source:    feishuKind,
-		DedupKey:  "evt_group_pick_001",
-		Thread:    mainThread,
-		From:      feishuKind,
-		Text:      "Option A",
-		ReEntryID: "e3",
-		Pick:      true,
-		ChatID:    "oc_group_1",
-		ChatType:  "group",
+		Source:     feishuKind,
+		DedupKey:   "evt_group_pick_001",
+		Thread:     mainThread,
+		From:       feishuKind,
+		Text:       "Option A",
+		ReEntryID:  "e3",
+		Pick:       true,
+		ChatID:     "oc_group_1",
+		ChatType:   "group",
+		cardAction: true,
 	}); err != nil {
 		t.Fatalf("group silent pick EmitHuman: %v", err)
 	}

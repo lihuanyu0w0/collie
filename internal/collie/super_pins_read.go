@@ -78,9 +78,10 @@ func (sp *Super) sendNotifications() {
 		}
 		notices = exempt
 	}
-	text := noticesText(notices)
 	link := sp.resolveJumpLink(seenURL, "")
-	if useFeishuWS {
+	localOnly := sp.integrations != nil && sp.integrations.IsLocalOnly()
+	feishuDisabled := sp.integrations != nil && sp.integrations.IsKindDisabled(feishuKind)
+	if !localOnly && useFeishuWS && !feishuDisabled {
 		var pending []notice
 		for _, n := range notices {
 			if !n.wasSentInstantlyTo(feishuKind) && (n.targetChannel == "" || n.targetChannel == feishuKind) {
@@ -92,7 +93,7 @@ func (sp *Super) sendNotifications() {
 				log.Printf("notify feishu ws: %v", err)
 			}
 		}
-	} else if toLark {
+	} else if !localOnly && toLark && !feishuDisabled {
 		var larkPending []notice
 		for _, n := range notices {
 			if n.targetChannel == "" || n.targetChannel == feishuKind {
@@ -100,30 +101,56 @@ func (sp *Super) sendNotifications() {
 			}
 		}
 		if len(larkPending) > 0 {
-			if err := larkSend(larkPending, link); err != nil {
+			if err := larkSendWithSecrets(larkPending, link, sp.secrets, sp.masterToken()); err != nil {
 				log.Printf("notify lark: %v", err)
 			}
 		}
 	}
-	if sp.integrations != nil && sp.integrations.HasNoticeChannel() {
+	if !localOnly && sp.integrations != nil && sp.integrations.HasNoticeChannel() {
 		sp.integrations.SendNotices(context.Background(), notices, link)
 	}
-	if url == "" {
+	if localOnly || url == "" {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := sendWebhookNotices(ctx, http.DefaultClient, url, notices, sp.secrets, sp.masterToken()); err != nil {
+		log.Printf("notify: %v", err)
+	}
+}
+
+func sendWebhookNotices(ctx context.Context, client *http.Client, webhookURL string, notices []notice, secrets *SecretStore, masterToken string) error {
+	webhookURL = strings.TrimSpace(webhookURL)
+	if webhookURL == "" || len(notices) == 0 {
+		return nil
+	}
+	filtered := filterNoticesForChannel(notices, "webhook", true)
+	if len(filtered) == 0 {
+		return nil
+	}
+	safe, _, _ := filterSafeOutboundNotices("webhook", filtered, secrets, masterToken)
+	if len(safe) == 0 {
+		return nil
+	}
+	text := noticesText(safe)
 	body, _ := json.Marshal(map[string]any{
 		"msg_type": "text", "content": map[string]string{"text": text}, // Feishu/Lark bot
 		"text": text, // Slack-style
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	if resp, err := http.DefaultClient.Do(req); err != nil {
-		log.Printf("notify: %v", err)
-	} else {
-		resp.Body.Close()
+	if client == nil {
+		client = http.DefaultClient
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
 }
 
 // pendingMaxAge bounds unanswered quick-option prompts (--opt) and the hot

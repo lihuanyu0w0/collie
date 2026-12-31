@@ -44,7 +44,6 @@ const (
 var (
 	telegramChatIDRe       = regexp.MustCompile(`^(?:-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{3,63})$`)
 	telegramBotTokenPathRe = regexp.MustCompile(`/bot[^/\s]+/`)
-	telegramOptionIndexRe  = regexp.MustCompile(`^(?:(?:#|选|选项)\s*)?([1-9])(?:\s*[.)、。])?$`)
 	telegramURLUserinfoRe  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
 )
 
@@ -1150,16 +1149,17 @@ func (t *TelegramAdapter) handleCallbackQuery(ctx context.Context, client *http.
 			chatType = "group"
 		}
 		ev := HumanEvent{
-			Source:    telegramKind,
-			DedupKey:  dedupKey,
-			Thread:    mainThread,
-			From:      telegramKind,
-			Text:      chosenText,
-			ReEntryID: entryID,
-			Pick:      true,
-			ChatID:    chatIDStr,
-			MessageID: strconv.FormatInt(cq.Message.MessageID, 10),
-			ChatType:  chatType,
+			Source:     telegramKind,
+			DedupKey:   dedupKey,
+			Thread:     mainThread,
+			From:       telegramKind,
+			Text:       chosenText,
+			ReEntryID:  entryID,
+			Pick:       true,
+			ChatID:     chatIDStr,
+			MessageID:  strconv.FormatInt(cq.Message.MessageID, 10),
+			ChatType:   chatType,
+			cardAction: true,
 		}
 		if err := sink.EmitHuman(ctx, ev); err != nil {
 			log.Printf("telegram emit callback pick: %s", scrubTelegramSecrets(err.Error(), token))
@@ -1236,50 +1236,6 @@ func telegramMatchesTargetChat(tc TelegramConfig, msg *telegramMessage) bool {
 		return false
 	}
 	return true
-}
-
-func matchTelegramPendingOption(sp *Super, now time.Time, text string) (string, string, bool) {
-	if sp == nil {
-		return "", "", false
-	}
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return "", "", false
-	}
-	sp.mu.Lock()
-	if sp.st == nil {
-		sp.mu.Unlock()
-		return "", "", false
-	}
-	pending := sp.pendingLocked(now)
-	sp.mu.Unlock()
-
-	var latest *PendingItem
-	for i := range pending {
-		p := &pending[i]
-		if len(cleanOptions(p.Options)) == 0 {
-			continue
-		}
-		if latest == nil || !p.At.Before(latest.At) {
-			latest = p
-		}
-	}
-	if latest == nil {
-		return "", "", false
-	}
-	opts := cleanOptions(latest.Options)
-	if m := telegramOptionIndexRe.FindStringSubmatch(trimmed); len(m) == 2 {
-		idx, err := strconv.Atoi(m[1])
-		if err == nil && idx >= 1 && idx <= len(opts) {
-			return latest.ID, opts[idx-1], true
-		}
-	}
-	for _, opt := range opts {
-		if strings.EqualFold(trimmed, strings.TrimSpace(opt)) {
-			return latest.ID, opt, true
-		}
-	}
-	return "", "", false
 }
 
 // Run verifies the Telegram Bot Token via getMe and, when Bidirectional is
@@ -1466,11 +1422,6 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 					MessageID: strconv.FormatInt(msg.MessageID, 10),
 					ChatType:  chatType,
 				}
-				if reID, optText, picked := matchTelegramPendingOption(t.sp, t.now(), text); picked {
-					ev.Pick = true
-					ev.ReEntryID = reID
-					ev.Text = optText
-				}
 				if err := sink.EmitHuman(ctx, ev); err != nil {
 					log.Printf("telegram emit human: %s", scrubTelegramSecrets(err.Error(), token))
 				} else {
@@ -1548,6 +1499,9 @@ func (t *TelegramAdapter) CanInstantSend() bool {
 func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
 	if t == nil || e == nil || t.mgr == nil {
 		return OutboundReceipt{}, nil
+	}
+	if label, blocked := checkOutboundEntryLeak("telegram:send_reply", e, t.mgr.secrets, t.mgr.masterToken()); blocked {
+		return OutboundReceipt{}, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止外发", label)
 	}
 	if !t.ShouldInstantSync(e, e.replyChannel == telegramKind) {
 		return OutboundReceipt{}, nil
@@ -1714,6 +1668,10 @@ func (t *TelegramAdapter) CanSendNotices() bool {
 // SendNotices formats, chunks, and delivers batched Collie notices to Telegram.
 func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string) error {
 	if t == nil || t.mgr == nil || len(ns) == 0 {
+		return nil
+	}
+	ns, _, _ = filterSafeOutboundNotices("telegram:notices", ns, t.mgr.secrets, t.mgr.masterToken())
+	if len(ns) == 0 {
 		return nil
 	}
 	snap := t.mgr.ConfigSnapshot(telegramKind)

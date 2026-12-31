@@ -400,9 +400,10 @@ type IntegrationManager struct {
 	db      *sql.DB
 	secrets *SecretStore
 
-	mu      sync.Mutex
-	baseCtx context.Context
-	started bool
+	mu           sync.Mutex
+	policy       IntegrationPolicy
+	baseCtx      context.Context
+	started      bool
 	items        map[string]*managedIntegration
 	records      map[string]IntegrationRecord
 	buckets      map[string]*tokenBucket
@@ -439,6 +440,7 @@ func newIntegrationManager(sp *Super, db *sql.DB, secrets *SecretStore) *Integra
 		sp:                   sp,
 		db:                   db,
 		secrets:              secrets,
+		policy:               loadIntegrationPolicyFromEnv(),
 		items:                map[string]*managedIntegration{},
 		records:              map[string]IntegrationRecord{},
 		buckets:              map[string]*tokenBucket{},
@@ -506,6 +508,10 @@ func (m *IntegrationManager) Register(adapter Integration) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.policy.IsDisabled(adapter.Kind()) {
+		log.Printf("integration %s skipped: %v", adapter.Kind(), m.policy.DisabledError(adapter.Kind()))
+		return
+	}
 	m.items[adapter.Kind()] = &managedIntegration{
 		adapter: adapter,
 		health:  IntegrationHealth{State: HealthUnconfigured},
@@ -1154,6 +1160,10 @@ func (m *IntegrationManager) SaveCursor(kind string, cursor json.RawMessage) err
 // secrets.json, then triggers a single-point hot reload for kind.
 func (m *IntegrationManager) Save(kind string, req SaveRequest) (IntegrationView, error) {
 	m.mu.Lock()
+	if err := m.policy.DisabledError(kind); err != nil {
+		m.mu.Unlock()
+		return IntegrationView{}, err
+	}
 	item := m.items[kind]
 	if item == nil {
 		m.mu.Unlock()
@@ -1217,6 +1227,10 @@ func (m *IntegrationManager) Save(kind string, req SaveRequest) (IntegrationView
 
 func (m *IntegrationManager) overlayTempConfig(kind string, req SaveRequest) (Integration, IntegrationConfig, error) {
 	m.mu.Lock()
+	if err := m.policy.DisabledError(kind); err != nil {
+		m.mu.Unlock()
+		return nil, IntegrationConfig{}, err
+	}
 	item := m.items[kind]
 	if item == nil {
 		m.mu.Unlock()
@@ -1307,6 +1321,9 @@ func (m *IntegrationManager) SamplePull(ctx context.Context, kind string, req Sa
 // SendReply reports confirmed deliveries and explicit skips for resolved entries.
 func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link string) []OutboundReceipt {
 	if m == nil || e == nil {
+		return nil
+	}
+	if _, blocked := checkOutboundEntryLeak("integrations:send_reply", e, m.secrets, m.masterToken()); blocked {
 		return nil
 	}
 	m.mu.Lock()
@@ -1530,6 +1547,11 @@ func (m *IntegrationManager) SendNotices(ctx context.Context, ns []notice, link 
 	if m == nil || len(ns) == 0 {
 		return
 	}
+	safe, _, _ := filterSafeOutboundNotices("integrations:notices", ns, m.secrets, m.masterToken())
+	if len(safe) == 0 {
+		return
+	}
+	ns = safe
 	m.mu.Lock()
 	var channels []NoticeIntegration
 	for k, item := range m.items {
@@ -1614,6 +1636,23 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		unlockWriter()
 		return err
 	}
+	if ev.Pick {
+		reID := strings.TrimSpace(ev.ReEntryID)
+		var delivered bool
+		if reID != "" && src != "" && s.mgr.db != nil {
+			rec, derr := getIntegrationMessage(s.mgr.db, reID, src)
+			if derr != nil {
+				unlockWriter()
+				return fmt.Errorf("verify pick delivery (%s/%s): %w", src, reID, derr)
+			}
+			delivered = rec != nil
+		}
+		if !delivered {
+			unlockWriter()
+			log.Printf("integration (%s): rejected pick for undelivered entry %q", src, reID)
+			return fmt.Errorf("pick rejected: entry %q was not delivered to channel %q", reID, src)
+		}
+	}
 	if text == "" || !hb.allow(now) {
 		if ev.cardAction {
 			return errors.New("human card action rate limited")
@@ -1636,6 +1675,13 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		if reTarget != nil && reTarget.Role == "collie" && len(reTarget.Options) > 0 {
 			pickTarget = reTarget
 		}
+	}
+	if ev.Pick && pickTarget != nil && next.entryHasExternalApprovalLocked(pickTarget) && !ev.cardAction {
+		hb.refund()
+		unlockState()
+		unlockWriter()
+		log.Printf("integration (%s): rejected non-card pick on approval entry %q", src, pickTarget.ID)
+		return fmt.Errorf("approval pick rejected: entry %q requires an explicit card callback", pickTarget.ID)
 	}
 	isSilentPick := ev.Pick && pickTarget != nil
 	isCardInlineReply := ev.cardAction && !ev.Pick && reTarget != nil && reTarget.Role == "collie" &&

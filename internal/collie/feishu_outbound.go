@@ -237,6 +237,10 @@ func (f *FeishuAdapter) ReplyFeedbackGroup(ctx context.Context, chatID, replyToM
 	if len([]rune(text)) > 4000 {
 		return OutboundReceipt{}, errors.New("回复内容不能超过 4000 字")
 	}
+	if label, leaked := detectOutboundSecretLeak(text, f.secretStore(), f.masterToken()); leaked {
+		logOutboundDLPBlocked("feishu:feedback_reply", label, maskIdentifier(chatID))
+		return OutboundReceipt{}, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止向飞书群回复，请脱敏后重新确认", label)
+	}
 
 	client, cfg, err := f.sdkClientForOutbound()
 	if err != nil {
@@ -1494,6 +1498,9 @@ func (f *FeishuAdapter) SendReply(ctx context.Context, e *Entry, link string) (O
 	if e == nil || (e.replyChannel != "" && e.replyChannel != feishuKind) {
 		return OutboundReceipt{}, nil
 	}
+	if label, blocked := checkOutboundEntryLeak("feishu:send_reply", e, f.secretStore(), f.masterToken()); blocked {
+		return OutboundReceipt{}, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止外发", label)
+	}
 	cp := *e
 	return f.sendReplySnapshot(ctx, &cp, link)
 }
@@ -1764,6 +1771,9 @@ func (f *FeishuAdapter) snapshotInteractiveNotice(n notice) (cp *Entry, found bo
 }
 
 func (f *FeishuAdapter) sendInteractiveNotice(ctx context.Context, cp *Entry, link string) error {
+	if label, blocked := checkOutboundEntryLeak("feishu:interactive_notice", cp, f.secretStore(), f.masterToken()); blocked {
+		return fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止外发", label)
+	}
 	var receipt OutboundReceipt
 	err := retryOnFeishuRateLimit(ctx, func(attempt int) error {
 		if attempt > 0 {
@@ -1918,6 +1928,10 @@ func (f *FeishuAdapter) sendPlainNoticesBatch(ctx context.Context, client *larks
 // flushed first in order, then the interactive entry is sent individually via
 // the same delivery path as SendReply with its own integration_messages mapping.
 func (f *FeishuAdapter) SendNotices(ctx context.Context, ns []notice, link string) error {
+	if len(ns) == 0 {
+		return nil
+	}
+	ns, _, _ = filterSafeOutboundNotices("feishu:notices", ns, f.secretStore(), f.masterToken())
 	if len(ns) == 0 {
 		return nil
 	}

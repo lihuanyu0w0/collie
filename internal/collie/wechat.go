@@ -15,7 +15,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,8 +56,6 @@ const (
 	wechatSessionExpiringSoon       = "expiring_soon"
 	wechatSessionExpired            = "expired"
 )
-
-var wechatOptionIndexRe = regexp.MustCompile(`^(?:(?:#|选|选项)\s*)?([1-9])(?:\s*[.)、。])?$`)
 
 // WeChatConfig holds non-sensitive settings for the Personal WeChat ClawBot
 // (iLink Bot API) channel. Sensitive bot_token and context_token are stored
@@ -584,7 +581,7 @@ func (w *WeChatAdapter) Meta() IntegrationMeta {
 		Kind:        wechatKind,
 		Name:        "微信 ClawBot",
 		Subtitle:    "个人微信双向对话与通知 · 扫码直绑",
-		Description: "扫码直绑个人微信 ClawBot：在微信直接给 Collie 发消息干活，回复与拍板选项实时回发（回复序号即可拍板）；遵循 24h 会话窗口，凭据 0600 隔离保存。",
+		Description: "扫码直绑个人微信 ClawBot：在微信直接给 Collie 发消息干活，回复与选项实时回发；遵循 24h 会话窗口，凭据 0600 隔离保存。",
 		Order:       14,
 	}
 }
@@ -1213,54 +1210,10 @@ func (w *WeChatAdapter) recordInboundTime(now time.Time) {
 	w.mu.Unlock()
 }
 
-func (w *WeChatAdapter) matchPendingOption(text string) (string, string, bool) {
-	if w == nil || w.sp == nil {
-		return "", "", false
-	}
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return "", "", false
-	}
-	w.sp.mu.Lock()
-	if w.sp.st == nil {
-		w.sp.mu.Unlock()
-		return "", "", false
-	}
-	pending := w.sp.pendingLocked(w.now())
-	w.sp.mu.Unlock()
-
-	var latest *PendingItem
-	for i := range pending {
-		p := &pending[i]
-		if len(cleanOptions(p.Options)) == 0 {
-			continue
-		}
-		if latest == nil || !p.At.Before(latest.At) {
-			latest = p
-		}
-	}
-	if latest == nil {
-		return "", "", false
-	}
-	opts := cleanOptions(latest.Options)
-	if m := wechatOptionIndexRe.FindStringSubmatch(trimmed); len(m) == 2 {
-		idx, err := strconv.Atoi(m[1])
-		if err == nil && idx >= 1 && idx <= len(opts) {
-			return latest.ID, opts[idx-1], true
-		}
-	}
-	for _, opt := range opts {
-		if strings.EqualFold(trimmed, strings.TrimSpace(opt)) {
-			return latest.ID, opt, true
-		}
-	}
-	return "", "", false
-}
-
 // Run maintains the iLink getupdates long-polling loop. Bound-user messages
 // continuously refresh context_token (keeping the 24h session window alive)
 // and, when Bidirectional is enabled, enter Collie's chat:main pipeline with
-// pending-option quick picking and typing indicators.
+// typing indicators.
 func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink EventSink) error {
 	wc := parseWeChatConfig(cfg.Config)
 	botToken := strings.TrimSpace(cfg.Secrets["bot_token"])
@@ -1388,11 +1341,6 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 					MessageID: strings.TrimSpace(string(m.MessageID)),
 					ChatType:  "p2p",
 				}
-				if reID, optText, picked := w.matchPendingOption(text); picked {
-					ev.Pick = true
-					ev.ReEntryID = reID
-					ev.Text = optText
-				}
 				if err := sink.EmitHuman(ctx, ev); err != nil {
 					log.Printf("wechat emit human: %s", scrubWeChatSecrets(err.Error(), botToken, tok))
 				} else {
@@ -1501,6 +1449,9 @@ func (w *WeChatAdapter) CanInstantSend() bool {
 func (w *WeChatAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
 	if w == nil || e == nil || w.mgr == nil {
 		return OutboundReceipt{}, nil
+	}
+	if label, blocked := checkOutboundEntryLeak("wechat:send_reply", e, w.mgr.secrets, w.mgr.masterToken()); blocked {
+		return OutboundReceipt{}, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止外发", label)
 	}
 	if !w.ShouldInstantSync(e, e.replyChannel == wechatKind) {
 		return OutboundReceipt{}, nil
@@ -1646,6 +1597,10 @@ func (w *WeChatAdapter) SendNotices(ctx context.Context, ns []notice, _ string) 
 	if w == nil || w.mgr == nil || len(ns) == 0 {
 		return nil
 	}
+	ns, _, _ = filterSafeOutboundNotices("wechat:notices", ns, w.mgr.secrets, w.mgr.masterToken())
+	if len(ns) == 0 {
+		return nil
+	}
 	snap := w.mgr.ConfigSnapshot(wechatKind)
 	if !snap.Enabled || !w.IsConfigured(snap) {
 		return nil
@@ -1737,7 +1692,7 @@ func formatWeChatNoticeChunks(ns []notice, maxRunes int) []string {
 					sb.WriteString("\n\n")
 				}
 				sb.WriteString(strings.Join(opts, "\n"))
-				sb.WriteString("\n（回复序号即可拍板）")
+				sb.WriteString("\n（请直接回复具体选项或意见）")
 			}
 		}
 		if sb.Len() > 0 {

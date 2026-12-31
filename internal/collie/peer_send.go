@@ -16,24 +16,6 @@ import (
 
 // ---------------------------------------------------------------- outbound double-latch & secret leak guard
 
-func detectOutboundSecretLeak(text string, secrets *SecretStore, masterToken string) (string, bool) {
-	if strings.TrimSpace(text) == "" {
-		return "", false
-	}
-	if secrets != nil && secrets.Redact(text) != text {
-		return "本机已注册凭据/密钥", true
-	}
-	if mt := strings.TrimSpace(masterToken); len(mt) >= 8 && strings.Contains(text, mt) {
-		return "Hub 访问令牌", true
-	}
-	for _, pat := range peerSecretLeakPatterns {
-		if pat.re.MatchString(text) {
-			return pat.label, true
-		}
-	}
-	return "", false
-}
-
 func normalizePeerTopicID(raw, subject string) string {
 	s := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(raw)), "-"), "-")
 	if len(s) > 48 {
@@ -130,6 +112,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 
 	// Outbound credential / secret leak prevention: block instead of silently redacting.
 	if kindLabel, leaked := detectOutboundSecretLeak(subject+"\n"+bodyText, pm.secrets, masterToken); leaked {
+		logOutboundDLPBlocked("peer:send", kindLabel, p.ID)
 		return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止发送，请脱敏后重新确认", kindLabel)
 	}
 
