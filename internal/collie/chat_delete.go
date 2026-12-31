@@ -468,6 +468,15 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	if err != nil {
 		return err
 	}
+	if len(sp.st.offWindowEntries) > 0 {
+		filtered := make(map[string]*Entry, len(sp.st.offWindowEntries))
+		for id, e := range sp.st.offWindowEntries {
+			if !gone[id] && e != nil {
+				filtered[id] = e
+			}
+		}
+		next.offWindowEntries = filtered
+	}
 	if _, err = saveStateWithChatDelete(sp.db, &next, nil, sp.saved, ids); err != nil {
 		return err
 	}
@@ -502,6 +511,7 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	}
 	for _, id := range ids {
 		delete(sp.entryCache, id)
+		delete(sp.st.offWindowEntries, id)
 		if sp.saved != nil {
 			delete(sp.saved.entries, id)
 			delete(sp.saved.search, "entry:"+id)
@@ -516,6 +526,7 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	for token, approval := range sp.approvalTokens {
 		if gone[approval.EntryID] {
 			delete(sp.approvalTokens, token)
+			delete(sp.st.pendingApprovalWrites, token)
 		}
 	}
 	sp.changedLocked()

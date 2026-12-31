@@ -220,18 +220,26 @@ func (pm *PeerManager) SetPeerAvatar(id, avatar string) error {
 }
 
 func (pm *PeerManager) IsHubBlocked(hubID string) bool {
-	if pm == nil || pm.db == nil || strings.TrimSpace(hubID) == "" {
+	if pm == nil || strings.TrimSpace(hubID) == "" {
+		return false
+	}
+	rdb := pm.readDB()
+	if rdb == nil {
 		return false
 	}
 	var hit string
-	return pm.db.QueryRow(`SELECT hub_id FROM peer_blocklist WHERE hub_id = ?`, strings.TrimSpace(hubID)).Scan(&hit) == nil
+	return rdb.QueryRow(`SELECT hub_id FROM peer_blocklist WHERE hub_id = ?`, strings.TrimSpace(hubID)).Scan(&hit) == nil
 }
 
 func (pm *PeerManager) ListBlocklist() ([]PeerBlockEntry, error) {
-	if pm == nil || pm.db == nil {
+	if pm == nil {
 		return []PeerBlockEntry{}, nil
 	}
-	rows, err := pm.db.Query(`SELECT hub_id, name, blocked_at FROM peer_blocklist ORDER BY blocked_at DESC`)
+	rdb := pm.readDB()
+	if rdb == nil {
+		return []PeerBlockEntry{}, nil
+	}
+	rows, err := rdb.Query(`SELECT hub_id, name, blocked_at FROM peer_blocklist ORDER BY blocked_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -266,12 +274,16 @@ func (pm *PeerManager) UnblockHub(hubID string) (bool, error) {
 
 func (pm *PeerManager) todayCountsByPeer() map[string]int {
 	out := map[string]int{}
-	if pm == nil || pm.db == nil {
+	if pm == nil {
+		return out
+	}
+	rdb := pm.readDB()
+	if rdb == nil {
 		return out
 	}
 	now := pm.now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
-	rows, err := pm.db.Query(`SELECT peer_id, COUNT(*) FROM peer_messages WHERE created_at >= ? GROUP BY peer_id`, dayStart)
+	rows, err := rdb.Query(`SELECT peer_id, COUNT(*) FROM peer_messages WHERE created_at >= ? GROUP BY peer_id`, dayStart)
 	if err != nil {
 		return out
 	}
@@ -366,10 +378,14 @@ func scanPendingRepair(scan func(dest ...any) error) (*peerPendingRepair, error)
 const peerPendingRepairCols = `peer_id, hub_id, remote_name, remote_bio, remote_avatar, addrs, link_mode, inbound_hash, protocol_ver, request_approval, created_at`
 
 func (pm *PeerManager) getPendingRepair(peerID string) (*peerPendingRepair, error) {
-	if pm == nil || pm.db == nil || strings.TrimSpace(peerID) == "" {
+	if pm == nil || strings.TrimSpace(peerID) == "" {
 		return nil, nil
 	}
-	row := pm.db.QueryRow(`SELECT `+peerPendingRepairCols+` FROM peer_pending_repairs WHERE peer_id = ?`, strings.TrimSpace(peerID))
+	rdb := pm.readDB()
+	if rdb == nil {
+		return nil, nil
+	}
+	row := rdb.QueryRow(`SELECT `+peerPendingRepairCols+` FROM peer_pending_repairs WHERE peer_id = ?`, strings.TrimSpace(peerID))
 	r, err := scanPendingRepair(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -391,10 +407,14 @@ func (pm *PeerManager) getPendingRepairByInboundHash(ctx context.Context, rdb *s
 
 func (pm *PeerManager) listPendingRepairs() map[string]*peerPendingRepair {
 	out := map[string]*peerPendingRepair{}
-	if pm == nil || pm.db == nil {
+	if pm == nil {
 		return out
 	}
-	rows, err := pm.db.Query(`SELECT ` + peerPendingRepairCols + ` FROM peer_pending_repairs`)
+	rdb := pm.readDB()
+	if rdb == nil {
+		return out
+	}
+	rows, err := rdb.Query(`SELECT ` + peerPendingRepairCols + ` FROM peer_pending_repairs`)
 	if err != nil {
 		return out
 	}
@@ -573,20 +593,28 @@ func (pm *PeerManager) writePeerMessage(db sqlExecer, m PeerMessage) (sql.Result
 }
 
 func (pm *PeerManager) hasPeerMessage(msgID string) bool {
-	if pm == nil || pm.db == nil || strings.TrimSpace(msgID) == "" {
+	if pm == nil || strings.TrimSpace(msgID) == "" {
+		return false
+	}
+	rdb := pm.readDB()
+	if rdb == nil {
 		return false
 	}
 	var hit string
-	return pm.db.QueryRow(`SELECT msg_id FROM peer_messages WHERE msg_id = ?`, strings.TrimSpace(msgID)).Scan(&hit) == nil
+	return rdb.QueryRow(`SELECT msg_id FROM peer_messages WHERE msg_id = ?`, strings.TrimSpace(msgID)).Scan(&hit) == nil
 }
 
 func (pm *PeerManager) findPeerMessage(msgID string) (*PeerMessage, error) {
-	if pm == nil || pm.db == nil || strings.TrimSpace(msgID) == "" {
+	if pm == nil || strings.TrimSpace(msgID) == "" {
+		return nil, nil
+	}
+	rdb := pm.readDB()
+	if rdb == nil {
 		return nil, nil
 	}
 	var m PeerMessage
 	var ts int64
-	err := pm.db.QueryRow(`
+	err := rdb.QueryRow(`
 		SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, broadcast_id, meta_json, created_at
 		FROM peer_messages WHERE msg_id = ?`, strings.TrimSpace(msgID)).Scan(
 		&m.MsgID, &m.PeerID, &m.TopicID, &m.Thread, &m.Direction, &m.Kind, &m.Subject, &m.Body,

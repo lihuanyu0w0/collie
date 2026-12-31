@@ -56,6 +56,9 @@ type Super struct {
 	nowFn                     func() time.Time                                                                                  // optional deterministic test clock (defaults to time.Now)
 	hubStartAt                time.Time                                                                                         // process startup time; bounds post-restart screen-silence detection
 	flushSaveFn               func(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) // optional test hook; defaults to saveStateCachedWithSearchDelta
+	markChatReadWriteFn       func(ctx context.Context, db *sql.DB, fn func(sqlExecer) (bool, error)) error                     // optional test hook for MarkChatReadWithOptions SQLite commit
+	reactWriteFn              func(db *sql.DB, e *Entry, pinned map[string]bool) error                                          // optional test hook for ReactEntry SQLite upsert
+	approvalWriteFn           func(db *sql.DB, rec *approvalToken) error                                                        // optional test hook for unlocked approval token write
 	herdrWasDown              bool                                                                                              // local herdr was unreachable on a prior tick
 	lastHerdrReconnectEpoch   uint64                                                                                            // last observed local herdr reconnect/boot epoch
 	hubBinding                hubDBBinding

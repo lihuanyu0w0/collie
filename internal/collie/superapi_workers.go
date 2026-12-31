@@ -581,7 +581,11 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		}
 	}
 	spDir := sp.dir
+	hasOffWindow := len(sp.st.offWindowEntries) > 0
 	sp.mu.Unlock()
+	if hasOffWindow && sp.db != nil {
+		sp.flush()
+	}
 	if topicUpdated && spDir != "" {
 		sp.writeMessages()
 	}

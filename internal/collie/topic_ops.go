@@ -1325,6 +1325,13 @@ func (sp *Super) commitTopicChanges(ctx context.Context, req topicOrganizeReques
 	sp.flushMu.Lock()
 	defer sp.flushMu.Unlock()
 
+	// Flush any deferred off-window entry mutations (e.g. cold topic backbind)
+	// under flushMu outside sp.mu so SQLite scans observe them without holding
+	// sp.mu across disk I/O.
+	if sp.hasPendingOffWindowEntries() {
+		_ = sp.flushLocked(false, nil, nil)
+	}
+
 	// Scan historical metadata without holding mu. flushMu keeps the window
 	// from trimming while the scan is in progress. A live mutation that can
 	// change membership increments dirtyGen and forces an in-transaction replan.
@@ -1338,6 +1345,9 @@ func (sp *Super) commitTopicChanges(ctx context.Context, req topicOrganizeReques
 
 	sp.searchSyncMu.Lock()
 	defer sp.searchSyncMu.Unlock()
+	if sp.hasPendingOffWindowEntries() {
+		_ = sp.flushLocked(false, nil, nil)
+	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 

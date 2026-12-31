@@ -1136,11 +1136,14 @@ func (s Settings) delegateDecisionLabel() string {
 }
 
 type State struct {
-	hubRestart           *hubRestartCheckpoint // set only on the final SQLite snapshot before self-exec
-	routerKV             map[string]string     // Router lifecycle records written with their Trigger and Entry rows
-	offWindowAcks        map[string]bool       // pending SilentAck changes on entries outside the working set
-	flushDelta           *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
-	warmGraceSnapshotted bool                  // set by snapshotMessagesLocked so topicWindowEntries reads Worker.topicWarmGraceExempt lock-free
+	hubRestart            *hubRestartCheckpoint     // set only on the final SQLite snapshot before self-exec
+	routerKV              map[string]string         // Router lifecycle records written with their Trigger and Entry rows
+	offWindowAcks         map[string]bool           // pending SilentAck changes on entries outside the working set
+	offWindowEntries      map[string]*Entry         // pending full-entry upserts for entries outside the working set
+	pendingApprovalWrites map[string]*approvalToken // pending approval token status writes (e.g. revocations) flushed outside sp.mu
+	approvalPruneBefore   int64                     // monotonic cutoff unix ts for deferred approval_tokens retention pruning
+	flushDelta            *flushStateDelta          // non-nil only on incremental flush snapshots skipping unchanged workers/timers
+	warmGraceSnapshotted  bool                      // set by snapshotMessagesLocked so topicWindowEntries reads Worker.topicWarmGraceExempt lock-free
 
 	ChatRevision     int                  `json:"chat_revision,omitempty"`
 	Seq              int                  `json:"seq"`

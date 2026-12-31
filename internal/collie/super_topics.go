@@ -578,28 +578,53 @@ func (sp *Super) bindEntryTopicLocked(eid, topic string) bool {
 		sp.reviveClosedTopicLocked(topic, "", cp.ID, false)
 		return true
 	}
-	if sp.db != nil {
-		if e := loadEntryByID(sp.db, eid); e != nil {
-			if (e.Role != "user" && e.Role != "collie") || cleanTopic(e.Topic) != "" {
-				return false
-			}
-			if inherited := sp.entryExplicitTopicLocked(e); inherited != "" && topicsConflict(inherited, topic) {
-				return false
-			}
-			e.Topic = topic
-			_ = upsertEntryPinned(sp.db, e, sp.pinnedSetLocked())
-			sp.reviveClosedTopicLocked(topic, "", e.ID, false)
-			sp.markDirtyLocked()
-			if sp.entryCache != nil {
-				if _, ok := sp.entryCache[eid]; ok {
-					cp := *e
-					sp.entryCache[eid] = &cp
-				}
-			}
-			return true
+	var off *Entry
+	if sp.st.offWindowEntries != nil {
+		if pending := sp.st.offWindowEntries[eid]; pending != nil {
+			off = cloneEntry(pending)
 		}
 	}
+	if off == nil {
+		if rdb := sp.readDB(); rdb != nil {
+			off = loadEntryByID(rdb, eid)
+		}
+	}
+	if off != nil {
+		if (off.Role != "user" && off.Role != "collie") || cleanTopic(off.Topic) != "" {
+			return false
+		}
+		if inherited := sp.entryExplicitTopicLocked(off); inherited != "" && topicsConflict(inherited, topic) {
+			return false
+		}
+		off.Topic = topic
+		if sp.st.offWindowEntries == nil {
+			sp.st.offWindowEntries = make(map[string]*Entry)
+		}
+		sp.st.offWindowEntries[off.ID] = off
+		sp.reviveClosedTopicLocked(topic, "", off.ID, false)
+		sp.markDirtyLocked()
+		if sp.entryCache != nil {
+			if _, ok := sp.entryCache[eid]; ok {
+				cp := *off
+				sp.entryCache[eid] = &cp
+			}
+		}
+		return true
+	}
 	return false
+}
+
+func (sp *Super) hasPendingOffWindowEntries() bool {
+	if sp == nil {
+		return false
+	}
+	sp.mu.Lock()
+	n := 0
+	if sp.st != nil {
+		n = len(sp.st.offWindowEntries)
+	}
+	sp.mu.Unlock()
+	return n > 0
 }
 
 func (sp *Super) resolveExplicitOriginLocked(raw string) string {

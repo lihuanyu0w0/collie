@@ -690,8 +690,11 @@ func (pm *PeerManager) flushLastOKLoop(done chan struct{}) {
 			pm.mu.Unlock()
 			return
 		}
+		if pm.lastOKLoopHook != nil {
+			pm.lastOKLoopHook(wrote)
+		}
 		pm.mu.Lock()
-		if !wrote || len(pm.pendingLastOK) == 0 || pm.stopped {
+		if len(pm.pendingLastOK) == 0 || pm.stopped || (pm.db == nil && pm.lastOKWriteFn == nil) {
 			if pm.lastOKDone == done {
 				pm.lastOKDone = nil
 			}

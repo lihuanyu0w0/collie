@@ -174,6 +174,11 @@ func (sp *Super) entryByIDCachedLocked(id string) *Entry {
 			return e
 		}
 	}
+	if sp.st.offWindowEntries != nil {
+		if e, ok := sp.st.offWindowEntries[id]; ok && e != nil {
+			return e
+		}
+	}
 	if e, ok := sp.entryCache[id]; ok {
 		return e
 	}
@@ -222,9 +227,11 @@ func (sp *Super) persistEntryMutationLocked(e *Entry) {
 		}
 	}
 	if !inMem && sp.db != nil {
-		if err := upsertEntryPinned(sp.db, &cp, sp.pinnedSetLocked()); err != nil {
-			log.Printf("persist off-window entry %s: %v", e.ID, err)
+		if sp.st.offWindowEntries == nil {
+			sp.st.offWindowEntries = make(map[string]*Entry)
 		}
+		sp.st.offWindowEntries[e.ID] = &cp
+		sp.markDirtyLocked()
 	}
 }
 

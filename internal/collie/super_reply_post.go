@@ -2,6 +2,7 @@ package collie
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"strings"
 	"time"
@@ -258,10 +259,26 @@ func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string,
 		replyChannel:      replyChannel,
 	}
 	if len(opts) > 0 && scope.action != "" {
-		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
+		rec := sp.buildPendingApprovalTokenLocked(e, scope, now)
+		db := sp.db
+		writeFn := sp.approvalWriteFn
+		if db != nil || writeFn != nil {
+			// Persist the pending approval token outside sp.mu so slow disk fsync
+			// never blocks hub readers/writers, while still failing closed before
+			// publishing the approval card.
 			sp.mu.Unlock()
-			return nil, nil, "", "", err
+			var err error
+			if writeFn != nil {
+				err = writeFn(db, rec)
+			} else {
+				err = writeApprovalToken(db, rec)
+			}
+			if err != nil {
+				return nil, nil, "", "", fmt.Errorf("persist pending approval: %w", err)
+			}
+			sp.mu.Lock()
 		}
+		sp.recordIssuedApprovalTokenLocked(rec, now)
 	}
 	sp.publishEntryLocked(e, externalOrigin)
 	if re == nil && reID == "" && thread == mainThread {
@@ -485,6 +502,7 @@ func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string,
 		eCopy.feishuWorkerLabel = effectiveWorkerLabel
 	}
 	wroteMessages := tp != "" || cleanTopic(e.Topic) != "" || backfilledWorkerTopic || e.Check || timerID != "" || len(explicitSupersededIDs) > 0
+	hasOffWindow := len(sp.st.offWindowEntries) > 0
 	dir := sp.dir
 	sp.mu.Unlock()
 	if wroteMessages && dir != "" {
@@ -494,8 +512,8 @@ func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string,
 		link := sp.resolveJumpLink(seenURL, "")
 		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
-	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0) && sp.db != nil {
-		// Save scoped cards, linked reminders, and supersession receipts promptly.
+	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0 || hasOffWindow) && sp.db != nil {
+		// Save scoped cards, linked reminders, off-window entry mutations, and supersession receipts promptly.
 		sp.flush()
 	}
 	if sp.integrations != nil {

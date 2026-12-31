@@ -53,7 +53,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
 		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID,
 		TopicReadFloor: sp.st.TopicReadFloor, TopicReadCursors: maps.Clone(sp.st.TopicReadCursors),
-		offWindowAcks: maps.Clone(sp.st.offWindowAcks), routerKV: maps.Clone(sp.st.routerKV),
+		offWindowAcks: maps.Clone(sp.st.offWindowAcks), offWindowEntries: maps.Clone(sp.st.offWindowEntries), routerKV: maps.Clone(sp.st.routerKV),
 	}
 	for i, e := range sp.st.Entries {
 		if e != nil {
@@ -67,7 +67,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		}
 	}
 	next := &Super{
-		st: st, db: sp.db, nowFn: sp.nowFn,
+		st: st, db: sp.db, roDB: sp.roDB, nowFn: sp.nowFn,
 		routerRuntime: routerRuntime{
 			routerMissed: maps.Clone(sp.routerMissed), routerMissedLoaded: sp.routerMissedLoaded,
 			routerBlockedTriggers: sp.routerBlockedTriggers, routerBlockedLoaded: sp.routerBlockedLoaded,

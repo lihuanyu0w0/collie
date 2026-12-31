@@ -269,7 +269,11 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.addEntryLocked("event", thread, name+"："+cwdFallbackNote, name, "info")
 	}
 	spDir := sp.dir
+	hasOffWindow := len(sp.st.offWindowEntries) > 0
 	sp.mu.Unlock()
+	if hasOffWindow && sp.db != nil {
+		sp.flush()
+	}
 	if topic != "" && spDir != "" {
 		sp.writeMessages()
 	}

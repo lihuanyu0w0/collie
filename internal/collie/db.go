@@ -2306,6 +2306,24 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 		}
 	}
 
+	// Pending off-window entry mutations (e.g. cold topic backbind or off-window
+	// pick/dismiss) persist atomically in the flush transaction rather than under Super.mu.
+	for _, e := range st.offWindowEntries {
+		if err != nil {
+			break
+		}
+		if e == nil || e.ID == "" {
+			continue
+		}
+		if err = writeEntryWithSearch(tx, upsertEntrySQL, e, pinnedSet); err != nil {
+			break
+		}
+		if nextSearch != nil && searchEntryIndexable(e) {
+			doc := searchDocForEntry(e, pinnedSet)
+			nextSearch[doc.DocID] = doc.Hash
+		}
+	}
+
 	// Off-window entries only need the settlement bit updated. Keep any other
 	// fields in the row intact, and do not reinsert a deleted message.
 	for id, ack := range st.offWindowAcks {
@@ -2317,6 +2335,21 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 		} else {
 			_, err = tx.Exec(`UPDATE entries SET data=json_remove(data,'$.silent_ack') WHERE id=?`, id)
 		}
+	}
+
+	// Pending approval token mutations (e.g. revocation on dismiss/supersede)
+	// and deferred retention pruning run inside the flush transaction rather than under Super.mu.
+	for _, rec := range st.pendingApprovalWrites {
+		if err != nil {
+			break
+		}
+		if rec == nil || rec.Token == "" {
+			continue
+		}
+		err = writeApprovalToken(tx, rec)
+	}
+	if err == nil && st.approvalPruneBefore > 0 {
+		_, err = tx.Exec(`DELETE FROM approval_tokens WHERE status IN ('used','revoked') AND created_at < ?`, st.approvalPruneBefore)
 	}
 
 	// Update the checkpoint in the same commit as delivery and settlement

@@ -527,6 +527,7 @@ type PeerManager struct {
 	pendingLastOK          map[string]int64
 	inFlightLastOK         map[string]int64
 	lastOKWriteFn          func(db *sql.DB, batch map[string]int64) error // optional test hook
+	lastOKLoopHook         func(wrote bool)                               // optional test hook called after writePendingLastOK
 	clientPollOnline       map[string]bool
 	pollers                map[string]*peerPoller
 	pollerCtx              context.Context

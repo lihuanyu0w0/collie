@@ -27,15 +27,16 @@ type seenPanesDisk struct {
 }
 
 type seenPanes struct {
-	mu          sync.Mutex
-	persistMu   sync.Mutex // lock order: persistMu -> mu (never acquired while holding Super.mu)
-	persistDone chan struct{}
-	db          *sql.DB
-	writeFn     func(db *sql.DB, payload []byte) error // optional test hook
-	dirty       bool
-	at          map[string]time.Time // pane → when you last had it open in Collie
-	doneSince   map[string]time.Time // pane → when it turned "done"
-	errorSince  map[string]time.Time // pane → when it turned "error"
+	mu              sync.Mutex
+	persistMu       sync.Mutex // lock order: persistMu -> mu (never acquired while holding Super.mu)
+	persistDone     chan struct{}
+	db              *sql.DB
+	writeFn         func(db *sql.DB, payload []byte) error // optional test hook
+	persistLoopHook func(wrote bool)                       // optional test hook called after writePending
+	dirty           bool
+	at              map[string]time.Time // pane → when you last had it open in Collie
+	doneSince       map[string]time.Time // pane → when it turned "done"
+	errorSince      map[string]time.Time // pane → when it turned "error"
 }
 
 func (sp *seenPanes) ensureMapsLocked() {
@@ -189,8 +190,11 @@ func (sp *seenPanes) persistLoop(done chan struct{}) {
 			sp.mu.Unlock()
 			return
 		}
+		if sp.persistLoopHook != nil {
+			sp.persistLoopHook(wrote)
+		}
 		sp.mu.Lock()
-		if !wrote || !sp.dirty || (sp.db == nil && sp.writeFn == nil) {
+		if !sp.dirty || (sp.db == nil && sp.writeFn == nil) {
 			if sp.persistDone == done {
 				sp.persistDone = nil
 			}
