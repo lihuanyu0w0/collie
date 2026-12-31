@@ -110,20 +110,31 @@ func (s *Server) superRestartRouter(w http.ResponseWriter, r *http.Request) {
 	// no live router can accept a handover prompt (and remains the sole path
 	// when handover is omitted for fault-recovery/force restarts).
 	preflightErr := s.sup.handoverPreflight(ctx)
+	s.sup.mu.Lock()
+	unresponsive := s.sup.routerDeliveryUnresponsiveLocked()
+	launchOrOverlapBusy := s.sup.routerLaunching || s.sup.routerOverlappedClosings > 0
+	s.sup.mu.Unlock()
 	switch {
 	case errors.Is(preflightErr, ErrHandoverInProgress),
-		errors.Is(preflightErr, ErrHandoverRouterBusy),
 		errors.Is(preflightErr, ErrHandoverHubUpdating):
 		writeHandoverError(w, preflightErr)
+		return
+	case errors.Is(preflightErr, ErrHandoverRouterBusy):
+		if !unresponsive || launchOrOverlapBusy {
+			writeHandoverError(w, preflightErr)
+			return
+		}
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		s.sup.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 重启冷切前的会话（"+s.sup.now().Format("01-02 15:04")+"）")
+		archiveCancel()
+		s.sup.RestartRouter(ctx)
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart", "handover_skipped": true})
 		return
 	case errors.Is(preflightErr, ErrHandoverRouterDown):
 		s.sup.RestartRouter(ctx)
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart"})
 		return
 	}
-	s.sup.mu.Lock()
-	unresponsive := s.sup.routerDeliveryUnresponsiveLocked()
-	s.sup.mu.Unlock()
 	if unresponsive {
 		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
 		s.sup.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 重启冷切前的会话（"+s.sup.now().Format("01-02 15:04")+"）")

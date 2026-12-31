@@ -2,6 +2,7 @@ package collie
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -706,26 +707,48 @@ func TestDeliveryTimeoutExponentialBackoffCircuitBreakerAndRecovery(t *testing.T
 			t.Fatalf("open circuit must suppress all prompt retries: prompts=%d t4=%q", mock.promptCount(), t4.Status)
 		}
 
-		// Probe interval elapses (+35s) while screen is STILL unchanged -> read-only probe keeps circuit open (0 prompts!).
+		// Clean-idle circuit allows a bounded timed half-open probe once the
+		// probe interval elapses (even if the clean idle screen did not mutate).
+		// While the pane is still hung, the probe times out, re-opens the
+		// circuit with doubled probe backoff (60s), and does NOT spam alerts.
 		now = now.Add(35 * time.Second)
 		sp.tickRouter(ctx)
-		if mock.promptCount() != 3 {
-			t.Fatalf("unchanged frozen screen must NOT trigger prompt on passive probe, got prompts=%d", mock.promptCount())
+		if mock.promptCount() != 4 {
+			t.Fatalf("clean idle screen must allow timed half-open probe after probeInterval, got prompts=%d", mock.promptCount())
+		}
+		now = now.Add(1500 * time.Millisecond)
+		sp.tickRouter(ctx) // clears interruptedDelivery from failed half-open probe
+		// Inside the doubled 60s backoff (at +35s), zero prompts must be sent.
+		now = now.Add(35 * time.Second)
+		sp.tickRouter(ctx)
+		if mock.promptCount() != 4 {
+			t.Fatalf("failed half-open probe must double probe backoff to 60s, got prompts=%d", mock.promptCount())
 		}
 
-		// Terminal recovers: screen changes to a fresh clean idle screen and prompt now succeeds.
+		// Terminal recovers WITHOUT changing the clean idle screen text at all:
+		// once the 60s probe backoff elapses, a fresh queued trigger half-opens
+		// the circuit on the unchanged clean idle screen and delivers cleanly.
 		hang.Store(false)
-		mock.setStatusScreen("idle", "● Terminal cleared.\n────────────────────\n>\n────────────────────\n? for shortcuts")
-		now = now.Add(35 * time.Second)
+		t5 := sp.Ingest("chat", mainThread, "you", "fresh message after recovery", "", routerName, "")
+		now = now.Add(30 * time.Second)
 		sp.tickRouter(ctx)
-		if mock.promptCount() != 4 || t4.Status != "delivered" {
-			t.Fatalf("clean changed idle screen must half-open and deliver queued event: prompts=%d t4=%q", mock.promptCount(), t4.Status)
+		if mock.promptCount() != 5 || t5.Status != "delivered" {
+			t.Fatalf("clean unchanged idle screen must recover on timed half-open probe: prompts=%d t5=%q", mock.promptCount(), t5.Status)
 		}
 		sp.mu.Lock()
 		stillOpen := sp.isPaneDeliveryCircuitOpenLocked(mock.pane.paneID)
+		alertCountAfter := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "event" && e.Tone == "error" && strings.Contains(e.Text, "连续投递超时") {
+				alertCountAfter++
+			}
+		}
 		sp.mu.Unlock()
 		if stillOpen {
 			t.Fatal("successful half-open delivery must close circuit breaker")
+		}
+		if alertCountAfter != 1 {
+			t.Fatalf("expected deduplicated single circuit-open alert, got %d", alertCountAfter)
 		}
 	})
 
@@ -764,8 +787,21 @@ func TestDeliveryTimeoutExponentialBackoffCircuitBreakerAndRecovery(t *testing.T
 			now = now.Add(1500 * time.Millisecond)
 			sp.tickRouter(ctx)
 		}
+		// Even after probeInterval elapses (+35s), stuck paste MUST stay closed with zero prompts.
+		now = now.Add(35 * time.Second)
+		sp.tickRouter(ctx)
 		if mock.promptCount() != 1 || tNext.Status != "queued" {
 			t.Fatalf("must never concatenate new prompts into stuck composer: prompts=%d status=%q", mock.promptCount(), tNext.Status)
+		}
+
+		// Once the stuck paste clears and screen changes to clean idle (even with a
+		// background shell footer), the circuit half-opens and delivers cleanly.
+		mock.onPrompt = nil
+		mock.setStatusScreen("idle", "● Cleared.\n────\n>\n────\n1 shell · ? for shortcuts")
+		now = now.Add(35 * time.Second)
+		sp.tickRouter(ctx)
+		if mock.promptCount() != 2 || tNext.Status != "delivered" {
+			t.Fatalf("cleared stuck paste with bg footer must half-open and deliver: prompts=%d status=%q", mock.promptCount(), tNext.Status)
 		}
 	})
 
@@ -858,5 +894,680 @@ func TestDeliveryTimeoutExponentialBackoffCircuitBreakerAndRecovery(t *testing.T
 			t.Fatalf("concurrent switch did not land on claude, got %q", finalKind)
 		}
 		waitRouterFilesSettled(t, sp.dir)
+	})
+}
+
+func TestSwallowedEnterSelfHealAndStuckPasteCircuitRequeueP01(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("swallowed Enter on claude, codex, and agy still reaches supplemental Enter and confirms via transcript", func(t *testing.T) {
+		engines := []struct {
+			kind   string
+			screen string
+		}{
+			{"claude", "────\n❯ [Pasted text +120 lines]\n────\n? for shortcuts"},
+			{"codex", "────\n› [Pasted content +80 lines]\n────\n? for shortcuts"},
+			{"agy", "Antigravity CLI 1.6.7\n────\n> + 283 more lines\n────\n? for shortcuts"},
+		}
+		for _, tc := range engines {
+			t.Run(tc.kind, func(t *testing.T) {
+				_, sp, mock, _ := newRouterAckTestEnv(t, tc.kind, "idle", tc.screen, false)
+				sp.st.Settings.AskPermissions = true
+				now := time.Date(2027, 1, 1, 4, 0, 0, 0, time.UTC)
+				sp.nowFn = func() time.Time { return now }
+				sp.routerAckDelay = 5 * time.Second
+
+				trig := sp.Ingest("chat", mainThread, "you", "multiline prompt", "", routerName, "")
+				trig.Status = "delivered"
+				sp.mu.Lock()
+				sp.routerAskedAt = now
+				sp.routerTurnTriggers = []string{trig.ID}
+				sp.routerPendingAck = []pendingRouterDelivery{{
+					Seq:         1,
+					DeliveredAt: now.Add(-6 * time.Second),
+					PaneID:      mock.pane.paneID,
+					Kind:        tc.kind,
+					Prompt:      "multiline prompt\nline 2\nline 3",
+					TriggerIDs:  []string{trig.ID},
+				}}
+				sp.mu.Unlock()
+
+				live, _ := sp.liveAgents(ctx)
+				if acted := sp.verifyRouterPendingAck(ctx, live, false, now); !acted {
+					t.Fatalf("%s: verifyRouterPendingAck must not be blocked by unsent paste banner", tc.kind)
+				}
+				if mock.enterCount() != 1 {
+					t.Fatalf("%s: expected 1 supplemental Enter, got %d", tc.kind, mock.enterCount())
+				}
+				sp.mu.Lock()
+				if len(sp.routerPendingAck) != 1 || !sp.routerPendingAck[0].EnterSent {
+					sp.mu.Unlock()
+					t.Fatalf("%s: expected EnterSent=true on pending ACK, got %+v", tc.kind, sp.routerPendingAck)
+				}
+				if sp.isPaneDeliveryCircuitOpenLocked(mock.pane.paneID) {
+					sp.mu.Unlock()
+					t.Fatalf("%s: supplemental Enter must not prematurely open circuit", tc.kind)
+				}
+				sp.mu.Unlock()
+
+				// Terminal accepts the Enter and flips to working -> ACK clears cleanly.
+				mock.setStatusScreen("working", "⠋ Working...")
+				live2, _ := sp.liveAgents(ctx)
+				sp.verifyRouterPendingAck(ctx, live2, false, now.Add(time.Second))
+				sp.mu.Lock()
+				rem := len(sp.routerPendingAck)
+				sp.mu.Unlock()
+				if rem != 0 {
+					t.Fatalf("%s: expected routerPendingAck cleared after working confirmation, got %d", tc.kind, rem)
+				}
+			})
+		}
+	})
+
+	t.Run("stuck paste after Enter opens circuit, clears routerPendingAck, requeues chat trigger losslessly, and unblocks queued switch", func(t *testing.T) {
+		srv, sp, mock, _ := newRouterAckTestEnv(t, "agy", "idle", "Antigravity CLI 1.6.7\n────\n> + 283 more lines\n────\n? for shortcuts", false)
+		srv.engineLookup = engineTestLookup("agy", "claude")
+		sp.st.Settings.RouterKind = "antigravity"
+		sp.st.Settings.AskPermissions = true
+		now := time.Date(2027, 1, 1, 4, 1, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+		sp.routerAckDelay = 5 * time.Second
+
+		chatTrig := sp.Ingest("chat", mainThread, "you", "important human message", "", routerName, "")
+		chatTrig.Status = "delivered"
+		sp.mu.Lock()
+		sp.routerAskedAt = now.Add(-12 * time.Second)
+		sp.routerTurnTriggers = []string{chatTrig.ID}
+		sp.routerPendingAck = []pendingRouterDelivery{{
+			Seq:         1,
+			DeliveredAt: now.Add(-6 * time.Second),
+			PaneID:      mock.pane.paneID,
+			Kind:        "agy",
+			Prompt:      "important human message\nmore lines",
+			TriggerIDs:  []string{chatTrig.ID},
+			EnterSent:   true,
+		}}
+		sp.pendingEngineSwitch = &pendingEngineSwitch{Kind: "claude", Model: "claude-sonnet-4-5", Label: "Claude"}
+		sp.mu.Unlock()
+
+		live, _ := sp.liveAgents(ctx)
+		if acted := sp.verifyRouterPendingAck(ctx, live, false, now); !acted {
+			t.Fatal("verifyRouterPendingAck must trip circuit and requeue stuck paste after EnterSent")
+		}
+
+		sp.mu.Lock()
+		ackLen := len(sp.routerPendingAck)
+		circuitOpen := sp.isPaneDeliveryCircuitOpenLocked(mock.pane.paneID)
+		askedZero := sp.routerAskedAt.IsZero()
+		turnTrigs := len(sp.routerTurnTriggers)
+		trigStatus := chatTrig.Status
+		alerts := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "event" && e.Tone == "error" && strings.Contains(e.Text, "连续投递超时") {
+				alerts++
+			}
+		}
+		sp.mu.Unlock()
+
+		if ackLen != 0 {
+			t.Fatalf("stuck-paste circuit-open must remove due from routerPendingAck, got len=%d", ackLen)
+		}
+		if !circuitOpen {
+			t.Fatal("expected delivery circuit open after stuck paste persisted post-Enter")
+		}
+		if trigStatus != "queued" {
+			t.Fatalf("non-worker-error chat trigger must be requeued losslessly, got status=%q", trigStatus)
+		}
+		if !askedZero || turnTrigs != 0 {
+			t.Fatalf("active turn state must clear when sole pending ACK requeues: askedZero=%v turnTrigs=%d", askedZero, turnTrigs)
+		}
+		if alerts != 1 {
+			t.Fatalf("expected 1 circuit-open alert in chat:main, got %d", alerts)
+		}
+		if mock.promptCount() != 0 {
+			t.Fatalf("must not re-paste into stuck composer, got %d prompts", mock.promptCount())
+		}
+
+		// Queued engine switch MUST drain immediately via cold switch (not deadlocked by routerPendingAck).
+		sp.checkHandoverAt(ctx, live, false, now.Add(time.Second))
+		waitRouterLaunchDone(t, sp)
+		sp.mu.Lock()
+		finalKind := sp.st.Settings.RouterKind
+		pendingLeft := sp.pendingEngineSwitch
+		sp.mu.Unlock()
+		if finalKind != "claude" || pendingLeft != nil {
+			t.Fatalf("queued switch must drain after stuck-paste requeue: kind=%q pending=%+v", finalKind, pendingLeft)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+}
+
+func TestDeliveryCircuitCleanIdleBgRecoveryAndWorkerAlertP02(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("clean idle pane with background shell/subagent footer recovers on timed half-open probe", func(t *testing.T) {
+		_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "idle", "❯\n1 shell · ↓ to manage\n? for shortcuts", false)
+		sp.st.Settings.AskPermissions = true
+		now := time.Date(2027, 1, 1, 4, 5, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+		sp.deliveryCircuitProbeInterval = 30 * time.Second
+
+		// Seed an open clean-idle circuit (3 transient timeouts, no stuck paste).
+		sp.mu.Lock()
+		sp.paneDeliveryBackoff = map[string]*panePromptBackoff{
+			mock.pane.paneID: {
+				paneID:              mock.pane.paneID,
+				consecutiveTimeouts: 3,
+				circuitOpen:         true,
+				circuitStuckPaste:   false,
+				circuitOpenedAt:     now.Add(-40 * time.Second),
+				circuitScreenHash:   progressHash("❯\n1 shell · ↓ to manage\n? for shortcuts"),
+				nextRetryAt:         now.Add(-5 * time.Second),
+			},
+		}
+		sp.mu.Unlock()
+
+		trig := sp.Ingest("chat", mainThread, "you", "message while bg shell alive", "", routerName, "")
+		sp.tickRouter(ctx)
+		if mock.promptCount() != 1 || trig.Status != "delivered" {
+			t.Fatalf("clean idle screen with bg task must half-open and deliver: prompts=%d status=%q", mock.promptCount(), trig.Status)
+		}
+		sp.mu.Lock()
+		stillOpen := sp.isPaneDeliveryCircuitOpenLocked(mock.pane.paneID)
+		sp.mu.Unlock()
+		if stillOpen {
+			t.Fatal("successful half-open delivery with bg task must close circuit")
+		}
+	})
+
+	t.Run("worker circuit-open emits deduplicated worker trigger and thread error event", func(t *testing.T) {
+		_, sp := newHandoverTestSuper(t)
+		now := time.Date(2027, 1, 1, 4, 10, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+		sp.deliveryCircuitThreshold = 3
+		sp.st.Workers["wk-stuck"] = &Worker{
+			Name:   "wk-stuck",
+			Kind:   "agy",
+			Thread: "chat:main",
+			PaneID: "w9:p1",
+			Status: workerStatusIdle,
+		}
+		sp.mu.Lock()
+		st := &panePromptBackoff{paneID: "w9:p1", consecutiveTimeouts: 3}
+		sp.paneDeliveryBackoff = map[string]*panePromptBackoff{"w9:p1": st}
+		sp.openPaneDeliveryCircuitLocked("wk-stuck", "w9:p1", st, ">\n? for shortcuts", false, "i/o timeout", now)
+		// Second open within dedup window must NOT spam duplicate entries.
+		sp.openPaneDeliveryCircuitLocked("wk-stuck", "w9:p1", st, ">\n? for shortcuts", false, "i/o timeout", now.Add(time.Minute))
+
+		workerErrEvents := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "event" && e.Ref == "wk-stuck" && e.Tone == "error" && strings.Contains(e.Text, "连续投递超时") {
+				workerErrEvents++
+			}
+		}
+		workerErrTrigs := 0
+		for _, tr := range sp.st.Triggers {
+			if tr.Source == "worker" && tr.From == "wk-stuck" && strings.Contains(tr.Text, "timed out on prompt delivery") {
+				workerErrTrigs++
+			}
+		}
+		sp.mu.Unlock()
+
+		if workerErrEvents != 1 {
+			t.Fatalf("expected 1 deduplicated worker circuit-open event entry, got %d", workerErrEvents)
+		}
+		if workerErrTrigs != 1 {
+			t.Fatalf("expected 1 deduplicated worker error trigger for router, got %d", workerErrTrigs)
+		}
+	})
+}
+
+func TestColdSwitchAndRestoreUnresponsiveBypassAndTransactionalP11(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("circuit-broken router with working+interrupted+pendingAck bypasses 409 on restart, restore, direct switch, and queued switch", func(t *testing.T) {
+		seedWedgedRouter := func(sp *Super, paneID string, now time.Time) {
+			sp.mu.Lock()
+			sp.routerWorkingPane = paneID
+			sp.routerTurnPane = paneID
+			sp.routerAskedAt = now.Add(-20 * time.Second)
+			sp.routerInterruptedDelivery = &routerDeliveryAttempt{At: now.Add(-10 * time.Second), PaneID: paneID}
+			sp.routerPendingAck = []pendingRouterDelivery{{Seq: 1, DeliveredAt: now.Add(-10 * time.Second), PaneID: paneID, Prompt: "hi"}}
+			sp.paneDeliveryBackoff = map[string]*panePromptBackoff{
+				paneID: {
+					paneID:              paneID,
+					consecutiveTimeouts: 3,
+					circuitOpen:         true,
+					circuitOpenedAt:     now.Add(-10 * time.Second),
+				},
+			}
+			sp.mu.Unlock()
+		}
+
+		// 1) superRestartRouter(handover=true) bypasses 409 ErrHandoverRouterBusy.
+		srv1, sp1, mock1, _ := newRouterAckTestEnv(t, "agy", "working", "⠋ Working...", false)
+		srv1.token = "handover-test-tok"
+		now := time.Date(2027, 1, 1, 4, 15, 0, 0, time.UTC)
+		sp1.nowFn = func() time.Time { return now }
+		seedWedgedRouter(sp1, mock1.pane.paneID, now)
+		rec := engineSwitchRequest(t, srv1, http.MethodPost, "/api/super/router/restart", `{"handover":true}`)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("superRestartRouter(handover=true) on wedged working pane = %d %s, want 202", rec.Code, rec.Body.String())
+		}
+		if body := decodeEngineBody(t, rec); body["mode"] != "restart" || body["handover_skipped"] != true {
+			t.Fatalf("unexpected restart body: %#v", body)
+		}
+		waitRouterLaunchDone(t, sp1)
+		waitRouterFilesSettled(t, sp1.dir)
+
+		// 2) RestorePrimaryRouter bypasses 409 ErrHandoverRouterBusy and clears fallback.
+		srv2, sp2, mock2, _ := newRouterAckTestEnv(t, "agy", "working", "⠋ Working...", false)
+		srv2.engineLookup = engineTestLookup("agy", "claude")
+		sp2.nowFn = func() time.Time { return now }
+		sp2.st.Settings.RouterKind = "claude"
+		sp2.st.Settings.RouterModel = "claude-opus-4-6"
+		sp2.mu.Lock()
+		sp2.setRouterFallbackLocked(&routerFallbackState{Active: true, FromKind: "claude", ToKind: "antigravity", ToModel: "gemini-4-neon-high"})
+		sp2.mu.Unlock()
+		seedWedgedRouter(sp2, mock2.pane.paneID, now)
+		kind, model, mode, err := sp2.RestorePrimaryRouter(ctx)
+		if err != nil || kind != "claude" || model != "claude-opus-4-6" || mode != "restart" {
+			t.Fatalf("RestorePrimaryRouter on wedged working pane = (%q,%q,%q,%v), want (claude,claude-opus-4-6,restart,nil)", kind, model, mode, err)
+		}
+		waitRouterLaunchDone(t, sp2)
+		waitRouterFilesSettled(t, sp2.dir)
+
+		// 3) superSwitchRouterEngine (force=false) bypasses queue and cold-switches immediately.
+		srv3, sp3, mock3, _ := newRouterAckTestEnv(t, "agy", "working", "⠋ Working...", false)
+		srv3.token = "handover-test-tok"
+		srv3.engineLookup = engineTestLookup("agy", "claude")
+		sp3.nowFn = func() time.Time { return now }
+		sp3.st.Settings.RouterKind = "antigravity"
+		seedWedgedRouter(sp3, mock3.pane.paneID, now)
+		rec3 := engineSwitchRequest(t, srv3, http.MethodPost, "/api/super/router/engine", `{"kind":"claude","model":"claude-sonnet-4-5","confirm":true}`)
+		if rec3.Code != http.StatusAccepted {
+			t.Fatalf("switch on wedged working pane = %d %s, want 202", rec3.Code, rec3.Body.String())
+		}
+		if body := decodeEngineBody(t, rec3); body["mode"] != "restart" || body["handover_skipped"] != true || body["switched"] != true {
+			t.Fatalf("switch on wedged working pane must cold-switch immediately, got %#v", body)
+		}
+		waitRouterLaunchDone(t, sp3)
+		waitRouterFilesSettled(t, sp3.dir)
+
+		// 4) maybeExecutePendingEngineSwitch bypasses stale routerPendingAck / routerInterruptedDelivery when unresponsive.
+		srv4, sp4, mock4, _ := newRouterAckTestEnv(t, "agy", "working", "⠋ Working...", false)
+		srv4.engineLookup = engineTestLookup("agy", "claude")
+		sp4.nowFn = func() time.Time { return now }
+		sp4.st.Settings.RouterKind = "antigravity"
+		seedWedgedRouter(sp4, mock4.pane.paneID, now)
+		sp4.mu.Lock()
+		sp4.pendingEngineSwitch = &pendingEngineSwitch{Kind: "claude", Model: "claude-sonnet-4-5", Label: "Claude"}
+		sp4.mu.Unlock()
+		live4, _ := sp4.liveAgents(ctx)
+		if !sp4.maybeExecutePendingEngineSwitch(ctx, live4, now) {
+			t.Fatal("maybeExecutePendingEngineSwitch must drain when pane is unresponsive despite pendingAck/interruptedDelivery")
+		}
+		waitRouterLaunchDone(t, sp4)
+		sp4.mu.Lock()
+		gotKind4 := sp4.st.Settings.RouterKind
+		sp4.mu.Unlock()
+		if gotKind4 != "claude" {
+			t.Fatalf("queued switch on wedged pane landed on %q, want claude", gotKind4)
+		}
+		waitRouterFilesSettled(t, sp4.dir)
+	})
+
+	t.Run("RestorePrimaryRouter preserves routerFallback when healthy RequestHandover races with ErrHandoverRouterBusy", func(t *testing.T) {
+		srv, sp, mock, _ := newRouterAckTestEnv(t, "agy", "idle", ">\n? for shortcuts", false)
+		srv.engineLookup = engineTestLookup("agy", "claude")
+		sp.st.Settings.AskPermissions = true
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "claude-opus-4-6"
+		sp.mu.Lock()
+		sp.setRouterFallbackLocked(&routerFallbackState{Active: true, FromKind: "claude", ToKind: "antigravity", ToModel: "gemini-4-neon-high"})
+		sp.mu.Unlock()
+
+		// Simulate a concurrent turn starting right as RequestHandover attempts agent.prompt.
+		mock.promptErr = &HerdrError{Code: "agent_blocked", Message: "agent is busy"}
+		_, _, _, err := sp.RestorePrimaryRouter(ctx)
+		if !errors.Is(err, ErrHandoverRouterBusy) {
+			t.Fatalf("expected ErrHandoverRouterBusy, got %v", err)
+		}
+		sp.mu.Lock()
+		fb := sp.routerFallbackLocked()
+		sp.mu.Unlock()
+		if fb == nil || !fb.Active || fb.ToKind != "antigravity" {
+			t.Fatalf("RestorePrimaryRouter must keep routerFallback intact on ErrHandoverRouterBusy, got %+v", fb)
+		}
+	})
+
+	t.Run("sendHandoverPrompt classifies stuck paste, bare shell, booting TUI, auth wall, and reject backoff as unresponsive instead of looping busy", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			screen     string
+			ready      bool
+			seedReject bool
+			armStartup bool
+		}{
+			{"stuck paste in composer", "Antigravity CLI 1.6.7\n────\n> + 283 more lines\n────\n? for shortcuts", true, false, false},
+			{"bare shell prompt", "user@dev:~/router$ ", true, false, false},
+			{"booting TUI", "Antigravity CLI 1.6.7\nLoading conversations...", true, false, false},
+			{"agy startup gate active", "Antigravity CLI 1.6.7\nLoading...", true, false, true},
+			{"CLI auth wall", "Welcome to the Antigravity CLI. You are currently not signed in.\n> 1. Google OAuth", true, false, false},
+			{"repeated idle reject backoff", ">\n? for shortcuts", true, true, false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv, sp, mock, _ := newRouterAckTestEnv(t, "agy", "idle", tc.screen, false)
+				srv.engineLookup = engineTestLookup("agy", "claude")
+				sp.st.Settings.RouterKind = "antigravity"
+				sp.st.Settings.AskPermissions = true
+				now := time.Date(2027, 1, 1, 4, 20, 0, 0, time.UTC)
+				sp.nowFn = func() time.Time { return now }
+				if tc.armStartup {
+					sp.mu.Lock()
+					sp.armPaneStartupGateLocked(mock.pane.paneID, "agy", now)
+					sp.mu.Unlock()
+				}
+				if tc.seedReject {
+					sp.mu.Lock()
+					sp.paneDeliveryBackoff = map[string]*panePromptBackoff{
+						mock.pane.paneID: {
+							paneID:             mock.pane.paneID,
+							consecutiveRejects: 2,
+							rejectStatus:       "idle",
+							rejectReady:        tc.ready,
+							nextRetryAt:        now.Add(10 * time.Second),
+						},
+					}
+					sp.mu.Unlock()
+				}
+
+				// 1) RequestHandover returns ErrHandoverPromptFailed + ErrHandoverPaneUnresponsive (NOT ErrHandoverRouterBusy).
+				_, err := sp.RequestHandover(ctx)
+				if !errors.Is(err, ErrHandoverPromptFailed) || !errors.Is(err, ErrHandoverPaneUnresponsive) {
+					t.Fatalf("%s: RequestHandover err = %v, want ErrHandoverPromptFailed+ErrHandoverPaneUnresponsive", tc.name, err)
+				}
+				if errors.Is(err, ErrHandoverRouterBusy) {
+					t.Fatalf("%s: must not classify wedged pane as ErrHandoverRouterBusy", tc.name)
+				}
+
+				// 2) Queued switch drains ONCE via cold switch (zero re-queue loop!).
+				sp.mu.Lock()
+				sp.pendingEngineSwitch = &pendingEngineSwitch{Kind: "claude", Model: "claude-sonnet-4-5", Label: "Claude"}
+				sp.mu.Unlock()
+				live, _ := sp.liveAgents(ctx)
+				sp.maybeExecutePendingEngineSwitch(ctx, live, now)
+				waitRouterLaunchDone(t, sp)
+				sp.mu.Lock()
+				gotKind := sp.st.Settings.RouterKind
+				stillQueued := sp.pendingEngineSwitch != nil
+				sp.mu.Unlock()
+				if gotKind != "claude" || stillQueued {
+					t.Fatalf("%s: queued switch must cold-fallback instead of looping: kind=%q stillQueued=%v", tc.name, gotKind, stillQueued)
+				}
+				waitRouterFilesSettled(t, sp.dir)
+			})
+		}
+	})
+}
+
+func TestWorkingStateAndNarrowTerminalDeliveryNoFalsePositiveP12(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("working-state tool output or diff mentioning pasted content or blockquote + N more lines never blocks mid-turn delivery", func(t *testing.T) {
+		screens := []string{
+			"● Running git diff...\n+ [Pasted content +45 lines]\n⠋ Working (esc to interrupt)",
+			"● Quoted output:\n> quoted markdown line\n+ 42 more lines\nAll checks done.",
+			"● Diff output:\n> some diff line\n[pasted text #1]\nStill streaming...",
+		}
+		for i, scr := range screens {
+			if screenHasUnsentPasteBanner(scr) {
+				t.Fatalf("case %d: screenHasUnsentPasteBanner falsely matched non-composer output:\n%s", i, scr)
+			}
+			_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "working", scr, false)
+			sp.st.Settings.AskPermissions = true
+			live, _ := sp.liveAgents(ctx)
+			a := live[routerName]
+			if !sp.agentReadyForDelivery(ctx, routerName, a, false) {
+				t.Fatalf("case %d: working agent must remain ready for mid-turn delivery", i)
+			}
+			sp.Ingest("chat", mainThread, "you", "mid-turn steer", "", routerName, "")
+			sp.tickRouter(ctx)
+			if mock.promptCount() != 1 {
+				t.Fatalf("case %d: mid-turn delivery blocked unexpectedly (prompts=%d)", i, mock.promptCount())
+			}
+		}
+	})
+
+	t.Run("narrow terminal and custom detect_as TUI mentioning command not found are not falsely blocked, while real bare shell is blocked", func(t *testing.T) {
+		narrowScreen := "● Checked PATH:\nzsh: foo: command not found\n❯"
+		if screenLooksLikeBareShell(narrowScreen) {
+			t.Fatalf("narrow terminal with bare agent prompt '❯' must NOT match screenLooksLikeBareShell")
+		}
+		customTUIScreen := "Result: bash: foobar: command not found\ncustom-agent»"
+		if screenHasStrictBareShellPrompt(customTUIScreen) {
+			t.Fatalf("custom detect_as TUI prose mentioning 'command not found' must NOT match screenHasStrictBareShellPrompt")
+		}
+		realShellScreen := "bash: claude: command not found\nuser@dev:~/router$ "
+		if !screenLooksLikeBareShell(realShellScreen) || !screenHasStrictBareShellPrompt(realShellScreen) {
+			t.Fatalf("real bare shell prompt must match both bare-shell classifiers")
+		}
+
+		// Ready native / detect_as agent with narrow or custom TUI screen delivers normally.
+		for _, tc := range []struct {
+			name   string
+			screen string
+			want   bool
+		}{
+			{"narrow terminal with bare prompt", narrowScreen, true},
+			{"custom detect_as TUI ready=true", customTUIScreen, true},
+			{"real bare shell crash", realShellScreen, false},
+		} {
+			_, sp, _, _ := newRouterAckTestEnv(t, "claude", "idle", tc.screen, false)
+			sp.st.Settings.AskPermissions = true
+			live, _ := sp.liveAgents(ctx)
+			if got := sp.agentReadyForDelivery(ctx, routerName, live[routerName], false); got != tc.want {
+				t.Fatalf("%s: agentReadyForDelivery = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestStateCleanupAndArchiveBeforeKindMutationP2(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("resetRouterForRestartLocked clears backoff and startup gates for routerTurnPane, routerWorkingPane, and lastRouterPane", func(t *testing.T) {
+		_, sp := newHandoverTestSuper(t)
+		now := time.Date(2027, 1, 1, 4, 25, 0, 0, time.UTC)
+		sp.mu.Lock()
+		sp.routerTurnPane = "w1:p1"
+		sp.routerWorkingPane = "w2:p1"
+		sp.liveMu.Lock()
+		sp.lastRouterPane = "w3:p1"
+		sp.liveMu.Unlock()
+		sp.paneDeliveryBackoff = map[string]*panePromptBackoff{
+			"w1:p1": {paneID: "w1:p1", circuitOpen: true},
+			"w2:p1": {paneID: "w2:p1", circuitOpen: true},
+			"w3:p1": {paneID: "w3:p1", circuitOpen: true},
+			"w9:p9": {paneID: "w9:p9", circuitOpen: true}, // unrelated worker pane must stay
+		}
+		sp.paneStartupGates = map[string]*paneStartupGate{
+			"w1:p1": {kind: "agy", launchedAt: now},
+			"w2:p1": {kind: "agy", launchedAt: now},
+			"w3:p1": {kind: "agy", launchedAt: now},
+			"w9:p9": {kind: "agy", launchedAt: now},
+		}
+		sp.resetRouterForRestartLocked()
+		for _, p := range []string{"w1:p1", "w2:p1", "w3:p1"} {
+			if _, ok := sp.paneDeliveryBackoff[p]; ok {
+				sp.mu.Unlock()
+				t.Fatalf("paneDeliveryBackoff leaked router pane %s", p)
+			}
+			if _, ok := sp.paneStartupGates[p]; ok {
+				sp.mu.Unlock()
+				t.Fatalf("paneStartupGates leaked router pane %s", p)
+			}
+		}
+		if _, ok := sp.paneDeliveryBackoff["w9:p9"]; !ok {
+			sp.mu.Unlock()
+			t.Fatal("resetRouterForRestartLocked must not clear unrelated worker pane backoff")
+		}
+		if _, ok := sp.paneStartupGates["w9:p9"]; !ok {
+			sp.mu.Unlock()
+			t.Fatal("resetRouterForRestartLocked must not clear unrelated worker pane startup gate")
+		}
+		sp.mu.Unlock()
+	})
+
+	t.Run("worker rebind, hibernate, end, and failed-binding cleanup purge paneStartupGates and paneDeliveryBackoff", func(t *testing.T) {
+		_, sp := newHandoverTestSuper(t)
+		now := time.Date(2027, 1, 1, 4, 26, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		w := &Worker{Name: "wk-clean", Kind: "agy", Status: workerStatusIdle, PaneID: "w1:p1", WorkspaceID: "ws1"}
+		sp.mu.Lock()
+		sp.st.Workers[w.Name] = w
+		sp.paneDeliveryBackoff = map[string]*panePromptBackoff{
+			"w1:p1": {paneID: "w1:p1", circuitOpen: true},
+			"w2:p1": {paneID: "w2:p1", circuitOpen: true},
+			"w3:p1": {paneID: "w3:p1", circuitOpen: true},
+		}
+		sp.paneStartupGates = map[string]*paneStartupGate{
+			"w1:p1": {kind: "agy", launchedAt: now},
+			"w2:p1": {kind: "agy", launchedAt: now},
+			"w3:p1": {kind: "agy", launchedAt: now},
+		}
+
+		// 1) bindWorkerLocked rebinds w1:p1 -> w2:p1: old w1:p1 must be purged.
+		sp.bindWorkerLocked(w, "w2:p1", "ws2", "")
+		if _, ok := sp.paneDeliveryBackoff["w1:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("bindWorkerLocked leaked old pane in paneDeliveryBackoff")
+		}
+		if _, ok := sp.paneStartupGates["w1:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("bindWorkerLocked leaked old pane in paneStartupGates")
+		}
+
+		// 2) Transition to GC-hibernated (Ended=true, Status=idle, PaneID cleared) purges w2:p1.
+		w.Hibernating = true
+		hib := *w
+		hib.Ended = true
+		hib.EndedAt = now
+		hib.Hibernating = false
+		hib.PaneID = ""
+		hib.WorkspaceID = ""
+		if !sp.commitWorkerTransitionLocked(w, hib, workerStatusIdle, workerTransitionGCHibernated) {
+			sp.mu.Unlock()
+			t.Fatal("expected valid transition to GC-hibernated")
+		}
+		if _, ok := sp.paneDeliveryBackoff["w2:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("hibernate transition leaked paneDeliveryBackoff")
+		}
+		if _, ok := sp.paneStartupGates["w2:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("hibernate transition leaked paneStartupGates")
+		}
+
+		// 3) Ended worker cleanup (pane missing -> gone) purges w3:p1.
+		w2 := &Worker{Name: "wk-end", Kind: "agy", Status: workerStatusIdle, PaneID: "w3:p1", WorkspaceID: "ws3"}
+		sp.st.Workers[w2.Name] = w2
+		ended := *w2
+		ended.Ended = true
+		ended.EndedAt = now
+		ended.PaneID = ""
+		ended.WorkspaceID = ""
+		if !sp.commitWorkerTransitionLocked(w2, ended, workerStatusGone, workerTransitionPaneMissing) {
+			sp.mu.Unlock()
+			t.Fatal("expected valid transition to gone")
+		}
+		if _, ok := sp.paneDeliveryBackoff["w3:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("done transition leaked paneDeliveryBackoff")
+		}
+		if _, ok := sp.paneStartupGates["w3:p1"]; ok {
+			sp.mu.Unlock()
+			t.Fatal("done transition leaked paneStartupGates")
+		}
+		sp.mu.Unlock()
+	})
+
+	t.Run("force:true switch, checkHandoverAt faultOrRetry direct restart, and RestorePrimaryRouter archive under outgoing engine kind before mutating RouterKind", func(t *testing.T) {
+		now := time.Date(2027, 1, 1, 4, 30, 0, 0, time.UTC)
+
+		// 1) force:true switch when live pane omits agent kind (must fall back to OLD RouterKind="agy", NOT new "claude").
+		srv1, sp1, mock1, _ := newRouterAckTestEnv(t, "", "working", "", false)
+		srv1.token = "handover-test-tok"
+		srv1.engineLookup = engineTestLookup("agy", "claude")
+		sp1.nowFn = func() time.Time { return now }
+		sp1.st.Settings.RouterKind = "antigravity"
+		sp1.mu.Lock()
+		sp1.routerTurnSession = "agy-force-sess"
+		sp1.routerTurnPane = mock1.pane.paneID
+		sp1.mu.Unlock()
+		rec1 := engineSwitchRequest(t, srv1, http.MethodPost, "/api/super/router/engine",
+			`{"kind":"claude","model":"claude-sonnet-4-5","confirm":true,"force":true}`)
+		if rec1.Code != http.StatusAccepted {
+			t.Fatalf("force switch = %d %s, want 202", rec1.Code, rec1.Body.String())
+		}
+		waitRouterLaunchDone(t, sp1)
+		sp1.mu.Lock()
+		prev1 := sp1.routerPrevUnflushed
+		sp1.mu.Unlock()
+		if prev1 == nil || prev1.Kind != "agy" || prev1.Session != "agy-force-sess" {
+			t.Fatalf("force:true switch must archive under outgoing kind 'agy', got %+v", prev1)
+		}
+		waitRouterFilesSettled(t, sp1.dir)
+
+		// 2) checkHandoverAt faultOrRetry direct restart archives session before RestartRouter.
+		_, sp2, mock2, _ := newRouterAckTestEnv(t, "agy", "idle", ">\n? for shortcuts", false)
+		sp2.nowFn = func() time.Time { return now }
+		sp2.st.Settings.RouterKind = "antigravity"
+		sp2.st.Settings.RouterModel = "gemini-4-neon-high"
+		sp2.setRouterLaunch(routerLaunchConfig{Kind: "antigravity", Model: "old-model"})
+		sp2.mu.Lock()
+		sp2.routerErr = &RouterErrorView{Code: "quota", Reason: "rate limit"}
+		sp2.routerTurnSession = "agy-fault-sess"
+		sp2.routerTurnPane = mock2.pane.paneID
+		sp2.mu.Unlock()
+		live2, _ := sp2.liveAgents(ctx)
+		sp2.checkHandoverAt(ctx, live2, false, now)
+		waitRouterLaunchDone(t, sp2)
+		sp2.mu.Lock()
+		prev2 := sp2.routerPrevUnflushed
+		sp2.mu.Unlock()
+		if prev2 == nil || prev2.Kind != "agy" || prev2.Session != "agy-fault-sess" {
+			t.Fatalf("checkHandoverAt faultOrRetry direct restart must archive before RestartRouter, got %+v", prev2)
+		}
+		waitRouterFilesSettled(t, sp2.dir)
+
+		// 3) RestorePrimaryRouter cold restart archives under outgoing fallback kind ("agy"), NOT restored primary ("claude").
+		srv3, sp3, mock3, _ := newRouterAckTestEnv(t, "", "idle", ">\n? for shortcuts", false)
+		srv3.engineLookup = engineTestLookup("agy", "claude")
+		sp3.nowFn = func() time.Time { return now }
+		sp3.st.Settings.RouterKind = "claude"
+		sp3.st.Settings.RouterModel = "claude-opus-4-6"
+		sp3.mu.Lock()
+		sp3.setRouterFallbackLocked(&routerFallbackState{Active: true, FromKind: "claude", ToKind: "antigravity", ToModel: "gemini-4-neon-high"})
+		sp3.routerTurnSession = "agy-fb-sess"
+		sp3.routerTurnPane = mock3.pane.paneID
+		sp3.paneDeliveryBackoff = map[string]*panePromptBackoff{
+			mock3.pane.paneID: {paneID: mock3.pane.paneID, consecutiveTimeouts: 3, circuitOpen: true, circuitOpenedAt: now},
+		}
+		sp3.mu.Unlock()
+		_, _, mode3, err3 := sp3.RestorePrimaryRouter(ctx)
+		if err3 != nil || mode3 != "restart" {
+			t.Fatalf("RestorePrimaryRouter = (%q, %v), want (restart, nil)", mode3, err3)
+		}
+		waitRouterLaunchDone(t, sp3)
+		sp3.mu.Lock()
+		prev3 := sp3.routerPrevUnflushed
+		sp3.mu.Unlock()
+		if prev3 == nil || prev3.Kind != "agy" || prev3.Session != "agy-fb-sess" {
+			t.Fatalf("RestorePrimaryRouter cold restart must archive under outgoing fallback kind 'agy', got %+v", prev3)
+		}
+		waitRouterFilesSettled(t, sp3.dir)
 	})
 }

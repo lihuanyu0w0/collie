@@ -904,9 +904,9 @@ func (sp *Super) sendHandoverPromptWithSoftGuard(ctx context.Context, a liveAgen
 		sp.notifyPendingUpdateWakeLocked()
 		sp.mu.Unlock()
 	}
-	if !sp.agentReadyForDelivery(ctx, routerName, a, stale) {
+	if err := sp.checkHandoverTargetReadiness(ctx, a, stale); err != nil {
 		release()
-		return nil, 0, "", ErrHandoverRouterBusy
+		return nil, 0, "", err
 	}
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
@@ -949,8 +949,15 @@ func (sp *Super) sendHandoverPromptWithSoftGuard(ctx context.Context, a liveAgen
 			sp.recordPaneDeliveryError(ctx, routerName, a.Pane, &a, err, sp.now())
 		}
 		var he *HerdrError
-		if errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
-			return nil, 0, "", ErrHandoverRouterBusy
+		if errors.As(err, &he) {
+			switch {
+			case he.Code == "agent_blocked" || he.Code == "agent_not_ready":
+				return nil, 0, "", ErrHandoverRouterBusy
+			case isHerdrNotFoundErr(err):
+				return nil, 0, "", ErrHandoverRouterDown
+			case !isHandoverPromptTimeoutOrTransportErr(err):
+				return nil, 0, "", err
+			}
 		}
 		return nil, 0, "", fmt.Errorf("%w: %w", ErrHandoverPromptFailed, err)
 	}
@@ -1136,8 +1143,12 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	dead := isRouterDeadStatus(a.Status)
 	if pending && !paused && !hubUpdating && !launching && !overlappedClosing && !nudgeInFlight &&
 		(retryAfter.IsZero() || !now.Before(retryAfter)) && sp.s != nil && sp.s.herdr != nil {
-		directRestart := dead || retrying || (faultOrRetry && !delivering && asked.IsZero())
+		sp.mu.Lock()
+		unresponsive := sp.routerDeliveryUnresponsiveLocked()
+		sp.mu.Unlock()
+		directRestart := dead || retrying || unresponsive || (faultOrRetry && !delivering && asked.IsZero())
 		healthyIdle := idle && !queued && asked.IsZero() && !pendingAck && !retrying && !delivering && !typing
+		archivedBeforeRestart := false
 		if !directRestart && healthyIdle && sess != "" {
 			release, preUserCnt, preHandoffHash, err := sp.sendHandoverPrompt(ctx, a, u)
 			if err != nil {
@@ -1146,6 +1157,7 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 					archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
 					sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 配置冷切前的会话（"+now.Format("01-02 15:04")+"）")
 					archiveCancel()
+					archivedBeforeRestart = true
 					directRestart = true
 				} else {
 					sp.mu.Lock()
@@ -1170,13 +1182,18 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			sp.mu.Lock()
 			if sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() || sp.st.Settings.Paused ||
 				sp.routerLaunching || sp.routerOverlappedClosings > 0 ||
-				(!dead && !sp.routerRetrying && (len(sp.routerDelivering) > 0 || !sp.routerAskedAt.IsZero())) {
+				(!dead && !sp.routerRetrying && !sp.routerDeliveryUnresponsiveLocked() && (len(sp.routerDelivering) > 0 || !sp.routerAskedAt.IsZero())) {
 				sp.mu.Unlock()
 				return
 			}
 			sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
 			sp.routerOverlappedClosings++
 			sp.mu.Unlock()
+			if directRestart && !archivedBeforeRestart && (faultOrRetry || retrying || unresponsive) {
+				archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+				sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 配置冷切前的会话（"+now.Format("01-02 15:04")+"）")
+				archiveCancel()
+			}
 			err := sp.RestartRouter(ctx)
 			sp.mu.Lock()
 			if sp.routerOverlappedClosings > 0 {

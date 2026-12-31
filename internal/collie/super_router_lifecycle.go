@@ -521,8 +521,8 @@ func (sp *Super) resetRouterForRestartLocked() {
 			}
 		}
 	}
-	sp.resetRouterTurnStateLocked()
 	sp.clearRouterDeliveryBackoffLocked()
+	sp.resetRouterTurnStateLocked()
 	sp.resetRouterBaselineLocked(true)
 	sp.routerLaunchAt = time.Time{}
 	sp.routerErr = nil

@@ -316,10 +316,13 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	var err error
 	if (isNativeBypassCheckedKind(dialogKind) || canonicalSessionKind(normalizeRouterLiveKind(dialogKind)) == "agy") && dialogPane != "" {
 		if screen, hasScreen, _ := sp.readDetectionScreenWithPresence(pctx, dialogPane); hasScreen {
+			idleTarget := live == nil ||
+				(target == routerName && routerAtIdleBoundary(live.Status, routerStale)) ||
+				(target != routerName && (live.Status == "idle" || live.Status == "done"))
 			if screenAsks(screen) {
 				sp.s.herdr.invalidateScreenProbe(dialogPane)
 				err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
-			} else if screenHasUnsentPasteBanner(screen) {
+			} else if !wasMidTurn && idleTarget && screenHasUnsentPasteBanner(screen) {
 				err = &HerdrError{Code: "agent_blocked", Message: "agent composer holds an unsent paste"}
 			}
 		}

@@ -249,7 +249,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 	sp.hubDeliveries++
 	sp.mu.Unlock()
 	defer sp.finishHubDelivery()
-	if !sp.agentReadyForDelivery(ctx, routerName, a, routerStale) {
+	if !sp.agentReadyForAck(ctx, routerName, a, routerStale) {
 		return false
 	}
 
@@ -430,7 +430,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 	}
 	if screenHasUnsentPrompt(rr.Text, due.Prompt) && !due.EnterSent {
 		if e := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": checkPane, "keys": []string{"enter"}}, nil); e == nil {
-			sentAt := time.Now()
+			sentAt := sp.now()
 			log.Printf("router delivery send-enter: triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
 				due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 			sp.mu.Lock()
@@ -444,10 +444,16 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		}
 	}
 	if due.Attempts < maxRouterDeliveryRetries {
-		if screenHasUnsentPasteBanner(rr.Text) {
-			log.Printf("router delivery retry skipped (unsent paste stuck in composer): triggers=%v pane=%s attempt=%d/%d",
-				due.TriggerIDs, checkPane, due.Attempts+1, maxRouterDeliveryRetries)
-			sp.mu.Lock()
+		stuckPaste := screenHasUnsentPasteBanner(rr.Text)
+		sp.mu.Lock()
+		circuitAlreadyOpen := sp.isPaneDeliveryCircuitOpenLocked(checkPane)
+		timeoutBackingOff := !circuitAlreadyOpen && sp.isPaneDeliveryUnresponsiveForHandoverLocked(checkPane, now)
+		if stuckPaste || circuitAlreadyOpen {
+			if !sp.removeRouterPendingAckLocked(due.Seq) {
+				sp.mu.Unlock()
+				return false
+			}
+			requeued := sp.requeueRouterPendingAckLocked(due, now)
 			if sp.paneDeliveryBackoff == nil {
 				sp.paneDeliveryBackoff = map[string]*panePromptBackoff{}
 			}
@@ -456,8 +462,19 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 				st = &panePromptBackoff{paneID: checkPane}
 				sp.paneDeliveryBackoff[checkPane] = st
 			}
-			sp.openPaneDeliveryCircuitLocked(routerName, checkPane, st, rr.Text, "unsent paste stuck in composer after Enter", now)
+			reason := "unsent paste stuck in composer after Enter"
+			if !stuckPaste {
+				reason = "delivery circuit open while awaiting ACK"
+			}
+			sp.openPaneDeliveryCircuitLocked(routerName, checkPane, st, rr.Text, stuckPaste, reason, now)
 			sp.mu.Unlock()
+			log.Printf("router delivery circuit requeued: triggers=%v requeued=%d pane=%s stuck_paste=%v attempt=%d/%d",
+				due.TriggerIDs, requeued, checkPane, stuckPaste, due.Attempts+1, maxRouterDeliveryRetries)
+			sp.flush()
+			return true
+		}
+		sp.mu.Unlock()
+		if timeoutBackingOff {
 			return true
 		}
 		pctx, pcancel := sp.deliveryPromptContext(ctx)
@@ -468,7 +485,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		pcancel()
 		if e == nil {
 			sp.recordPaneDeliverySuccess(checkPane)
-			retryAt := time.Now()
+			retryAt := sp.now()
 			log.Printf("router delivery retry: triggers=%v pane=%s mid_turn=%v attempt=%d/%d elapsed=%s",
 				due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts+1, maxRouterDeliveryRetries, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 			sp.mu.Lock()
@@ -493,6 +510,19 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 			return true
 		}
 		sp.recordPaneDeliveryError(ctx, routerName, checkPane, &a, e, sp.now())
+		sp.mu.Lock()
+		openedNow := sp.isPaneDeliveryCircuitOpenLocked(checkPane)
+		if openedNow {
+			if sp.removeRouterPendingAckLocked(due.Seq) {
+				requeued := sp.requeueRouterPendingAckLocked(due, now)
+				sp.mu.Unlock()
+				log.Printf("router delivery retry tripped circuit and requeued: triggers=%v requeued=%d pane=%s err=%v",
+					due.TriggerIDs, requeued, checkPane, e)
+				sp.flush()
+				return true
+			}
+		}
+		sp.mu.Unlock()
 		var he *HerdrError
 		if errors.As(e, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 			log.Printf("router delivery retry deferred (%s): triggers=%v pane=%s attempt=%d/%d", he.Code, due.TriggerIDs, checkPane, due.Attempts+1, maxRouterDeliveryRetries)
@@ -503,7 +533,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		if idx := sp.findRouterPendingAckLocked(due.Seq); idx >= 0 {
 			sp.routerPendingAck[idx].Attempts++
 			sp.routerPendingAck[idx].EnterSent = false
-			sp.routerPendingAck[idx].DeliveredAt = time.Now()
+			sp.routerPendingAck[idx].DeliveredAt = sp.now()
 		}
 		sp.mu.Unlock()
 		return true
@@ -515,38 +545,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.mu.Unlock()
 		return false
 	}
-	requeued := sp.requeueTriggersForRouterLocked(due.TriggerIDs)
-	sp.settleRunningTimerTriggersLocked(due.TriggerIDs, timerRunStatusFailed, "", now)
-	if len(due.TriggerIDs) > 0 && len(sp.routerTurnTriggers) > 0 {
-		dropSet := map[string]bool{}
-		for _, id := range due.TriggerIDs {
-			dropSet[id] = true
-			delete(sp.routerTurnDeliverAfter, id)
-		}
-		rem := sp.routerTurnTriggers[:0]
-		for _, id := range sp.routerTurnTriggers {
-			if !dropSet[id] {
-				rem = append(rem, id)
-			}
-		}
-		sp.routerTurnTriggers = rem
-		if len(rem) > 0 {
-			hasChat := false
-			for _, id := range rem {
-				if t := sp.findTriggerLocked(id); t != nil && t.Source == "chat" {
-					hasChat = true
-					break
-				}
-			}
-			sp.routerAskedChat = hasChat
-		}
-	}
-	if len(sp.routerPendingAck) == 0 && len(sp.routerTurnTriggers) == 0 {
-		sp.clearRouterActiveTurnLocked()
-	}
-	// A consumed batch can share this turn with the requeued batch. Keep its
-	// turn open so routerSettled records the outcome and releases recovery.
-	sp.saveActiveTurnCheckpointLocked()
+	requeued := sp.requeueRouterPendingAckLocked(due, now)
 	log.Printf("router delivery requeued: triggers=%v requeued=%d pane=%s mid_turn=%v attempts=%d elapsed=%s",
 		due.TriggerIDs, requeued, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 	text := fmt.Sprintf("Collie 投递消息后连续 %d 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查 Collie 会话，或在 自动化 → 设置 里重启/切换引擎", due.Attempts)
@@ -608,4 +607,43 @@ func (sp *Super) clearRouterPendingAcksLocked() {
 		sp.routerRestoredTurn = nil
 	}
 	sp.notifyPendingUpdateWakeLocked()
+}
+
+// requeueRouterPendingAckLocked restores an unconsumed pending ACK batch's
+// triggers back to the router queue and trims them from the active turn state.
+// Caller holds sp.mu and has already removed due from sp.routerPendingAck.
+func (sp *Super) requeueRouterPendingAckLocked(due *pendingRouterDelivery, now time.Time) int {
+	requeued := sp.requeueTriggersForRouterLocked(due.TriggerIDs)
+	sp.settleRunningTimerTriggersLocked(due.TriggerIDs, timerRunStatusFailed, "", now)
+	if len(due.TriggerIDs) > 0 && len(sp.routerTurnTriggers) > 0 {
+		dropSet := map[string]bool{}
+		for _, id := range due.TriggerIDs {
+			dropSet[id] = true
+			delete(sp.routerTurnDeliverAfter, id)
+		}
+		rem := sp.routerTurnTriggers[:0]
+		for _, id := range sp.routerTurnTriggers {
+			if !dropSet[id] {
+				rem = append(rem, id)
+			}
+		}
+		sp.routerTurnTriggers = rem
+		if len(rem) > 0 {
+			hasChat := false
+			for _, id := range rem {
+				if t := sp.findTriggerLocked(id); t != nil && t.Source == "chat" {
+					hasChat = true
+					break
+				}
+			}
+			sp.routerAskedChat = hasChat
+		}
+	}
+	if len(sp.routerPendingAck) == 0 && len(sp.routerTurnTriggers) == 0 {
+		sp.clearRouterActiveTurnLocked()
+	}
+	// A consumed batch can share this turn with the requeued batch. Keep its
+	// turn open so routerSettled records the outcome and releases recovery.
+	sp.saveActiveTurnCheckpointLocked()
+	return requeued
 }

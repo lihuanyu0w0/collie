@@ -56,6 +56,8 @@ type panePromptBackoff struct {
 	nextRetryAt         time.Time
 	circuitOpen         bool
 	circuitHalfOpen     bool
+	circuitStuckPaste   bool
+	circuitProbeCount   int
 	circuitOpenedAt     time.Time
 	circuitScreenHash   string
 	lastErr             string
@@ -210,22 +212,30 @@ func (sp *Super) clearPaneDeliveryBackoffLocked(paneID string) {
 	delete(sp.paneDeliveryBackoff, paneID)
 }
 
-// clearRouterDeliveryBackoffLocked clears backoff/circuit state for all pane
-// IDs currently associated with the resident router. Caller holds sp.mu.
+// clearRouterDeliveryBackoffLocked clears backoff/circuit and startup-gate
+// state for all pane IDs currently associated with the resident router.
+// Caller holds sp.mu.
 func (sp *Super) clearRouterDeliveryBackoffLocked(extraPanes ...string) {
 	if sp == nil {
 		return
 	}
-	for _, p := range extraPanes {
+	clearBoth := func(p string) {
 		sp.clearPaneDeliveryBackoffLocked(p)
 		sp.clearPaneStartupGateLocked(p)
 	}
-	sp.clearPaneDeliveryBackoffLocked(sp.routerTurnPane)
-	sp.clearPaneDeliveryBackoffLocked(sp.routerWorkingPane)
-	if c := sp.routerCanonicalLocked(); c != nil {
-		sp.clearPaneDeliveryBackoffLocked(c.PaneID)
+	for _, p := range extraPanes {
+		clearBoth(p)
 	}
-	sp.clearPaneDeliveryBackoffLocked(routerName)
+	clearBoth(sp.routerTurnPane)
+	clearBoth(sp.routerWorkingPane)
+	if c := sp.routerCanonicalLocked(); c != nil {
+		clearBoth(c.PaneID)
+	}
+	sp.liveMu.Lock()
+	lastPane := sp.lastRouterPane
+	sp.liveMu.Unlock()
+	clearBoth(lastPane)
+	clearBoth(routerName)
 }
 
 func (sp *Super) isPaneDeliveryCircuitOpenLocked(paneID string) bool {
@@ -263,14 +273,16 @@ func (sp *Super) isPaneDeliveryUnresponsiveForHandoverLocked(paneID string, now 
 }
 
 // routerDeliveryUnresponsiveLocked reports whether the active router pane has
-// tripped the delivery timeout circuit breaker and should bypass idle
-// memory-flush handover in favor of a cold switch/restart. Caller holds sp.mu.
+// tripped the delivery timeout circuit breaker or is cooling down after a
+// recent prompt timeout, so cold-switch / restart paths never deadlock behind
+// a frozen pane. Caller holds sp.mu.
 func (sp *Super) routerDeliveryUnresponsiveLocked() bool {
 	if sp == nil || len(sp.paneDeliveryBackoff) == 0 {
 		return false
 	}
+	now := sp.now()
 	check := func(p string) bool {
-		return p != "" && sp.isPaneDeliveryCircuitOpenLocked(p)
+		return p != "" && sp.isPaneDeliveryUnresponsiveForHandoverLocked(p, now)
 	}
 	if check(sp.routerWorkingPane) || check(sp.routerTurnPane) || check(routerName) {
 		return true
@@ -282,6 +294,76 @@ func (sp *Super) routerDeliveryUnresponsiveLocked() bool {
 	lastPane := sp.lastRouterPane
 	sp.liveMu.Unlock()
 	return check(lastPane)
+}
+
+// checkHandoverTargetReadiness verifies whether a live router pane can accept
+// a memory-flush handover prompt. It distinguishes genuinely busy/transient
+// states (dialog, active turn, launch_pending -> ErrHandoverRouterBusy) from
+// wedged/unusable states (timeout backoff/circuit open, stuck unsent paste,
+// bare shell, booting TUI, auth wall, repeated reject backoff on idle pane ->
+// ErrHandoverPromptFailed wrapping ErrHandoverPaneUnresponsive) so callers
+// cold-fallback cleanly instead of looping 409 or 1.5s re-queues.
+func (sp *Super) checkHandoverTargetReadiness(ctx context.Context, a liveAgent, stale bool) error {
+	if a.Kind == "" || a.Status == "blocked" || a.LaunchPending {
+		return ErrHandoverRouterBusy
+	}
+	now := sp.now()
+	canonKind := canonicalSessionKind(normalizeRouterLiveKind(a.Kind))
+	nativeChecked := isNativeBypassCheckedKind(a.Kind) || canonKind == "agy"
+
+	if a.Pane != "" {
+		sp.mu.Lock()
+		st := sp.paneDeliveryBackoff[a.Pane]
+		unresponsive := sp.isPaneDeliveryUnresponsiveForHandoverLocked(a.Pane, now)
+		rejectCooling := st != nil && !st.circuitOpen && st.consecutiveTimeouts == 0 && st.consecutiveRejects > 0 &&
+			!st.nextRetryAt.IsZero() && now.Before(st.nextRetryAt) &&
+			a.Status == st.rejectStatus && a.Ready == st.rejectReady &&
+			(a.StateSeq == 0 || st.rejectStateSeq == 0 || a.StateSeq == st.rejectStateSeq)
+		sp.mu.Unlock()
+		if unresponsive {
+			return fmt.Errorf("%w: %w (%s)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+		}
+		if rejectCooling && routerAtIdleBoundary(a.Status, stale) {
+			return fmt.Errorf("%w: %w (%s: repeated prompt rejection)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+		}
+	}
+
+	if nativeChecked && a.Pane != "" {
+		screen, hasScreen, readPresent := sp.readDetectionScreenWithPresence(ctx, a.Pane)
+		if hasScreen && screenAsks(screen) {
+			sp.s.herdr.invalidateScreenProbe(a.Pane)
+			return ErrHandoverRouterBusy
+		}
+		if canonKind == "agy" && sp.hasPaneStartupGate(a.Pane) {
+			if !sp.evaluatePaneStartupGate(routerName, a, screen, hasScreen, readPresent, now) {
+				return fmt.Errorf("%w: %w (%s: agy still booting)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+			}
+		}
+		if hasScreen && routerAtIdleBoundary(a.Status, stale) {
+			if screenHasUnsentPasteBanner(screen) {
+				return fmt.Errorf("%w: %w (%s: unsent paste stuck in composer)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+			}
+			if (!a.Ready && screenLooksLikeBareShell(screen)) || screenHasStrictBareShellPrompt(screen) {
+				return fmt.Errorf("%w: %w (%s: bare shell prompt)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+			}
+			if (!a.Ready || canonKind == "agy") && screenLooksTUIBooting(screen) {
+				return fmt.Errorf("%w: %w (%s: TUI still booting)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+			}
+			if canonKind == "agy" || canonKind == "codex" {
+				if _, isAuth := detectCLIAuthWallEx(screen, sp.routerScreenOptions(ctx, a.Pane, screen)); isAuth {
+					return fmt.Errorf("%w: %w (%s: CLI auth wall)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+				}
+			}
+			if canonKind == "agy" && !a.Ready && !hasBackground(screen) && !screenLooksActivelyWorking(screen) && !screenLooksAgyReady(screen) {
+				return fmt.Errorf("%w: %w (%s: agy composer not ready)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+			}
+		}
+	}
+
+	if !sp.agentReadyForDelivery(ctx, routerName, a, stale) {
+		return ErrHandoverRouterBusy
+	}
+	return nil
 }
 
 func (sp *Super) hasPaneStartupGate(paneID string) bool {
@@ -452,7 +534,7 @@ func (sp *Super) evaluatePaneDeliveryBackoff(target string, a liveAgent, screen 
 		// Even after backoff expires following a timeout, never inject another
 		// prompt if the composer visibly still holds an unsent paste block.
 		if st.consecutiveTimeouts > 0 && hasScreen && screenHasUnsentPasteBanner(screen) {
-			sp.openPaneDeliveryCircuitLocked(target, a.Pane, st, screen, "unsent paste still stuck in composer", now)
+			sp.openPaneDeliveryCircuitLocked(target, a.Pane, st, screen, true, "unsent paste still stuck in composer", now)
 			return false
 		}
 		return true
@@ -465,36 +547,85 @@ func (sp *Super) evaluatePaneDeliveryBackoff(target string, a liveAgent, screen 
 	}
 
 	probeInterval := sp.deliveryCircuitProbeIntervalLocked()
-	// Passive read-only recovery probe: require a visibly clean idle screen
-	// that has actually changed since the freeze (no stuck paste, no dialog,
-	// no active spinner, no booting/shell screen).
-	if hasScreen &&
-		!screenHasUnsentPasteBanner(screen) &&
-		!screenAsks(screen) &&
-		!screenLooksActivelyWorking(screen) &&
-		!screenLooksLikeBareShell(screen) &&
-		!screenLooksTUIBooting(screen) &&
-		screenLooksIdle(screen) {
-		h := progressHash(screen)
-		if st.circuitScreenHash == "" || h != st.circuitScreenHash {
-			st.circuitOpen = false
-			st.circuitHalfOpen = true
-			st.nextRetryAt = time.Time{}
-			log.Printf("delivery circuit half-open (clean idle screen recovered): target=%s pane=%s", target, a.Pane)
-			return true
-		}
+	nextProbeWait := sp.circuitProbeDelayLocked(st.circuitProbeCount, probeInterval)
+	if hasScreen && screenHasUnsentPasteBanner(screen) {
+		st.circuitStuckPaste = true
+		st.circuitScreenHash = progressHash(screen)
+		st.nextRetryAt = now.Add(nextProbeWait)
+		return false
 	}
-	st.nextRetryAt = now.Add(probeInterval)
+
+	// Passive read-only recovery probe:
+	// - Dirty/stuck-paste circuits strictly require the stuck paste to vanish
+	//   AND the screen to have visibly changed to a clean idle prompt (ignoring
+	//   background tasks like "1 shell" or "1 subagent").
+	// - Clean-idle circuits (transient timeouts on an otherwise healthy idle
+	//   prompt) do NOT require the idle screen to spontaneously mutate; once
+	//   the timed cooldown elapses and the screen remains a clean idle prompt
+	//   (ignoring background tasks), allow a single bounded half-open probe.
+	canonKind := canonicalSessionKind(normalizeRouterLiveKind(a.Kind))
+	nativeChecked := isNativeBypassCheckedKind(a.Kind) || canonKind == "agy"
+	screenCleanIdle := !hasScreen ||
+		(!screenAsks(screen) &&
+			!screenLooksActivelyWorking(screen) &&
+			!screenLooksTUIBooting(screen) &&
+			((nativeChecked && !screenLooksLikeBareShell(screen) &&
+				(screenHasIdlePromptIgnoringBg(screen) || hasBareAgentPromptBottom(bottomNonEmptyLines(screen, 8)))) ||
+				(!nativeChecked && !screenHasStrictBareShellPrompt(screen))))
+	if st.circuitStuckPaste {
+		if hasScreen && screenCleanIdle {
+			h := progressHash(screen)
+			if st.circuitScreenHash == "" || h != st.circuitScreenHash {
+				st.circuitOpen = false
+				st.circuitHalfOpen = true
+				st.circuitStuckPaste = false
+				st.nextRetryAt = time.Time{}
+				log.Printf("delivery circuit half-open (stuck paste cleared): target=%s pane=%s", target, a.Pane)
+				return true
+			}
+		}
+		st.nextRetryAt = now.Add(nextProbeWait)
+		return false
+	}
+	if screenCleanIdle {
+		st.circuitOpen = false
+		st.circuitHalfOpen = true
+		st.nextRetryAt = time.Time{}
+		log.Printf("delivery circuit half-open (timed clean-idle probe): target=%s pane=%s", target, a.Pane)
+		return true
+	}
+	st.nextRetryAt = now.Add(nextProbeWait)
 	return false
 }
 
+func (sp *Super) circuitProbeDelayLocked(probeCount int, base time.Duration) time.Duration {
+	if base <= 0 {
+		base = defaultDeliveryCircuitProbeInterval
+	}
+	shift := probeCount
+	if shift < 0 {
+		shift = 0
+	}
+	if shift > 2 {
+		shift = 2
+	}
+	return base << shift
+}
+
 // openPaneDeliveryCircuitLocked transitions a pane into open-circuit state and
-// emits a deduplicated user-facing notice when it is the resident router.
+// emits a deduplicated user/router-facing notice for both router and workers.
 // Caller holds sp.mu.
-func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePromptBackoff, screen, reason string, now time.Time) {
+func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePromptBackoff, screen string, stuckPaste bool, reason string, now time.Time) {
 	wasOpen := st.circuitOpen
+	wasHalfOpen := st.circuitHalfOpen
 	st.circuitOpen = true
 	st.circuitHalfOpen = false
+	if stuckPaste || (strings.TrimSpace(screen) != "" && screenHasUnsentPasteBanner(screen)) {
+		st.circuitStuckPaste = true
+	}
+	if wasHalfOpen {
+		st.circuitProbeCount++
+	}
 	if st.circuitOpenedAt.IsZero() {
 		st.circuitOpenedAt = now
 	}
@@ -504,13 +635,16 @@ func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePr
 	if reason != "" {
 		st.lastErr = reason
 	}
-	st.nextRetryAt = now.Add(sp.deliveryCircuitProbeIntervalLocked())
+	st.nextRetryAt = now.Add(sp.circuitProbeDelayLocked(st.circuitProbeCount, sp.deliveryCircuitProbeIntervalLocked()))
 	if !wasOpen {
-		log.Printf("delivery circuit open: target=%s pane=%s timeouts=%d reason=%s",
-			target, paneID, st.consecutiveTimeouts, clip(oneLine(st.lastErr), 180))
+		log.Printf("delivery circuit open: target=%s pane=%s timeouts=%d stuck_paste=%v reason=%s",
+			target, paneID, st.consecutiveTimeouts, st.circuitStuckPaste, clip(oneLine(st.lastErr), 180))
 	}
-	if target == routerName && (st.notifiedAt.IsZero() || now.Sub(st.notifiedAt) >= deliveryCircuitNotifyDedupWindow) {
-		st.notifiedAt = now
+	if !st.notifiedAt.IsZero() && now.Sub(st.notifiedAt) < deliveryCircuitNotifyDedupWindow {
+		return
+	}
+	st.notifiedAt = now
+	if target == routerName {
 		text := "Collie 终端连续投递超时（可能已卡死），已暂停继续向该终端发送消息以免拼串；可以直接切换引擎或重启 Collie（磁盘记忆不会丢失）"
 		dup := false
 		for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
@@ -524,6 +658,29 @@ func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePr
 		} else {
 			sp.changedLocked()
 		}
+		return
+	}
+	w := sp.st.Workers[target]
+	thread := mainThread
+	if w != nil && w.Thread != "" {
+		thread = w.Thread
+	}
+	if w != nil && !w.Ended && !w.Stopped {
+		body := fmt.Sprintf("worker %s terminal timed out on prompt delivery (%d consecutive timeouts, pane %s); paused further prompt injection to avoid composer corruption — inspect, restart, or switch engine.", target, st.consecutiveTimeouts, paneID)
+		sp.ingestWorkerTriggerLocked(w, workerTriggerError, body, "终端连续投递超时，已暂停投递")
+	}
+	text := fmt.Sprintf("Worker %s 终端连续投递超时（可能已卡死），已暂停向该终端继续发送消息以免拼串；可以检查终端或重启该 Worker", target)
+	dup := false
+	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
+		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == target && e.Tone == "error" && e.Text == text && now.Sub(e.At) < deliveryCircuitNotifyDedupWindow {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		sp.addEntryLocked("event", thread, text, target, "error")
+	} else {
+		sp.changedLocked()
 	}
 }
 
@@ -597,7 +754,7 @@ func (sp *Super) recordPaneDeliveryError(ctx context.Context, target, paneID str
 			if unsentPaste {
 				reason = fmt.Sprintf("%s (unsent paste stuck in composer)", err.Error())
 			}
-			sp.openPaneDeliveryCircuitLocked(target, paneID, st, screen, reason, now)
+			sp.openPaneDeliveryCircuitLocked(target, paneID, st, screen, unsentPaste, reason, now)
 		} else {
 			wait := sp.deliveryTimeoutBackoffLocked(st.consecutiveTimeouts)
 			st.nextRetryAt = now.Add(wait)

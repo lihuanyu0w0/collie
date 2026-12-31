@@ -623,7 +623,37 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 		return
 	}
 	if ack.attempts < 2 {
-		if e := sp.s.herdr.Prompt(ctx, pane, ack.prompt); e == nil {
+		stuckPaste := screenHasUnsentPasteBanner(rr.Text)
+		sp.mu.Lock()
+		circuitOpen := sp.isPaneDeliveryCircuitOpenLocked(pane)
+		if stuckPaste || circuitOpen {
+			if w, _ := currentLocked(); w != nil && !probeExpired(ctx) {
+				delete(sp.workerPendingAck, w.Name)
+				if sp.paneDeliveryBackoff == nil {
+					sp.paneDeliveryBackoff = map[string]*panePromptBackoff{}
+				}
+				st := sp.paneDeliveryBackoff[pane]
+				if st == nil {
+					st = &panePromptBackoff{paneID: pane}
+					sp.paneDeliveryBackoff[pane] = st
+				}
+				reason := "unsent paste stuck in worker composer after Enter"
+				if !stuckPaste {
+					reason = "worker delivery circuit open while awaiting ACK"
+				}
+				sp.openPaneDeliveryCircuitLocked(w.Name, pane, st, rr.Text, stuckPaste, reason, now)
+			}
+			sp.mu.Unlock()
+			sp.flush()
+			return
+		}
+		sp.mu.Unlock()
+
+		pctx, pcancel := sp.deliveryPromptContext(ctx)
+		e := sp.s.herdr.Prompt(pctx, pane, ack.prompt)
+		pcancel()
+		if e == nil {
+			sp.recordPaneDeliverySuccess(pane)
 			retryAt := sp.now()
 			log.Printf("worker %s: prompt appeared unconsumed after %s; re-delivered (attempt %d/2)", obs.name, retryAt.Sub(ack.deliveredAt).Round(time.Millisecond), ack.attempts+1)
 			sp.mu.Lock()
@@ -642,6 +672,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 			sp.mu.Unlock()
 			return
 		}
+		sp.recordPaneDeliveryError(ctx, obs.name, pane, &a, e, sp.now())
 	}
 	// Retries exhausted without confirmation. Alert only while this delivery
 	// still belongs to the observed worker and turn.

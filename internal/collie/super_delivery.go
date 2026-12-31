@@ -125,6 +125,11 @@ func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool 
 	return false
 }
 
+type deliveryReadyOpts struct {
+	allowUnsentPaste      bool
+	ignoreDeliveryBackoff bool
+}
+
 // agentReadyForDelivery reports whether a live agent pane can safely receive a
 // queued prompt on this tick. In addition to dialog, auth-wall, and Codex boot
 // checks, it enforces per-pane timeout backoff / circuit breaking and a live
@@ -132,6 +137,20 @@ func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool 
 // CLI) so large prompts are never injected before the TUI finishes booting or
 // concatenated into a frozen composer.
 func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liveAgent, stale bool) bool {
+	return sp.agentReadyForDeliveryOpts(ctx, target, a, stale, deliveryReadyOpts{})
+}
+
+// agentReadyForAck verifies liveness for post-delivery ACK checks without
+// short-circuiting on unsent paste banners or delivery backoff, so swallowed
+// Enter self-heal and circuit-open requeue can always drain routerPendingAck.
+func (sp *Super) agentReadyForAck(ctx context.Context, target string, a liveAgent, stale bool) bool {
+	return sp.agentReadyForDeliveryOpts(ctx, target, a, stale, deliveryReadyOpts{
+		allowUnsentPaste:      true,
+		ignoreDeliveryBackoff: true,
+	})
+}
+
+func (sp *Super) agentReadyForDeliveryOpts(ctx context.Context, target string, a liveAgent, stale bool, opts deliveryReadyOpts) bool {
 	if a.Kind == "" || a.Status == "blocked" || a.LaunchPending {
 		return false
 	}
@@ -149,7 +168,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		screen, hasScreen, readPresent = sp.readDetectionScreenWithPresence(ctx, a.Pane)
 	}
 
-	if a.Pane != "" {
+	if a.Pane != "" && !opts.ignoreDeliveryBackoff {
 		skipNow, needScreen := sp.checkPaneDeliveryCooldown(target, a, now)
 		if skipNow {
 			return false
@@ -181,17 +200,25 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 			}
 			return false
 		}
-		if canonKind == "agy" && sp.hasPaneStartupGate(a.Pane) {
+		gated := canonKind == "agy" && sp.hasPaneStartupGate(a.Pane)
+		if gated {
 			if !sp.evaluatePaneStartupGate(target, a, screen, hasScreen, readPresent, now) {
 				return false
 			}
 		}
 		if hasScreen {
-			if screenLooksLikeBareShell(screen) || screenHasUnsentPasteBanner(screen) {
-				return false
-			}
-			if routerAtIdleBoundary(a.Status, stale) {
-				if screenLooksTUIBooting(screen) {
+			idleBoundary := routerAtIdleBoundary(a.Status, stale)
+			if idleBoundary {
+				if !opts.allowUnsentPaste && screenHasUnsentPasteBanner(screen) {
+					return false
+				}
+				if (!a.Ready || gated) && screenLooksLikeBareShell(screen) {
+					return false
+				}
+				if a.Ready && !gated && screenHasStrictBareShellPrompt(screen) {
+					return false
+				}
+				if (!a.Ready || gated || canonKind == "agy") && screenLooksTUIBooting(screen) {
 					return false
 				}
 				if canonKind == "agy" {
@@ -199,6 +226,8 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 						return false
 					}
 				}
+			} else if !a.Ready && screenLooksLikeBareShell(screen) {
+				return false
 			}
 		}
 	}

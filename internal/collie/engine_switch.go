@@ -432,10 +432,11 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
 	wasUnresponsive := sp.routerDeliveryUnresponsiveLocked()
 	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
+	wasQuotaErr := sp.routerErr != nil && sp.routerErr.Code == "quota"
 	launchOrOverlapBusy := sp.routerLaunching || sp.routerOverlappedClosings > 0
 	sp.mu.Unlock()
 
-	if errors.Is(preflightErr, ErrHandoverRouterBusy) && !body.Force && (!wasFaultOrRetry || launchOrOverlapBusy) {
+	if errors.Is(preflightErr, ErrHandoverRouterBusy) && !body.Force && (!(wasFaultOrRetry || wasUnresponsive) || launchOrOverlapBusy) {
 		writeQueued()
 		return
 	}
@@ -493,6 +494,19 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Archive before applyRouterEngineSwitchForRestart mutates RouterKind (and
+	// clears routerFallback) so fallback metadata resolves the outgoing engine.
+	wantRestartPreview := !(curKind == webKind && !wasFallback && !forceBusy && !wasFaultOrRetry && !wasUnresponsive && !(s.herdr != nil && routerDown))
+	if wantRestartPreview && (wasQuotaErr || handoverSkipped || body.Force || wasFaultOrRetry) {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
+		if (handoverSkipped || body.Force) && !wasQuotaErr {
+			title = "Collie · 切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
+		}
+		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
+		archiveCancel()
+	}
+
 	res, wantRestart, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
 		webKind, body.Model, body.Effort, body.EffortExplicit, plugin, now,
 		func(prevKind string, prevFallback bool) bool {
@@ -518,15 +532,6 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp["switched"] = true
-	if res.wasQuotaErr || handoverSkipped {
-		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
-		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
-		if handoverSkipped && !res.wasQuotaErr {
-			title = "Collie · 切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
-		}
-		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
-		archiveCancel()
-	}
 	if handoverSkipped {
 		resp["handover_skipped"] = true
 		sp.mu.Lock()
@@ -551,8 +556,7 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	a, alive := live[routerName]
 	sp.mu.Lock()
 	ps := sp.pendingEngineSwitch
-	if ps == nil || sp.hubUpdating || sp.hasReadyPendingUpdateLocked() ||
-		sp.routerDeliveryBlockedLocked() || len(sp.routerPendingAck) > 0 || sp.routerLaunching {
+	if ps == nil || sp.hubUpdating || sp.hasReadyPendingUpdateLocked() || sp.routerLaunching {
 		sp.mu.Unlock()
 		return false
 	}
@@ -560,10 +564,22 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	routerIdle := routerAtIdleBoundary(a.Status, sp.routerStaleForPaneLocked(a))
 	wasUnresponsive := sp.routerDeliveryUnresponsiveLocked()
 	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
+	if !wasUnresponsive {
+		if sp.routerDeliveryBlockedLocked() || len(sp.routerPendingAck) > 0 {
+			sp.mu.Unlock()
+			return false
+		}
+	} else {
+		if sp.handoverBusyLocked() || sp.dream != nil || sp.routerOverlappedClosings > 0 || len(sp.routerDelivering) > 0 {
+			sp.mu.Unlock()
+			return false
+		}
+	}
 	if !routerDown && !sp.routerRetrying && !wasUnresponsive && (!routerIdle || !sp.routerAskedAt.IsZero()) {
 		sp.mu.Unlock()
 		return false
 	}
+	wasQuotaErr := sp.routerErr != nil && sp.routerErr.Code == "quota"
 	snap := *ps
 	sp.pendingEngineSwitch = nil
 	sp.hubDeliveries++
@@ -590,9 +606,15 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 
 	// Already on the target engine (e.g. switched elsewhere while queued).
 	if curKind == webKind && !wasFallback {
+		wantRestartPreview := wasFaultOrRetry || wasUnresponsive || routerDown
+		if wantRestartPreview && (wasQuotaErr || wasUnresponsive || wasFaultOrRetry) {
+			archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+			sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
+			archiveCancel()
+		}
 		res, wantRestart, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
 			webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now,
-			func(string, bool) bool { return wasFaultOrRetry || routerDown },
+			func(string, bool) bool { return wasFaultOrRetry || wasUnresponsive || routerDown },
 		)
 		defer releaseBarrier()
 		sp.syncResolvedEngineSwitchCards(res, webKind)
@@ -600,9 +622,6 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 			log.Printf("router files: %v", err)
 		}
 		if wantRestart {
-			if res.wasQuotaErr {
-				sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
-			}
 			sp.restartRouterGuarded(ctx, "queued model switch restart ("+webKind+")")
 			releaseBarrier()
 		}
@@ -626,8 +645,8 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 				return true
 			case errors.Is(err, ErrHandoverRouterDown):
 				needDirectRestart = true
-			case isHandoverPromptTimeoutOrTransportErr(err):
-				log.Printf("queued engine switch handover timed out (%s): %v; falling back to cold switch", webKind, err)
+			case errors.Is(err, ErrHandoverPromptFailed), isHandoverPromptTimeoutOrTransportErr(err):
+				log.Printf("queued engine switch handover failed (%s): %v; falling back to cold switch", webKind, err)
 				needDirectRestart = true
 				handoverSkipped = true
 			default:
@@ -648,6 +667,17 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 		}
 	}
 
+	// Archive before applyRouterEngineSwitchForRestart mutates RouterKind so
+	// fallback metadata resolves the outgoing engine kind.
+	if wasQuotaErr || handoverSkipped || wasFaultOrRetry {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
+		if handoverSkipped && !wasQuotaErr {
+			title = "Collie · 排队切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
+		}
+		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
+		archiveCancel()
+	}
 	res, _, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
 		webKind, snap.Model, snap.Effort, snap.EffortExplicit, plugin, now,
 		func(string, bool) bool { return true },
@@ -656,15 +686,6 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	sp.syncResolvedEngineSwitchCards(res, webKind)
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
-	}
-	if res.wasQuotaErr || handoverSkipped {
-		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
-		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
-		if handoverSkipped && !res.wasQuotaErr {
-			title = "Collie · 排队切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
-		}
-		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
-		archiveCancel()
 	}
 	if handoverSkipped {
 		sp.mu.Lock()

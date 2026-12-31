@@ -1915,68 +1915,88 @@ func (sp *Super) RestorePrimaryRouter(ctx context.Context) (kind, model string, 
 	}
 
 	preflightErr := sp.handoverPreflight(ctx)
-	switch {
-	case errors.Is(preflightErr, ErrHandoverInProgress),
-		errors.Is(preflightErr, ErrHandoverRouterBusy),
-		errors.Is(preflightErr, ErrHandoverHubUpdating):
-		return "", "", "", preflightErr
-	}
-
-	now := time.Now()
-	sp.mu.Lock()
-	sp.clearRouterFallbackLocked()
-	sp.routerErr = nil
-	sp.routerRetries = 0
-	sp.cancelRouterRetryLocked()
-	resolved := sp.resolveOpenSwitchCardsLocked("已切回主模型 "+sp.formatRouterTargetLabel(primaryKind, primaryModel), now)
-	blocked := slices.Clone(sp.routerBlockedTriggersLocked())
-	sp.requeueTriggersForRouterLocked(blocked)
-	sp.clearBlockedTriggersLocked()
-	sp.changedLocked()
-	mgr := sp.integrations
-	sp.mu.Unlock()
-	sp.flush()
-
-	go func() {
-		if err := sp.writeRouterFiles(); err != nil {
-			log.Printf("restore primary writeRouterFiles: %v", err)
-		}
-	}()
-	if mgr != nil && len(resolved) > 0 {
-		sum := "已切回主模型 " + sp.formatRouterTargetLabel(primaryKind, primaryModel)
-		for _, rid := range resolved {
-			rid := rid
-			go mgr.SyncResolved(context.Background(), rid, sum, "")
-		}
-	}
-
 	sp.mu.Lock()
 	unresponsive := sp.routerDeliveryUnresponsiveLocked()
+	launchOrOverlapBusy := sp.routerLaunching || sp.routerOverlappedClosings > 0
 	sp.mu.Unlock()
-	if errors.Is(preflightErr, ErrHandoverRouterDown) || unresponsive {
-		if unresponsive {
-			archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
-			sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切回主模型冷切前的会话（"+now.Format("01-02 15:04")+"）")
-			archiveCancel()
+	switch {
+	case errors.Is(preflightErr, ErrHandoverInProgress),
+		errors.Is(preflightErr, ErrHandoverHubUpdating):
+		return "", "", "", preflightErr
+	case errors.Is(preflightErr, ErrHandoverRouterBusy):
+		if !unresponsive || launchOrOverlapBusy {
+			return "", "", "", preflightErr
 		}
-		if err := sp.RestartRouter(ctx); err != nil {
-			log.Printf("restore primary restart: %v", err)
-		}
-		return primaryKind, primaryModel, "restart", nil
 	}
-	if _, err := sp.RequestHandover(ctx); err != nil {
-		if errors.Is(err, ErrHandoverRouterDown) || errors.Is(err, ErrHandoverPromptFailed) || isHandoverPromptTimeoutOrTransportErr(err) {
-			if !errors.Is(err, ErrHandoverRouterDown) {
-				archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
-				sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切回主模型冷切前的会话（"+now.Format("01-02 15:04")+"）")
-				archiveCancel()
+
+	now := sp.now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	clearFallbackState := func() {
+		sp.mu.Lock()
+		sp.clearRouterFallbackLocked()
+		sp.routerErr = nil
+		sp.routerRetries = 0
+		sp.cancelRouterRetryLocked()
+		sp.clearRouterDeliveryBackoffLocked()
+		resolved := sp.resolveOpenSwitchCardsLocked("已切回主模型 "+sp.formatRouterTargetLabel(primaryKind, primaryModel), now)
+		blocked := slices.Clone(sp.routerBlockedTriggersLocked())
+		sp.requeueTriggersForRouterLocked(blocked)
+		sp.clearBlockedTriggersLocked()
+		sp.changedLocked()
+		mgr := sp.integrations
+		sp.mu.Unlock()
+		sp.flush()
+
+		go func() {
+			if err := sp.writeRouterFiles(); err != nil {
+				log.Printf("restore primary writeRouterFiles: %v", err)
 			}
-			_ = sp.RestartRouter(ctx)
-			return primaryKind, primaryModel, "restart", nil
+		}()
+		if mgr != nil && len(resolved) > 0 {
+			sum := "已切回主模型 " + sp.formatRouterTargetLabel(primaryKind, primaryModel)
+			for _, rid := range resolved {
+				rid := rid
+				go mgr.SyncResolved(context.Background(), rid, sum, "")
+			}
 		}
-		return primaryKind, primaryModel, "", err
 	}
-	return primaryKind, primaryModel, "handover", nil
+
+	needDirectRestart := errors.Is(preflightErr, ErrHandoverRouterDown) || unresponsive
+	needArchive := unresponsive
+	if !needDirectRestart {
+		if _, err := sp.RequestHandover(ctx); err != nil {
+			switch {
+			case errors.Is(err, ErrHandoverRouterDown):
+				needDirectRestart = true
+			case errors.Is(err, ErrHandoverPromptFailed), isHandoverPromptTimeoutOrTransportErr(err):
+				needDirectRestart = true
+				needArchive = true
+			default:
+				// Handover refused (e.g. raced with ErrHandoverRouterBusy /
+				// ErrHandoverInProgress / ErrHandoverHubUpdating): keep
+				// routerFallback intact so state never diverges.
+				return primaryKind, primaryModel, "", err
+			}
+		} else {
+			clearFallbackState()
+			return primaryKind, primaryModel, "handover", nil
+		}
+	}
+
+	// Archive before clearing routerFallback so fallback kind resolution
+	// records the outgoing fallback engine rather than the restored primary.
+	if needArchive {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切回主模型冷切前的会话（"+now.Format("01-02 15:04")+"）")
+		archiveCancel()
+	}
+	clearFallbackState()
+	if err := sp.RestartRouter(ctx); err != nil {
+		log.Printf("restore primary restart: %v", err)
+	}
+	return primaryKind, primaryModel, "restart", nil
 }
 
 // ------------------------------------------------ one-click candidate ranking

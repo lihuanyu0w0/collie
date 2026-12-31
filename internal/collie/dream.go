@@ -66,6 +66,7 @@ var (
 	codexBootOnlyLineRe  = regexp.MustCompile(`(?i)^(?:booting|starting|loading|initializing|connecting|launching)\b`)
 	unsentPasteLinesRe   = regexp.MustCompile(`(?i)(?:^|[\s….,(])\+\s*[1-9]\d*\s+more\s+lines?\b`)
 	agyBannerLineRe      = regexp.MustCompile(`(?i)\bantigravity\s+cli\b`)
+	composerFooterLineRe = regexp.MustCompile(`(?i)^\s*(?:\?\s*for shortcuts\b|esc\s+to\s+(?:cancel|interrupt)\b|shift\+tab\s+to\s+cycle\b|⏎\s*send\b|auto\s*[·•|]|bypass\s+permissions\s+on\b|accept\s+edits\s+on\b|plan\s+mode\s+on\b|auto\s+mode\s+on\b|\d{1,3}%\s+context\s+left\b|●\s*(?:Agent|Swarm)\()`)
 )
 
 func bottomNonEmptyLines(screen string, n int) []string {
@@ -238,23 +239,86 @@ func activeComposerLines(screen string) ([]string, bool) {
 	return tailLinesList, false
 }
 
-// screenHasUnsentPasteBanner reports whether the active composer box holds an
-// unsubmitted multi-line paste banner (such as "[pasted content ...]" or
-// Antigravity CLI's "> + 283 more lines ... + 71 more lines").
+func isComposerFooterLine(line string) bool {
+	return composerFooterLineRe.MatchString(line) ||
+		idleFooterLineRe.MatchString(line) ||
+		claudeBgShellFooterRe.MatchString(line) ||
+		agyBgSubagentPromptlessRe.MatchString(line) ||
+		agyActiveAgentTrayRe.MatchString(line)
+}
+
+func isPasteContinuationLine(line string) bool {
+	low := strings.ToLower(strings.TrimSpace(line))
+	return strings.Contains(low, "[pasted content") ||
+		strings.Contains(low, "[pasted text") ||
+		unsentPasteLinesRe.MatchString(line)
+}
+
+// activeComposerBoxLines extracts ONLY the active bottom input box lines
+// (prompt line plus wrapped input lines directly above optional footer/tray
+// lines). It returns ok=false when no real composer prompt is present or when
+// a ">" line is merely a Markdown blockquote sitting above non-footer prose or
+// tool/diff output.
+func activeComposerBoxLines(screen string) ([]string, bool) {
+	tail := bottomNonEmptyLines(screen, 10)
+	if len(tail) == 0 {
+		return nil, false
+	}
+	footerEnd := 0
+	for footerEnd < len(tail) && isComposerFooterLine(tail[footerEnd]) {
+		footerEnd++
+	}
+	for i := footerEnd; i < len(tail); i++ {
+		t := strings.TrimSpace(tail[i])
+		isUnambiguous := strings.HasPrefix(t, "›") || strings.HasPrefix(t, "❯")
+		isAngle := strings.HasPrefix(t, ">")
+		if !isUnambiguous && !isAngle {
+			continue
+		}
+		if isUnambiguous {
+			// Cap wrapped composer height above the footer to avoid sweeping in
+			// old scrollback prompts when a tool output block follows below.
+			if i-footerEnd > 3 {
+				return nil, false
+			}
+			return tail[footerEnd : i+1], true
+		}
+		// ">" is also used by Markdown blockquotes and diffs. Accept it as a
+		// composer prompt only when it sits directly above the footer/bottom
+		// (i == footerEnd) or when a real TUI footer is present below it and
+		// every intervening line (<= 2) is an explicit paste continuation.
+		if i == footerEnd {
+			return tail[footerEnd : i+1], true
+		}
+		if footerEnd == 0 || i-footerEnd > 2 {
+			return nil, false
+		}
+		allPaste := true
+		for j := footerEnd; j < i; j++ {
+			if !isPasteContinuationLine(tail[j]) {
+				allPaste = false
+				break
+			}
+		}
+		if allPaste {
+			return tail[footerEnd : i+1], true
+		}
+		return nil, false
+	}
+	return nil, false
+}
+
+// screenHasUnsentPasteBanner reports whether the active composer input box
+// holds an unsubmitted multi-line paste banner (such as "[pasted content ...]"
+// or Antigravity CLI's "> + 283 more lines ... + 71 more lines"). It never
+// matches raw tool output, diffs, or Markdown blockquotes outside the composer.
 func screenHasUnsentPasteBanner(screen string) bool {
-	activeLines, hasPrompt := activeComposerLines(screen)
-	if len(activeLines) == 0 {
+	composerLines, ok := activeComposerBoxLines(screen)
+	if !ok || len(composerLines) == 0 {
 		return false
 	}
-	lowTail := strings.ToLower(strings.Join(activeLines, "\n"))
-	if strings.Contains(lowTail, "[pasted content") || strings.Contains(lowTail, "[pasted text") {
-		return true
-	}
-	if !hasPrompt {
-		return false
-	}
-	for _, l := range activeLines {
-		if unsentPasteLinesRe.MatchString(l) {
+	for _, l := range composerLines {
+		if isPasteContinuationLine(l) {
 			return true
 		}
 	}
@@ -293,7 +357,7 @@ func screenLooksTUIBooting(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksIdle(screen) || screenLooksCodexReady(screen) || screenLooksAgyReady(screen) {
+	if screenAsks(screen) || screenHasIdlePromptIgnoringBg(screen) || screenLooksCodexReady(screen) || screenLooksAgyReady(screen) {
 		return false
 	}
 	if _, authWall := detectCLIAuthWall(screen); authWall {
@@ -302,7 +366,7 @@ func screenLooksTUIBooting(screen string) bool {
 	if ok, _ := screenHasAgentUI(screen); ok {
 		return false
 	}
-	if screenLooksLikeBareShell(screen) {
+	if screenHasStrictBareShellPrompt(screen) {
 		return true
 	}
 	for _, l := range bottomNonEmptyLines(screen, 8) {
