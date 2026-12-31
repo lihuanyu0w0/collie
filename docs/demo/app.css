@@ -8035,6 +8035,8 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   user-select: none;
 }
 .tc-anchors {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -8066,6 +8068,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   --fade-start-pos: 0;
   --fade-end-pos: 100%;
   position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -8283,30 +8286,22 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .tc-pin-dot.is-attn { background: var(--sem-warn-dot); }
 .tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }
 
-/* Native pointer drag-to-reorder visuals (desktop mouse only; drop marker via ::before/::after) */
+/* Native pointer drag-to-reorder visuals (desktop mouse only; sleek inset drop bar via ::after) */
 html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.tc-pin-item.is-drag-shift {
+  transition: translate 160ms var(--ease-out-expo), color 120ms ease, background-color 120ms ease;
+}
 .tc-pin-item.is-dragging,
 #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
-  position: relative; z-index: 5; background: var(--bg-2); opacity: 1; pointer-events: none; transition: none;
-}
-.topic-crumb[data-drop]::before,
-.topic-crumb[data-drop]::after {
-  content: ""; position: absolute; pointer-events: none; z-index: var(--z-header-pop);
+  position: relative; z-index: 5; background: var(--bg-2); color: var(--fg); opacity: 1; pointer-events: none; transition: none;
 }
 .topic-crumb[data-drop]::after {
+  content: ""; position: absolute; pointer-events: none; z-index: 1;
   left: calc(var(--drop-x, 0px) - 1px);
-  top: var(--drop-y, 0px);
-  width: 2px; height: var(--drop-h, 20px);
-  border-radius: 2px;
-  background: var(--fg);
-}
-.topic-crumb[data-drop]::before {
-  left: calc(var(--drop-x, 0px) - 3px);
-  top: calc(var(--drop-y, 0px) - 3px);
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  border: 1.5px solid var(--fg);
-  background: var(--bg);
+  top: var(--drop-y, 6px);
+  width: 2px; height: var(--drop-h, 16px);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--fg) 76%, transparent);
 }
 
 /* Inline rename capsule (isomorphic with .tc-seg-item pill; mounts in-place at target slot inside #tc-track) */
@@ -8549,7 +8544,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .tc-pin-item.is-selected, .tsb-rename-form { height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.tc-seg-item, .tc-pin-dot, .tc-recent-ico, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
+  :is(.tc-seg-item, .tc-pin-item.is-drag-shift, .tc-pin-dot, .tc-recent-ico, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
   .tc-seg-item:active { scale: none; }
 }
 @media (forced-colors: active) {
@@ -8558,7 +8553,6 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .tc-sep { background: GrayText; }
   .tc-pin-dot, .tsb-dot { background: Highlight; forced-color-adjust: none; }
   .topic-crumb[data-drop]::after { background: Highlight; }
-  .topic-crumb[data-drop]::before { border-color: Highlight; background: Canvas; }
   .tc-seg-item:focus-visible, :is(.tsb-more-btn, .tsb-mob-back):focus-visible { outline: 2px solid Highlight; }
   .tsb-more-pop[popover], .tc-ctx-pop[popover] { border-color: CanvasText; }
   .tsb-rename-form { border-color: ButtonBorder; background: Field; }
@@ -34287,6 +34281,22 @@ html.is-composer-focus #super-thread .tl-spin::after {
           inset 0 1px 0 rgba(255, 255, 255, .30),
           inset 0 -0.5px 0 rgba(0, 0, 0, .28),
           inset 0 0 0 0.5px rgba(255, 255, 255, .10);
+      }
+    }
+    #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+      background: var(--bg);
+      box-shadow: var(--glass-thumb-shadow);
+      color: var(--fg);
+      opacity: 1;
+    }
+    :root[data-theme="dark"] #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+      background: color-mix(in oklab, var(--fg) 14%, var(--bg-3));
+      box-shadow: var(--glass-thumb-shadow);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+        background: color-mix(in oklab, var(--fg) 14%, var(--bg-3));
+        box-shadow: var(--glass-thumb-shadow);
       }
     }
     #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected):hover {

@@ -855,14 +855,29 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 1, clientX: r2.left + 33, clientY: 30 });
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "sub-threshold pointer move (<6px) must NOT start drag");
 
-  // Cross threshold -> enters drag & shows drop marker; Escape cancels cleanly
+  // Cross threshold -> enters drag, shifts siblings cleanly & shows inset drop marker; Escape cancels cleanly
   doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 1, clientX: r0.left + 10, clientY: 30 });
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), true, "mouse drag >=6px must set tc-dragging on root");
   assert.equal(topicCrumb.getAttribute("data-drop"), "1", "dragging over earlier slot must show drop marker");
+  assert.equal(pinBtns()[0].classList.contains("is-drag-shift"), true, "intervening sibling must live-shift during drag");
+  assert.ok(String(pinBtns()[0].style.translate || "").includes("px"), "shifted sibling must apply horizontal GPU translate");
+  const dropH = parseInt(topicCrumb.style.getPropertyValue("--drop-h") || "0", 10);
+  assert.ok(dropH >= 12 && dropH <= 18, "drop bar height (" + dropH + "px) must stay inset within pill height");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Escape must cancel drag cleanly");
   assert.equal(topicCrumb.hasAttribute("data-drop"), false);
+  assert.equal(pinBtns()[0].classList.contains("is-drag-shift"), false, "Escape must clear sibling shift class");
+  assert.equal(pinBtns()[0].style.translate || "", "", "Escape must clear sibling translate");
   assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "安全审计"]);
+
+  // Self-heal if primary mouse button was released outside window (buttons === 0 on pointermove)
+  pinBtns()[2].dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 12, clientX: r2.left + 30, clientY: 30 });
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 12, buttons: 1, clientX: r0.left + 10, clientY: 30 });
+  assert.equal(topicCrumb.getAttribute("data-drop"), "1");
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 12, buttons: 0, clientX: r0.left + 14, clientY: 30 });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "buttons=0 must self-heal stuck drag");
+  assert.equal(topicCrumb.hasAttribute("data-drop"), false, "buttons=0 must clear data-drop");
+  assert.equal(pinBtns()[0].classList.contains("is-drag-shift"), false, "buttons=0 must clear sibling shift");
 
   // Full drag commit: move "文档整理" (idx 2) before "发版规划" (idx 0) — Main & Today anchors remain leftmost
   pinBtns()[2].dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 2, clientX: r2.left + 30, clientY: 30 });

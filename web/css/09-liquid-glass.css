@@ -479,6 +479,22 @@
           inset 0 0 0 0.5px rgba(255, 255, 255, .10);
       }
     }
+    #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+      background: var(--bg);
+      box-shadow: var(--glass-thumb-shadow);
+      color: var(--fg);
+      opacity: 1;
+    }
+    :root[data-theme="dark"] #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+      background: color-mix(in oklab, var(--fg) 14%, var(--bg-3));
+      box-shadow: var(--glass-thumb-shadow);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) #v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+        background: color-mix(in oklab, var(--fg) 14%, var(--bg-3));
+        box-shadow: var(--glass-thumb-shadow);
+      }
+    }
     #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected):hover {
       background: var(--glass-row-hover);
       color: var(--fg);

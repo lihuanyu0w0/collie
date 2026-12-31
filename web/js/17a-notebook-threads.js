@@ -1718,7 +1718,7 @@
       }
       used.add(btn);
       const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
-      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}`);
+      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}${_tcDrag?.started && _tcDrag.item !== btn && btn.classList?.contains?.("is-drag-shift") ? " is-drag-shift" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
       if (isRecent) btn.dataset.tcRecent = "1";
       else delete btn.dataset.tcRecent;
@@ -3372,6 +3372,26 @@
       if (Math.abs(dx) >= 1 && typeof el.animate === "function") try { el.animate([{ translate: `${dx.toFixed(1)}px 0` }, { translate: "0 0" }], { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }); } catch {}
     }
   };
+  const _tcClearDragShifts = (slots) => {
+    if (!slots) return;
+    for (const s of slots) {
+      s.classList?.remove?.("is-drag-shift");
+      if (s.style) { s.style.removeProperty?.("translate"); s.style.translate = ""; }
+    }
+  };
+  const _tcSyncDragShifts = (d, dropIdx) => {
+    const shiftPx = Math.round(d.shiftW || 0);
+    for (let i = 0; i < d.slots.length; i++) {
+      const s = d.slots[i];
+      if (i === d.origIdx) continue;
+      s.classList?.add?.("is-drag-shift");
+      const delta = dropIdx < d.origIdx
+        ? (i >= dropIdx && i < d.origIdx ? shiftPx : 0)
+        : (dropIdx > d.origIdx + 1 && i > d.origIdx && i < dropIdx ? -shiftPx : 0);
+      if (delta) s.style.translate = `${delta}px 0`;
+      else if (s.style) { s.style.removeProperty?.("translate"); s.style.translate = ""; }
+    }
+  };
   const _tcEndDrag = (commit) => {
     const d = _tcDrag;
     if (!d) return;
@@ -3385,7 +3405,7 @@
     const before = new Map();
     for (const s of slots) { try { s.getAnimations?.().forEach?.((a) => a.finish?.()); } catch {} const r = s.getBoundingClientRect?.(); if (r) before.set(s, r); }
     item.classList?.remove?.("is-dragging");
-    item.style?.removeProperty?.("translate");
+    _tcClearDragShifts(slots);
     if (commit && targetIdx !== origIdx && targetIdx !== origIdx + 1) {
       const next = slots.slice(), [moved] = next.splice(origIdx, 1), ins = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
       next.splice(ins, 0, moved);
@@ -3394,12 +3414,13 @@
       const order = next.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
       _tcFlip(next, before);
       if (order.length >= 2) reorderPinnedTopics(order);
-    } else _tcFlip([item], before);
+    } else _tcFlip(slots, before);
   };
   let _tcCtxRightDown = false, _tcCtxPending = null;
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
   tcTrackEl?.addEventListener?.("wheel", (e) => {
     if (!e || tcTrackEl.scrollWidth <= tcTrackEl.clientWidth + 1) return;
+    if (_tcDrag?.started) { e.preventDefault?.(); return; }
     if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     tcTrackEl.scrollLeft += e.deltaY;
     e.preventDefault?.();
@@ -3468,11 +3489,20 @@
     const item = e.target?.closest?.(".tc-pin-item");
     if (!item || item.classList?.contains?.("is-temp") || item.classList?.contains?.("is-recent")) return;
     const slots = _tcPinSlots(), origIdx = slots.indexOf(item);
-    if (slots.length >= 2 && origIdx >= 0) _tcDrag = { pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, started: false, slots, rects: slots.map((el) => el.getBoundingClientRect()), origIdx, targetIdx: origIdx };
+    if (slots.length >= 2 && origIdx >= 0) {
+      const rects = slots.map((el) => el.getBoundingClientRect());
+      const shiftW = origIdx < rects.length - 1
+        ? Math.max(0, rects[origIdx + 1].left - rects[origIdx].left)
+        : origIdx > 0
+          ? Math.max(0, rects[origIdx].right - rects[origIdx - 1].right)
+          : (rects[origIdx]?.width || 0) + 3;
+      _tcDrag = { pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, started: false, slots, rects, shiftW, origIdx, targetIdx: origIdx };
+    }
   });
   document.addEventListener("pointermove", (e) => {
     const d = _tcDrag;
     if (!d || e.pointerId !== d.pointerId) return;
+    if (typeof e.buttons === "number" && (e.buttons & 1) === 0) { _tcEndDrag(false); return; }
     const dx = e.clientX - d.startX;
     if (!d.started) {
       if (Math.hypot(dx, e.clientY - d.startY) < 6) return;
@@ -3485,7 +3515,7 @@
     const trackR = tcTrackEl?.getBoundingClientRect?.() || tsbEl?.getBoundingClientRect?.();
     const itemR = d.rects[d.origIdx];
     let clampedDx = dx;
-    if (trackR && itemR) {
+    if (trackR && trackR.width > 0 && itemR) {
       const minDx = Math.min(0, trackR.left - itemR.left);
       const maxDx = Math.max(0, trackR.right - itemR.right);
       clampedDx = Math.max(minDx, Math.min(dx, maxDx));
@@ -3493,15 +3523,20 @@
     d.item.style.translate = `${Math.round(clampedDx)}px 0`;
     const rects = d.rects, n = rects.length, di = rects.findIndex((r) => e.clientX < r.left + r.width / 2), dropIdx = di < 0 ? n : di;
     d.targetIdx = dropIdx;
+    _tcSyncDragShifts(d, dropIdx);
     if (dropIdx === d.origIdx || dropIdx === d.origIdx + 1) { _tcClearDrop(); return; }
-    const gx = dropIdx === 0 ? rects[0].left - 5 : dropIdx === n ? rects[n - 1].right + 5 : (rects[dropIdx - 1].right + rects[dropIdx].left) / 2, refR = rects[Math.min(dropIdx, n - 1)];
+    const rawGx = dropIdx === 0 ? rects[0].left - 2 : dropIdx === n ? rects[n - 1].right + 2 : (rects[dropIdx - 1].right + rects[dropIdx].left) / 2;
+    const gx = trackR && trackR.width > 0 ? Math.max(trackR.left + 1, Math.min(rawGx, trackR.right - 1)) : rawGx;
+    const refR = rects[Math.min(dropIdx, n - 1)];
     const tsbR = tsbEl?.getBoundingClientRect?.();
     const ox = tsbR ? tsbR.left + (tsbEl.clientLeft || 0) : 0;
     const oy = tsbR ? tsbR.top + (tsbEl.clientTop || 0) : 0;
+    const dropH = Math.max(12, Math.min(18, Math.round(refR.height - 12)));
+    const dropY = Math.round(refR.top + (refR.height - dropH) / 2 - oy);
     tsbEl?.setAttribute?.("data-drop", "1");
     tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx - ox)}px`);
-    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3 - oy)}px`);
-    tsbEl?.style?.setProperty?.("--drop-h", `${Math.max(18, Math.round(refR.height - 6))}px`);
+    tsbEl?.style?.setProperty?.("--drop-y", `${dropY}px`);
+    tsbEl?.style?.setProperty?.("--drop-h", `${dropH}px`);
   });
   document.addEventListener("pointerup", (e) => {
     if (_tcDrag && e.pointerId === _tcDrag.pointerId) { _tcEndDrag(true); return; }
@@ -3512,6 +3547,7 @@
   });
   document.addEventListener("pointercancel", (e) => { if (_tcDrag?.pointerId === e.pointerId) _tcEndDrag(false); });
   tsbEl?.addEventListener("lostpointercapture", (e) => { if (_tcDrag?.started && _tcDrag.pointerId === e.pointerId) _tcEndDrag(false); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && _tcDrag) _tcEndDrag(false); });
   if (typeof addEventListener === "function") addEventListener("blur", () => _tcEndDrag(false));
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
