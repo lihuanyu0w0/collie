@@ -307,8 +307,8 @@ func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Cancel      bool `json:"cancel"`
-		RequireCode bool `json:"require_code"`
+		Cancel      bool  `json:"cancel"`
+		RequireCode *bool `json:"require_code"`
 	}
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	if len(strings.TrimSpace(string(raw))) > 0 {
@@ -319,12 +319,16 @@ func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "active": false})
 		return
 	}
+	requireCode := true
+	if body.RequireCode != nil && !*body.RequireCode {
+		requireCode = false
+	}
 	var (
 		exp  time.Time
 		code string
 		err  error
 	)
-	if body.RequireCode {
+	if requireCode {
 		exp, code, err = s.sup.feishu.StartPairingWithCode(feishuDefaultPairWindow)
 	} else {
 		exp, err = s.sup.feishu.StartPairing(feishuDefaultPairWindow)

@@ -102,7 +102,7 @@ var outboundSecretLeakPatterns = []outboundSecretPattern{
 	{
 		// High-confidence credential query parameters in URLs (?token=..., &api_key=..., etc.).
 		label:         "URL 令牌参数",
-		re:            regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|auth_token|client_secret|private_token|bot_token|token)=([A-Za-z0-9._~%+-]{12,})(?:[&#\s"')]|$)`),
+		re:            regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|auth_token|client_secret|private_token|bot_token|token)=([A-Za-z0-9._~%+-]{12,})(?:[^A-Za-z0-9._~%+-]|$)`),
 		checkDocDummy: true,
 	},
 }

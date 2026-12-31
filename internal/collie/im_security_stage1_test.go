@@ -1320,3 +1320,216 @@ func TestWeChatOnboardConcurrentStartAndCloseReturnsImmediately(t *testing.T) {
 		t.Fatal("Start after Close must fail")
 	}
 }
+
+func TestSuperFeishuPairDefaultRequiresCodeAndExplicitOptOut(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, err := openSecretStore(dir)
+	if err != nil {
+		t.Fatalf("openSecretStore: %v", err)
+	}
+	if err := sec.Update(feishuKind, map[string]string{"app_secret": "sec_pair_test_value"}); err != nil {
+		t.Fatalf("sec.Update: %v", err)
+	}
+	sp := &Super{
+		db:      db,
+		st:      &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}},
+		secrets: sec,
+		subs:    map[chan struct{}]bool{},
+	}
+	mgr := newIntegrationManager(sp, db, sec)
+	fa := newFeishuAdapter(sp, mgr)
+	sp.integrations = mgr
+	sp.feishu = fa
+	mgr.Register(fa)
+	cfgBytes, _ := json.Marshal(FeishuConfig{AppID: "cli_pair_default"})
+	mgr.mu.Lock()
+	mgr.records[feishuKind] = IntegrationRecord{Kind: feishuKind, Enabled: true, Config: cfgBytes}
+	mgr.mu.Unlock()
+	fa.mu.Lock()
+	fa.activeCfg = FeishuConfig{AppID: "cli_pair_default"}
+	fa.mu.Unlock()
+	srv := &Server{home: dir, sup: sp}
+
+	mkDM := func(evID, msgID, openID, text string) *larkim.P2MessageReceiveV1 {
+		return &larkim.P2MessageReceiveV1{
+			EventV2Base: &larkev.EventV2Base{Header: &larkev.EventHeader{EventID: evID}},
+			Event: &larkim.P2MessageReceiveV1Data{
+				Sender: &larkim.EventSender{SenderId: &larkim.UserId{OpenId: strPtr(openID)}},
+				Message: &larkim.EventMessage{
+					MessageId:   strPtr(msgID),
+					ChatId:      strPtr("oc_p2p_" + openID),
+					ChatType:    strPtr("p2p"),
+					MessageType: strPtr("text"),
+					Content:     strPtr(`{"text":"` + text + `"}`),
+				},
+			},
+		}
+	}
+
+	// 1. Default POST {} enables one-time pairing code and exposes it in both response and ExtraView.
+	req := httptest.NewRequest(http.MethodPost, "/api/super/integrations/feishu/pair", bytes.NewBufferString(`{}`))
+	rec := httptest.NewRecorder()
+	srv.superFeishuPair(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default pair status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK      bool   `json:"ok"`
+		Active  bool   `json:"active"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal pair resp: %v", err)
+	}
+	if !resp.OK || !resp.Active || len(resp.Code) != 6 || !strings.Contains(resp.Message, resp.Code) {
+		t.Fatalf("expected 6-char default pairing code in response, got %+v", resp)
+	}
+	extraPairing, _ := fa.ExtraView()["pairing"].(map[string]any)
+	if got, _ := extraPairing["code"].(string); got != resp.Code {
+		t.Fatalf("ExtraView pairing.code = %q, want %q", got, resp.Code)
+	}
+
+	// 2. Arbitrary DM from same-tenant hijacker without code is rejected; owner DM with code binds.
+	sink := &recordingEventSink{}
+	if err := fa.handleMessageReceive(context.Background(), mkDM("evt_hijack_1", "om_hijack_1", "ou_hijacker", "hello"), sink); err != nil {
+		t.Fatalf("hijacker DM: %v", err)
+	}
+	fa.mu.RLock()
+	if len(fa.activeCfg.AllowOpenIDs) != 0 {
+		fa.mu.RUnlock()
+		t.Fatalf("hijacker without one-time code bound %v", fa.activeCfg.AllowOpenIDs)
+	}
+	fa.mu.RUnlock()
+
+	if err := fa.handleMessageReceive(context.Background(), mkDM("evt_owner_1", "om_owner_1", "ou_owner_ok", "hi "+strings.ToLower(resp.Code)), sink); err != nil {
+		t.Fatalf("owner DM: %v", err)
+	}
+	fa.mu.RLock()
+	allow := append([]string(nil), fa.activeCfg.AllowOpenIDs...)
+	fa.mu.RUnlock()
+	if len(allow) != 1 || allow[0] != "ou_owner_ok" {
+		t.Fatalf("expected owner bound after matching code, got %v", allow)
+	}
+
+	// 3. Explicit legacy opt-out {"require_code":false} starts codeless pairing.
+	reqOptOut := httptest.NewRequest(http.MethodPost, "/api/super/integrations/feishu/pair", bytes.NewBufferString(`{"require_code":false}`))
+	recOptOut := httptest.NewRecorder()
+	srv.superFeishuPair(recOptOut, reqOptOut)
+	if recOptOut.Code != http.StatusOK {
+		t.Fatalf("opt-out pair status=%d body=%s", recOptOut.Code, recOptOut.Body.String())
+	}
+	var optOutResp struct {
+		Active bool   `json:"active"`
+		Code   string `json:"code"`
+	}
+	if err := json.Unmarshal(recOptOut.Body.Bytes(), &optOutResp); err != nil {
+		t.Fatalf("unmarshal opt-out resp: %v", err)
+	}
+	if !optOutResp.Active || optOutResp.Code != "" {
+		t.Fatalf("expected codeless pairing on explicit require_code=false, got %+v", optOutResp)
+	}
+}
+
+func TestNotifyConfiguredFilteredByDeploymentPolicy(t *testing.T) {
+	// Uses t.Setenv; do not mark t.Parallel().
+	cases := []struct {
+		name           string
+		localOnly      string
+		disabled       string
+		notifyWebhook  string
+		notifyLark     bool
+		wantConfigured bool
+	}{
+		{
+			name:           "COLLIE_LOCAL_ONLY=1 suppresses legacy webhook and lark",
+			localOnly:      "1",
+			notifyWebhook:  "https://example.com/legacy-hook",
+			notifyLark:     true,
+			wantConfigured: false,
+		},
+		{
+			name:           "disabled webhook+feishu suppresses legacy webhook and lark",
+			disabled:       "webhook,feishu",
+			notifyWebhook:  "https://example.com/legacy-hook",
+			notifyLark:     true,
+			wantConfigured: false,
+		},
+		{
+			name:           "disabled lark alias suppresses legacy notify_lark",
+			disabled:       "lark",
+			notifyWebhook:  "",
+			notifyLark:     true,
+			wantConfigured: false,
+		},
+		{
+			name:           "disabled webhook only keeps legacy notify_lark active",
+			disabled:       "webhook",
+			notifyWebhook:  "https://example.com/legacy-hook",
+			notifyLark:     true,
+			wantConfigured: true,
+		},
+		{
+			name:           "disabled feishu only keeps legacy notify_webhook active",
+			disabled:       "feishu",
+			notifyWebhook:  "https://example.com/legacy-hook",
+			notifyLark:     true,
+			wantConfigured: true,
+		},
+		{
+			name:           "unrestricted policy preserves legacy webhook",
+			notifyWebhook:  "https://example.com/legacy-hook",
+			notifyLark:     false,
+			wantConfigured: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(collieLocalOnlyEnv, tc.localOnly)
+			t.Setenv(collieDisabledIntegrationsEnv, tc.disabled)
+
+			dir := t.TempDir()
+			srv := &Server{home: dir, token: "test-master-token-notify-cfg"}
+			sp, err := newSuper(srv, dir)
+			if err != nil {
+				t.Fatalf("newSuper: %v", err)
+			}
+			t.Cleanup(func() {
+				sp.closeReadDB()
+				if sp.db != nil {
+					_ = sp.db.Close()
+				}
+			})
+			srv.sup = sp
+
+			sp.mu.Lock()
+			sp.st.Settings.NotifyWebhook = tc.notifyWebhook
+			sp.st.Settings.NotifyLark = tc.notifyLark
+			sp.mu.Unlock()
+
+			var stateRev superStateRev
+			var bcastRev superBroadcasterRev
+			view := srv.superStateFromLive(context.Background(), nil, workerLiveSnapshot{}, superStateOpts{
+				outStateRev: &stateRev,
+				outBcastRev: &bcastRev,
+			}, nil)
+			if view.NotifyConfigured != tc.wantConfigured {
+				t.Fatalf("view.NotifyConfigured = %v, want %v", view.NotifyConfigured, tc.wantConfigured)
+			}
+			if stateRev.notifyConfigured != tc.wantConfigured {
+				t.Fatalf("stateRev.notifyConfigured = %v, want %v", stateRev.notifyConfigured, tc.wantConfigured)
+			}
+			if bcastRev.notifyConfigured != tc.wantConfigured {
+				t.Fatalf("bcastRev.notifyConfigured = %v, want %v", bcastRev.notifyConfigured, tc.wantConfigured)
+			}
+		})
+	}
+}

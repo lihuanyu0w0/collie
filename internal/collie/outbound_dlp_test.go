@@ -65,6 +65,12 @@ func TestDetectOutboundSecretLeakPatternsAndFalsePositives(t *testing.T) {
 		{"Postgres URL creds", "postgres://dbadmin:p4ssw0rd!@db.local:5432/collie"},
 		{"URL query api_key", "https://api.example.com/v1/items?api_key=live_9f8e7d6c5b4a3210"},
 		{"URL query token", "https://api.example.com/hook?foo=1&token=tok_real_secret_value_8899"},
+		{"URL query token wrapped in backticks", "check `https://api.example.com/v1?token=RealSecret123456` now"},
+		{"URL query api_key wrapped in angle brackets", "see <https://api.example.com/v1?api_key=RealApiKey987654>"},
+		{"URL query token followed by comma", "url https://api.example.com/v1?token=RealSecret123456, done"},
+		{"URL query token followed by period", "url https://api.example.com/v1?token=RealSecret123456."},
+		{"URL query access_token followed by CJK comma", "链接 https://api.example.com/v1?access_token=RealAccessTok9999，请查收"},
+		{"URL query token inside JSON string", `{"url":"https://api.example.com/v1?token=RealSecret123456"}`},
 		{"Adjacent placeholder then real sk key", "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-proj" + "-abc123DEF456ghi789JKL012"},
 	}
 	for _, tc := range mustBlock {
@@ -93,7 +99,10 @@ func TestDetectOutboundSecretLeakPatternsAndFalsePositives(t *testing.T) {
 		{"placeholder URL userinfo redacted stars", "https://user:****@proxy.example.com/docs"},
 		{"placeholder URL userinfo angle brackets", "https://alice:<password>@example.com"},
 		{"placeholder URL query your_token", "https://api.example.com/v1?token=your_token_here"},
+		{"placeholder URL query your_token in backticks", "use `https://api.example.com/v1?token=your_token_here`"},
+		{"placeholder URL query your_token with period", "see https://api.example.com/v1?token=your_token_here."},
 		{"placeholder URL query your_api_key", "https://api.example.com/v1?api_key=your_api_key_here"},
+		{"placeholder URL query your_api_key in angle brackets", "see <https://api.example.com/v1?api_key=your_api_key_here>"},
 		{"placeholder URL query repeated x", "https://api.example.com/v1?token=xxxxxxxxxxxx"},
 		{"PGP public key block", "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBF..."},
 		{"local hook key query param", "http://127.0.0.1:7788/hooks/ci?key=0123456789abcdef0123456789abcdef"},

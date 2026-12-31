@@ -1214,10 +1214,17 @@
       return `<span class="int-test-status muted">${esc(tx("fs.testHint", "不会写入正式对话或唤醒 Collie"))}</span>`;
     };
 
+    const pairSec = Math.max(1, d.pairing?.remaining_sec || 120);
+    const pairCode = String(d.pairing?.code || "").trim();
     const pairBanner = d.pairing?.active ? `
       <div class="int-pair-box" role="status">
-        <span>${esc(tx("fs.pairingWait", "等待私信配对中（剩余约 {sec} 秒）：请用飞书给机器人发任意一条私信，系统将自动锁定你的 OpenID。", { sec: Math.max(1, d.pairing.remaining_sec || 120) }))}</span>
-      <button type="button" class="btn ghost small" id="fs-pair-cancel">${esc(tx("common.cancel", "取消"))}</button>
+        <span>${pairCode
+          ? tx("fs.pairingWaitCodeHtml", "等待私信配对中（剩余约 {sec} 秒）：请用飞书向机器人发送包含一次性配对码 {code} 的私信，系统将自动锁定你的 OpenID。", { sec: esc(String(pairSec)), code: `<code class="int-pair-code">${esc(pairCode)}</code>` })
+          : esc(tx("fs.pairingWait", "等待私信配对中（剩余约 {sec} 秒）：请用飞书给机器人发任意一条私信，系统将自动锁定你的 OpenID。", { sec: pairSec }))}</span>
+        <div class="int-pair-acts">
+          ${pairCode ? `<button type="button" class="btn ghost small" data-copy="${esc(pairCode)}">${esc(tx("common.copy", "复制"))}</button>` : ""}
+          <button type="button" class="btn ghost small" id="fs-pair-cancel">${esc(tx("common.cancel", "取消"))}</button>
+        </div>
       </div>` : "";
 
     const presets = d.onboardPresets || getFeishuOnboardPresets(item);
@@ -1840,10 +1847,13 @@
     $("#fs-pair-btn")?.addEventListener("click", async () => {
       try {
         const res = await api("/api/super/integrations/feishu/pair", { body: {} });
-        d.pairing = { active: true, remaining_sec: 120 };
+        const code = String(res.code || "").trim();
+        d.pairing = { active: true, remaining_sec: 120, code };
         renderIntModal(item);
         startPairPoll();
-        toast(res.message || tx("fs.pairStartedToast", "已开启 2 分钟私信配对"));
+        toast(res.message || (code
+          ? tx("fs.pairCodeStartedToast", "已开启 2 分钟私信配对，配对码：{code}", { code })
+          : tx("fs.pairStartedToast", "已开启 2 分钟私信配对")));
       } catch (err) { toast(err.message, "attn"); }
     });
     $("#fs-pair-cancel")?.addEventListener("click", async () => {

@@ -188,7 +188,8 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		ps := ext.plugins
 		v.PluginsSummary = &ps
 	}
-	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" || (sp.integrations != nil && sp.integrations.HasNoticeChannel()) {
+	localOnly := sp.integrations != nil && sp.integrations.IsLocalOnly()
+	if sp.effectiveLegacyNotifyConfiguredLocked() || (!localOnly && sp.integrations != nil && sp.integrations.HasNoticeChannel()) {
 		v.NotifyConfigured = true
 	}
 	v.PairedBrowsers = ext.pairedBrowsers
@@ -499,9 +500,31 @@ func (s *Server) computeSuperStateRevLocked(ext superExternalSummaries, allWorke
 		rev.pendingIDsLen = len(sp.st.PendingIDs)
 		rev.paused = sp.st.Settings.Paused
 		rev.stallMinutes = sp.st.Settings.StallMinutes
-		rev.notifyConfigured = sp.st.Settings.NotifyLark || strings.TrimSpace(sp.st.Settings.NotifyWebhook) != ""
+		rev.notifyConfigured = sp.effectiveLegacyNotifyConfiguredLocked()
 	}
 	return rev
+}
+
+// effectiveLegacyNotifyConfiguredLocked reports whether legacy webhook or
+// lark-cli fallback notifications remain active after applying deployment
+// policy (COLLIE_LOCAL_ONLY / COLLIE_DISABLED_INTEGRATIONS).
+func (sp *Super) effectiveLegacyNotifyConfiguredLocked() bool {
+	if sp == nil || sp.st == nil {
+		return false
+	}
+	if sp.integrations != nil && sp.integrations.IsLocalOnly() {
+		return false
+	}
+	st := sp.st.Settings
+	webhookDisabled := sp.integrations != nil && sp.integrations.IsKindDisabled("webhook")
+	if !webhookDisabled && strings.TrimSpace(st.NotifyWebhook) != "" {
+		return true
+	}
+	larkDisabled := sp.integrations != nil && (sp.integrations.IsKindDisabled(feishuKind) || sp.integrations.IsKindDisabled("lark"))
+	if !larkDisabled && st.NotifyLark {
+		return true
+	}
+	return false
 }
 
 func (s *Server) matchSuperETagCache(allWorkers bool, rev superStateRev, inm string, now time.Time) (string, bool) {

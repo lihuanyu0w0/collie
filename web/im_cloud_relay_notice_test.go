@@ -166,9 +166,33 @@ func TestIntegrationsPolicyFrontendConsumptionAndDemoSync(t *testing.T) {
 		"int.policyDisabledHtml",
 		"int.policyDisabledTag",
 		"int.advPolicyDisabled",
+		"fs.pairingWaitCodeHtml",
+		"fs.pairCodeStartedToast",
 	} {
 		if n := strings.Count(i18nJS, `"`+k+`":`); n != 2 {
 			t.Errorf("i18n key %q count = %d, want 2 (zh + en)", k, n)
+		}
+	}
+
+	// Feishu one-time pairing code banner & CSS stay synced with docs/demo.
+	for _, needle := range []string{
+		`const pairCode = String(d.pairing?.code || "").trim();`,
+		`fs.pairingWaitCodeHtml`,
+		`class="int-pair-code"`,
+		`data-copy="${esc(pairCode)}"`,
+		`d.pairing = { active: true, remaining_sec: 120, code };`,
+		`fs.pairCodeStartedToast`,
+	} {
+		if !strings.Contains(intJS, needle) {
+			t.Errorf("web/js/07b-integrations.js missing %q", needle)
+		}
+		if !strings.Contains(demoPanels, needle) {
+			t.Errorf("docs/demo/app-panels.js out of sync: missing %q", needle)
+		}
+	}
+	for _, sel := range []string{".int-pair-code {", ".int-pair-acts {"} {
+		if !strings.Contains(cssSrc, sel) || !strings.Contains(demoCSS, sel) {
+			t.Errorf("missing %q in web/css/04-integrations-peers.css or docs/demo/app.css", sel)
 		}
 	}
 }

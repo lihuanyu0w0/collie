@@ -12,7 +12,6 @@ import (
 	"io"
 	"maps"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -294,7 +293,7 @@ func (s *Server) computeSuperBroadcasterRevLocked(ext superExternalSummaries, ta
 	rev.routerHealth = sp.routerHealthLocked(routerAlive, effStatus, retrying, now).Health
 	if sp.st != nil {
 		rev.stallMinutes = sp.st.Settings.StallMinutes
-		rev.notifyConfigured = sp.st.Settings.NotifyLark || strings.TrimSpace(sp.st.Settings.NotifyWebhook) != ""
+		rev.notifyConfigured = sp.effectiveLegacyNotifyConfiguredLocked()
 		rev.timersLen = len(sp.st.Timers)
 		for _, t := range sp.st.Timers {
 			if t != nil && t.Enabled {
