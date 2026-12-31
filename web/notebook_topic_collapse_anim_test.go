@@ -51,17 +51,17 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
     css.includes("#v-collie.is-collie-gliding .topic-crumb { will-change: transform; }"),
     label + ": #v-collie.is-collie-gliding must promote .topic-crumb alongside thread/working/composer"
   );
-  const narrowStart = css.indexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
+  const narrowStart = css.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown floating card anchored below #open-notes-btn */");
   const mobileStart = css.indexOf("@media (max-width: 760px)", narrowStart);
-  assert.ok(narrowStart >= 0 && mobileStart > narrowStart, label + ": narrow <=1279px media block must exist before mobile <=760px");
+  assert.ok(narrowStart >= 0 && mobileStart > narrowStart, label + ": narrow <=1279px dropdown media block must exist before mobile <=760px");
   const narrowBlock = css.slice(narrowStart, mobileStart);
   assert.ok(
-    narrowBlock.includes("transition: transform 350ms var(--np-ease), visibility 0ms, content-visibility 0ms allow-discrete;"),
-    label + ": <=1279px open .notepane transition must include content-visibility allow-discrete"
+    narrowBlock.includes("content-visibility 0ms allow-discrete;"),
+    label + ": <=1279px open dropdown .notepane transition must include content-visibility allow-discrete"
   );
   assert.ok(
-    narrowBlock.includes("transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms), content-visibility 0ms linear var(--sheet-dismiss-dur, 240ms) allow-discrete;"),
-    label + ": <=1279px closing .notepane.is-hidden must delay content-visibility hidden until dismiss completes"
+    narrowBlock.includes("content-visibility 0ms linear 130ms allow-discrete;"),
+    label + ": <=1279px closing dropdown .notepane.is-hidden must delay content-visibility hidden until dismiss completes"
   );
 }
 

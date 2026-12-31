@@ -47,15 +47,15 @@ for (const [label, html] of [["web/index.html", webHTML], ["docs/demo/index.html
 
 // 2. CSS contracts across both web/app.css and docs/demo/app.css
 for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
-  const dropComment = "/* Mid-width & mobile (<= 1000px): unified top-right dropdown floating card anchored below #open-notes-btn */";
+  const dropComment = "/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown floating card anchored below #open-notes-btn */";
   const dropIdx = css.indexOf(dropComment);
-  assert.ok(dropIdx >= 0, label + ": missing unified <=1000px dropdown notebook CSS block");
+  assert.ok(dropIdx >= 0, label + ": missing unified non-wide dropdown notebook CSS block");
   const dropEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", dropIdx);
   assert.ok(dropEnd > dropIdx, label + ": dropdown notebook CSS block must precede reduced-motion override");
   const dropBlock = css.slice(dropIdx, dropEnd);
 
   for (const needle of [
-    "@media (max-width: 1000px)",
+    "@media (max-width: 1279px), (hover: none), (pointer: coarse)",
     ".notes-scrim {",
     "display: none !important;",
     "position: fixed;",
@@ -77,20 +77,20 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
     assert.ok(dropBlock.includes(needle), label + ": dropdown block missing " + needle);
   }
   const pureDropOnly = dropBlock.slice(0, dropBlock.indexOf("@media (max-width: 760px) and (prefers-color-scheme: dark)"));
-  assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(pureDropOnly), false, label + ": <=1000px dropdown block must use theme tokens only (no hardcoded colors)");
+  assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(pureDropOnly), false, label + ": dropdown block must use theme tokens only (no hardcoded colors)");
 
-  // Old 761-1000px push-rail dock & mobile bottom sheet must be completely removed
+  // Old 761-1000px push-rail dock, mobile bottom sheet & >1000px right-sliding drawer must be completely removed
   assert.equal(css.includes("--notes-mid-w:"), false, label + ": obsolete mid-width push-rail variable must be removed");
   assert.equal(css.includes("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */"), false, label + ": obsolete mobile bottom sheet block must be removed");
   assert.equal(css.includes(".hdr-chev"), false, label + ": obsolete #collie-head-btn .hdr-chev CSS must be removed");
+  assert.equal(css.includes("@media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse)"), false, label + ": obsolete >1000px right-sliding drawer glass/kb block must be removed");
 
   // Top-left Collie capsule symmetric padding & hidden .chp-sub on >=761px
   assert.ok(css.includes("padding: 0 13px;"), label + ": desktop #collie-head-btn uses symmetric 13px horizontal padding");
 
-  // Thick frosted glass aligned with .chp-pop on <=1000px, and >1000px wide/tablet rules preserved
-  assert.ok(css.includes("/* Mid-width & mobile (<= 1000px): top-right dropdown floating card aligned with .chp-pop thick frosted glass */"), label + ": liquid-glass <=1000px frosted dropdown block present");
+  // Thick frosted glass aligned with .chp-pop on all non-wide viewports, and wide desktop rule preserved
+  assert.ok(css.includes("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): top-right dropdown floating card aligned with .chp-pop thick frosted glass */"), label + ": liquid-glass non-wide frosted dropdown block present");
   assert.ok(css.includes("@media (min-width: 1280px) and (hover: hover) and (pointer: fine)"), label + ": wide desktop notes media block preserved");
-  assert.ok(css.includes("@media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse)"), label + ": >1000px floating glass sheet preserved");
 }
 
 // 3. Runtime VM tests across both web/app.js and docs/demo/app.js
@@ -373,7 +373,7 @@ function runRuntimeSuite(label, src) {
 
   const hook =
     "  globalThis.__DROPDOWN_NB_TEST = {\n" +
-    "    refreshViewportSnap, isWideNotesViewport, isDropdownNotesViewport, closeNotesDropdownIfOpen,\n" +
+    "    refreshViewportSnap, isWideNotesViewport, isDropdownNotesViewport, currentNotesLayoutMode, closeNotesDropdownIfOpen,\n" +
     "    syncNotebookVisibility, syncSideOverlayMode, setSideOverlayOpen, DrawerShell,\n" +
     "    initCollieHeadPop, isCollieHeadPopOpen, closeCollieHeadPop,\n" +
     "    setView: (v) => { view = v; },\n" +
@@ -399,8 +399,10 @@ function runRuntimeSuite(label, src) {
     for (const fn of winListeners.get("resize") || []) fn();
   }
 
-  // Case A: Unified <=1000px viewports (820px desktop/iPad, 960px, 390px mobile)
+  // Case A: Unified non-wide viewports (1366px coarse iPad, 1150px narrow desktop, 960px, 820px, 390px mobile)
   for (const [w, h, isCoarse, desc] of [
+    [1366, 1024, true, "1366px iPad Pro coarse"],
+    [1150, 800, false, "1150px narrow desktop"],
     [820, 1080, false, "820px desktop half-screen"],
     [820, 1080, true, "820px iPad coarse"],
     [960, 1080, false, "960px desktop half-screen"],
@@ -410,6 +412,7 @@ function runRuntimeSuite(label, src) {
     T.syncNotebookVisibility({ immediate: true });
     assert.equal(T.isWideNotesViewport(), false, label + " " + desc + ": wideNotes=false");
     assert.equal(T.isDropdownNotesViewport(), true, label + " " + desc + ": dropdownNotes=true");
+    assert.equal(T.currentNotesLayoutMode(), "dropdown", label + " " + desc + ": layoutMode=dropdown (never drawer)");
     assert.equal(T.getState().notesOpen, false, label + " " + desc + ": collapsed by default");
     assert.equal(notesPane.classList.contains("is-hidden"), true, label + " " + desc + ": starts hidden");
 
@@ -446,7 +449,7 @@ function runRuntimeSuite(label, src) {
     assert.equal(T.getState().chpOpen, false, label + " " + desc + ": opening notebook dropdown auto-closes Collie dropdown");
 
     // Mid-width left sidebar is NOT forcibly collapsed when notebook opens
-    if (w > 760) {
+    if (w > 760 && w <= 1000) {
       T.setSideOverlayOpen(true, { immediate: true });
       assert.equal(T.getState().sideOverlayOpen, true, label + " " + desc + ": left sidebar expanded");
       assert.equal(T.getState().notesOpen, true, label + " " + desc + ": expanding sidebar does not forcibly close dropdown");
@@ -476,6 +479,7 @@ function runRuntimeSuite(label, src) {
   setViewport(1440, 900, false);
   assert.equal(T.isWideNotesViewport(), true, label + " 1440px: wideNotes=true");
   assert.equal(T.isDropdownNotesViewport(), false, label + " 1440px: dropdownNotes=false");
+  assert.equal(T.currentNotesLayoutMode(), "wide", label + " 1440px: layoutMode=wide");
   assert.equal(T.getState().notesOpen, true, label + " 1440px: wide desktop opens notebook per pref");
   assert.equal(openNotesBtn.classList.contains("is-card-open"), true, label + " 1440px: wide desktop still hides trigger with .is-card-open");
   assert.equal(notesPane.style.getPropertyValue("--np-drop-top"), "", label + " 1440px: clears --np-drop-top");

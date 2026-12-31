@@ -61,12 +61,11 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
   const sdHead = extractRule(css, ".sd-head, .fv-head, .wd-head {");
   assert.ok(sdHead.includes("height: auto;") && sdHead.includes("min-height: calc(var(--head-h) + env(safe-area-inset-top));"),
     label + ": drawer headers must grow for safe-area-inset-top");
-  const npHeadIdx = css.indexOf(".notepane .np-head {\n    height: auto;");
-  assert.ok(npHeadIdx >= 0, label + ": overlay .notepane .np-head must use height: auto + safe-area-inset-top");
+  const npHeadIdx = css.indexOf("#notes-pane.notepane .np-head {\n    height: auto;");
+  assert.ok(npHeadIdx >= 0, label + ": dropdown #notes-pane.notepane .np-head must use height: auto");
   const npHeadBlock = css.slice(npHeadIdx, css.indexOf("}", npHeadIdx) + 1);
-  assert.ok(npHeadBlock.includes("min-height: calc(var(--head-h) + env(safe-area-inset-top));")
-    && npHeadBlock.includes("env(safe-area-inset-top)"),
-    label + ": overlay .notepane .np-head missing safe-area-inset-top");
+  assert.ok(npHeadBlock.includes("min-height: 44px;"),
+    label + ": dropdown #notes-pane.notepane .np-head must use compact 44px min-height (anchors below topbar pill)");
   const peersDlg = extractRule(css, 'dialog.int-sheet[data-modal-kind="peers"] {\n    width: min(504px');
   assert.ok(peersDlg.includes("inset-block-start: var(--vtop, 0px);"),
     label + ": <=760px Peers dialog must honor inset-block-start: var(--vtop, 0px)");

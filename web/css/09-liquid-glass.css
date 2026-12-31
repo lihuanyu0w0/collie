@@ -767,41 +767,6 @@
     .notepane .np-ref { border-top-color: var(--glass-rim); }
     .notepane > .np-inner::after { border-radius: 0 0 17px 17px; }
   }
-  /* Narrow desktop & large touch tablet (>=1001px, <1280px or touch tablet): floating rounded thick-frosted glass */
-  @media (min-width: 1001px) and (max-width: 1279px), (min-width: 1001px) and (hover: none), (min-width: 1001px) and (pointer: coarse) {
-    #notes-pane.notepane,
-    #notes-pane.notepane:not(.is-hidden),
-    #notes-pane.notepane.is-expanded {
-      --np-bg: var(--glass-bg-sheet);
-      top: max(10px, env(safe-area-inset-top, 0px));
-      right: max(10px, env(safe-area-inset-right, 0px));
-      bottom: max(10px, env(safe-area-inset-bottom, 0px));
-      width: min(460px, calc(100vw - max(10px, env(safe-area-inset-right, 0px)) - max(10px, env(safe-area-inset-left, 0px))));
-      max-width: calc(100vw - max(10px, env(safe-area-inset-right, 0px)) - max(10px, env(safe-area-inset-left, 0px)));
-      border-radius: 18px;
-      border: 1px solid var(--glass-rim);
-      background: var(--glass-sheen-thick), var(--glass-bg-sheet);
-      box-shadow: var(--glass-shadow-thick);
-      -webkit-backdrop-filter: var(--glass-blur-sheet);
-      backdrop-filter: var(--glass-blur-sheet);
-      isolation: isolate;
-    }
-    #notes-pane.notepane.is-hidden {
-      transform: translate3d(calc(100% + max(16px, env(safe-area-inset-right, 0px) + 12px)), 0, 0);
-    }
-    #notes-pane.notepane .np-head {
-      min-height: var(--head-h);
-      padding: 0 12px 0 16px;
-      border-bottom-color: var(--glass-rim);
-    }
-    #notes-pane.notepane .np-body,
-    #notes-pane.notepane.is-expanded .np-body {
-      padding-right: 16px;
-    }
-    #notes-pane.notepane .np-ref {
-      border-top-color: var(--glass-rim);
-    }
-  }
   .super-search { background: var(--glass-scrim); }
   .ss-card,
   .pending-list,
@@ -878,8 +843,8 @@
       border-top-color: var(--glass-side-sep);
     }
   }
-  /* Mid-width & mobile (<= 1000px): top-right dropdown floating card aligned with .chp-pop thick frosted glass */
-  @media (max-width: 1000px) {
+  /* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): top-right dropdown floating card aligned with .chp-pop thick frosted glass */
+  @media (max-width: 1279px), (hover: none), (pointer: coarse) {
     #notes-pane.notepane,
     #notes-pane.notepane:not(.is-hidden),
     #notes-pane.notepane.is-expanded {

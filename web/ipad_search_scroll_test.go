@@ -76,9 +76,9 @@ for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoC
       && npBodyRule.includes("-webkit-overflow-scrolling: touch;"),
     label + ": .np-body must allow smooth iPad touch vertical scrolling",
   );
-  const notesTabletIdx = css.lastIndexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse) {");
-  assert.ok(notesTabletIdx > 0, label + ": tablet .notepane media block present");
-  const notesTabletSlice = css.slice(notesTabletIdx, notesTabletIdx + 1200);
+  const notesTabletIdx = css.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown floating card anchored below #open-notes-btn */");
+  assert.ok(notesTabletIdx > 0, label + ": tablet/non-wide .notepane media block present");
+  const notesTabletSlice = css.slice(notesTabletIdx, notesTabletIdx + 1600);
   assert.ok(notesTabletSlice.includes("contain: layout style;"), label + ": tablet/iPad overlay .notepane must downgrade contain to layout style (no paint containment around .np-body)");
 
   // Secondary searchable/filterable scrollers (.auto-body, .cite-suggest, .dp-body)

@@ -254,8 +254,7 @@
     return getViewportSnap().wideNotes;
   }
   function isDropdownNotesViewport() {
-    const s = getViewportSnap();
-    return s.hasRealMQ ? s.max1000 : (s.vw > 0 && s.vw <= 1000);
+    return !isWideNotesViewport();
   }
   function closeNotesDropdownIfOpen() {
     if (!notesOpen || !isDropdownNotesViewport()) return false;
@@ -263,7 +262,7 @@
     return true;
   }
   function currentNotesLayoutMode() {
-    return isWideNotesViewport() ? "wide" : (isDropdownNotesViewport() ? "dropdown" : "drawer");
+    return isWideNotesViewport() ? "wide" : "dropdown";
   }
   function clearNotesDropdownPos() {
     if (!notesPane?.style) return;
@@ -1172,9 +1171,8 @@
     const immediate = !!opts.immediate, appEl = $("#app");
     const hasRightDrawer = isAnyRightDrawerOpen();
     const wideNotes = isWideNotesViewport(), drawerMode = !wideNotes;
-    const dropdownNotes = !wideNotes && isDropdownNotesViewport();
-    const modalDrawerMode = drawerMode && !dropdownNotes;
-    const notesLayoutMode = wideNotes ? "wide" : (dropdownNotes ? "dropdown" : "drawer");
+    const dropdownNotes = !wideNotes;
+    const notesLayoutMode = wideNotes ? "wide" : "dropdown";
     const blockedByDrawer = hasRightDrawer && !wideNotes;
     const blockedByPopover = wideNotes ? !!collieMenuOpen : hasTopRightOverlay();
     if (view !== "collie" && wideNotes) {
@@ -1316,25 +1314,6 @@
       if (col.classList.contains("is-notes-closing") || _notesClosingTimer || _notesCloseOnEnd) {
         clearNotesDismissMotion(col);
       }
-    } else if ((hadNotes || !wasHidden) && !keepSlot && !wideNotes) {
-      clearNotesDismissMotion(col);
-      col.classList.add("is-notes-closing");
-      if (dragMotion) {
-        notesPane.classList.add("is-drag-dismissing");
-        if (notesScrim) notesScrim.classList.add("is-drag-dismissing");
-        applySheetDismissMotion(notesPane, notesScrim, dragMotion);
-      }
-      const closeMs = dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195);
-      const settleClose = (ev) => {
-        if (ev && ev.target !== notesPane) return;
-        if (ev && ev.propertyName && ev.propertyName !== "transform") return;
-        clearNotesDismissMotion(col);
-        clearSheetWillChange(notesPane);
-        if (notesScrim) clearSheetWillChange(notesScrim);
-      };
-      _notesCloseOnEnd = settleClose;
-      notesPane.addEventListener?.("transitionend", settleClose);
-      _notesClosingTimer = setTimeout(settleClose, closeMs + 60);
     }
     const wantBodyNotes = keepSlot && wideNotes;
     if (document.body?.classList?.contains("collie-has-notes") !== wantBodyNotes) {
@@ -1342,15 +1321,11 @@
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
     if (wasHidden !== !wantOpen) {
-      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : (dropdownNotes ? 200 : 370));
+      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : 200);
       notesPane._slideSettleAt = (!immediate && wantOpen) ? performance.now() + openSettleMs : 0;
       if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
-      else if (wideNotes || dropdownNotes) {
+      else {
         promoteSheetWillChange(notesPane, "transform, opacity", wantOpen ? (dropdownNotes ? 210 : 280) : (dropdownNotes ? 160 : 220));
-      } else if (vpWidth() <= 760 || !wantOpen) {
-        const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
-        promoteSheetWillChange(notesPane, "transform", wcMs);
-        if (notesScrim) promoteSheetWillChange(notesScrim, "opacity", wcMs);
       }
       notesPane.classList.toggle("is-handoff-in", !!(wantOpen && opts.fromDrawerClose && !immediate));
       notesPane.classList.toggle("is-hidden", !wantOpen);
@@ -1383,13 +1358,8 @@
     notesPane.setAttribute("aria-label", tx(mode === "pins" ? "notes.titlePins" : "notes.titleThreads"));
     notesPane.setAttribute("aria-hidden", wantOpen ? "false" : "true");
     if ("inert" in notesPane) notesPane.inert = !wantOpen;
-    if (modalDrawerMode && wantOpen) {
-      notesPane.setAttribute("role", "dialog");
-      notesPane.setAttribute("aria-modal", "true");
-    } else {
-      notesPane.removeAttribute?.("role");
-      notesPane.removeAttribute?.("aria-modal");
-    }
+    notesPane.removeAttribute?.("role");
+    notesPane.removeAttribute?.("aria-modal");
     const tabMap = { threads: ["np-tab-threads", npTabThreadsBtn, npPanelThreadsEl], pins: ["np-tab-pins", npTabPinsBtn, npPanelPinsEl] };
     npSecTasksEl?.setAttribute("aria-labelledby", tabMap[mode][0]);
     for (const k of NOTES_TABS) {
@@ -1691,14 +1661,6 @@
   $("#np-close")?.addEventListener("click", hideNotebookFromCard);
   npExpBtn?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); setNotesExpanded(!notesExpanded); });
   notesScrim?.addEventListener("click", hideNotebookFromCard);
-  bindDrawerSheetDrag(
-    notesPane,
-    notesScrim,
-    [$("#np-handle"), npHeadEl],
-    () => notesOpen && !isWideNotesViewport() && !isDropdownNotesViewport(),
-    () => { fileNavStack = []; clearDrawerReturnStack({ syncHistory: true }); hideNotebookFromCard(); },
-    { scrollAreas: [$("#np-body")] },
-  );
   let _npPointerDownInside = false;
   document.addEventListener("pointerdown", (ev) => {
     _npPointerDownInside = !!(notesOpen && isDropdownNotesViewport() && ev.target?.closest?.("#notes-pane"));
