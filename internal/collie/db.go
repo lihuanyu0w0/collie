@@ -221,6 +221,12 @@ CREATE TABLE IF NOT EXISTS search_files (
     hash     TEXT NOT NULL DEFAULT '',
     doc_id   TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS timer_claims (
+    timer_id      TEXT NOT NULL,
+    scheduled_utc TEXT NOT NULL,
+    epoch         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (timer_id, scheduled_utc)
+);
 `
 
 const (

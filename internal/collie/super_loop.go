@@ -117,17 +117,23 @@ func (sp *Super) Run(ctx context.Context) {
 			if sp.plugins != nil {
 				sp.plugins.Stop(2 * time.Second)
 			}
-			sp.flush()
+			fenced := sp.assertHAWritable() != nil
+			if !fenced {
+				sp.flush()
+			}
 			snapWaitCtx, snapWaitCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			sp.waitMemorySnapshots(snapWaitCtx)
 			snapWaitCancel()
 			sp.waitDBMaintenance()
 			sp.closeReadDB()
-			if sp.db != nil {
+			if sp.db != nil && !fenced {
 				_, _ = walCheckpoint(sp.db, "TRUNCATE")
 			}
 			return
 		case <-save.C:
+			if sp.assertHAWritable() != nil {
+				continue
+			}
 			sp.flush()
 			if notifyDone == nil {
 				done := make(chan struct{})
@@ -142,6 +148,9 @@ func (sp *Super) Run(ctx context.Context) {
 		case <-notifyDone:
 			notifyDone = nil
 		case <-walTick.C:
+			if sp.assertHAWritable() != nil {
+				continue
+			}
 			now := sp.now()
 			if !sp.maybeRunScheduledDBMaintenance(now) {
 				sp.startWALCheckpointAsync(now)

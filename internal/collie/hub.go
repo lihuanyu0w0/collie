@@ -630,6 +630,12 @@ func (a *Auth) saveLocked() error {
 	if a.db == nil {
 		return nil
 	}
+	if err := assertDBHAWritable(a.db); err != nil {
+		a.mu.Lock()
+		a.dirty = true
+		a.mu.Unlock()
+		return err
+	}
 	b, err := json.Marshal(list)
 	if err != nil {
 		a.mu.Lock()

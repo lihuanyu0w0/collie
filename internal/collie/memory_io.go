@@ -1098,6 +1098,9 @@ func importMemoryZipWithPeers(routerDir string, db *sql.DB, secrets *SecretStore
 	if mode != "merge" && mode != "replace" {
 		return nil, &memoryIOError{status: 400, msg: "不支持的导入模式，仅支持 merge 或 replace"}
 	}
+	if err := assertDBHAWritable(db); err != nil {
+		return nil, &memoryIOError{status: http.StatusServiceUnavailable, msg: err.Error()}
+	}
 
 	memDir := filepath.Join(routerDir, "memory")
 	entries, peerBundle, err := parseMemoryZipFull(zipBytes, memDir)
@@ -1378,6 +1381,10 @@ func readMemoryImportPayload(w http.ResponseWriter, r *http.Request) (zipBytes [
 }
 
 func (s *Server) memoryImport(w http.ResponseWriter, r *http.Request) {
+	if err := s.getHAController().AssertWritable(); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "ha_not_active", "error": err.Error()})
+		return
+	}
 	sp := s.sup
 	if sp.dreaming() {
 		writeJSON(w, 409, map[string]any{"error": "Collie 正在整理记忆，请等做梦结束后再导入"})

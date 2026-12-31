@@ -57,6 +57,11 @@ func normalizePeerTopicID(raw, subject string) string {
 }
 
 func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRequest, masterToken string) (PeerSendResult, int, error) {
+	if pm != nil && pm.sp != nil {
+		if err := pm.sp.assertHAWritable(); err != nil {
+			return PeerSendResult{}, http.StatusServiceUnavailable, err
+		}
+	}
 	p, err := pm.GetPeer(id)
 	if err != nil {
 		return PeerSendResult{}, http.StatusInternalServerError, err

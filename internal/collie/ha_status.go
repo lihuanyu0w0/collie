@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -57,6 +58,7 @@ type haStatusResponse struct {
 type haDrainRequest struct {
 	Reason          string `json:"reason"`
 	DisconnectNodes bool   `json:"disconnect_nodes"`
+	ReleaseLease    bool   `json:"release_lease"`
 }
 
 func haRoleToAPIString(r haRole) string {
@@ -81,21 +83,36 @@ type haController struct {
 	fenced   atomic.Bool
 	epoch    atomic.Uint64
 
-	mu             sync.RWMutex
-	role           haRole
-	preDrainRole   haRole
-	mode           string // "off" | "witness" | "pragmatic"
-	group          string
-	instanceID     string
-	leaseUntil     time.Time
-	leaseHolder    string
-	leaseHolderURL string
-	drainReason    string
-	fencedReason   string
+	mu              sync.RWMutex
+	role            haRole
+	preDrainRole    haRole
+	mode            string // "off" | "witness" | "pragmatic"
+	group           string
+	instanceID      string
+	leaseUntil      time.Time
+	leaseHolder     string
+	leaseHolderURL  string
+	drainReason     string
+	fencedReason    string
+	standbyHubID    string
+	standbyHubName  string
+	standbyEntrySeq int64
 
-	// Optional hook supplied by the lease fencing controller to verify live
-	// lease validity during drain/resume operations.
-	leaseValidFn func() bool
+	// Optional hooks supplied by the lease fencing controller to verify live
+	// lease validity during drain/resume and voluntarily release the lease.
+	leaseValidFn   func() bool
+	releaseLeaseFn func(context.Context) error
+}
+
+func (c *haController) setStandbySnapshot(snap standbyDBSnapshot) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.standbyHubID = snap.HubID
+	c.standbyHubName = snap.HubName
+	c.standbyEntrySeq = snap.EntrySeq
+	c.mu.Unlock()
 }
 
 func newStandaloneHAController() *haController {
@@ -345,6 +362,16 @@ func (s *Server) hubIdentitySummary() (hubID, hubName string) {
 			hubID, hubName, _ = pm.Identity()
 		}
 	}
+	if c := s.getHAController(); c != nil {
+		c.mu.RLock()
+		if hubID == "" {
+			hubID = c.standbyHubID
+		}
+		if hubName == "" {
+			hubName = c.standbyHubName
+		}
+		c.mu.RUnlock()
+	}
 	if hubName == "" && s.herdr != nil {
 		if ms := s.herdr.Machines(); len(ms) > 0 {
 			hubName = ms[0].Name
@@ -368,6 +395,10 @@ func (s *Server) buildNodeReadyResponse(deviceID string) nodeReadyResponse {
 		}
 		entrySeq = s.sup.entrySeq()
 		superLoopAlive = s.sup.liveLoopRunning.Load()
+	} else if c != nil {
+		c.mu.RLock()
+		entrySeq = c.standbyEntrySeq
+		c.mu.RUnlock()
 	}
 	return nodeReadyResponse{
 		OK:             true,
@@ -519,6 +550,24 @@ func (s *Server) haDrain(w http.ResponseWriter, r *http.Request) {
 	if body.DisconnectNodes && s.herdr != nil {
 		s.herdr.DetachAllRemote()
 	}
+	leaseReleased := false
+	if body.ReleaseLease {
+		c.mu.RLock()
+		relFn := c.releaseLeaseFn
+		c.mu.RUnlock()
+		if relFn != nil {
+			if err := relFn(r.Context()); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{
+					"ok":    false,
+					"error": "release_lease_failed: " + err.Error(),
+					"role":  c.RoleString(),
+					"epoch": epoch,
+				})
+				return
+			}
+			leaseReleased = true
+		}
+	}
 	var (
 		entrySeq    int64
 		lastFlushAt string
@@ -529,13 +578,17 @@ func (s *Server) haDrain(w http.ResponseWriter, r *http.Request) {
 			lastFlushAt = t.UTC().Format(time.RFC3339)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"ok":            true,
 		"role":          c.RoleString(),
 		"epoch":         epoch,
 		"entry_seq":     entrySeq,
 		"last_flush_at": lastFlushAt,
-	})
+	}
+	if leaseReleased {
+		resp["lease_released"] = true
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // POST /api/ha/resume — Contract B (Owner only).

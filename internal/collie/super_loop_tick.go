@@ -227,6 +227,8 @@ func (sp *Super) tickRouter(parent context.Context) bool {
 	sp.recoverRouterDelivery(ctx, router, alive, localOK)
 	sp.reconcileRouterPresence(ctx, live, localOK, now)
 
+	timerClaims := sp.preclaimDueTimers(parent, now)
+
 	plan := tickPlan{}
 	sp.mu.Lock()
 	plan.paused = sp.st.Settings.Paused
@@ -249,7 +251,7 @@ func (sp *Super) tickRouter(parent context.Context) bool {
 			log.Printf("super: local herdr reconnect epoch advanced (%d); re-verifying bypass flags", epoch)
 		}
 	}
-	dueChecks := sp.fireDueTimersLocked(now)
+	dueChecks := sp.fireDueTimersLockedWithClaims(now, timerClaims)
 	sp.routeQueuedTriggersLocked(&plan)
 	sp.captureRouterPresenceLocked(live, localOK, herdrRecovered, now, &plan)
 	sp.mu.Unlock()
@@ -545,7 +547,54 @@ func formatLinkedTimerWakeText(entryID, text string) string {
 	return fmt.Sprintf("[for %s] %s — still open: re-issue with reply --check --supersedes %s, or dismiss %s if done.", entryID, text, entryID, entryID)
 }
 
+func (sp *Super) preclaimDueTimers(ctx context.Context, now time.Time) map[timerClaimKey]bool {
+	if sp == nil || sp.db == nil || sp.s == nil {
+		return nil
+	}
+	ctrl := sp.s.getHAController()
+	if ctrl == nil || ctrl.Mode() == "off" {
+		return nil
+	}
+	if sp.assertHAWritable() != nil {
+		return map[timerClaimKey]bool{}
+	}
+	type dueCandidate struct {
+		id      string
+		nextRun time.Time
+	}
+	sp.mu.Lock()
+	if sp.workerRecoveryBlocked {
+		sp.mu.Unlock()
+		return nil
+	}
+	var cands []dueCandidate
+	for _, t := range sp.st.Timers {
+		if t != nil && t.Enabled && !t.NextRun.After(now) {
+			if forID := normalizeEntryIDToken(t.For); forID != "" && sp.liveAnchorLocked(forID) == "" {
+				continue
+			}
+			cands = append(cands, dueCandidate{id: t.ID, nextRun: t.NextRun})
+		}
+	}
+	sp.mu.Unlock()
+	if len(cands) == 0 {
+		return map[timerClaimKey]bool{}
+	}
+	claims := make(map[timerClaimKey]bool, len(cands))
+	ep := ctrl.Epoch()
+	for _, c := range cands {
+		key := timerClaimKey{timerID: c.id, scheduledUTC: c.nextRun.UTC().Format(time.RFC3339Nano)}
+		won, err := claimTimerSlot(ctx, sp.db, c.id, c.nextRun, ep)
+		claims[key] = err == nil && won
+	}
+	return claims
+}
+
 func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
+	return sp.fireDueTimersLockedWithClaims(now, nil)
+}
+
+func (sp *Super) fireDueTimersLockedWithClaims(now time.Time, claims map[timerClaimKey]bool) []dueTimerCheck {
 	if sp.workerRecoveryBlocked || sp.assertHAWritable() != nil {
 		return nil
 	}
@@ -573,6 +622,23 @@ func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
 					t.For = live
 				}
 				wakeText = formatLinkedTimerWakeText(live, t.Text)
+			}
+			if claims != nil {
+				key := timerClaimKey{timerID: t.ID, scheduledUTC: t.NextRun.UTC().Format(time.RFC3339Nano)}
+				won, checked := claims[key]
+				if !checked {
+					continue
+				}
+				if !won {
+					if sp.assertHAWritable() != nil {
+						return nil
+					}
+					// Already claimed by a prior active hub before failover: advance slot without duplicate fire.
+					t.LastRun = &at
+					t.advance(now)
+					sp.changedLocked()
+					continue
+				}
 			}
 			t.LastRun = &at
 			t.advance(now)

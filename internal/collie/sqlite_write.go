@@ -81,6 +81,9 @@ func withSQLiteWrite(ctx context.Context, db *sql.DB, timeout time.Duration, wri
 		return false, fmt.Errorf("begin SQLite write: %w", err)
 	}
 	rollback = true
+	if err := assertDBHAWritable(db); err != nil {
+		return false, err
+	}
 
 	commit, err := write(tx)
 	if err != nil || !commit {
@@ -99,6 +102,9 @@ func withSQLiteWrite(ctx context.Context, db *sql.DB, timeout time.Duration, wri
 		return false, err
 	}
 	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := assertDBHAWritable(db); err != nil {
 		return false, err
 	}
 	if _, err := conn.ExecContext(controlCtx, "COMMIT"); err != nil {

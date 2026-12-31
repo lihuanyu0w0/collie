@@ -196,6 +196,9 @@ func (sp *Super) runDueTimerCheck(parent context.Context, chk dueTimerCheck) {
 		sp.mu.Unlock()
 	}()
 
+	if sp.assertHAWritable() != nil {
+		return
+	}
 	sp.mu.Lock()
 	workDir := sp.timerCheckWorkDirLocked()
 	timeout := sp.timerCheckTimeoutLocked()
@@ -203,8 +206,9 @@ func (sp *Super) runDueTimerCheck(parent context.Context, chk dueTimerCheck) {
 	sp.mu.Unlock()
 
 	res := executeTimerCheckCmd(parent, chk.checkCmd, workDir, timeout)
-	// Skip waking router if Hub shutdown canceled the parent context (not a check timeout).
-	if parent != nil && parent.Err() != nil && !res.timedOut {
+	// Skip waking router if Hub shutdown canceled the parent context (not a check timeout)
+	// or if HA lease was lost while the command ran.
+	if (parent != nil && parent.Err() != nil && !res.timedOut) || sp.assertHAWritable() != nil {
 		return
 	}
 

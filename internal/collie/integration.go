@@ -1334,6 +1334,9 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 	if m == nil || e == nil {
 		return nil
 	}
+	if m.sp != nil && m.sp.assertHAWritable() != nil {
+		return nil
+	}
 	m.mu.Lock()
 	var outs []OutboundIntegration
 	for k, item := range m.items {
@@ -1386,6 +1389,9 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 // resolved from Web UI or another channel.
 func (m *IntegrationManager) SyncResolved(ctx context.Context, entryID, summary, skipKind string) {
 	if m == nil || strings.TrimSpace(entryID) == "" {
+		return
+	}
+	if m.sp != nil && m.sp.assertHAWritable() != nil {
 		return
 	}
 	m.mu.Lock()
@@ -1555,6 +1561,9 @@ func (m *IntegrationManager) SendNotices(ctx context.Context, ns []notice, link 
 	if m == nil || len(ns) == 0 {
 		return
 	}
+	if m.sp != nil && m.sp.assertHAWritable() != nil {
+		return
+	}
 	m.mu.Lock()
 	var channels []NoticeIntegration
 	for k, item := range m.items {
@@ -1613,6 +1622,11 @@ func (s *managerSink) ReportHealth(state HealthState, detail string) {
 }
 
 func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
+	if s.mgr != nil && s.mgr.sp != nil {
+		if err := s.mgr.sp.assertHAWritable(); err != nil {
+			return err
+		}
+	}
 	src := ev.Source
 	if src == "" {
 		src = s.kind
@@ -1853,6 +1867,11 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 }
 
 func (s *managerSink) EmitEvent(ctx context.Context, ev ExternalEvent) (bool, error) {
+	if s.mgr != nil && s.mgr.sp != nil {
+		if err := s.mgr.sp.assertHAWritable(); err != nil {
+			return false, err
+		}
+	}
 	src := ev.Source
 	if src == "" {
 		src = s.kind

@@ -255,6 +255,10 @@ func (s *Server) peerPing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) peerInbox(w http.ResponseWriter, r *http.Request) {
+	if !s.haWritable() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "ha_not_active", "error": "hub is not active", "role": s.haRoleString(), "epoch": s.haEpoch()})
+		return
+	}
 	p := peerFromCtx(r)
 	if p == nil {
 		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")

@@ -662,6 +662,10 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 		writePeerAuthError(w, pm, http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
+	if pm.sp != nil && pm.sp.assertHAWritable() != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "ha_not_active", "error": "hub is not active"})
+		return
+	}
 	if hubID, _, _ := pm.Identity(); hubID != "" {
 		w.Header().Set(peerHubIDHeaderName, hubID)
 	}
@@ -1258,6 +1262,9 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 
 	for {
 		if ctx.Err() != nil {
+			return
+		}
+		if pm.sp != nil && pm.sp.assertHAWritable() != nil {
 			return
 		}
 		_, _, enabled := pm.Identity()
