@@ -97,12 +97,29 @@ func (sp *Super) hasQueuedNoticeLocked(entryID string) bool {
 	return false
 }
 
+func (sp *Super) startInstantReply(e *Entry, link string, queued bool) {
+	if sp == nil || e == nil || sp.integrations == nil {
+		return
+	}
+	release := sp.integrations.beginReplyDeliveries(e)
+	go func() {
+		defer release()
+		sp.sendInstantReply(e, link, queued)
+	}()
+}
+
 func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	receipts := sp.integrations.SendReply(ctx, e, link)
+	receipts, blockedByDLP := sp.integrations.sendReplyDetailed(ctx, e, link)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if blockedByDLP {
+		// Terminal security block: remove from notifyBuf so the batched outbox
+		// never retries or emits duplicate DLP audit logs.
+		sp.dropNotifyBufLocked(map[string]bool{e.ID: true})
+		return
+	}
 	var sentKinds map[string]bool
 	for _, receipt := range receipts {
 		if receipt.skippedResolved {

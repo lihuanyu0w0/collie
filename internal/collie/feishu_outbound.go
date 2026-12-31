@@ -1774,6 +1774,11 @@ func (f *FeishuAdapter) sendInteractiveNotice(ctx context.Context, cp *Entry, li
 	if label, blocked := checkOutboundEntryLeak("feishu:interactive_notice", cp, f.secretStore(), f.masterToken()); blocked {
 		return fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止外发", label)
 	}
+	release := func() {}
+	if f.mgr != nil && cp != nil {
+		release = f.mgr.BeginDelivery(cp.ID, feishuKind)
+	}
+	defer release()
 	var receipt OutboundReceipt
 	err := retryOnFeishuRateLimit(ctx, func(attempt int) error {
 		if attempt > 0 {
@@ -2020,6 +2025,14 @@ func (f *FeishuAdapter) SyncResolved(ctx context.Context, receipt OutboundReceip
 	if summary == "" {
 		summary = "已在网页端处理"
 	}
+	secrets := f.secretStore()
+	masterTok := f.masterToken()
+	summary, _ = redactOutboundSummaryIfLeaked("feishu:sync_resolved", receipt.ExternalID, summary, "", secrets, masterTok)
+	if entry != nil {
+		if _, leaked := checkOutboundEntryLeak("feishu:sync_resolved_entry", entry, secrets, masterTok); leaked {
+			entry = nil
+		}
+	}
 	var card map[string]any
 	if entry != nil {
 		card = buildFeishuEntryCard(entry, f.jumpLink(), summary)
@@ -2029,6 +2042,10 @@ func (f *FeishuAdapter) SyncResolved(ctx context.Context, receipt OutboundReceip
 	cardJSON, err := marshalCardJSON(card)
 	if err != nil {
 		return err
+	}
+	if label, leaked := detectOutboundSecretLeak(cardJSON, secrets, masterTok); leaked {
+		logOutboundDLPBlocked("feishu:sync_resolved_card", label, receipt.ExternalID)
+		return fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止更新飞书卡片", label)
 	}
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

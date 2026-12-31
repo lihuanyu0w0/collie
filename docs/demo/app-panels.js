@@ -1078,21 +1078,38 @@ window.__collieRegisterPanels = function(__H) {
     return err > 0 ? tx("int.summaryErr", "已连通 {ok} 项 · {err} 项需处理", { ok, err }) : tx("int.summaryOk", "已连通 {ok} 项 · 运行正常", { ok });
   }
   function integrationsHTML(r, pr = __S.peersPayload, plg = __S.pluginsPayload, plgLoading = false) {
-    const live = Array.isArray(r?.integrations) ? r.integrations : [];
+    const policy = r?.policy || {};
+    const localOnly = policy.local_only === true;
+    const disabledList = Array.isArray(policy.disabled_integrations)
+      ? policy.disabled_integrations.map((k) => String(k || "").trim().toLowerCase()).filter(Boolean)
+      : [];
+    const disabledKinds = new Set(disabledList);
+    const webhookPolicyDisabled = localOnly || disabledKinds.has("webhook");
+    const larkPolicyDisabled = localOnly || disabledKinds.has("feishu") || disabledKinds.has("lark");
+    const live = (Array.isArray(r?.integrations) ? r.integrations : []).filter((x) => !disabledKinds.has(String(x?.kind || "").toLowerCase()));
     const builtinLive = (plg || plgLoading) ? live.filter((x) => x.extra?.provider_type !== "cli") : live;
     const notify = r?.notify || {};
-    const hasWebhook = !!String(notify.notify_webhook || "").trim();
+    const hasWebhook = !webhookPolicyDisabled && !!String(notify.notify_webhook || "").trim();
     const feishuManaged = live.some((x) => x.kind === "feishu" && intEffectiveState(x) === "connected");
     const peerInfo = peerCardSummary(pr);
     const peerList = Array.isArray(pr?.peers) ? pr.peers : [];
-    const summaryText = integrationsSummaryText(r, pr, plg, plgLoading);
+    const summaryText = integrationsSummaryText({ ...r, integrations: live, notify: { ...notify, notify_webhook: hasWebhook ? notify.notify_webhook : "" } }, pr, plg, plgLoading);
     const hookOrigin = resolveHookOrigin(r);
     const hookURL = `${hookOrigin}/hooks/ci?key=${encodeURIComponent(r?.hook_key || "")}`;
-    const advPill = hasWebhook
-      ? `<span class="sdot connected" aria-hidden="true"></span><span style="color:var(--fg);font-weight:500">${esc(tx("int.advConfigured", "已配置推送"))}</span>`
-      : notify.notify_lark
-        ? `<span class="sdot disabled" aria-hidden="true"></span><span>${esc(tx("int.advFallback", "仅兜底开启"))}</span>`
-        : `<span class="sdot unconfigured" aria-hidden="true"></span><span>${esc(tx("int.advNone", "未配置"))}</span>`;
+    const advPill = (webhookPolicyDisabled && larkPolicyDisabled)
+      ? `<span class="sdot disabled" aria-hidden="true"></span><span>${esc(tx("int.advPolicyDisabled", "已由策略禁用"))}</span>`
+      : hasWebhook
+        ? `<span class="sdot connected" aria-hidden="true"></span><span style="color:var(--fg);font-weight:500">${esc(tx("int.advConfigured", "已配置推送"))}</span>`
+        : (!larkPolicyDisabled && notify.notify_lark)
+          ? `<span class="sdot disabled" aria-hidden="true"></span><span>${esc(tx("int.advFallback", "仅兜底开启"))}</span>`
+          : `<span class="sdot unconfigured" aria-hidden="true"></span><span>${esc(tx("int.advNone", "未配置"))}</span>`;
+    const policyBannerHTML = (localOnly || disabledList.length > 0) ? `
+      <aside class="int-cloud-note int-policy-note" data-policy-banner="${localOnly ? "local_only" : "disabled"}" aria-label="${esc(tx("int.policyBannerAria", "部署策略说明"))}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5.5M12 7.5h.01"/></svg>
+        <div class="int-cloud-note-txt">${localOnly
+          ? tx("int.policyLocalOnlyHtml", "<strong>纯本地策略模式（<code>COLLIE_LOCAL_ONLY=1</code>）</strong>：已禁用内置第三方云中转通道、云端回退与通用 Webhook，本地核心与好狗友点对点直连正常可用。")
+          : tx("int.policyDisabledHtml", "<strong>部署策略限制</strong>：已通过 <code>COLLIE_DISABLED_INTEGRATIONS</code> 禁用 {kinds}。", { kinds: disabledList.map((k) => `<code>${esc(k)}</code>`).join("、") })}</div>
+      </aside>` : "";
 
     const peerCard = `<article class="int-card is-peer-featured" id="peer-int-card">
         <div class="int-card-top">
@@ -1167,6 +1184,7 @@ window.__collieRegisterPanels = function(__H) {
           ${pluginTopBarActionsHTML(plg, plgLoading)}
         </div>
       </div>
+      ${policyBannerHTML}
       <div class="int-sec-bar is-first">
         <h2 class="int-sec-heading">${esc(tx("plg.secBuiltin"))} <span class="int-sec-count">${builtinLive.length + 1}</span></h2>
       </div>
@@ -1180,15 +1198,15 @@ window.__collieRegisterPanels = function(__H) {
           <span class="adv-sum-right">${advPill}</span>
         </summary>
         <div class="adv-inner">
-          <div class="adv-block">
+          <div class="adv-block${webhookPolicyDisabled ? " is-policy-disabled" : ""}">
             <div class="adv-block-head">
-              <span class="adv-block-title">${esc(tx("int.advWebhookTitle", "通用单向推送地址"))}</span>
-              <button type="button" class="btn small" data-int-adv-save>${esc(tx("int.advWebhookSave", "保存地址"))}</button>
+              <span class="adv-block-title">${esc(tx("int.advWebhookTitle", "通用单向推送地址"))}${webhookPolicyDisabled ? ` <span class="adv-policy-tag">${esc(tx("int.policyDisabledTag", "策略已禁用"))}</span>` : ""}</span>
+              <button type="button" class="btn small" data-int-adv-save${webhookPolicyDisabled ? ' disabled aria-disabled="true"' : ""}>${esc(tx("int.advWebhookSave", "保存地址"))}</button>
             </div>
             <p class="adv-block-hint">${esc(tx("int.advWebhookHint", "把 Collie 的提醒推送到任意群机器人或通知地址；你正在浏览 Collie 网页时自动静默。"))}</p>
             <div class="adv-url-row">
-              <input id="int-adv-webhook" type="url" value="${esc(notify.notify_webhook || "")}" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" autocomplete="off" spellcheck="false">
-              <button type="button" class="btn small" data-int-adv-test>${esc(tx("int.advWebhookTest", "发送测试提醒"))}</button>
+              <input id="int-adv-webhook" type="url" value="${esc(notify.notify_webhook || "")}" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" autocomplete="off" spellcheck="false"${webhookPolicyDisabled ? ' disabled aria-disabled="true"' : ""}>
+              <button type="button" class="btn small" data-int-adv-test${webhookPolicyDisabled ? ' disabled aria-disabled="true"' : ""}>${esc(tx("int.advWebhookTest", "发送测试提醒"))}</button>
             </div>
           </div>
           <div class="adv-block">
@@ -1202,14 +1220,14 @@ window.__collieRegisterPanels = function(__H) {
               </div>
             </div>
           </div>
-          <div class="adv-block">
+          <div class="adv-block${larkPolicyDisabled ? " is-policy-disabled" : ""}">
             <div class="int-toggle-row">
               <div class="tl">
-                <b>${esc(tx("int.advLarkTitle", "保留本机 lark-cli 单向提醒作为兜底"))}</b>
-                <small>${esc(tx("int.advLarkHint", "仅在未启用上方「飞书机器人」长连接时生效，启用长连接后会自动接管双向卡片推送。"))}<span id="int-adv-lark-who"></span></small>
+                <b>${esc(tx("int.advLarkTitle", "保留本机 lark-cli 单向提醒作为兜底"))}${larkPolicyDisabled ? ` <span class="adv-policy-tag">${esc(tx("int.policyDisabledTag", "策略已禁用"))}</span>` : ""}</b>
+                <small>${esc(tx("int.advLarkHint", "仅在未启用上方「飞书机器人」长连接时生效，启用长连接后会自动接管双向卡片推送。"))}${larkPolicyDisabled ? "" : '<span id="int-adv-lark-who"></span>'}</small>
                 ${feishuManaged ? `<small class="adv-lark-managed"><span class="adv-lark-managed-dot" aria-hidden="true"></span>${esc(tx("int.advLarkManagedNote", "已由飞书机器人推送，此处仅作断连兜底"))}</small>` : ""}
               </div>
-              <button type="button" class="switch" role="switch" aria-checked="${notify.notify_lark ? "true" : "false"}" aria-label="${esc(tx("int.advLarkAria", "保留本机 lark-cli 兜底"))}" data-int-adv-lark></button>
+              <button type="button" class="switch" role="switch" aria-checked="${!larkPolicyDisabled && notify.notify_lark ? "true" : "false"}" aria-label="${esc(tx("int.advLarkAria", "保留本机 lark-cli 兜底"))}" data-int-adv-lark${larkPolicyDisabled ? ' disabled aria-disabled="true"' : ""}></button>
             </div>
           </div>
           <div class="adv-block">
@@ -13667,6 +13685,7 @@ window.__collieRegisterPanels = function(__H) {
       return;
     }
     if (t.hasAttribute("data-int-adv-save")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const url = ($("#int-adv-webhook")?.value || "").trim();
       try {
         const res = await patchHubSettings({ notify_webhook: url });
@@ -13677,6 +13696,7 @@ window.__collieRegisterPanels = function(__H) {
       return;
     }
     if (t.hasAttribute("data-int-adv-test")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const url = ($("#int-adv-webhook")?.value || "").trim();
       if (!url) { toast(tx("int.advWebhookEmptyErr", "请先填写推送地址再测试"), "attn"); $("#int-adv-webhook")?.focus(); return; }
       t.disabled = true;
@@ -13688,6 +13708,7 @@ window.__collieRegisterPanels = function(__H) {
       return;
     }
     if (t.hasAttribute("data-int-adv-lark")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const next = t.getAttribute("aria-checked") !== "true";
       gmSw(t, next, 1);
       try {

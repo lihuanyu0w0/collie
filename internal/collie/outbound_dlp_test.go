@@ -42,16 +42,30 @@ func TestDetectOutboundSecretLeakPatternsAndFalsePositives(t *testing.T) {
 		{"hub master token", "use token " + masterTok + " to login"},
 		{"RSA PEM private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA"},
 		{"OPENSSH private key", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE="},
+		{"PGP private key block", "-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBG123456"},
 		{"peer clp token", "peer token clp_0123456789abcdef0123456789abcdef01234567"},
 		{"GitHub ghp token", "export GH_TOKEN=ghp" + "_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"},
 		{"GitHub fine-grained PAT", "github_pat" + "_11AAABBBCCC222333444555_abcdefGHIJKL"},
 		{"GitLab PAT", "glpat" + "-AbCdEfGhIjKlMnOpQrSt1234"},
 		{"Telegram bot token", "bot=123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"},
+		{"Telegram official bot URL", "https://api.telegram.org/bot123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi/sendMessage"},
+		{"Telegram token ending with hyphen", "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh-"},
+		{"Telegram URL token ending with hyphen", "https://api.telegram.org/bot123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh-/getMe"},
 		{"OpenAI sk key", "OPENAI_API_KEY=sk-proj" + "-abc123DEF456ghi789JKL012"},
 		{"AWS access key", "aws_access_key_id=AKIA" + "IOSFODNN7REALKEY"},
 		{"Slack bot token", "xoxb" + "-123456789012-1234567890123-AbCdEfGhIjKlMnOp"},
 		{"Google API key", "key=AIza" + "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"},
+		{"Google API key ending with hyphen", "key=AIza" + "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQ-"},
+		{"Google API key ending with hyphen in URL", "https://maps.googleapis.com/maps/api/js?key=AIza" + "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQ-&v=3"},
 		{"Authorization Bearer", "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload"},
+		{"JSON Authorization Bearer", `{"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload99"}`},
+		{"Single-quoted Authorization Bearer", `{'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload99'}`},
+		{"URL userinfo short pass", "curl https://user:pass@host/api"},
+		{"URL userinfo proxy creds", "https://alice:s3cr3tPass@proxy.example.com:8443/v1"},
+		{"Postgres URL creds", "postgres://dbadmin:p4ssw0rd!@db.local:5432/collie"},
+		{"URL query api_key", "https://api.example.com/v1/items?api_key=live_9f8e7d6c5b4a3210"},
+		{"URL query token", "https://api.example.com/hook?foo=1&token=tok_real_secret_value_8899"},
+		{"Adjacent placeholder then real sk key", "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-proj" + "-abc123DEF456ghi789JKL012"},
 	}
 	for _, tc := range mustBlock {
 		label, leaked := detectOutboundSecretLeak(tc.text, sec, masterTok)
@@ -75,6 +89,14 @@ func TestDetectOutboundSecretLeakPatternsAndFalsePositives(t *testing.T) {
 		{"placeholder ghp repeated 0", "example: ghp" + "_000000000000000000000000000000"},
 		{"placeholder bearer repeated x", "Authorization: Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
 		{"placeholder angle brackets", "Authorization: Bearer <your-access-token-here>"},
+		{"placeholder URL userinfo password", "https://user:password@proxy.example.com/docs"},
+		{"placeholder URL userinfo redacted stars", "https://user:****@proxy.example.com/docs"},
+		{"placeholder URL userinfo angle brackets", "https://alice:<password>@example.com"},
+		{"placeholder URL query your_token", "https://api.example.com/v1?token=your_token_here"},
+		{"placeholder URL query your_api_key", "https://api.example.com/v1?api_key=your_api_key_here"},
+		{"placeholder URL query repeated x", "https://api.example.com/v1?token=xxxxxxxxxxxx"},
+		{"PGP public key block", "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBF..."},
+		{"local hook key query param", "http://127.0.0.1:7788/hooks/ci?key=0123456789abcdef0123456789abcdef"},
 		{"normal URL", "https://github.com/lihuanyu0w0/collie/pull/123"},
 		{"file path", "/var/log/collie/worker-2026-12-31.log"},
 	}
@@ -326,5 +348,229 @@ func TestOutboundDLPBusAllChannelsAndAuditRedaction(t *testing.T) {
 		if strings.Contains(joinedLogs, secret) {
 			t.Fatalf("audit log leaked plaintext secret %q:\n%s", secret, joinedLogs)
 		}
+	}
+}
+
+func TestFeishuSyncResolvedDLPAndWebSummaryPreTruncation(t *testing.T) {
+	// Mutates package-level outboundDLPLogFn seam; do not run parallel.
+	var logMu sync.Mutex
+	var auditLogs []string
+	origLogFn := outboundDLPLogFn
+	outboundDLPLogFn = func(format string, args ...any) {
+		logMu.Lock()
+		auditLogs = append(auditLogs, fmt.Sprintf(format, args...))
+		logMu.Unlock()
+	}
+	t.Cleanup(func() { outboundDLPLogFn = origLogFn })
+
+	var patchMu sync.Mutex
+	var patchedBodies []string
+	patchDone := make(chan struct{}, 4)
+	feishuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/open-apis/im/v1/messages/") {
+			raw, _ := io.ReadAll(r.Body)
+			patchMu.Lock()
+			patchedBodies = append(patchedBodies, string(raw))
+			patchMu.Unlock()
+			select {
+			case patchDone <- struct{}{}:
+			default:
+			}
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+			return
+		}
+		if strings.Contains(r.URL.Path, "tenant_access_token") {
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t_fake_token","expire":7200}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	t.Cleanup(feishuSrv.Close)
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, err := openSecretStore(dir)
+	if err != nil {
+		t.Fatalf("openSecretStore: %v", err)
+	}
+	const (
+		storedSec = "feishu_stored_secret_sync_998877"
+		leakedPAT = "ghp" + "_RealTokenCrossingClipBoundary1234567890"
+	)
+	if err := sec.Update("custom", map[string]string{"token": storedSec}); err != nil {
+		t.Fatalf("sec.Update: %v", err)
+	}
+
+	st := &State{
+		Threads:   map[string]*Thread{mainThread: {ID: mainThread}},
+		Workers:   map[string]*Worker{},
+		Dismissed: map[string]bool{},
+		Entries: []*Entry{
+			{ID: "e_card_safe", Role: "collie", Thread: mainThread, Text: "请确认是否合并 PR #99", Options: []string{"合并", "暂缓"}},
+			{ID: "e_card_leak_entry", Role: "collie", Thread: mainThread, Text: "原始条目意外含密钥 " + storedSec, Options: []string{"确认"}},
+		},
+	}
+	sp := &Super{db: db, st: st, secrets: sec, s: &Server{token: "master_tok_sync_112233"}, subs: map[chan struct{}]bool{}}
+	mgr := newIntegrationManager(sp, db, sec)
+	sp.integrations = mgr
+	fa := newFeishuAdapter(sp, mgr)
+	fa.mu.Lock()
+	fa.activeCfg = FeishuConfig{AppID: "cli_test", AllowOpenIDs: []string{"ou_owner"}}
+	fa.activeClient = larksdk.NewClient("cli_test", "sec", larksdk.WithOpenBaseUrl(feishuSrv.URL))
+	fa.mu.Unlock()
+	mgr.Register(fa)
+	mgr.mu.Lock()
+	mgr.records[feishuKind] = IntegrationRecord{Kind: feishuKind, Enabled: true}
+	mgr.mu.Unlock()
+
+	for _, rec := range []IntegrationMessage{
+		{EntryID: "e_card_safe", Kind: feishuKind, ChatID: "oc_owner", ExternalID: "om_card_safe", CreatedAt: time.Now().Unix()},
+		{EntryID: "e_card_leak_entry", Kind: feishuKind, ChatID: "oc_owner", ExternalID: "om_card_leak_entry", CreatedAt: time.Now().Unix()},
+	} {
+		if err := saveIntegrationMessage(db, rec); err != nil {
+			t.Fatalf("saveIntegrationMessage %s: %v", rec.EntryID, err)
+		}
+	}
+
+	// 1. Direct FeishuAdapter.SyncResolved with secret in summary -> redacted before PATCH.
+	if err := fa.SyncResolved(context.Background(), OutboundReceipt{Kind: feishuKind, ChatID: "oc_owner", ExternalID: "om_card_safe"}, "已在网页端回复：token="+leakedPAT); err != nil {
+		t.Fatalf("fa.SyncResolved secret summary: %v", err)
+	}
+
+	// 2. Web reply crossing 40-rune clip boundary -> pre-truncation DLP catches full secret so partial prefix never leaks.
+	rawWebReply := "这里是一段刚好三十个字符的前缀说明然后紧接着附带密钥 " + leakedPAT
+	syncResolvedPendingCards(mgr, []PendingItem{{ID: "e_card_safe"}}, nil, nil, false, rawWebReply, nil)
+	select {
+	case <-patchDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for syncResolvedPendingCards PATCH")
+	}
+	// Drain first PATCH signal from direct call above if buffered.
+	select {
+	case <-patchDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second PATCH")
+	}
+
+	// 3. Entry body itself contains registered secret -> SyncResolved drops entry body and sends safe notice card.
+	if err := fa.SyncResolved(context.Background(), OutboundReceipt{Kind: feishuKind, ChatID: "oc_owner", ExternalID: "om_card_leak_entry"}, "已在网页端确认"); err != nil {
+		t.Fatalf("fa.SyncResolved secret entry: %v", err)
+	}
+
+	patchMu.Lock()
+	bodies := append([]string(nil), patchedBodies...)
+	patchMu.Unlock()
+	if len(bodies) < 3 {
+		t.Fatalf("expected 3 PATCH requests, got %d", len(bodies))
+	}
+	for i, body := range bodies {
+		for _, forbidden := range []string{leakedPAT, "ghp_RealToken", storedSec} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("PATCH #%d leaked %q to Feishu cloud:\n%s", i+1, forbidden, body)
+			}
+		}
+	}
+	if !strings.Contains(bodies[0], outboundDLPRedactedSummary) || !strings.Contains(bodies[1], outboundDLPRedactedSummary) {
+		t.Fatalf("expected redacted summary in first two PATCH bodies: %v", bodies[:2])
+	}
+
+	logMu.Lock()
+	joinedLogs := strings.Join(auditLogs, "\n")
+	logMu.Unlock()
+	if strings.Contains(joinedLogs, leakedPAT) || strings.Contains(joinedLogs, storedSec) {
+		t.Fatalf("SyncResolved audit log leaked plaintext secret:\n%s", joinedLogs)
+	}
+}
+
+func TestOutboundDLPBlockIsTerminalNoNotifyBufRequeue(t *testing.T) {
+	// Mutates package-level outboundDLPLogFn seam; do not run parallel.
+	var logMu sync.Mutex
+	var auditCount int
+	origLogFn := outboundDLPLogFn
+	outboundDLPLogFn = func(format string, args ...any) {
+		logMu.Lock()
+		auditCount++
+		logMu.Unlock()
+	}
+	t.Cleanup(func() { outboundDLPLogFn = origLogFn })
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, err := openSecretStore(dir)
+	if err != nil {
+		t.Fatalf("openSecretStore: %v", err)
+	}
+	st := &State{
+		Threads:   map[string]*Thread{mainThread: {ID: mainThread}},
+		Workers:   map[string]*Worker{},
+		Dismissed: map[string]bool{},
+		Settings:  Settings{AlwaysNotify: true},
+	}
+	sp := &Super{
+		db:      db,
+		st:      st,
+		secrets: sec,
+		s:       &Server{token: "master_tok_norequeue_123456"},
+		subs:    map[chan struct{}]bool{},
+	}
+	mgr := newIntegrationManager(sp, db, sec)
+	sp.integrations = mgr
+	stub := &dlpStubOutboundAdapter{kind: "stubchat"}
+	mgr.Register(stub)
+	mgr.mu.Lock()
+	mgr.records["stubchat"] = IntegrationRecord{Kind: "stubchat", Enabled: true}
+	mgr.mu.Unlock()
+
+	leakEntry := &Entry{
+		ID:   "e_dlp_term_1",
+		Role: "collie",
+		Text: "do not leak ghp" + "_RealLeakedTokenABCDEF0123456789xyz",
+	}
+	sp.mu.Lock()
+	sp.notifyBuf = []notice{{entryID: leakEntry.ID, text: leakEntry.Text, instant: instantNoticeSending}}
+	sp.notifyAt = time.Now().Add(-time.Minute)
+	sp.mu.Unlock()
+
+	// 1. Queued instant reply blocked by DLP must drop entry from notifyBuf and emit exactly 1 audit log.
+	sp.sendInstantReply(leakEntry, "", true)
+	sp.mu.Lock()
+	bufLen := len(sp.notifyBuf)
+	sp.mu.Unlock()
+	if bufLen != 0 {
+		t.Fatalf("notifyBuf still has %d entries after DLP terminal block, want 0", bufLen)
+	}
+	// Simulating the 20s outbox flush must NOT re-trigger DLP or deliver anything.
+	sp.sendNotifications()
+	if len(stub.replies) != 0 || len(stub.notices) != 0 {
+		t.Fatalf("blocked entry leaked via replies=%d notices=%d", len(stub.replies), len(stub.notices))
+	}
+	logMu.Lock()
+	gotCount := auditCount
+	logMu.Unlock()
+	if gotCount != 1 {
+		t.Fatalf("expected exactly 1 DLP audit log (no retry spam), got %d", gotCount)
+	}
+
+	// 2. Unqueued (quiet-mode) instant reply blocked by DLP must NOT re-queue into notifyBuf either.
+	leakEntry2 := &Entry{
+		ID:   "e_dlp_term_2",
+		Role: "collie",
+		Text: "quiet leak AKIA" + "IOSFODNN7REALKEY",
+	}
+	sp.sendInstantReply(leakEntry2, "", false)
+	sp.mu.Lock()
+	bufLen2 := len(sp.notifyBuf)
+	sp.mu.Unlock()
+	if bufLen2 != 0 {
+		t.Fatalf("quiet-mode DLP block re-queued into notifyBuf (%d entries), want 0", bufLen2)
 	}
 }

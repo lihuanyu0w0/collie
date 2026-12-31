@@ -2,6 +2,7 @@ package collie
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -273,12 +274,13 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 		eventID = messageID
 	}
 
+	now := f.now()
 	f.mu.RLock()
 	cfg := f.activeCfg
 	botOpenID := f.botOpenID
 	botName := f.botName
 	client := f.activeClient
-	pairingActive := !f.pairUntil.IsZero() && time.Now().Before(f.pairUntil)
+	pairingActive := !f.pairUntil.IsZero() && now.Before(f.pairUntil) && f.pairCaptured == ""
 	ownSent := messageID != "" && f.isOwnSentMessageLocked(messageID)
 	f.mu.RUnlock()
 
@@ -289,10 +291,16 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 		return nil // ignore messages sent by this adapter to prevent self-loops
 	}
 
-	// 1. Temporary 2-minute pairing capture (private chat only).
+	// 1. Temporary 2-minute pairing capture (private chat only), atomically
+	// double-checked under write lock to prevent concurrent double-bind or
+	// post-cancel/post-expiry enrollment.
 	if pairingActive && chatType == "p2p" && senderOpenID != "" {
-		f.completePairing(ctx, client, chatID, messageID, senderOpenID)
-		return nil
+		if f.tryCompletePairing(ctx, client, chatID, messageID, senderOpenID, msgType, deref(msg.Content)) {
+			return nil
+		}
+		f.mu.RLock()
+		cfg = f.activeCfg
+		f.mu.RUnlock()
 	}
 
 	// 2. OpenID allowlist & read-only feedback group routing.
@@ -570,13 +578,56 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 	return nil
 }
 
-func (f *FeishuAdapter) completePairing(ctx context.Context, client *larksdk.Client, chatID, messageID, senderOpenID string) {
+func generateFeishuPairCode() string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	var raw [6]byte
+	_, _ = rand.Read(raw[:])
+	out := make([]byte, len(raw))
+	for i, b := range raw {
+		out[i] = alphabet[int(b)%len(alphabet)]
+	}
+	return string(out)
+}
+
+func extractFeishuPairPlainText(msgType, rawContent string) string {
+	if msgType != "text" {
+		return ""
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(rawContent), &body); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(body.Text)
+}
+
+func (f *FeishuAdapter) tryCompletePairing(ctx context.Context, client *larksdk.Client, chatID, messageID, senderOpenID, msgType, rawContent string) bool {
+	senderOpenID = strings.TrimSpace(senderOpenID)
+	if senderOpenID == "" {
+		return false
+	}
+	now := f.now()
 	f.mu.Lock()
+	if f.pairUntil.IsZero() || !now.Before(f.pairUntil) || f.pairCaptured != "" {
+		f.mu.Unlock()
+		return false
+	}
+	if code := strings.TrimSpace(f.pairCode); code != "" {
+		plain := extractFeishuPairPlainText(msgType, rawContent)
+		if !strings.Contains(strings.ToUpper(plain), strings.ToUpper(code)) {
+			f.mu.Unlock()
+			log.Printf("feishu-ws: ignored pairing message without matching code from %s", maskIdentifier(senderOpenID))
+			return false
+		}
+	}
 	if !slices.Contains(f.activeCfg.AllowOpenIDs, senderOpenID) {
 		f.activeCfg.AllowOpenIDs = append(f.activeCfg.AllowOpenIDs, senderOpenID)
 	}
 	updatedCfg := f.activeCfg
+	updatedCfg.AllowOpenIDs = slices.Clone(f.activeCfg.AllowOpenIDs)
 	f.pairUntil = time.Time{}
+	f.pairCode = ""
 	f.pairCaptured = senderOpenID
 	f.mu.Unlock()
 
@@ -605,6 +656,7 @@ func (f *FeishuAdapter) completePairing(ctx context.Context, client *larksdk.Cli
 			}
 		}()
 	}
+	return true
 }
 
 type feishuQuotedParent struct {

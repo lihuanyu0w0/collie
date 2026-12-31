@@ -307,7 +307,8 @@ func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Cancel bool `json:"cancel"`
+		Cancel      bool `json:"cancel"`
+		RequireCode bool `json:"require_code"`
 	}
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	if len(strings.TrimSpace(string(raw))) > 0 {
@@ -318,17 +319,31 @@ func (s *Server) superFeishuPair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "active": false})
 		return
 	}
-	exp, err := s.sup.feishu.StartPairing(feishuDefaultPairWindow)
+	var (
+		exp  time.Time
+		code string
+		err  error
+	)
+	if body.RequireCode {
+		exp, code, err = s.sup.feishu.StartPairingWithCode(feishuDefaultPairWindow)
+	} else {
+		exp, err = s.sup.feishu.StartPairing(feishuDefaultPairWindow)
+	}
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	resp := map[string]any{
 		"ok":         true,
 		"active":     true,
 		"expires_at": exp,
 		"message":    "请在 2 分钟内用飞书给机器人发任意一条私信，系统将自动锁定你的 OpenID。",
-	})
+	}
+	if code != "" {
+		resp["code"] = code
+		resp["message"] = fmt.Sprintf("请在 2 分钟内用飞书给机器人发送包含配对码 %s 的私信，系统将自动锁定你的 OpenID。", code)
+	}
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) superFeishuOnboardStart(w http.ResponseWriter, r *http.Request) {
@@ -652,9 +667,15 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superTestNotify(w http.ResponseWriter, r *http.Request) {
-	if s.sup != nil && s.sup.integrations != nil && s.sup.integrations.IsLocalOnly() {
-		writeIntegrationPolicyError(w, fmt.Errorf("outbound webhook notifications are disabled by %s=1 policy", collieLocalOnlyEnv))
-		return
+	if s.sup != nil && s.sup.integrations != nil {
+		if s.sup.integrations.IsLocalOnly() {
+			writeIntegrationPolicyError(w, fmt.Errorf("outbound webhook notifications are disabled by %s=1 policy", collieLocalOnlyEnv))
+			return
+		}
+		if err := s.sup.integrations.DisabledError("webhook"); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
 	}
 	var body struct {
 		URL string `json:"url"`

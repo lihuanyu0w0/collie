@@ -492,7 +492,7 @@ func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string,
 	}
 	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
-		go sp.sendInstantReply(&eCopy, link, queuedInstant)
+		sp.startInstantReply(&eCopy, link, queuedInstant)
 	}
 	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0) && sp.db != nil {
 		// Save scoped cards, linked reminders, and supersession receipts promptly.
@@ -568,7 +568,7 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	sp.mu.Unlock()
 	if instant {
 		link := sp.resolveJumpLink(seenURL, fallbackBaseURL)
-		go sp.sendInstantReply(&eCopy, link, queuedInstant)
+		sp.startInstantReply(&eCopy, link, queuedInstant)
 	}
 	return e
 }

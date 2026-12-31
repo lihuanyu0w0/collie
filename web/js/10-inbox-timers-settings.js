@@ -2677,6 +2677,7 @@
       return;
     }
     if (t.hasAttribute("data-int-adv-save")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const url = ($("#int-adv-webhook")?.value || "").trim();
       try {
         const res = await patchHubSettings({ notify_webhook: url });
@@ -2687,6 +2688,7 @@
       return;
     }
     if (t.hasAttribute("data-int-adv-test")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const url = ($("#int-adv-webhook")?.value || "").trim();
       if (!url) { toast(tx("int.advWebhookEmptyErr", "请先填写推送地址再测试"), "attn"); $("#int-adv-webhook")?.focus(); return; }
       t.disabled = true;
@@ -2698,6 +2700,7 @@
       return;
     }
     if (t.hasAttribute("data-int-adv-lark")) {
+      if (t.disabled || t.getAttribute("aria-disabled") === "true") return;
       const next = t.getAttribute("aria-checked") !== "true";
       gmSw(t, next, 1);
       try {

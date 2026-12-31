@@ -395,21 +395,32 @@ type managedIntegration struct {
 	dayKey  string
 }
 
+type deliveryProofKey struct {
+	entryID string
+	kind    string
+}
+
+type inFlightDelivery struct {
+	refs int
+	done chan struct{}
+}
+
 type IntegrationManager struct {
 	sp      *Super
 	db      *sql.DB
 	secrets *SecretStore
 
-	mu           sync.Mutex
-	policy       IntegrationPolicy
-	baseCtx      context.Context
-	started      bool
-	items        map[string]*managedIntegration
-	records      map[string]IntegrationRecord
-	buckets      map[string]*tokenBucket
-	selfComments *forgeSelfCommentTracker
-	wg           sync.WaitGroup
-	stopCh       chan struct{}
+	mu                 sync.Mutex
+	policy             IntegrationPolicy
+	baseCtx            context.Context
+	started            bool
+	items              map[string]*managedIntegration
+	records            map[string]IntegrationRecord
+	buckets            map[string]*tokenBucket
+	inFlightDeliveries map[deliveryProofKey]*inFlightDelivery
+	selfComments       *forgeSelfCommentTracker
+	wg                 sync.WaitGroup
+	stopCh             chan struct{}
 
 	// Tunables (overridden in tests for fast deterministic runs).
 	backoffSchedule      []time.Duration
@@ -444,6 +455,7 @@ func newIntegrationManager(sp *Super, db *sql.DB, secrets *SecretStore) *Integra
 		items:                map[string]*managedIntegration{},
 		records:              map[string]IntegrationRecord{},
 		buckets:              map[string]*tokenBucket{},
+		inFlightDeliveries:   map[deliveryProofKey]*inFlightDelivery{},
 		selfComments:         newForgeSelfCommentTracker(forgeSelfCommentTTL, forgeSelfCommentMaxEntries),
 		backoffSchedule:      defaultBackoffSchedule,
 		backoffJitter:        0.25,
@@ -1318,13 +1330,133 @@ func (m *IntegrationManager) SamplePull(ctx context.Context, kind string, req Sa
 
 // ---------------------------------------------------------------- outbound hooks
 
+// BeginDelivery marks an outbound delivery of (entryID, kind) as actively in
+// flight until the returned cleanup runs (after integration_messages has been
+// persisted or the send failed). Fast callbacks arriving during the brief send
+// window wait for completion instead of racing ahead of persistence.
+func (m *IntegrationManager) BeginDelivery(entryID, kind string) func() {
+	entryID = strings.TrimSpace(entryID)
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if m == nil || entryID == "" || kind == "" {
+		return func() {}
+	}
+	key := deliveryProofKey{entryID: entryID, kind: kind}
+	m.mu.Lock()
+	if m.inFlightDeliveries == nil {
+		m.inFlightDeliveries = map[deliveryProofKey]*inFlightDelivery{}
+	}
+	d := m.inFlightDeliveries[key]
+	if d == nil {
+		d = &inFlightDelivery{done: make(chan struct{})}
+		m.inFlightDeliveries[key] = d
+	}
+	d.refs++
+	m.mu.Unlock()
+	return sync.OnceFunc(func() {
+		m.mu.Lock()
+		cur := m.inFlightDeliveries[key]
+		if cur == d {
+			cur.refs--
+			if cur.refs <= 0 {
+				delete(m.inFlightDeliveries, key)
+				close(cur.done)
+			}
+		}
+		m.mu.Unlock()
+	})
+}
+
+// beginReplyDeliveries synchronously marks all enabled outbound channels that
+// could receive e as in-flight before launching an async sendInstantReply.
+func (m *IntegrationManager) beginReplyDeliveries(e *Entry) func() {
+	if m == nil || e == nil || strings.TrimSpace(e.ID) == "" {
+		return func() {}
+	}
+	m.mu.Lock()
+	var kinds []string
+	for k, item := range m.items {
+		if !m.records[k].Enabled {
+			continue
+		}
+		if e.replyChannel != "" && k != e.replyChannel {
+			continue
+		}
+		if _, ok := item.adapter.(OutboundIntegration); ok {
+			kinds = append(kinds, k)
+		}
+	}
+	m.mu.Unlock()
+	if len(kinds) == 0 {
+		return func() {}
+	}
+	releases := make([]func(), 0, len(kinds))
+	for _, k := range kinds {
+		releases = append(releases, m.BeginDelivery(e.ID, k))
+	}
+	return sync.OnceFunc(func() {
+		for _, rel := range releases {
+			rel()
+		}
+	})
+}
+
+const pickDeliveryWaitBudget = 5 * time.Second
+
+// verifyPickDelivery confirms that entryID has a persisted integration_messages
+// delivery record for kind, waiting briefly only when an outbound send for that
+// exact (entryID, kind) is currently in flight. Must be called without holding
+// sp.flushMu or sp.mu.
+func (m *IntegrationManager) verifyPickDelivery(ctx context.Context, entryID, kind string) (bool, error) {
+	entryID = strings.TrimSpace(entryID)
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if m == nil || m.db == nil || entryID == "" || kind == "" {
+		return false, nil
+	}
+	rec, err := getIntegrationMessage(m.db, entryID, kind)
+	if err != nil {
+		return false, err
+	}
+	if rec != nil {
+		return true, nil
+	}
+	m.mu.Lock()
+	var waitCh <-chan struct{}
+	if d := m.inFlightDeliveries[deliveryProofKey{entryID: entryID, kind: kind}]; d != nil {
+		waitCh = d.done
+	}
+	m.mu.Unlock()
+	if waitCh == nil {
+		return false, nil
+	}
+	timer := time.NewTimer(pickDeliveryWaitBudget)
+	defer timer.Stop()
+	select {
+	case <-waitCh:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-timer.C:
+	}
+	rec, err = getIntegrationMessage(m.db, entryID, kind)
+	if err != nil {
+		return false, err
+	}
+	return rec != nil, nil
+}
+
 // SendReply reports confirmed deliveries and explicit skips for resolved entries.
 func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link string) []OutboundReceipt {
+	receipts, _ := m.sendReplyDetailed(ctx, e, link)
+	return receipts
+}
+
+// sendReplyDetailed executes SendReply and additionally reports whether outbound
+// DLP terminally blocked the entry so callers do not re-queue it into notifyBuf.
+func (m *IntegrationManager) sendReplyDetailed(ctx context.Context, e *Entry, link string) ([]OutboundReceipt, bool) {
 	if m == nil || e == nil {
-		return nil
+		return nil, false
 	}
 	if _, blocked := checkOutboundEntryLeak("integrations:send_reply", e, m.secrets, m.masterToken()); blocked {
-		return nil
+		return nil, true
 	}
 	m.mu.Lock()
 	var outs []OutboundIntegration
@@ -1346,17 +1478,21 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 		if e.replyChannel != "" && out.Kind() != e.replyChannel {
 			continue
 		}
+		release := m.BeginDelivery(e.ID, out.Kind())
 		receipt, err := out.SendReply(ctx, e, link)
 		if err != nil {
+			release()
 			log.Printf("integration %s send reply: %s", out.Kind(), m.redact(err.Error()))
 			continue
 		}
 		if receipt.ExternalID == "" && !receipt.skippedResolved {
+			release()
 			continue
 		}
 		receipt.Kind = out.Kind()
 		receipts = append(receipts, receipt)
 		if receipt.skippedResolved {
+			release()
 			continue
 		}
 		if err := saveIntegrationMessage(m.db, IntegrationMessage{
@@ -1369,9 +1505,10 @@ func (m *IntegrationManager) SendReply(ctx context.Context, e *Entry, link strin
 		}); err != nil {
 			log.Printf("save integration message (%s/%s): %v", out.Kind(), e.ID, err)
 		}
+		release()
 		m.recordActivity(out.Kind())
 	}
-	return receipts
+	return receipts, false
 }
 
 // SyncResolved updates any external card/message linked to entryID when it is
@@ -1380,6 +1517,7 @@ func (m *IntegrationManager) SyncResolved(ctx context.Context, entryID, summary,
 	if m == nil || strings.TrimSpace(entryID) == "" {
 		return
 	}
+	summary, _ = redactOutboundSummaryIfLeaked("integrations:sync_resolved", entryID, summary, "", m.secrets, m.masterToken())
 	m.mu.Lock()
 	var outs []OutboundIntegration
 	for _, item := range m.items {
@@ -1610,9 +1748,15 @@ func (s *managerSink) ReportHealth(state HealthState, detail string) {
 }
 
 func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
-	src := ev.Source
+	adapterKind := strings.ToLower(strings.TrimSpace(s.kind))
+	evSrc := strings.ToLower(strings.TrimSpace(ev.Source))
+	src := adapterKind
 	if src == "" {
-		src = s.kind
+		src = evSrc
+	}
+	if ev.Pick && adapterKind != "" && evSrc != "" && evSrc != adapterKind {
+		log.Printf("integration (%s): rejected pick with mismatched source %q for entry %q", adapterKind, ev.Source, strings.TrimSpace(ev.ReEntryID))
+		return fmt.Errorf("pick rejected: source %q does not match adapter channel %q", ev.Source, adapterKind)
 	}
 	now := s.mgr.now()
 	key := humanKey{source: src, id: ev.DedupKey, at: now}
@@ -1626,6 +1770,20 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		return err
 	}
 
+	// Verify delivery provenance against the sink's own adapter kind BEFORE
+	// taking sp.flushMu/sp.mu so waiting on an in-flight SendReply cannot deadlock.
+	if ev.Pick {
+		reID := strings.TrimSpace(ev.ReEntryID)
+		delivered, derr := s.mgr.verifyPickDelivery(ctx, reID, src)
+		if derr != nil {
+			return fmt.Errorf("verify pick delivery (%s/%s): %w", src, reID, derr)
+		}
+		if !delivered {
+			log.Printf("integration (%s): rejected pick for undelivered entry %q", src, reID)
+			return fmt.Errorf("pick rejected: entry %q was not delivered to channel %q", reID, src)
+		}
+	}
+
 	sp.flushMu.Lock()
 	unlockWriter := sync.OnceFunc(sp.flushMu.Unlock)
 	defer unlockWriter()
@@ -1635,23 +1793,6 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	if err != nil || duplicate {
 		unlockWriter()
 		return err
-	}
-	if ev.Pick {
-		reID := strings.TrimSpace(ev.ReEntryID)
-		var delivered bool
-		if reID != "" && src != "" && s.mgr.db != nil {
-			rec, derr := getIntegrationMessage(s.mgr.db, reID, src)
-			if derr != nil {
-				unlockWriter()
-				return fmt.Errorf("verify pick delivery (%s/%s): %w", src, reID, derr)
-			}
-			delivered = rec != nil
-		}
-		if !delivered {
-			unlockWriter()
-			log.Printf("integration (%s): rejected pick for undelivered entry %q", src, reID)
-			return fmt.Errorf("pick rejected: entry %q was not delivered to channel %q", reID, src)
-		}
 	}
 	if text == "" || !hb.allow(now) {
 		if ev.cardAction {

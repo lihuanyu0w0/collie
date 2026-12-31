@@ -35,6 +35,20 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	dec.UseNumber()
 	_ = dec.Decode(&payload)
 
+	if s.sup != nil && s.sup.integrations != nil {
+		policyKind := resolveWebhookPolicyKind(src, r, payload)
+		if err := s.sup.integrations.DisabledError(policyKind); err != nil {
+			writeIntegrationPolicyError(w, err)
+			return
+		}
+		if policyKind == feishuKind {
+			if err := s.sup.integrations.DisabledError("lark"); err != nil {
+				writeIntegrationPolicyError(w, err)
+				return
+			}
+		}
+	}
+
 	// Feishu/Lark URL verification handshake.
 	if payload["type"] == "url_verification" {
 		writeJSON(w, 200, map[string]any{"challenge": payload["challenge"]})
@@ -66,6 +80,20 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		res["duplicate"] = true
 	}
 	writeJSON(w, 202, res)
+}
+
+func resolveWebhookPolicyKind(src string, r *http.Request, payload map[string]any) string {
+	s := strings.ToLower(strings.TrimSpace(src))
+	switch {
+	case s == feishuKind || s == "lark":
+		return feishuKind
+	case payload["type"] == "url_verification" || (payload["header"] != nil && payload["event"] != nil):
+		return feishuKind
+	case s == githubKind || (r != nil && r.Header.Get("X-GitHub-Event") != ""):
+		return githubKind
+	default:
+		return s
+	}
 }
 
 func str(v any) string {

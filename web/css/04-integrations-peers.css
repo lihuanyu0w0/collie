@@ -393,6 +393,15 @@ dialog.int-sheet .seg button {
   font: 11px var(--mono); background: var(--bg-3); color: var(--fg);
   padding: 1px 4px; border-radius: 4px;
 }
+.int-policy-note { margin-bottom: 10px; }
+.adv-block.is-policy-disabled { opacity: .66; }
+.adv-block.is-policy-disabled input:disabled,
+.adv-block.is-policy-disabled button:disabled { cursor: not-allowed; }
+.adv-policy-tag {
+  display: inline-flex; align-items: center;
+  font-size: 11px; color: var(--fg-3); background: var(--bg-3);
+  border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px;
+}
 
 .int-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
 .int-sec + .int-sec { padding-top: 12px; border-top: 1px solid var(--line); }

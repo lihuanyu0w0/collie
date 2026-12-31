@@ -1138,42 +1138,43 @@ func (t *TelegramAdapter) handleCallbackQuery(ctx context.Context, client *http.
 	chosenText := opts[idx-1]
 	t.sp.mu.Unlock()
 
-	// Answer immediately to dismiss Telegram's button loading spinner.
-	t.answerCallbackQuery(ctx, client, token, cq.ID, "Selected: "+clip(chosenText, 60))
-	t.recordInboundTime(t.now())
-
-	emitted := false
-	if liveCfg.Bidirectional && sink != nil {
-		chatType := "p2p"
-		if cq.Message.Chat.Type == "group" || cq.Message.Chat.Type == "supergroup" || cq.Message.Chat.Type == "channel" {
-			chatType = "group"
-		}
-		ev := HumanEvent{
-			Source:     telegramKind,
-			DedupKey:   dedupKey,
-			Thread:     mainThread,
-			From:       telegramKind,
-			Text:       chosenText,
-			ReEntryID:  entryID,
-			Pick:       true,
-			ChatID:     chatIDStr,
-			MessageID:  strconv.FormatInt(cq.Message.MessageID, 10),
-			ChatType:   chatType,
-			cardAction: true,
-		}
-		if err := sink.EmitHuman(ctx, ev); err != nil {
-			log.Printf("telegram emit callback pick: %s", scrubTelegramSecrets(err.Error(), token))
-		} else {
-			emitted = true
-		}
+	if !liveCfg.Bidirectional || sink == nil {
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "Action unavailable")
+		return false
 	}
 
-	// Remove buttons to prevent duplicate clicks and mark DB record resolved.
+	chatType := "p2p"
+	if cq.Message.Chat.Type == "group" || cq.Message.Chat.Type == "supergroup" || cq.Message.Chat.Type == "channel" {
+		chatType = "group"
+	}
+	ev := HumanEvent{
+		Source:     telegramKind,
+		DedupKey:   dedupKey,
+		Thread:     mainThread,
+		From:       telegramKind,
+		Text:       chosenText,
+		ReEntryID:  entryID,
+		Pick:       true,
+		ChatID:     chatIDStr,
+		MessageID:  strconv.FormatInt(cq.Message.MessageID, 10),
+		ChatType:   chatType,
+		cardAction: true,
+	}
+	if err := sink.EmitHuman(ctx, ev); err != nil {
+		log.Printf("telegram emit callback pick: %s", scrubTelegramSecrets(err.Error(), token))
+		t.answerCallbackQuery(ctx, client, token, cq.ID, "Failed to apply selection; please retry")
+		return false
+	}
+
+	t.recordInboundTime(t.now())
+	t.answerCallbackQuery(ctx, client, token, cq.ID, "Selected: "+clip(chosenText, 60))
+
+	// Remove buttons only after EmitHuman succeeds so failed callbacks stay retryable.
 	t.clearMessageReplyMarkup(ctx, client, token, chatIDStr, cq.Message.MessageID)
 	if t.mgr != nil && t.mgr.db != nil {
 		_, _ = markIntegrationMessageResolved(t.mgr.db, entryID, telegramKind)
 	}
-	return emitted
+	return true
 }
 
 func (t *TelegramAdapter) saveCursor(cur TelegramCursor) {
@@ -1705,8 +1706,15 @@ func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string
 				return err
 			}
 		}
+		var release func()
+		if ch.replyMarkup != nil && ch.entryID != "" {
+			release = t.mgr.BeginDelivery(ch.entryID, telegramKind)
+		}
 		mid, err := t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, ch.html, ch.plain, ch.replyMarkup)
 		if err != nil {
+			if release != nil {
+				release()
+			}
 			if errors.Is(err, ErrAuthFailed) {
 				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
 			}
@@ -1720,6 +1728,9 @@ func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string
 				ExternalID: mid,
 				CreatedAt:  now.Unix(),
 			})
+		}
+		if release != nil {
+			release()
 		}
 	}
 	t.dedup.markSent(fresh, now)

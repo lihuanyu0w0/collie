@@ -149,6 +149,7 @@ func syncResolvedPendingCards(mgr *IntegrationManager, beforePending, afterPendi
 		prefix = "已在网页端选择："
 	}
 	summary := prefix + clip(oneLine(rawText), 40)
+	summary, _ = redactOutboundSummaryIfLeaked("web:sync_resolved_summary", "", summary, rawText, mgr.secrets, mgr.masterToken())
 	sweptSet := make(map[string]bool, len(sweptPeerIDs))
 	for _, id := range sweptPeerIDs {
 		sweptSet[id] = true

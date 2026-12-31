@@ -291,6 +291,7 @@ type FeishuAdapter struct {
 	senderNames             map[string]feishuSenderCache
 
 	pairUntil    time.Time
+	pairCode     string
 	pairCaptured string
 }
 
@@ -404,10 +405,11 @@ func (f *FeishuAdapter) ownerDisplayName() string {
 }
 
 func (f *FeishuAdapter) ExtraView() map[string]any {
-	now := time.Now()
+	now := f.now()
 	f.mu.RLock()
 	active := !f.pairUntil.IsZero() && now.Before(f.pairUntil)
 	exp := f.pairUntil
+	code := f.pairCode
 	captured := f.pairCaptured
 	botName := f.botName
 	f.mu.RUnlock()
@@ -415,6 +417,9 @@ func (f *FeishuAdapter) ExtraView() map[string]any {
 	if active {
 		p["expires_at"] = exp
 		p["remaining_sec"] = int(exp.Sub(now).Seconds())
+		if code != "" {
+			p["code"] = code
+		}
 	}
 	if captured != "" {
 		p["captured_open_id"] = captured
@@ -432,33 +437,51 @@ func (f *FeishuAdapter) ExtraView() map[string]any {
 // StartPairing opens a temporary window during which the next private message
 // sent to the bot automatically binds the sender's OpenID to the allowlist.
 func (f *FeishuAdapter) StartPairing(d time.Duration) (time.Time, error) {
+	exp, _, err := f.startPairing(d, false)
+	return exp, err
+}
+
+// StartPairingWithCode opens a temporary pairing window gated by a one-time
+// short verification code that the owner must include in their private message
+// to prevent same-tenant hijacking.
+func (f *FeishuAdapter) StartPairingWithCode(d time.Duration) (time.Time, string, error) {
+	return f.startPairing(d, true)
+}
+
+func (f *FeishuAdapter) startPairing(d time.Duration, withCode bool) (time.Time, string, error) {
 	if d <= 0 {
 		d = feishuDefaultPairWindow
 	}
 	if f.mgr != nil {
 		v, ok := f.mgr.View(feishuKind)
 		if !ok || !v.Configured {
-			return time.Time{}, errors.New("请先填写并保存 App ID 与 App Secret")
+			return time.Time{}, "", errors.New("请先填写并保存 App ID 与 App Secret")
 		}
 		if !v.Enabled {
-			return time.Time{}, errors.New("请先开启「飞书机器人」开关并等待长连接在线")
+			return time.Time{}, "", errors.New("请先开启「飞书机器人」开关并等待长连接在线")
 		}
 	}
-	exp := time.Now().Add(d)
+	code := ""
+	if withCode {
+		code = generateFeishuPairCode()
+	}
+	exp := f.now().Add(d)
 	f.mu.Lock()
 	f.pairUntil = exp
+	f.pairCode = code
 	f.pairCaptured = ""
 	f.mu.Unlock()
 	if f.mgr != nil {
 		f.mgr.notifyChanged()
 	}
-	return exp, nil
+	return exp, code, nil
 }
 
 // StopPairing cancels an active pairing window.
 func (f *FeishuAdapter) StopPairing() {
 	f.mu.Lock()
 	f.pairUntil = time.Time{}
+	f.pairCode = ""
 	f.mu.Unlock()
 	if f.mgr != nil {
 		f.mgr.notifyChanged()

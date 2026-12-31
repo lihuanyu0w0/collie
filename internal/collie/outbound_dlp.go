@@ -8,35 +8,39 @@ import (
 
 // Unified outbound secret-leak prevention (DLP) bus.
 //
-// Every external outbound delivery path (IM replies/notices, feedback-group
-// replies, code-forge comments, local lark-cli fallback, generic webhooks, and
-// peer-to-peer messages) checks outbound text through detectOutboundSecretLeak
-// before leaving the local Hub. Matches are blocked with a structured audit log
+// Every external outbound delivery path (IM replies/notices, card PATCH
+// updates, feedback-group replies, code-forge comments, local lark-cli
+// fallback, generic webhooks, and peer-to-peer messages) checks outbound text
+// through detectOutboundSecretLeak before leaving the local Hub. Matches are
+// blocked (or redacted on card resolution updates) with a structured audit log
 // that never includes the plaintext secret or message payload.
 
+const outboundDLPRedactedSummary = "已在网页端处理（内容已安全脱敏）"
+
 type outboundSecretPattern struct {
-	label        string
-	re           *regexp.Regexp
-	extractBody  func(match string) string
-	alwaysStrict bool
+	label         string
+	re            *regexp.Regexp
+	extractBody   func(token string) string
+	alwaysStrict  bool
+	checkDocDummy bool
 }
 
 var outboundSecretLeakPatterns = []outboundSecretPattern{
 	{
 		label:        "私钥内容",
-		re:           regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
+		re:           regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`),
 		alwaysStrict: true,
 	},
 	{
 		label: "好狗友令牌",
-		re:    regexp.MustCompile(`\bclp_[A-Za-z0-9_-]{32,}\b`),
+		re:    regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(clp_[A-Za-z0-9_-]{32,})(?:[^A-Za-z0-9_-]|$)`),
 		extractBody: func(m string) string {
 			return strings.TrimPrefix(m, "clp_")
 		},
 	},
 	{
 		label: "GitHub 令牌",
-		re:    regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`),
+		re:    regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])((?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}))(?:[^A-Za-z0-9_-]|$)`),
 		extractBody: func(m string) string {
 			if _, body, ok := strings.Cut(m, "_"); ok {
 				return strings.TrimPrefix(body, "pat_")
@@ -46,14 +50,17 @@ var outboundSecretLeakPatterns = []outboundSecretPattern{
 	},
 	{
 		label: "GitLab 令牌",
-		re:    regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`),
+		re:    regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(glpat-[A-Za-z0-9_-]{20,})(?:[^A-Za-z0-9_-]|$)`),
 		extractBody: func(m string) string {
 			return strings.TrimPrefix(m, "glpat-")
 		},
 	},
 	{
+		// Matches both standalone "<bot_id>:<35-char-token>" and official Bot API
+		// URLs like "https://api.telegram.org/bot<bot_id>:<35-char-token>/sendMessage",
+		// including tokens that end with '-'.
 		label: "Telegram Bot 令牌",
-		re:    regexp.MustCompile(`\b\d{8,12}:[A-Za-z0-9_-]{35}\b`),
+		re:    regexp.MustCompile(`(?:\b|(?i:bot))(\d{8,12}:[A-Za-z0-9_-]{35})(?:[^A-Za-z0-9_-]|$)`),
 		extractBody: func(m string) string {
 			if _, body, ok := strings.Cut(m, ":"); ok {
 				return body
@@ -63,7 +70,7 @@ var outboundSecretLeakPatterns = []outboundSecretPattern{
 	},
 	{
 		label: "API 密钥",
-		re:    regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b`),
+		re:    regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])((?:sk-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}))(?:[^A-Za-z0-9_-]|$)`),
 		extractBody: func(m string) string {
 			switch {
 			case strings.HasPrefix(m, "sk-"):
@@ -81,23 +88,36 @@ var outboundSecretLeakPatterns = []outboundSecretPattern{
 		},
 	},
 	{
+		// Covers HTTP headers ("Authorization: Bearer ...") and JSON/JS objects
+		// ({"Authorization": "Bearer ..."}).
 		label: "Bearer 凭据",
-		re:    regexp.MustCompile(`(?i)\bAuthorization:\s*Bearer\s+[A-Za-z0-9._~+/=-]{20,}`),
-		extractBody: func(m string) string {
-			fields := strings.Fields(m)
-			if len(fields) == 0 {
-				return m
-			}
-			return fields[len(fields)-1]
-		},
+		re:    regexp.MustCompile(`(?i)\bAuthorization["']?\s*:\s*["']?Bearer\s+([A-Za-z0-9._~+/=-]{20,})`),
+	},
+	{
+		// URL userinfo credentials such as https://user:pass@host or socks5://u:p@host.
+		label:         "URL 凭据",
+		re:            regexp.MustCompile(`(?i)\b(?:https?|socks5h?|ftp|postgres(?:ql)?|mysql|redis|amqp|mongodb(?:\+srv)?)://[^/\s:@<>]{1,64}:([^/\s@<>]{4,128})@[^\s/]+`),
+		checkDocDummy: true,
+	},
+	{
+		// High-confidence credential query parameters in URLs (?token=..., &api_key=..., etc.).
+		label:         "URL 令牌参数",
+		re:            regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|auth_token|client_secret|private_token|bot_token|token)=([A-Za-z0-9._~%+-]{12,})(?:[&#\s"')]|$)`),
+		checkDocDummy: true,
 	},
 }
 
 // isLowDiversityPlaceholderBody reports whether a matched credential body is an
-// obvious repeated-character redaction/placeholder (e.g., "xxxxxxxxxxxxxxxxxxxx"
-// or "00000000000000000000") so documentation examples do not false-positive.
+// obvious repeated-character redaction/placeholder (e.g., "xxxxxxxxxxxxxxxxxxxx",
+// "00000000000000000000", or "****") so documentation examples do not false-positive.
 func isLowDiversityPlaceholderBody(body string) bool {
 	s := strings.TrimSpace(body)
+	if len(s) < 4 {
+		return false
+	}
+	if strings.Trim(s, "*xX0._-") == "" {
+		return true
+	}
 	if len(s) < 10 {
 		return false
 	}
@@ -117,6 +137,22 @@ func isLowDiversityPlaceholderBody(body string) bool {
 	return len(seen) <= 2
 }
 
+func isDocDummySecret(body string) bool {
+	low := strings.ToLower(strings.TrimSpace(body))
+	switch low {
+	case "password", "passwd", "secret", "changeme", "example",
+		"your_password", "your-password", "your_token", "your-token",
+		"your_api_key", "your-api-key", "placeholder", "replace_me", "replace-me":
+		return true
+	}
+	return strings.Contains(low, "placeholder") ||
+		strings.Contains(low, "your_token") ||
+		strings.Contains(low, "your-token") ||
+		strings.Contains(low, "your_api_key") ||
+		strings.Contains(low, "your-api-key") ||
+		strings.Contains(low, "example_token")
+}
+
 // detectOutboundSecretLeak inspects text for registered local credentials, the
 // Hub master token, or high-confidence secret patterns. It returns a neutral
 // human-readable category label and true when outbound delivery must be blocked.
@@ -131,22 +167,54 @@ func detectOutboundSecretLeak(text string, secrets *SecretStore, masterToken str
 		return "Hub 访问令牌", true
 	}
 	for _, pat := range outboundSecretLeakPatterns {
-		matches := pat.re.FindAllString(text, -1)
-		for _, m := range matches {
+		for off := 0; off < len(text); {
+			loc := pat.re.FindStringSubmatchIndex(text[off:])
+			if loc == nil {
+				break
+			}
 			if pat.alwaysStrict {
 				return pat.label, true
 			}
-			body := m
+			token := text[off+loc[0] : off+loc[1]]
+			if len(loc) >= 4 && loc[2] >= 0 && loc[3] > loc[2] {
+				token = text[off+loc[2] : off+loc[3]]
+			}
+			body := token
 			if pat.extractBody != nil {
-				body = pat.extractBody(m)
+				body = pat.extractBody(token)
 			}
-			if isLowDiversityPlaceholderBody(body) {
-				continue
+			if !isLowDiversityPlaceholderBody(body) && (!pat.checkDocDummy || !isDocDummySecret(body)) {
+				return pat.label, true
 			}
-			return pat.label, true
+			advance := loc[1]
+			if len(loc) >= 4 && loc[3] > loc[0] {
+				advance = loc[3]
+			}
+			if advance <= 0 {
+				advance = 1
+			}
+			off += advance
 		}
 	}
 	return "", false
+}
+
+// redactOutboundSummaryIfLeaked returns a safe placeholder when summary (or
+// fullRawText before truncation) triggers DLP, logging metadata without secrets.
+func redactOutboundSummaryIfLeaked(channel, ref, summary, fullRawText string, secrets *SecretStore, masterToken string) (string, bool) {
+	if fullRawText != "" {
+		if label, leaked := detectOutboundSecretLeak(fullRawText, secrets, masterToken); leaked {
+			logOutboundDLPBlocked(channel, label, ref)
+			return outboundDLPRedactedSummary, true
+		}
+	}
+	if summary != "" {
+		if label, leaked := detectOutboundSecretLeak(summary, secrets, masterToken); leaked {
+			logOutboundDLPBlocked(channel, label, ref)
+			return outboundDLPRedactedSummary, true
+		}
+	}
+	return summary, false
 }
 
 // outboundDLPLogFn is a test seam for verifying audit logs without plaintext leakage.

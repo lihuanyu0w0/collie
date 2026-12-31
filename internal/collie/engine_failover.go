@@ -441,7 +441,7 @@ func (sp *Super) executeAutoFailureFallback(
 	}
 	if instant {
 		link := sp.resolveJumpLink(seenURL, "")
-		go sp.sendInstantReply(&eCopy, link, queuedInstant)
+		sp.startInstantReply(&eCopy, link, queuedInstant)
 	}
 	if mgr != nil && len(superseded) > 0 {
 		for _, sid := range superseded {

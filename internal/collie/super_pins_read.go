@@ -81,6 +81,8 @@ func (sp *Super) sendNotifications() {
 	link := sp.resolveJumpLink(seenURL, "")
 	localOnly := sp.integrations != nil && sp.integrations.IsLocalOnly()
 	feishuDisabled := sp.integrations != nil && sp.integrations.IsKindDisabled(feishuKind)
+	larkDisabled := feishuDisabled || (sp.integrations != nil && sp.integrations.IsKindDisabled("lark"))
+	webhookDisabled := localOnly || (sp.integrations != nil && sp.integrations.IsKindDisabled("webhook"))
 	if !localOnly && useFeishuWS && !feishuDisabled {
 		var pending []notice
 		for _, n := range notices {
@@ -93,7 +95,7 @@ func (sp *Super) sendNotifications() {
 				log.Printf("notify feishu ws: %v", err)
 			}
 		}
-	} else if !localOnly && toLark && !feishuDisabled {
+	} else if !localOnly && toLark && !larkDisabled {
 		var larkPending []notice
 		for _, n := range notices {
 			if n.targetChannel == "" || n.targetChannel == feishuKind {
@@ -109,7 +111,7 @@ func (sp *Super) sendNotifications() {
 	if !localOnly && sp.integrations != nil && sp.integrations.HasNoticeChannel() {
 		sp.integrations.SendNotices(context.Background(), notices, link)
 	}
-	if localOnly || url == "" {
+	if webhookDisabled || url == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

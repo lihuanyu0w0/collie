@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -616,6 +620,10 @@ func TestIntegrationPolicyLocalOnlyAndDisabledIntegrations(t *testing.T) {
 			{"feishu onboard", srv.superFeishuOnboardStart, http.MethodPost, "/api/super/integrations/feishu/onboard", "", `{}`},
 			{"wechat onboard", srv.superWeChatOnboardStart, http.MethodPost, "/api/super/integrations/wechat/onboard", "", `{}`},
 			{"notify test", srv.superTestNotify, http.MethodPost, "/api/super/notify/test", "", `{"url":"https://example.com/hook"}`},
+			{"patch settings notify_webhook", srv.superPatchSettings, http.MethodPatch, "/api/super/settings", "", `{"notify_webhook":"https://example.com/hook"}`},
+			{"patch settings notify_lark", srv.superPatchSettings, http.MethodPatch, "/api/super/settings", "", `{"notify_lark":true}`},
+			{"post settings notify_webhook", srv.superSaveSettings, http.MethodPost, "/api/super/settings", "", `{"settings":{"notify_webhook":"https://example.com/hook"}}`},
+			{"post settings notify_lark", srv.superSaveSettings, http.MethodPost, "/api/super/settings", "", `{"settings":{"notify_lark":true}}`},
 		}
 		for _, tc := range checks {
 			r := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
@@ -627,6 +635,46 @@ func TestIntegrationPolicyLocalOnlyAndDisabledIntegrations(t *testing.T) {
 			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "integration_disabled_by_policy") {
 				t.Fatalf("%s: expected 403 integration_disabled_by_policy, got %d %s", tc.name, w.Code, w.Body.String())
 			}
+		}
+
+		// Clearing webhook / disabling notify_lark remains allowed under policy.
+		clrReq := httptest.NewRequest(http.MethodPatch, "/api/super/settings", bytes.NewBufferString(`{"notify_webhook":"","notify_lark":false}`))
+		clrRec := httptest.NewRecorder()
+		srv.superPatchSettings(clrRec, clrReq)
+		if clrRec.Code != http.StatusOK {
+			t.Fatalf("clearing notify_webhook/notify_lark under policy status=%d body=%s", clrRec.Code, clrRec.Body.String())
+		}
+
+		// Inbound /hooks/{feishu,github} (and X-GitHub-Event header) return 403, while local /hooks/ci stays 202.
+		hookKey := srv.hookKey()
+		for _, tc := range []struct {
+			name   string
+			source string
+			header map[string]string
+			body   string
+		}{
+			{"feishu url_verification", "feishu", nil, `{"type":"url_verification","challenge":"ch_123"}`},
+			{"lark alias", "lark", nil, `{"type":"url_verification","challenge":"ch_456"}`},
+			{"github webhook", "github", map[string]string{"X-GitHub-Event": "issues"}, `{"action":"opened","issue":{"title":"bug"}}`},
+			{"github via custom path header", "custom", map[string]string{"X-GitHub-Event": "issues"}, `{"action":"opened","issue":{"title":"bug"}}`},
+		} {
+			hr := httptest.NewRequest(http.MethodPost, "/hooks/"+tc.source+"?key="+hookKey, bytes.NewBufferString(tc.body))
+			hr.SetPathValue("source", tc.source)
+			for k, v := range tc.header {
+				hr.Header.Set(k, v)
+			}
+			hw := httptest.NewRecorder()
+			srv.webhook(hw, hr)
+			if hw.Code != http.StatusForbidden || !strings.Contains(hw.Body.String(), "integration_disabled_by_policy") {
+				t.Fatalf("inbound hook %s: expected 403 integration_disabled_by_policy, got %d %s", tc.name, hw.Code, hw.Body.String())
+			}
+		}
+		ciReq := httptest.NewRequest(http.MethodPost, "/hooks/ci?key="+hookKey, bytes.NewBufferString(`{"text":"local build finished"}`))
+		ciReq.SetPathValue("source", "ci")
+		ciRec := httptest.NewRecorder()
+		srv.webhook(ciRec, ciReq)
+		if ciRec.Code != http.StatusAccepted {
+			t.Fatalf("local /hooks/ci under COLLIE_LOCAL_ONLY=1 status=%d body=%s, want 202", ciRec.Code, ciRec.Body.String())
 		}
 
 		// Outbound webhook notifications must also be suppressed in local-only mode.
@@ -690,4 +738,585 @@ func TestIntegrationPolicyLocalOnlyAndDisabledIntegrations(t *testing.T) {
 			t.Fatalf("disabled telegram save status=%d, want 403", w2.Code)
 		}
 	})
+
+	t.Run("COLLIE_DISABLED_INTEGRATIONS=feishu,webhook closes settings, notify test, runtime webhook, and hooks", func(t *testing.T) {
+		t.Setenv(collieLocalOnlyEnv, "")
+		t.Setenv(collieDisabledIntegrationsEnv, "feishu,webhook")
+
+		dir := t.TempDir()
+		srv := &Server{home: dir, token: "test-master-token-wh-feishu"}
+		sp, err := newSuper(srv, dir)
+		if err != nil {
+			t.Fatalf("newSuper: %v", err)
+		}
+		t.Cleanup(func() {
+			sp.closeReadDB()
+			if sp.db != nil {
+				_ = sp.db.Close()
+			}
+		})
+		srv.sup = sp
+
+		for _, tc := range []struct {
+			name    string
+			handler func(http.ResponseWriter, *http.Request)
+			method  string
+			path    string
+			body    string
+		}{
+			{"patch notify_webhook", srv.superPatchSettings, http.MethodPatch, "/api/super/settings", `{"notify_webhook":"https://example.com/hook"}`},
+			{"patch notify_lark", srv.superPatchSettings, http.MethodPatch, "/api/super/settings", `{"notify_lark":true}`},
+			{"test notify webhook", srv.superTestNotify, http.MethodPost, "/api/super/notify/test", `{"url":"https://example.com/hook"}`},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			rec := httptest.NewRecorder()
+			tc.handler(rec, req)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "integration_disabled_by_policy") {
+				t.Fatalf("%s: expected 403, got %d %s", tc.name, rec.Code, rec.Body.String())
+			}
+		}
+
+		hookKey := srv.hookKey()
+		for _, src := range []string{"feishu", "lark"} {
+			hr := httptest.NewRequest(http.MethodPost, "/hooks/"+src+"?key="+hookKey, bytes.NewBufferString(`{"type":"url_verification","challenge":"abc"}`))
+			hr.SetPathValue("source", src)
+			hw := httptest.NewRecorder()
+			srv.webhook(hw, hr)
+			if hw.Code != http.StatusForbidden {
+				t.Fatalf("/hooks/%s status=%d, want 403", src, hw.Code)
+			}
+		}
+		// Non-disabled github webhook remains allowed.
+		ghReq := httptest.NewRequest(http.MethodPost, "/hooks/github?key="+hookKey, bytes.NewBufferString(`{"text":"issue opened"}`))
+		ghReq.SetPathValue("source", "github")
+		ghRec := httptest.NewRecorder()
+		srv.webhook(ghRec, ghReq)
+		if ghRec.Code != http.StatusAccepted {
+			t.Fatalf("enabled /hooks/github status=%d, want 202", ghRec.Code)
+		}
+
+		// Runtime outbound webhook suppressed when webhook is in COLLIE_DISABLED_INTEGRATIONS.
+		var whHits atomic.Int32
+		whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			whHits.Add(1)
+			w.WriteHeader(200)
+		}))
+		t.Cleanup(whSrv.Close)
+		sp.mu.Lock()
+		sp.st.Settings.NotifyWebhook = whSrv.URL
+		sp.st.Settings.AlwaysNotify = true
+		sp.notifyAt = time.Now().Add(-time.Minute)
+		sp.notifyBuf = []notice{{entryID: "e_wh_dis_1", text: "blocked webhook"}}
+		sp.mu.Unlock()
+		sp.sendNotifications()
+		if whHits.Load() != 0 {
+			t.Fatalf("disabled webhook still fired (%d hits)", whHits.Load())
+		}
+	})
+}
+
+type slowDeliveryStubAdapter struct {
+	kind    string
+	gate    <-chan struct{}
+	failErr error
+}
+
+func (a *slowDeliveryStubAdapter) Kind() string { return a.kind }
+func (a *slowDeliveryStubAdapter) Run(ctx context.Context, _ IntegrationConfig, _ EventSink) error {
+	<-ctx.Done()
+	return nil
+}
+func (a *slowDeliveryStubAdapter) Health() IntegrationHealth {
+	return IntegrationHealth{State: HealthConnected}
+}
+func (a *slowDeliveryStubAdapter) Test(_ context.Context, _ IntegrationConfig) TestResult {
+	return TestResult{OK: true}
+}
+func (a *slowDeliveryStubAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
+	if a.gate != nil {
+		select {
+		case <-a.gate:
+		case <-ctx.Done():
+			return OutboundReceipt{}, ctx.Err()
+		}
+	}
+	if a.failErr != nil {
+		return OutboundReceipt{}, a.failErr
+	}
+	return OutboundReceipt{Kind: a.kind, ChatID: "chat-slow", ExternalID: "ext-" + e.ID}, nil
+}
+func (a *slowDeliveryStubAdapter) SyncResolved(_ context.Context, _ OutboundReceipt, _ string) error {
+	return nil
+}
+
+func TestEmitHumanInFlightDeliveryProofRaceAndFailedSendFailClosed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("immediate callback waits for in-flight SendReply and succeeds", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		db, err := openDB(filepath.Join(dir, "herd.db"))
+		if err != nil {
+			t.Fatalf("openDB: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		sec, _ := openSecretStore(dir)
+		st := &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}}
+		sp := &Super{db: db, st: st, secrets: sec, subs: map[chan struct{}]bool{}}
+		mgr := newIntegrationManager(sp, db, sec)
+		sp.integrations = mgr
+
+		gate := make(chan struct{})
+		stub := &slowDeliveryStubAdapter{kind: feishuKind, gate: gate}
+		mgr.Register(stub)
+		mgr.mu.Lock()
+		mgr.records[feishuKind] = IntegrationRecord{Kind: feishuKind, Enabled: true}
+		mgr.mu.Unlock()
+
+		entry, _, _, _, err := sp.postReplyWithRemind(
+			mainThread, "是否继续发布？", "", "", []string{"继续", "取消"},
+			false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, approvalScope{},
+		)
+		if err != nil {
+			t.Fatalf("postReplyWithRemind: %v", err)
+		}
+		sp.startInstantReply(entry, "", false)
+
+		sink := &managerSink{mgr: mgr, kind: feishuKind}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- sink.EmitHuman(context.Background(), HumanEvent{
+				Source:     feishuKind,
+				DedupKey:   "cb_inflight_ok",
+				Thread:     mainThread,
+				From:       feishuKind,
+				Text:       "继续",
+				ReEntryID:  entry.ID,
+				Pick:       true,
+				cardAction: true,
+			})
+		}()
+
+		time.Sleep(40 * time.Millisecond)
+		close(gate)
+		if err := <-errCh; err != nil {
+			t.Fatalf("EmitHuman during in-flight delivery failed: %v", err)
+		}
+	})
+
+	t.Run("failed in-flight SendReply still fails closed", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		db, err := openDB(filepath.Join(dir, "herd.db"))
+		if err != nil {
+			t.Fatalf("openDB: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		sec, _ := openSecretStore(dir)
+		st := &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}}
+		sp := &Super{db: db, st: st, secrets: sec, subs: map[chan struct{}]bool{}}
+		mgr := newIntegrationManager(sp, db, sec)
+		sp.integrations = mgr
+
+		gate := make(chan struct{})
+		stub := &slowDeliveryStubAdapter{kind: feishuKind, gate: gate, failErr: errors.New("simulated network error")}
+		mgr.Register(stub)
+		mgr.mu.Lock()
+		mgr.records[feishuKind] = IntegrationRecord{Kind: feishuKind, Enabled: true}
+		mgr.mu.Unlock()
+
+		entry, _, _, _, err := sp.postReplyWithRemind(
+			mainThread, "是否继续？", "", "", []string{"继续", "取消"},
+			false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, approvalScope{},
+		)
+		if err != nil {
+			t.Fatalf("postReplyWithRemind: %v", err)
+		}
+		sp.startInstantReply(entry, "", false)
+
+		sink := &managerSink{mgr: mgr, kind: feishuKind}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- sink.EmitHuman(context.Background(), HumanEvent{
+				Source:     feishuKind,
+				DedupKey:   "cb_inflight_fail",
+				Thread:     mainThread,
+				From:       feishuKind,
+				Text:       "继续",
+				ReEntryID:  entry.ID,
+				Pick:       true,
+				cardAction: true,
+			})
+		}()
+
+		time.Sleep(40 * time.Millisecond)
+		close(gate)
+		if err := <-errCh; err == nil {
+			t.Fatal("expected EmitHuman to fail closed when in-flight SendReply failed")
+		}
+	})
+}
+
+func TestEmitHumanDeliveryProofStrictlyBoundToSinkKind(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, _ := openSecretStore(dir)
+	st := &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}}
+	sp := &Super{db: db, st: st, secrets: sec, subs: map[chan struct{}]bool{}}
+	mgr := newIntegrationManager(sp, db, sec)
+	sp.integrations = mgr
+
+	entry, _, _, _, err := sp.postReplyWithRemind(
+		mainThread, "是否发布？", "", "", []string{"发布", "取消"},
+		false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, approvalScope{},
+	)
+	if err != nil {
+		t.Fatalf("postReplyWithRemind: %v", err)
+	}
+	if err := saveIntegrationMessage(db, IntegrationMessage{
+		EntryID: entry.ID, Kind: feishuKind, ChatID: "oc_fs", ExternalID: "om_fs_1", CreatedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage: %v", err)
+	}
+
+	// WeChat sink spoofing ev.Source=feishuKind must be rejected.
+	wxSink := &managerSink{mgr: mgr, kind: wechatKind}
+	if err := wxSink.EmitHuman(context.Background(), HumanEvent{
+		Source:     feishuKind,
+		DedupKey:   "spoof_src_1",
+		Thread:     mainThread,
+		From:       feishuKind,
+		Text:       "发布",
+		ReEntryID:  entry.ID,
+		Pick:       true,
+		cardAction: true,
+	}); err == nil || !strings.Contains(err.Error(), "does not match adapter channel") {
+		t.Fatalf("expected source mismatch rejection, got err=%v", err)
+	}
+
+	// WeChat sink omitting ev.Source must query wechatKind (not feishuKind) and fail closed.
+	if err := wxSink.EmitHuman(context.Background(), HumanEvent{
+		Source:     "",
+		DedupKey:   "spoof_src_2",
+		Thread:     mainThread,
+		From:       wechatKind,
+		Text:       "发布",
+		ReEntryID:  entry.ID,
+		Pick:       true,
+		cardAction: true,
+	}); err == nil || !strings.Contains(err.Error(), "not delivered to channel") {
+		t.Fatalf("expected undelivered channel rejection for empty ev.Source, got err=%v", err)
+	}
+}
+
+func TestTelegramCallbackFailurePreservesButtonsAndSkipsResolved(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, _ := openSecretStore(dir)
+	st := &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}}
+	sp := &Super{db: db, st: st, secrets: sec, subs: map[chan struct{}]bool{}}
+	mgr := newIntegrationManager(sp, db, sec)
+	sp.integrations = mgr
+	tg := newTelegramAdapter(sp, mgr)
+	mgr.Register(tg)
+
+	entry, _, _, _, err := sp.postReplyWithRemind(
+		mainThread, "选择策略", "", "", []string{"方案 A", "方案 B"},
+		false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, approvalScope{},
+	)
+	if err != nil {
+		t.Fatalf("postReplyWithRemind: %v", err)
+	}
+	// Intentionally do NOT persist a telegram integration_messages record so EmitHuman rejects.
+	var mu sync.Mutex
+	var answerTexts []string
+	var editMarkupCalls int
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			answerTexts = append(answerTexts, body.Text)
+		case strings.HasSuffix(r.URL.Path, "/editMessageReplyMarkup"):
+			editMarkupCalls++
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+	}))
+	t.Cleanup(tgSrv.Close)
+
+	tg.apiBaseURL = tgSrv.URL
+	tgCfg := TelegramConfig{ChatID: "10001", AllowedUserIDs: []int64{42}, Bidirectional: true}
+	markup := buildTelegramOptionsMarkup(entry.ID, []string{"方案 A", "方案 B"})
+	tgSink := &managerSink{mgr: mgr, kind: telegramKind}
+
+	emitted := tg.handleCallbackQuery(context.Background(), tgSrv.Client(), "123:tok", tgCfg, 999, telegramUpdate{
+		UpdateID: 200,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:   "cb_fail_1",
+			From: &telegramUser{ID: 42},
+			Data: markup.InlineKeyboard[0][0].CallbackData,
+			Message: &telegramMessage{
+				MessageID: 777,
+				Chat:      telegramChat{ID: 10001, Type: "private"},
+			},
+		},
+	}, tgSink)
+	if emitted {
+		t.Fatal("expected handleCallbackQuery to return false when EmitHuman fails")
+	}
+
+	mu.Lock()
+	answers := append([]string(nil), answerTexts...)
+	edits := editMarkupCalls
+	mu.Unlock()
+	if edits != 0 {
+		t.Fatalf("expected inline buttons to be preserved on EmitHuman error, got %d editMessageReplyMarkup calls", edits)
+	}
+	if len(answers) != 1 || strings.HasPrefix(answers[0], "Selected:") || !strings.Contains(answers[0], "Failed") {
+		t.Fatalf("unexpected answerCallbackQuery texts: %+v", answers)
+	}
+}
+
+func TestFeishuPairingAtomicRaceCancelExpiryAndCode(t *testing.T) {
+	t.Parallel()
+
+	newEnv := func(t *testing.T) (*FeishuAdapter, *recordingEventSink) {
+		t.Helper()
+		dir := t.TempDir()
+		db, err := openDB(filepath.Join(dir, "herd.db"))
+		if err != nil {
+			t.Fatalf("openDB: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		sec, _ := openSecretStore(dir)
+		sp := &Super{
+			db:      db,
+			st:      &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}},
+			secrets: sec,
+			subs:    map[chan struct{}]bool{},
+		}
+		mgr := newIntegrationManager(sp, db, sec)
+		fa := newFeishuAdapter(sp, mgr)
+		mgr.Register(fa)
+		fa.mu.Lock()
+		fa.activeCfg = FeishuConfig{AppID: "cli_pair_test"}
+		fa.mu.Unlock()
+		return fa, &recordingEventSink{}
+	}
+
+	mkDM := func(evID, msgID, openID, text string) *larkim.P2MessageReceiveV1 {
+		return &larkim.P2MessageReceiveV1{
+			EventV2Base: &larkev.EventV2Base{Header: &larkev.EventHeader{EventID: evID}},
+			Event: &larkim.P2MessageReceiveV1Data{
+				Sender: &larkim.EventSender{SenderId: &larkim.UserId{OpenId: strPtr(openID)}},
+				Message: &larkim.EventMessage{
+					MessageId:   strPtr(msgID),
+					ChatId:      strPtr("oc_p2p_" + openID),
+					ChatType:    strPtr("p2p"),
+					MessageType: strPtr("text"),
+					Content:     strPtr(`{"text":"` + text + `"}`),
+				},
+			},
+		}
+	}
+
+	t.Run("concurrent P2P messages bind strictly one OpenID", func(t *testing.T) {
+		t.Parallel()
+		fa, sink := newEnv(t)
+		fa.mu.Lock()
+		fa.pairUntil = time.Now().Add(feishuDefaultPairWindow)
+		fa.mu.Unlock()
+
+		const racers = 16
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(racers)
+		for i := 0; i < racers; i++ {
+			id := fmt.Sprintf("ou_racer_%02d", i)
+			evID := fmt.Sprintf("evt_race_%02d", i)
+			msgID := fmt.Sprintf("om_race_%02d", i)
+			go func() {
+				defer wg.Done()
+				<-start
+				_ = fa.handleMessageReceive(context.Background(), mkDM(evID, msgID, id, "hi"), sink)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		fa.mu.RLock()
+		allow := append([]string(nil), fa.activeCfg.AllowOpenIDs...)
+		captured := fa.pairCaptured
+		fa.mu.RUnlock()
+		if len(allow) != 1 || captured == "" || allow[0] != captured {
+			t.Fatalf("expected strictly 1 captured OpenID, got allow=%v captured=%q", allow, captured)
+		}
+		if got := len(sink.humanEvents()); got != 0 {
+			t.Fatalf("pairing race must not emit normal chat events for losers/winner, got %d", got)
+		}
+	})
+
+	t.Run("cancelled or expired pairing window rejects binding", func(t *testing.T) {
+		t.Parallel()
+		fa, sink := newEnv(t)
+		now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+		fa.nowFn = func() time.Time { return now }
+		fa.mu.Lock()
+		fa.pairUntil = now.Add(2 * time.Minute)
+		fa.mu.Unlock()
+
+		fa.StopPairing()
+		_ = fa.handleMessageReceive(context.Background(), mkDM("evt_c1", "om_c1", "ou_after_cancel", "hi"), sink)
+		fa.mu.RLock()
+		if len(fa.activeCfg.AllowOpenIDs) != 0 {
+			fa.mu.RUnlock()
+			t.Fatalf("cancelled pairing window bound %v", fa.activeCfg.AllowOpenIDs)
+		}
+		fa.mu.RUnlock()
+
+		fa.mu.Lock()
+		fa.pairUntil = now.Add(2 * time.Minute)
+		fa.mu.Unlock()
+		now = now.Add(3 * time.Minute) // expired
+		_ = fa.handleMessageReceive(context.Background(), mkDM("evt_e1", "om_e1", "ou_after_exp", "hi"), sink)
+		fa.mu.RLock()
+		if len(fa.activeCfg.AllowOpenIDs) != 0 {
+			fa.mu.RUnlock()
+			t.Fatalf("expired pairing window bound %v", fa.activeCfg.AllowOpenIDs)
+		}
+		fa.mu.RUnlock()
+	})
+
+	t.Run("optional one-time pairing code blocks wrong code and accepts matching code", func(t *testing.T) {
+		t.Parallel()
+		fa, sink := newEnv(t)
+		fa.mu.Lock()
+		fa.pairUntil = time.Now().Add(feishuDefaultPairWindow)
+		fa.pairCode = "AB34XY"
+		fa.mu.Unlock()
+
+		_ = fa.handleMessageReceive(context.Background(), mkDM("evt_code_bad", "om_code_bad", "ou_hijacker", "hello"), sink)
+		fa.mu.RLock()
+		if len(fa.activeCfg.AllowOpenIDs) != 0 {
+			fa.mu.RUnlock()
+			t.Fatalf("hijacker without code bound %v", fa.activeCfg.AllowOpenIDs)
+		}
+		fa.mu.RUnlock()
+
+		_ = fa.handleMessageReceive(context.Background(), mkDM("evt_code_ok", "om_code_ok", "ou_owner_code", "pair ab34xy"), sink)
+		fa.mu.RLock()
+		allow := append([]string(nil), fa.activeCfg.AllowOpenIDs...)
+		codeLeft := fa.pairCode
+		fa.mu.RUnlock()
+		if len(allow) != 1 || allow[0] != "ou_owner_code" || codeLeft != "" {
+			t.Fatalf("expected owner bound & pairCode cleared, got allow=%v code=%q", allow, codeLeft)
+		}
+	})
+}
+
+func TestWeChatOnboardConcurrentStartAndCloseReturnsImmediately(t *testing.T) {
+	t.Parallel()
+
+	var fetchStarted atomic.Int32
+	var pollStarted atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "get_bot_qrcode"):
+			if fetchStarted.Add(1)%2 == 0 {
+				// Half of concurrent Start calls stall in fetchBotQRCode until cancelled by Close().
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"ret":0,"qrcode":"qr_concurrent","qrcode_img_content":"https://ilinkai.weixin.qq.com/qr/c"}`))
+		case strings.Contains(r.URL.Path, "get_qrcode_status"):
+			pollStarted.Add(1)
+			// Simulate long-poll hang that must abort immediately on Close().
+			<-r.Context().Done()
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, _ := openSecretStore(dir)
+	sp := &Super{
+		dir:     dir,
+		s:       &Server{home: dir, node: true},
+		db:      db,
+		st:      &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}},
+		secrets: sec,
+		subs:    map[chan struct{}]bool{},
+	}
+	mgr := newIntegrationManager(sp, db, sec)
+	ob := newWeChatOnboarder(sp, mgr)
+	ob.baseURLOverride = srv.URL
+	ob.httpClient = srv.Client()
+	ob.pollInterval = 10 * time.Millisecond
+
+	const callers = 6
+	var startWG sync.WaitGroup
+	startWG.Add(callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer startWG.Done()
+			_, _ = ob.Start(context.Background(), WeChatOnboardStartRequest{})
+		}()
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if fetchStarted.Load() >= 2 && pollStarted.Load() >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	closeStart := time.Now()
+	ob.Close()
+	if elapsed := time.Since(closeStart); elapsed > 2*time.Second {
+		t.Fatalf("ob.Close() took %v, expected immediate return", elapsed)
+	}
+
+	doneStarts := make(chan struct{})
+	go func() {
+		startWG.Wait()
+		close(doneStarts)
+	}()
+	select {
+	case <-doneStarts:
+	case <-time.After(2 * time.Second):
+		t.Fatal("concurrent Start() callers did not abort after Close()")
+	}
+
+	if st := ob.Status(); st.State != wechatOnboardStateIdle {
+		t.Fatalf("status after Close = %q, want idle", st.State)
+	}
+	if _, err := ob.Start(context.Background(), WeChatOnboardStartRequest{}); err == nil {
+		t.Fatal("Start after Close must fail")
+	}
 }

@@ -29,7 +29,7 @@ func (s *Server) superSettings(w http.ResponseWriter, r *http.Request) {
 
 // superLark says whom the hub's local lark-cli fallback would write to.
 func (s *Server) superLark(w http.ResponseWriter, r *http.Request) {
-	if s.sup != nil && s.sup.integrations != nil && (s.sup.integrations.IsLocalOnly() || s.sup.integrations.IsKindDisabled(feishuKind)) {
+	if s.sup != nil && s.sup.integrations != nil && (s.sup.integrations.IsLocalOnly() || s.sup.integrations.IsKindDisabled(feishuKind) || s.sup.integrations.IsKindDisabled("lark")) {
 		writeJSON(w, 200, map[string]any{"ready": false, "who": "", "problem": "disabled by deployment policy"})
 		return
 	}
@@ -291,6 +291,40 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 	var restartIfDown bool
 	sp.mu.Lock()
 	prev := sp.st.Settings
+	if sp.integrations != nil {
+		if patch.fields["notify_webhook"] {
+			nextHook := strings.TrimSpace(patch.values.NotifyWebhook)
+			if nextHook != "" && (mode == patchSettings || nextHook != strings.TrimSpace(prev.NotifyWebhook)) {
+				if sp.integrations.IsLocalOnly() {
+					sp.mu.Unlock()
+					writeIntegrationPolicyError(w, fmt.Errorf("outbound webhook notifications are disabled by %s=1 policy", collieLocalOnlyEnv))
+					return
+				}
+				if err := sp.integrations.DisabledError("webhook"); err != nil {
+					sp.mu.Unlock()
+					writeIntegrationPolicyError(w, err)
+					return
+				}
+			}
+		}
+		if patch.fields["notify_lark"] && patch.values.NotifyLark && (mode == patchSettings || !prev.NotifyLark) {
+			if sp.integrations.IsLocalOnly() {
+				sp.mu.Unlock()
+				writeIntegrationPolicyError(w, fmt.Errorf("lark fallback notifications are disabled by %s=1 policy", collieLocalOnlyEnv))
+				return
+			}
+			if err := sp.integrations.DisabledError(feishuKind); err != nil {
+				sp.mu.Unlock()
+				writeIntegrationPolicyError(w, err)
+				return
+			}
+			if err := sp.integrations.DisabledError("lark"); err != nil {
+				sp.mu.Unlock()
+				writeIntegrationPolicyError(w, err)
+				return
+			}
+		}
+	}
 	ns := patch.merge(prev)
 	if mode != legacyPatchUIPrefs && (len(patch.fields) > 0 || patch.clearFallback || patch.resetUIPrefs) {
 		s.normalizeMergedSettings(&ns, prev)
