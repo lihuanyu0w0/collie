@@ -94,8 +94,13 @@ assert.ok(
 //     the clamped phone rect), and phones always take the JS clamp path.
 assert.match(
   cssSrc,
-  /\.chp-pop:is\(:popover-open, \.chp-fallback-open\)\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column;/,
-  "open Plan B pop must be a flex column",
+  /\.chp-pop\s*\{[^}]*flex-direction:\s*column;/,
+  "base Plan B pop must keep flex-direction: column across exit transitions",
+);
+assert.match(
+  cssSrc,
+  /\.chp-pop:is\(:popover-open, \.chp-fallback-open\)\s*\{[^}]*display:\s*flex;/,
+  "open Plan B pop must use display: flex",
 );
 assert.match(
   cssSrc,
