@@ -179,11 +179,12 @@ type ForgeCommentTarget struct {
 
 // ForgeCommentResult describes a posted comment returned by ForgeCommenter.
 type ForgeCommentResult struct {
-	Provider  string `json:"provider"`
-	Repo      string `json:"repo"`
-	Number    int    `json:"number"`
-	CommentID string `json:"comment_id,omitempty"`
-	URL       string `json:"url,omitempty"`
+	Provider  string    `json:"provider"`
+	Repo      string    `json:"repo"`
+	Number    int       `json:"number"`
+	CommentID string    `json:"comment_id,omitempty"`
+	URL       string    `json:"url,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
 }
 
 // ForgeCommenter is optionally implemented by ForgeProvider implementations
@@ -221,18 +222,21 @@ type ForgeCursor struct {
 }
 
 type ForgeItem struct {
-	DedupKey   string    `json:"dedup_key"`
-	Kind       string    `json:"kind"`
-	Repo       string    `json:"repo"`
-	Number     int       `json:"number,omitempty"`
-	Tag        string    `json:"tag,omitempty"`
-	Title      string    `json:"title"`
-	Body       string    `json:"body,omitempty"`
-	Author     string    `json:"author,omitempty"`
-	AuthorBot  bool      `json:"author_bot,omitempty"`
-	Conclusion string    `json:"conclusion,omitempty"`
-	URL        string    `json:"url,omitempty"`
-	At         time.Time `json:"at"`
+	DedupKey    string    `json:"dedup_key"`
+	Kind        string    `json:"kind"`
+	Repo        string    `json:"repo"`
+	Number      int       `json:"number,omitempty"`
+	CommentID   string    `json:"comment_id,omitempty"`
+	NotifReason string    `json:"notif_reason,omitempty"`
+	FromNotif   bool      `json:"from_notif,omitempty"`
+	Tag         string    `json:"tag,omitempty"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body,omitempty"`
+	Author      string    `json:"author,omitempty"`
+	AuthorBot   bool      `json:"author_bot,omitempty"`
+	Conclusion  string    `json:"conclusion,omitempty"`
+	URL         string    `json:"url,omitempty"`
+	At          time.Time `json:"at"`
 }
 
 // HumanEvent represents a trusted human message or card action from an external
@@ -399,11 +403,12 @@ type IntegrationManager struct {
 	mu      sync.Mutex
 	baseCtx context.Context
 	started bool
-	items   map[string]*managedIntegration
-	records map[string]IntegrationRecord
-	buckets map[string]*tokenBucket
-	wg      sync.WaitGroup
-	stopCh  chan struct{}
+	items        map[string]*managedIntegration
+	records      map[string]IntegrationRecord
+	buckets      map[string]*tokenBucket
+	selfComments *forgeSelfCommentTracker
+	wg           sync.WaitGroup
+	stopCh       chan struct{}
 
 	// Tunables (overridden in tests for fast deterministic runs).
 	backoffSchedule      []time.Duration
@@ -437,6 +442,7 @@ func newIntegrationManager(sp *Super, db *sql.DB, secrets *SecretStore) *Integra
 		items:                map[string]*managedIntegration{},
 		records:              map[string]IntegrationRecord{},
 		buckets:              map[string]*tokenBucket{},
+		selfComments:         newForgeSelfCommentTracker(forgeSelfCommentTTL, forgeSelfCommentMaxEntries),
 		backoffSchedule:      defaultBackoffSchedule,
 		backoffJitter:        0.25,
 		stableReset:          2 * time.Minute,
@@ -455,6 +461,43 @@ func (m *IntegrationManager) now() time.Time {
 		return m.nowFn()
 	}
 	return time.Now()
+}
+
+func (m *IntegrationManager) recordSelfForgeCommentAt(provider, repo string, number int, commentID string, commentAt, now time.Time) {
+	if m == nil || m.selfComments == nil {
+		return
+	}
+	if now.IsZero() {
+		now = m.now()
+	}
+	m.selfComments.Record(provider, repo, number, commentID, commentAt, now)
+}
+
+func (m *IntegrationManager) isSelfForgeCommentDirect(provider, repo string, number int, commentID string) bool {
+	if m == nil || m.selfComments == nil {
+		return false
+	}
+	return m.selfComments.MatchDirect(provider, repo, number, commentID, m.now())
+}
+
+func (m *IntegrationManager) isSelfForgeCommentDirectAt(provider, repo string, number int, commentID string, now time.Time) bool {
+	if m == nil || m.selfComments == nil {
+		return false
+	}
+	if now.IsZero() {
+		now = m.now()
+	}
+	return m.selfComments.MatchDirect(provider, repo, number, commentID, now)
+}
+
+func (m *IntegrationManager) isSelfForgeCommentNotificationAt(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time) bool {
+	if m == nil || m.selfComments == nil {
+		return false
+	}
+	if now.IsZero() {
+		now = m.now()
+	}
+	return m.selfComments.MatchNotification(provider, repo, number, commentID, notifReason, notifAt, now)
 }
 
 func (m *IntegrationManager) Register(adapter Integration) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -549,4 +550,466 @@ func TestGitHubGHAuthCircuitBreakHalfOpenAutoRecovery(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("expected HealthError -> half-open HealthConnected recovery (seenError=%v, health=%+v, attempts=%d)", seenError, mgr.Health("github"), attempts.Load())
+}
+
+func TestExtractGitHubIssueCommentID(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		url  string
+		want string
+	}{
+		{"https://api.github.com/repos/octodev/collie/issues/comments/2847391042", "2847391042"},
+		{"https://gh.example.com/api/v3/repos/octodev/collie/issues/comments/99?foo=1", "99"},
+		{"https://github.com/octodev/collie/pull/42#issuecomment-2847391042", "2847391042"},
+		{"https://github.com/octodev/collie/issues/42#issuecomment-12345?x=1", "12345"},
+		{"https://api.github.com/repos/octodev/collie/pulls/comments/2847391042", ""},
+		{"https://api.github.com/repos/octodev/collie/pulls/42", ""},
+		{"https://api.github.com/repos/octodev/collie/issues/42", ""},
+		{"https://api.github.com/repos/octodev/collie/issues/comments/2847391042/reactions", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := extractGitHubIssueCommentID(tc.url); got != tc.want {
+			t.Errorf("extractGitHubIssueCommentID(%q) = %q, want %q", tc.url, got, tc.want)
+		}
+	}
+}
+
+func TestForgeSelfCommentTrackerTTLAndRingBound(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 31, 4, 0, 0, 0, time.UTC)
+	tr := newForgeSelfCommentTracker(10*time.Minute, 3)
+
+	// Invalid/empty keys must never be stored.
+	tr.Record("github", "octodev/collie", 42, "", base, base)
+	tr.Record("github", "octodev/collie", 0, "100", base, base)
+	if tr.MatchDirect("github", "octodev/collie", 42, "", base) {
+		t.Fatal("empty comment_id must never match")
+	}
+
+	// Ring eviction keeps newest 3 entries; case-insensitive repo matches.
+	tr.Record("github", "OctoDev/Collie", 42, "101", base, base)
+	tr.Record("github", "octodev/collie", 42, "102", base.Add(time.Second), base.Add(time.Second))
+	tr.Record("github", "octodev/collie", 42, "103", base.Add(2*time.Second), base.Add(2*time.Second))
+	tr.Record("github", "octodev/collie", 42, "104", base.Add(3*time.Second), base.Add(3*time.Second))
+
+	if tr.MatchDirect("github", "octodev/collie", 42, "101", base.Add(4*time.Second)) {
+		t.Fatal("oldest comment 101 should have been evicted from bounded ring")
+	}
+	if !tr.MatchDirect("github", "octodev/collie", 42, "102", base.Add(4*time.Second)) ||
+		!tr.MatchDirect("github", "OCTODEV/COLLIE", 42, "104", base.Add(4*time.Second)) {
+		t.Fatal("retained comments 102 and 104 should match case-insensitively")
+	}
+
+	// Notification match: comment reason within skew matches, non-comment reason or later timestamp does NOT.
+	if !tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(5*time.Second), base.Add(time.Minute)) {
+		t.Fatal("matching notification within skew should be absorbed")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "review_requested", base.Add(4*time.Second), base.Add(time.Minute)) {
+		t.Fatal("review_requested notification must never be swallowed")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "state_change", base.Add(4*time.Second), base.Add(time.Minute)) {
+		t.Fatal("state_change notification must never be swallowed")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "104", "comment", base.Add(30*time.Second), base.Add(time.Minute)) {
+		t.Fatal("later notification timestamp (e.g. subsequent commit/update) must never be swallowed")
+	}
+	if tr.MatchNotification("github", "octodev/collie", 42, "105", "comment", base.Add(4*time.Second), base.Add(time.Minute)) {
+		t.Fatal("different comment_id must never be swallowed")
+	}
+
+	// TTL expiry drops entry.
+	afterTTL := base.Add(11 * time.Minute)
+	if tr.MatchDirect("github", "octodev/collie", 42, "104", afterTTL) {
+		t.Fatal("expired comment should not match after TTL")
+	}
+}
+
+func TestGitHubSelfCommentEchoPollerAbsorbsOwnAndKeepsOthers(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 31, 4, 0, 0, 0, time.UTC)
+	var curNow atomic.Int64
+	curNow.Store(base.UnixNano())
+
+	var phase atomic.Int32 // 0=prime, 1=self-echo, 2=others-follow-up
+	var pollStageSeen atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			_, _ = w.Write([]byte(`{"login":"octodev"}`))
+		case "/user/repos":
+			_, _ = w.Write([]byte(`[{"full_name":"octodev/collie"}]`))
+		case "/repos/octodev/collie/issues/42/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{
+				"id": 9001001,
+				"html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9001001",
+				"created_at": %q,
+				"updated_at": %q
+			}`, base.Add(10*time.Second).Format(time.RFC3339), base.Add(10*time.Second).Format(time.RFC3339))))
+		case "/notifications":
+			w.Header().Set("X-Poll-Interval", "1")
+			p := phase.Load()
+			switch p {
+			case 0:
+				_, _ = w.Write([]byte(`[]`))
+			case 1:
+				pollStageSeen.Store(1)
+				// Real GitHub self-echo: /notifications has NO author field, reason="comment",
+				// latest_comment_url points to our exact comment 9001001, updated_at is +1s after created_at.
+				_, _ = w.Write([]byte(fmt.Sprintf(`[
+					{
+						"id": "notif-42",
+						"reason": "comment",
+						"updated_at": %q,
+						"repository": {"full_name": "octodev/collie"},
+						"subject": {
+							"title": "Harden approval checks",
+							"url": "https://api.github.com/repos/octodev/collie/pulls/42",
+							"latest_comment_url": "https://api.github.com/repos/octodev/collie/issues/comments/9001001",
+							"type": "PullRequest"
+						}
+					}
+				]`, base.Add(11*time.Second).Format(time.RFC3339))))
+			case 2:
+				pollStageSeen.Store(2)
+				// Follow-up events from others MUST NEVER be swallowed:
+				// 1) New comment 9001002 posted even in the exact same second (+11s)
+				// 2) review_requested even while latest_comment_url still references 9001001
+				// 3) Later thread touch (+35s) even while latest_comment_url still references 9001001
+				_, _ = w.Write([]byte(fmt.Sprintf(`[
+					{
+						"id": "notif-42-newcomment",
+						"reason": "comment",
+						"updated_at": %q,
+						"repository": {"full_name": "octodev/collie"},
+						"subject": {
+							"title": "Harden approval checks",
+							"url": "https://api.github.com/repos/octodev/collie/pulls/42",
+							"latest_comment_url": "https://api.github.com/repos/octodev/collie/issues/comments/9001002",
+							"type": "PullRequest"
+						}
+					},
+					{
+						"id": "notif-42-review",
+						"reason": "review_requested",
+						"updated_at": %q,
+						"repository": {"full_name": "octodev/collie"},
+						"subject": {
+							"title": "Harden approval checks",
+							"url": "https://api.github.com/repos/octodev/collie/pulls/42",
+							"latest_comment_url": "https://api.github.com/repos/octodev/collie/issues/comments/9001001",
+							"type": "PullRequest"
+						}
+					},
+					{
+						"id": "notif-42-later-update",
+						"reason": "comment",
+						"updated_at": %q,
+						"repository": {"full_name": "octodev/collie"},
+						"subject": {
+							"title": "Harden approval checks",
+							"url": "https://api.github.com/repos/octodev/collie/pulls/42",
+							"latest_comment_url": "https://api.github.com/repos/octodev/collie/issues/comments/9001001",
+							"type": "PullRequest"
+						}
+					}
+				]`,
+					base.Add(11*time.Second).Format(time.RFC3339),
+					base.Add(12*time.Second).Format(time.RFC3339),
+					base.Add(35*time.Second).Format(time.RFC3339),
+				)))
+			}
+		case "/repos/octodev/collie/events":
+			p := phase.Load()
+			switch p {
+			case 1:
+				// Repo IssueCommentEvent echoing comment 9001001 under a non-self actor
+				// (verifies comment_id echo filter works independently of selfUser).
+				_, _ = w.Write([]byte(fmt.Sprintf(`[
+					{
+						"id": "evt-echo-9001001",
+						"type": "IssueCommentEvent",
+						"created_at": %q,
+						"actor": {"login": "relay-account", "type": "User"},
+						"payload": {
+							"action": "created",
+							"issue": {"number": 42, "title": "Harden approval checks", "pull_request": {}, "html_url": "https://github.com/octodev/collie/pull/42"},
+							"comment": {"id": 9001001, "body": "Thanks for the review!", "html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9001001"}
+						}
+					}
+				]`, base.Add(10*time.Second).Format(time.RFC3339))))
+			case 2:
+				// New commit push (PullRequestEvent synchronize) right after our comment MUST pass through!
+				_, _ = w.Write([]byte(fmt.Sprintf(`[
+					{
+						"id": "evt-commit-sync-42",
+						"type": "PullRequestEvent",
+						"created_at": %q,
+						"actor": {"login": "contributor1", "type": "User"},
+						"payload": {
+							"action": "synchronize",
+							"pull_request": {"number": 42, "title": "Harden approval checks", "html_url": "https://github.com/octodev/collie/pull/42"}
+						}
+					}
+				]`, base.Add(12*time.Second).Format(time.RFC3339))))
+			default:
+				_, _ = w.Write([]byte(`[]`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prov := newGitHubProvider()
+	prov.baseURL = srv.URL
+	prov.httpClient = srv.Client()
+	prov.ghTokenFn = func(ctx context.Context) (string, error) { return "gh_tok_echo_test_123456", nil }
+
+	sp, mgr, adapter, _ := newTestForgeEnv(t, prov)
+	mgr.nowFn = func() time.Time { return time.Unix(0, curNow.Load()).UTC() }
+	adapter.nowFn = nil // share mgr.nowFn
+
+	enabled := true
+	if _, err := mgr.Save("github", SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"auth_mode":"gh","watch_mentions":true,"repos":["octodev/collie"],"events":{"pr":true,"issue":true,"ci":false},"handle_mode":"advise","configured":true}`),
+	}); err != nil {
+		t.Fatalf("Save github: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr.Start(ctx)
+	defer mgr.Stop(time.Second)
+
+	waitUntil(t, 3*time.Second, "github primed and connected", func() bool {
+		return mgr.Health("github").State == HealthConnected && parseForgeCursor(mgr.Cursor("github")).Initialized
+	})
+
+	// Post our own confirmed comment at base+10s.
+	curNow.Store(base.Add(10 * time.Second).UnixNano())
+	res, err := adapter.PostComment(ctx, ForgeCommentTarget{Repo: "octodev/collie", Number: 42}, "Thanks for the review!")
+	if err != nil {
+		t.Fatalf("PostComment: %v", err)
+	}
+	if res.CommentID != "9001001" || !res.CreatedAt.Equal(base.Add(10*time.Second)) {
+		t.Fatalf("unexpected PostComment result: %+v", res)
+	}
+
+	// Advance clock by 60s and serve the self-comment echo poll (phase 1).
+	curNow.Store(base.Add(70 * time.Second).UnixNano())
+	phase.Store(1)
+	waitUntil(t, 3*time.Second, "phase 1 self-echo poll observed", func() bool {
+		if pollStageSeen.Load() < 1 {
+			return false
+		}
+		var n int
+		_ = sp.db.QueryRow(`SELECT COUNT(*) FROM integration_dedup WHERE source = 'github' AND dedup_key LIKE 'gh:notif:notif-42:%'`).Scan(&n)
+		return n == 1
+	})
+	// Give poll loop a brief tick to settle any emissions; there MUST be 0 triggers.
+	time.Sleep(40 * time.Millisecond)
+	sp.mu.Lock()
+	gotPhase1 := len(sp.st.Triggers)
+	sp.mu.Unlock()
+	if gotPhase1 != 0 {
+		t.Fatalf("expected 0 triggers after self-comment echo poll, got %d", gotPhase1)
+	}
+
+	// Read-only SamplePull must also hide the self-comment echo without writing extra dedup rows.
+	var dedupBefore int
+	_ = sp.db.QueryRow(`SELECT COUNT(*) FROM integration_dedup`).Scan(&dedupBefore)
+	samples, err := adapter.SamplePull(ctx, mgr.ConfigSnapshot("github"), 5)
+	if err != nil {
+		t.Fatalf("SamplePull: %v", err)
+	}
+	if len(samples) != 0 {
+		t.Fatalf("expected SamplePull to filter self-comment echo, got %+v", samples)
+	}
+	var dedupAfter int
+	_ = sp.db.QueryRow(`SELECT COUNT(*) FROM integration_dedup`).Scan(&dedupAfter)
+	if dedupAfter != dedupBefore {
+		t.Fatalf("SamplePull mutated integration_dedup: before=%d after=%d", dedupBefore, dedupAfter)
+	}
+
+	// Switch to phase 2: other users' new comment, review_requested, later thread update,
+	// and new commit push MUST ALL be delivered as triggers.
+	curNow.Store(base.Add(130 * time.Second).UnixNano())
+	phase.Store(2)
+	waitUntil(t, 3*time.Second, "phase 2 genuine events delivered", func() bool {
+		sp.mu.Lock()
+		n := len(sp.st.Triggers)
+		sp.mu.Unlock()
+		return n >= 4
+	})
+
+	sp.mu.Lock()
+	keys := make(map[string]bool, len(sp.st.Triggers))
+	for _, tr := range sp.st.Triggers {
+		keys[tr.Key] = true
+	}
+	sp.mu.Unlock()
+
+	for _, wantKey := range []string{
+		"gh:notif:notif-42-newcomment:" + base.Add(11*time.Second).Format(time.RFC3339),
+		"gh:notif:notif-42-review:" + base.Add(12*time.Second).Format(time.RFC3339),
+		"gh:notif:notif-42-later-update:" + base.Add(35*time.Second).Format(time.RFC3339),
+		"gh:evt:evt-commit-sync-42",
+	} {
+		if !keys[wantKey] {
+			t.Fatalf("expected genuine trigger %q to pass through, got keys=%v", wantKey, keys)
+		}
+	}
+}
+
+func TestGitHubSelfCommentEchoWebhookAndCrossRouterPaneForgeComment(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/octodev/collie/issues/42/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{
+				"id": 9002001,
+				"html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9002001",
+				"created_at": %q
+			}`, now.Format(time.RFC3339))))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	hub := newTestPeerHub(t, "gh-webhook-echo")
+	prov := newGitHubProvider()
+	prov.baseURL = ghSrv.URL
+	prov.httpClient = ghSrv.Client()
+	prov.ghTokenFn = func(ctx context.Context) (string, error) { return "gh_tok_webhook_test_123", nil }
+	hub.sup.integrations.Register(newGitForgeAdapter(hub.sup, hub.sup.integrations, prov))
+	enabled := false
+	if _, err := hub.sup.integrations.Save("github", SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"auth_mode":"gh","watch_mentions":true,"configured":true}`),
+	}); err != nil {
+		t.Fatalf("Save github: %v", err)
+	}
+
+	// End-to-end Fix 1 + Fix 2: old router pane wA6F:p1 drafts forge_comment card,
+	// router switches to wA7B:p1, human approves, new router pane posts comment via HTTP API.
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA6F:p1", "claude", "sess-old", now)
+	hub.sup.st.Workers["wk-1"] = &Worker{
+		ID: "w1", Name: "wk-1", Kind: "codex", Thread: mainThread,
+		PaneID: "wB1C:p2", Session: "sess-wk", Status: workerStatusWorking,
+	}
+	hub.sup.mu.Unlock()
+
+	entryID, _ := createReplyApprovalCard(t, hub, map[string]any{
+		"text":            "Post PR #42 comment?",
+		"pane":            "wA6F:p1",
+		"options":         []string{"Post", "Cancel"},
+		"approval_action": approvalActionForgeComment,
+		"approval_target": "github:octodev/collie#42",
+	})
+	actRec := activateReplyApprovalCard(t, hub, entryID, "Post")
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("wA7B:p1", "codex", "sess-new", now.Add(time.Second))
+	hub.sup.mu.Unlock()
+
+	// Worker pane trying to post with router's token is rejected (403) and does not burn token.
+	if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/integrations/github/comment", map[string]any{
+		"thread":  "github:octodev/collie#42",
+		"body":    "Ship it!",
+		"confirm": actRec.Token,
+	}, map[string]string{headerColliePaneID: "wB1C:p2"}); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("worker pane forge comment expected 403, got %d %s", r.StatusCode, b)
+	}
+
+	// New active router pane wA7B:p1 posts successfully and records self-comment 9002001.
+	rPost, bPost := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/integrations/github/comment", map[string]any{
+		"thread":  "github:octodev/collie#42",
+		"body":    "Ship it!",
+		"confirm": actRec.Token,
+	}, map[string]string{headerColliePaneID: "wA7B:p1"})
+	if rPost.StatusCode != http.StatusOK || !strings.Contains(string(bPost), `"comment_id":"9002001"`) {
+		t.Fatalf("active new router pane forge comment expected 200 with comment_id 9002001, got %d %s", rPost.StatusCode, bPost)
+	}
+
+	sendWebhook := func(event, delivery string, payload map[string]any) (*http.Response, []byte) {
+		t.Helper()
+		return doOwnerReqWithHeaders(t, hub, "POST", "/hooks/github", payload, map[string]string{
+			"X-GitHub-Event":    event,
+			"X-GitHub-Delivery": delivery,
+		})
+	}
+
+	// 1) Webhook echoing our exact created comment 9002001 -> silently absorbed, 0 triggers added.
+	hub.sup.mu.Lock()
+	baseTrigs := len(hub.sup.st.Triggers)
+	hub.sup.mu.Unlock()
+
+	rEcho, bEcho := sendWebhook("issue_comment", "deliv-echo-1", map[string]any{
+		"action":     "created",
+		"repository": map[string]any{"full_name": "octodev/collie"},
+		"issue":      map[string]any{"number": 42, "title": "PR 42"},
+		"comment":    map[string]any{"id": 9002001, "body": "Ship it!", "html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9002001"},
+		"sender":     map[string]any{"login": "octodev"},
+	})
+	if rEcho.StatusCode != http.StatusAccepted || !strings.Contains(string(bEcho), `"ignored":"self_comment_echo"`) {
+		t.Fatalf("self-comment webhook expected 202 ignored=self_comment_echo, got %d %s", rEcho.StatusCode, bEcho)
+	}
+	hub.sup.mu.Lock()
+	afterEchoTrigs := len(hub.sup.st.Triggers)
+	hub.sup.mu.Unlock()
+	if afterEchoTrigs != baseTrigs {
+		t.Fatalf("self-comment webhook must not ingest trigger: before=%d after=%d", baseTrigs, afterEchoTrigs)
+	}
+
+	// 2) Someone else's new comment 9002002 right after -> MUST be ingested!
+	if r, b := sendWebhook("issue_comment", "deliv-other-2", map[string]any{
+		"action":     "created",
+		"repository": map[string]any{"full_name": "octodev/collie"},
+		"issue":      map[string]any{"number": 42, "title": "PR 42"},
+		"comment":    map[string]any{"id": 9002002, "body": "One more tweak", "html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9002002"},
+		"sender":     map[string]any{"login": "reviewer2"},
+	}); r.StatusCode != http.StatusAccepted || strings.Contains(string(b), `"ignored"`) || !strings.Contains(string(b), `"trigger"`) {
+		t.Fatalf("other comment webhook expected trigger ingestion, got %d %s", r.StatusCode, b)
+	}
+
+	// 3) Edit action on 9002001 -> NOT swallowed (only action=created is self-echo).
+	if r, b := sendWebhook("issue_comment", "deliv-edit-3", map[string]any{
+		"action":     "edited",
+		"repository": map[string]any{"full_name": "octodev/collie"},
+		"issue":      map[string]any{"number": 42, "title": "PR 42"},
+		"comment":    map[string]any{"id": 9002001, "body": "Edited", "html_url": "https://github.com/octodev/collie/pull/42#issuecomment-9002001"},
+		"sender":     map[string]any{"login": "maintainer"},
+	}); r.StatusCode != http.StatusAccepted || strings.Contains(string(b), `"ignored"`) || !strings.Contains(string(b), `"trigger"`) {
+		t.Fatalf("edited comment webhook expected trigger ingestion, got %d %s", r.StatusCode, b)
+	}
+
+	// 4) New commit push (pull_request synchronize) right after -> MUST be ingested!
+	if r, b := sendWebhook("pull_request", "deliv-sync-4", map[string]any{
+		"action":       "synchronize",
+		"repository":   map[string]any{"full_name": "octodev/collie"},
+		"pull_request": map[string]any{"number": 42, "title": "PR 42", "html_url": "https://github.com/octodev/collie/pull/42"},
+		"sender":       map[string]any{"login": "contributor1"},
+	}); r.StatusCode != http.StatusAccepted || strings.Contains(string(b), `"ignored"`) || !strings.Contains(string(b), `"trigger"`) {
+		t.Fatalf("pull_request synchronize webhook expected trigger ingestion, got %d %s", r.StatusCode, b)
+	}
+
+	// 5) Same comment_id on a different PR #43 -> MUST NOT be swallowed!
+	if r, b := sendWebhook("issue_comment", "deliv-otherpr-5", map[string]any{
+		"action":     "created",
+		"repository": map[string]any{"full_name": "octodev/collie"},
+		"issue":      map[string]any{"number": 43, "title": "PR 43"},
+		"comment":    map[string]any{"id": 9002001, "body": "Different PR", "html_url": "https://github.com/octodev/collie/pull/43#issuecomment-9002001"},
+		"sender":     map[string]any{"login": "reviewer2"},
+	}); r.StatusCode != http.StatusAccepted || strings.Contains(string(b), `"ignored"`) || !strings.Contains(string(b), `"trigger"`) {
+		t.Fatalf("different PR webhook expected trigger ingestion, got %d %s", r.StatusCode, b)
+	}
 }

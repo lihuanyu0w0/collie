@@ -24,7 +24,215 @@ const (
 	forgeMinPollInterval     = 30 * time.Second
 	forgeMaxPollInterval     = time.Hour
 	forgeDefaultSampleLimit  = 3
+
+	forgeSelfCommentTTL            = 30 * time.Minute
+	forgeSelfCommentMaxEntries     = 256
+	forgeSelfCommentNotifSkewExact = 10 * time.Second
+	forgeSelfCommentNotifSkewLocal = 15 * time.Second
 )
+
+type forgeSelfCommentKey struct {
+	Provider  string
+	Repo      string
+	Number    int
+	CommentID string
+}
+
+type forgeSelfCommentEntry struct {
+	Key       forgeSelfCommentKey
+	CommentAt time.Time // provider server-side comment creation time (optional)
+	PostedAt  time.Time // Hub wall clock when PostComment succeeded
+}
+
+// forgeSelfCommentTracker records recently posted outbound forge comments in a
+// bounded TTL ring so subsequent GitHub/GitForge poll notifications, repo
+// events, and webhooks echoing the exact same comment_id are silently absorbed
+// without waking the router, while any newer comment or non-comment update by
+// others passes through untouched.
+type forgeSelfCommentTracker struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	maxSize int
+	order   []forgeSelfCommentKey
+	entries map[forgeSelfCommentKey]forgeSelfCommentEntry
+}
+
+func newForgeSelfCommentTracker(ttl time.Duration, maxSize int) *forgeSelfCommentTracker {
+	if ttl <= 0 {
+		ttl = forgeSelfCommentTTL
+	}
+	if maxSize <= 0 {
+		maxSize = forgeSelfCommentMaxEntries
+	}
+	return &forgeSelfCommentTracker{
+		ttl:     ttl,
+		maxSize: maxSize,
+		entries: make(map[forgeSelfCommentKey]forgeSelfCommentEntry),
+	}
+}
+
+func makeForgeSelfCommentKey(provider, repo string, number int, commentID string) (forgeSelfCommentKey, bool) {
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	normRepo := strings.ToLower(normalizeForgeRepo(repo))
+	cid := strings.TrimSpace(commentID)
+	if prov == "" || normRepo == "" || number <= 0 || cid == "" {
+		return forgeSelfCommentKey{}, false
+	}
+	return forgeSelfCommentKey{
+		Provider:  prov,
+		Repo:      normRepo,
+		Number:    number,
+		CommentID: cid,
+	}, true
+}
+
+func isSelfCommentEchoNotifReason(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "", "comment", "author", "subscribed", "participating", "mention":
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *forgeSelfCommentTracker) pruneLocked(now time.Time) {
+	if len(t.order) == 0 {
+		return
+	}
+	ttl := t.ttl
+	if ttl <= 0 {
+		ttl = forgeSelfCommentTTL
+	}
+	kept := t.order[:0]
+	for _, k := range t.order {
+		ent, ok := t.entries[k]
+		if !ok {
+			continue
+		}
+		if now.Sub(ent.PostedAt) > ttl {
+			delete(t.entries, k)
+			continue
+		}
+		kept = append(kept, k)
+	}
+	clear(t.order[len(kept):])
+	t.order = kept
+}
+
+func (t *forgeSelfCommentTracker) Record(provider, repo string, number int, commentID string, commentAt, now time.Time) {
+	if t == nil {
+		return
+	}
+	key, ok := makeForgeSelfCommentKey(provider, repo, number, commentID)
+	if !ok {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if !commentAt.IsZero() {
+		commentAt = commentAt.UTC()
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	if t.entries == nil {
+		t.entries = make(map[forgeSelfCommentKey]forgeSelfCommentEntry)
+	}
+	if _, exists := t.entries[key]; exists {
+		for i, k := range t.order {
+			if k == key {
+				t.order = append(t.order[:i], t.order[i+1:]...)
+				break
+			}
+		}
+	}
+	t.entries[key] = forgeSelfCommentEntry{
+		Key:       key,
+		CommentAt: commentAt,
+		PostedAt:  now.UTC(),
+	}
+	t.order = append(t.order, key)
+	maxSize := t.maxSize
+	if maxSize <= 0 {
+		maxSize = forgeSelfCommentMaxEntries
+	}
+	for len(t.order) > maxSize {
+		evict := t.order[0]
+		t.order[0] = forgeSelfCommentKey{}
+		t.order = t.order[1:]
+		delete(t.entries, evict)
+	}
+}
+
+func (t *forgeSelfCommentTracker) lookupLocked(key forgeSelfCommentKey, now time.Time) (forgeSelfCommentEntry, bool) {
+	if len(t.entries) == 0 {
+		return forgeSelfCommentEntry{}, false
+	}
+	ent, ok := t.entries[key]
+	if !ok {
+		return forgeSelfCommentEntry{}, false
+	}
+	ttl := t.ttl
+	if ttl <= 0 {
+		ttl = forgeSelfCommentTTL
+	}
+	if now.Sub(ent.PostedAt) > ttl {
+		delete(t.entries, key)
+		return forgeSelfCommentEntry{}, false
+	}
+	return ent, true
+}
+
+func (t *forgeSelfCommentTracker) MatchDirect(provider, repo string, number int, commentID string, now time.Time) bool {
+	if t == nil {
+		return false
+	}
+	key, ok := makeForgeSelfCommentKey(provider, repo, number, commentID)
+	if !ok {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, found := t.lookupLocked(key, now)
+	return found
+}
+
+func (t *forgeSelfCommentTracker) MatchNotification(provider, repo string, number int, commentID, notifReason string, notifAt, now time.Time) bool {
+	if t == nil || !isSelfCommentEchoNotifReason(notifReason) {
+		return false
+	}
+	key, ok := makeForgeSelfCommentKey(provider, repo, number, commentID)
+	if !ok {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	t.mu.Lock()
+	ent, found := t.lookupLocked(key, now)
+	t.mu.Unlock()
+	if !found {
+		return false
+	}
+	if !notifAt.IsZero() {
+		if !ent.CommentAt.IsZero() {
+			delta := notifAt.UTC().Sub(ent.CommentAt)
+			if delta > forgeSelfCommentNotifSkewExact || delta < -forgeSelfCommentNotifSkewExact {
+				return false
+			}
+		} else if !ent.PostedAt.IsZero() {
+			delta := notifAt.UTC().Sub(ent.PostedAt)
+			if delta > forgeSelfCommentNotifSkewLocal || delta < -forgeSelfCommentNotifSkewLocal {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // ForgeProviderMeta lets a ForgeProvider supply store UI metadata, terminology
 // (PR vs MR), auth options, and configuration checks for GitForgeAdapter.
@@ -64,13 +272,15 @@ func newGitForgeAdapter(sp *Super, mgr *IntegrationManager, provider ForgeProvid
 		mgr:             mgr,
 		provider:        provider,
 		minPollInterval: forgeMinPollInterval,
-		nowFn:           time.Now,
 	}
 }
 
 func (g *GitForgeAdapter) now() time.Time {
 	if g.nowFn != nil {
 		return g.nowFn()
+	}
+	if g.mgr != nil {
+		return g.mgr.now()
 	}
 	return time.Now()
 }
@@ -475,6 +685,14 @@ func (g *GitForgeAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 
 		maxAt := cursor.Watermark
 		for _, item := range filtered {
+			if g.isSelfCommentEcho(item) {
+				if key := g.itemDedupKey(item); key != "" && g.mgr != nil {
+					_, _ = dedupInsert(g.mgr.db, g.Kind(), key, g.now())
+				}
+				log.Printf("gitforge %s: absorbed self-comment echo repo=%s #%d comment_id=%s key=%s",
+					g.Kind(), item.Repo, item.Number, item.CommentID, item.DedupKey)
+				continue
+			}
 			if item.At.After(maxAt) {
 				maxAt = item.At
 			}
@@ -575,7 +793,7 @@ func (g *GitForgeAdapter) SamplePull(ctx context.Context, cfg IntegrationConfig,
 	if err != nil {
 		return nil, err
 	}
-	filtered := filterForgeItems(rawItems, fc, selfUser, time.Time{}, false)
+	filtered := g.dropSelfCommentEchoes(filterForgeItems(rawItems, fc, selfUser, time.Time{}, false))
 	sort.SliceStable(filtered, func(i, j int) bool {
 		return filtered[i].At.After(filtered[j].At)
 	})
@@ -612,7 +830,7 @@ func (g *GitForgeAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 			Message:   cleanAuthError(serr),
 		}
 	}
-	filtered := filterForgeItems(rawItems, fc, selfUser, time.Time{}, false)
+	filtered := g.dropSelfCommentEchoes(filterForgeItems(rawItems, fc, selfUser, time.Time{}, false))
 	sort.SliceStable(filtered, func(i, j int) bool {
 		return filtered[i].At.After(filtered[j].At)
 	})
@@ -734,9 +952,42 @@ func (g *GitForgeAdapter) PostComment(ctx context.Context, target ForgeCommentTa
 	if err != nil {
 		return ForgeCommentResult{}, errors.New(g.mgr.redact(cleanAuthError(err)))
 	}
+	g.mgr.recordSelfForgeCommentAt(g.Kind(), repo, target.Number, res.CommentID, res.CreatedAt, g.now())
 	g.mgr.recordActivity(g.Kind())
 	log.Printf("gitforge %s: confirmed comment posted repo=%s #%d id=%s", g.Kind(), repo, target.Number, res.CommentID)
 	return res, nil
+}
+
+func (g *GitForgeAdapter) itemDedupKey(it ForgeItem) string {
+	dedup := strings.TrimSpace(it.DedupKey)
+	if dedup == "" {
+		dedup = fmt.Sprintf("%s:%s:%s#%d:%d", g.Kind(), normalizeEventKind(it.Kind), it.Repo, it.Number, it.At.Unix())
+	}
+	return dedup
+}
+
+func (g *GitForgeAdapter) isSelfCommentEcho(it ForgeItem) bool {
+	if g == nil || g.mgr == nil || strings.TrimSpace(it.CommentID) == "" || it.Number <= 0 {
+		return false
+	}
+	if it.FromNotif {
+		return g.mgr.isSelfForgeCommentNotificationAt(g.Kind(), it.Repo, it.Number, it.CommentID, it.NotifReason, it.At, g.now())
+	}
+	return g.mgr.isSelfForgeCommentDirectAt(g.Kind(), it.Repo, it.Number, it.CommentID, g.now())
+}
+
+func (g *GitForgeAdapter) dropSelfCommentEchoes(items []ForgeItem) []ForgeItem {
+	if len(items) == 0 || g == nil || g.mgr == nil {
+		return items
+	}
+	out := make([]ForgeItem, 0, len(items))
+	for _, it := range items {
+		if g.isSelfCommentEcho(it) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 func (g *GitForgeAdapter) activeSubscribers(thread string) []string {
@@ -799,9 +1050,14 @@ func (g *GitForgeAdapter) describeAction(mode string, it ForgeItem) string {
 }
 
 func (g *GitForgeAdapter) emitItem(ctx context.Context, fc ForgeConfig, it ForgeItem, sink EventSink) (bool, error) {
-	dedup := strings.TrimSpace(it.DedupKey)
-	if dedup == "" {
-		dedup = fmt.Sprintf("%s:%s:%s#%d:%d", g.Kind(), normalizeEventKind(it.Kind), it.Repo, it.Number, it.At.Unix())
+	dedup := g.itemDedupKey(it)
+	if g.isSelfCommentEcho(it) {
+		if dedup != "" && g.mgr != nil {
+			_, _ = dedupInsert(g.mgr.db, g.Kind(), dedup, g.now())
+		}
+		log.Printf("gitforge %s: absorbed self-comment echo repo=%s #%d comment_id=%s key=%s",
+			g.Kind(), it.Repo, it.Number, it.CommentID, dedup)
+		return false, nil
 	}
 	thread := g.threadID(it)
 	from := strings.TrimSpace(it.Author)

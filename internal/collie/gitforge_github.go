@@ -425,13 +425,24 @@ func (p *GitHubProvider) PostComment(ctx context.Context, cfg ForgeConfig, targe
 		return ForgeCommentResult{}, err
 	}
 	var parsed struct {
-		ID      int64  `json:"id"`
-		HTMLURL string `json:"html_url"`
+		ID        int64  `json:"id"`
+		HTMLURL   string `json:"html_url"`
+		CreatedAt string `json:"created_at"`
+		UpdatedAt string `json:"updated_at"`
 	}
 	_ = json.Unmarshal(res.Body, &parsed)
 	cid := ""
 	if parsed.ID > 0 {
 		cid = strconv.FormatInt(parsed.ID, 10)
+	}
+	if cid == "" {
+		cid = extractGitHubIssueCommentID(parsed.HTMLURL)
+	}
+	var createdAt time.Time
+	if ts := strings.TrimSpace(firstNonEmpty(parsed.CreatedAt, parsed.UpdatedAt)); ts != "" {
+		if t, err := time.Parse(time.RFC3339, ts); err == nil {
+			createdAt = t.UTC()
+		}
 	}
 	return ForgeCommentResult{
 		Provider:  githubKind,
@@ -439,6 +450,7 @@ func (p *GitHubProvider) PostComment(ctx context.Context, cfg ForgeConfig, targe
 		Number:    target.Number,
 		CommentID: cid,
 		URL:       strings.TrimSpace(parsed.HTMLURL),
+		CreatedAt: createdAt,
 	}, nil
 }
 
@@ -625,9 +637,10 @@ func parseGitHubNotifications(raw []byte) []ForgeItem {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
 		Subject struct {
-			Title string `json:"title"`
-			URL   string `json:"url"`
-			Type  string `json:"type"`
+			Title            string `json:"title"`
+			URL              string `json:"url"`
+			LatestCommentURL string `json:"latest_comment_url"`
+			Type             string `json:"type"`
 		} `json:"subject"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
@@ -660,14 +673,17 @@ func parseGitHubNotifications(raw []byte) []ForgeItem {
 		}
 		tag := ghReasonTag(n.Reason, kind)
 		out = append(out, ForgeItem{
-			DedupKey: fmt.Sprintf("gh:notif:%s:%s", n.ID, n.UpdatedAt),
-			Kind:     kind,
-			Repo:     repo,
-			Number:   num,
-			Tag:      tag,
-			Title:    strings.TrimSpace(n.Subject.Title),
-			URL:      webURL,
-			At:       at,
+			DedupKey:    fmt.Sprintf("gh:notif:%s:%s", n.ID, n.UpdatedAt),
+			Kind:        kind,
+			Repo:        repo,
+			Number:      num,
+			CommentID:   extractGitHubIssueCommentID(n.Subject.LatestCommentURL),
+			NotifReason: strings.ToLower(strings.TrimSpace(n.Reason)),
+			FromNotif:   true,
+			Tag:         tag,
+			Title:       strings.TrimSpace(n.Subject.Title),
+			URL:         webURL,
+			At:          at,
 		})
 	}
 	return out
@@ -704,7 +720,9 @@ func parseGitHubRepoEvents(repo string, raw []byte) []ForgeItem {
 		} `json:"actor"`
 		Payload map[string]any `json:"payload"`
 	}
-	if json.Unmarshal(raw, &list) != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&list) != nil {
 		return nil
 	}
 	out := make([]ForgeItem, 0, len(list))
@@ -789,11 +807,19 @@ func parseGitHubRepoEvents(repo string, raw []byte) []ForgeItem {
 			} else if ev.Type == "IssuesEvent" {
 				tag = "Issue " + action
 			}
+			commentID := ""
+			if ev.Type == "IssueCommentEvent" && (action == "" || strings.EqualFold(action, "created")) {
+				commentID = strings.TrimSpace(str(dig(p, "comment", "id")))
+				if commentID == "" {
+					commentID = extractGitHubIssueCommentID(url)
+				}
+			}
 			out = append(out, ForgeItem{
 				DedupKey:  "gh:evt:" + ev.ID,
 				Kind:      kind,
 				Repo:      repo,
 				Number:    num,
+				CommentID: commentID,
 				Tag:       tag,
 				Title:     title,
 				Body:      body,
@@ -867,4 +893,39 @@ func trailingNumber(u string) int {
 	}
 	n, _ := strconv.Atoi(u[idx+1:])
 	return n
+}
+
+// extractGitHubIssueCommentID extracts the numeric issue/PR comment ID from a
+// GitHub REST API latest_comment_url (".../issues/comments/<id>") or HTML URL
+// ("...#issuecomment-<id>"). Returns "" for PR/issue root URLs, review diff
+// comment URLs (".../pulls/comments/<id>"), or any unrecognized format.
+func extractGitHubIssueCommentID(rawURL string) string {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return ""
+	}
+	if idx := strings.Index(u, "#issuecomment-"); idx >= 0 {
+		id := u[idx+len("#issuecomment-"):]
+		if end := strings.IndexAny(id, "?#&/"); end >= 0 {
+			id = id[:end]
+		}
+		if isAllDigits(id) {
+			return id
+		}
+		return ""
+	}
+	if q := strings.IndexAny(u, "?#"); q >= 0 {
+		u = u[:q]
+	}
+	u = strings.TrimRight(u, "/")
+	const marker = "/issues/comments/"
+	idx := strings.LastIndex(u, marker)
+	if idx < 0 {
+		return ""
+	}
+	id := u[idx+len(marker):]
+	if isAllDigits(id) {
+		return id
+	}
+	return ""
 }

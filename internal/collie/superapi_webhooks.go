@@ -1,11 +1,14 @@
 package collie
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -28,7 +31,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	var payload map[string]any
-	json.Unmarshal(raw, &payload)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	_ = dec.Decode(&payload)
 
 	// Feishu/Lark URL verification handshake.
 	if payload["type"] == "url_verification" {
@@ -39,7 +44,12 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	thread, from, text, idem := genericEvent(src, payload, raw, r)
 	switch {
 	case r.Header.Get("X-GitHub-Event") != "":
-		thread, from, text = githubEvent(r.Header.Get("X-GitHub-Event"), payload)
+		ghEvent := r.Header.Get("X-GitHub-Event")
+		if isGitHubSelfCommentWebhook(s.sup, ghEvent, payload) {
+			writeJSON(w, 202, map[string]any{"ok": true, "ignored": "self_comment_echo"})
+			return
+		}
+		thread, from, text = githubEvent(ghEvent, payload)
 		idem = r.Header.Get("X-GitHub-Delivery")
 	case payload["header"] != nil && payload["event"] != nil:
 		thread, from, text, idem = feishuEvent(payload)
@@ -62,10 +72,45 @@ func str(v any) string {
 	switch x := v.(type) {
 	case string:
 		return x
+	case json.Number:
+		return x.String()
 	case float64:
 		return fmt.Sprintf("%.0f", x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int:
+		return strconv.Itoa(x)
 	}
 	return ""
+}
+
+func isGitHubSelfCommentWebhook(sp *Super, ghEvent string, p map[string]any) bool {
+	if sp == nil || sp.integrations == nil {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(ghEvent), "issue_comment") {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(str(p["action"])), "created") {
+		return false
+	}
+	repo := normalizeForgeRepo(str(dig(p, "repository", "full_name")))
+	num, err := strconv.Atoi(strings.TrimSpace(str(dig(p, "issue", "number"))))
+	if repo == "" || err != nil || num <= 0 {
+		return false
+	}
+	commentID := strings.TrimSpace(str(dig(p, "comment", "id")))
+	if commentID == "" {
+		commentID = extractGitHubIssueCommentID(str(dig(p, "comment", "html_url")))
+	}
+	if commentID == "" {
+		return false
+	}
+	if sp.integrations.isSelfForgeCommentDirect(githubKind, repo, num, commentID) {
+		log.Printf("webhook github: absorbed self-comment echo repo=%s #%d comment_id=%s", repo, num, commentID)
+		return true
+	}
+	return false
 }
 
 func dig(m map[string]any, path ...string) any {
