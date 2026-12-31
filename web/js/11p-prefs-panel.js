@@ -1,4 +1,29 @@
   // ───────────────────────────── settings & appearance __S.view panel (lazy app-panels.js)
+  const FEISHU_APPLINK_OPEN_URL = "https://applink.feishu.cn/client/web_url/open";
+  function isLoopbackHost(hostname) {
+    const h = String(hostname || "").trim().toLowerCase();
+    if (!h) return false;
+    return h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+  }
+  function buildCleanPageRootUrl(rawUrl) {
+    const s = String(rawUrl || "").trim();
+    if (!s || /[\x00-\x1f\x7f]/.test(s)) return "";
+    let u;
+    try { u = new URL(s); } catch { return ""; }
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.origin === "null") return "";
+    const p = (u.pathname || "/").replace(/\/index\.html$/i, "").replace(/\/+$/, "");
+    return u.origin + (p && p !== "/" ? p : "/");
+  }
+  function buildFeishuSidebarAppLink(rawUrl) {
+    const fallbackUrl = typeof location !== "undefined" && location?.href ? location.href : "";
+    const cleanUrl = buildCleanPageRootUrl(rawUrl === undefined ? fallbackUrl : rawUrl);
+    if (!cleanUrl) return { appLink: "", cleanUrl: "", isLoopback: false };
+    let hostname = "";
+    try { hostname = new URL(cleanUrl).hostname; } catch {}
+    const isLoopback = isLoopbackHost(hostname);
+    const appLink = `${FEISHU_APPLINK_OPEN_URL}?mode=appCenter&reload=false&url=${encodeURIComponent(cleanUrl)}`;
+    return { appLink, cleanUrl, isLoopback };
+  }
   function identityErrorText(err) {
     const code = err?.identityKey || err?.message || "";
     if (code === "assistant_name_invalid" || code === "identity.errNameInvalid") {
@@ -367,6 +392,10 @@
     const notifyChanSummary = notifyChanParts.length
       ? tx("prefs.notifyChanActive", "已启用：{list}", { list: notifyChanParts.join(" · ") })
       : tx("prefs.notifyChanNone", "暂未配置外部推送渠道，可在「自动化 → 接入」添加飞书或 Webhook");
+    const feishuLinkInfo = buildFeishuSidebarAppLink();
+    const feishuSidebarSub = feishuLinkInfo.isLoopback
+      ? tx("prefs.feishuSidebarSubLoopback", "在电脑端飞书（V7.13+）打开后右键固定到侧边栏。当前为本机地址，若跨电脑同步请换用局域网/远端可达地址")
+      : tx("prefs.feishuSidebarSub", "在电脑端飞书（V7.13+）打开后右键固定到侧边栏，链接不含登录令牌");
     const notifyPanelHtml = `<div class="prefs">
       <div class="card"><div class="card-h">${esc(tx("prefs.notify", "通知"))}</div>
         ${row(esc(tx("prefs.browserNotify", "浏览器通知")), esc(env.text), notifyCtl, env.warn)}
@@ -381,6 +410,8 @@
           `<button type="button" class="btn small" data-go-tab="integrations" data-go-adv="1">${esc(tx("prefs.manageChannels", "前往配置"))}</button>`)}
         ${row(esc(tx("nudge.sheetTitle", "在手机上接着看")), esc(tx("nudge.sheetSub", "合上电脑后，随时用手机查看进展或拍板确认。")),
           `<button type="button" class="btn small" data-act="open-mobile-connect">${esc(tx("prefs.pairPhone", "手机扫码配对"))}</button>`)}
+        ${row(esc(tx("prefs.feishuSidebarLabel", "飞书侧边栏入口")), esc(feishuSidebarSub),
+          `<button type="button" class="btn small" data-act="copy-feishu-sidebar"${feishuLinkInfo.appLink ? "" : " disabled"}>${esc(tx("prefs.feishuSidebarCopy", "复制侧边栏链接"))}</button>`)}
       </div>
     </div>`;
     // #t17083 restrained personalization card: nickname + cropped avatar.
@@ -480,6 +511,30 @@
     }
   });
   $("#prefs-body")?.addEventListener("click", async (e) => {
+    const feishuCopyBtn = e.target.closest('button[data-act="copy-feishu-sidebar"]');
+    if (feishuCopyBtn && !feishuCopyBtn.disabled) {
+      const info = buildFeishuSidebarAppLink();
+      if (!info.appLink) {
+        toast(tx("common.copyFailed", "复制失败"), "attn");
+        return;
+      }
+      const ok = await copyText(info.appLink);
+      if (!ok) {
+        toast(tx("common.copyFailed", "复制失败"), "attn");
+        return;
+      }
+      flashCopyButtonOk(feishuCopyBtn, 2200);
+      const idleLabel = tx("prefs.feishuSidebarCopy", "复制侧边栏链接");
+      feishuCopyBtn.textContent = tx("common.copied", "已复制");
+      clearTimeout(feishuCopyBtn._feishuCopyLabelTimer);
+      feishuCopyBtn._feishuCopyLabelTimer = setTimeout(() => {
+        feishuCopyBtn.textContent = idleLabel;
+      }, 2200);
+      toast(info.isLoopback
+        ? tx("prefs.feishuSidebarCopiedLoopback", "已复制，在电脑端飞书打开后右键固定到侧边栏。当前为本机地址，若跨电脑同步请换用局域网/远端可达地址")
+        : tx("prefs.feishuSidebarCopied", "已复制，在电脑端飞书打开后右键固定到侧边栏"));
+      return;
+    }
     const goTabBtn = e.target.closest("button[data-go-tab]");
     if (goTabBtn) {
       __S.autoTab = normalizeAutoTab(goTabBtn.dataset.goTab);
