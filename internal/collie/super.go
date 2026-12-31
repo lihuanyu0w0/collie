@@ -366,26 +366,35 @@ type dreamHandover struct {
 // /say deduplication, approval tokens, entry cache, away notification outbox,
 // and browser presence. Guarded by Super.mu.
 type deliveryQueue struct {
-	queueTimedOut                map[queueTarget]bool    // overdue targets logged on the previous worker tick
-	queueStalledNotified         map[string]bool         // "<triggerID>\x00<target>" already emitted a one-time queue_stalled alert
-	queueStallThreshold          time.Duration           // optional test override for queue_stalled threshold (default 3m)
-	workerQueueDelivering        map[queueTarget]int     // prompt reservations per worker and trigger
-	routerInterruptedDelivery    *routerDeliveryAttempt  // durable attempt awaiting a prompt result or recovery
-	routerDelivering             map[string]bool         // trigger IDs currently mid-flight in deliverWithLive for router
-	routerPendingAck             []pendingRouterDelivery // post-delivery consumption verification queue for the router
-	routerAckSeq                 uint64                  // monotonic id generator for pendingRouterDelivery entries
-	routerAckDelay               time.Duration           // optional test override for router post-delivery ack delay
-	routerDebounceDisabled       bool                    // optional test override to bypass router delivery debounce
-	deliveryBaselineTimeout      time.Duration           // optional test override for pre-delivery baseline read timeout
-	deliveryPromptTimeout        time.Duration           // optional test override for herdr.Prompt guaranteed timeout budget
-	deliveryBaselineWarnInterval time.Duration           // optional test override for rate-limited baseline timeout warning interval
-	baselineMu                   sync.Mutex              // guards baselineInFlight and baselineWarnAt outside Super.mu
-	baselineInFlight             map[string]bool         // key → whether a pre-delivery baseline read is currently executing
-	baselineWarnAt               map[string]time.Time    // key → last time a baseline timeout warning was emitted
-	webTypingUntil               time.Time               // deadline until which Web UI reports active typing/upload
-	routerWakeCh                 chan struct{}           // non-blocking wake signal for Run() on immediate/debounce-due delivery
-	routerDebounceTimer          *time.Timer             // one-shot wake timer aligned to the next router debounce deadline
-	routerDebounceDueAt          time.Time               // scheduled fire time of routerDebounceTimer
+	queueTimedOut                map[queueTarget]bool          // overdue targets logged on the previous worker tick
+	queueStalledNotified         map[string]bool               // "<triggerID>\x00<target>" already emitted a one-time queue_stalled alert
+	queueStallThreshold          time.Duration                 // optional test override for queue_stalled threshold (default 3m)
+	workerQueueDelivering        map[queueTarget]int           // prompt reservations per worker and trigger
+	routerInterruptedDelivery    *routerDeliveryAttempt        // durable attempt awaiting a prompt result or recovery
+	routerDelivering             map[string]bool               // trigger IDs currently mid-flight in deliverWithLive for router
+	routerPendingAck             []pendingRouterDelivery       // post-delivery consumption verification queue for the router
+	routerAckSeq                 uint64                        // monotonic id generator for pendingRouterDelivery entries
+	routerAckDelay               time.Duration                 // optional test override for router post-delivery ack delay
+	routerDebounceDisabled       bool                          // optional test override to bypass router delivery debounce
+	deliveryBaselineTimeout      time.Duration                 // optional test override for pre-delivery baseline read timeout
+	deliveryPromptTimeout        time.Duration                 // optional test override for herdr.Prompt guaranteed timeout budget
+	deliveryBaselineWarnInterval time.Duration                 // optional test override for rate-limited baseline timeout warning interval
+	handoverPromptTimeout        time.Duration                 // optional test override for bounded handover Prompt RPC budget (default 8s)
+	paneStartupGates             map[string]*paneStartupGate   // paneID -> startup TUI readiness gate for slow-init CLIs (e.g. agy)
+	paneStartupSettleDelay       time.Duration                 // optional test override for post-boot composer settle wait (default 1500ms)
+	paneStartupMaxWait           time.Duration                 // optional test override for max startup readiness wait (default 45s)
+	paneDeliveryBackoff          map[string]*panePromptBackoff // paneID -> exponential backoff & circuit breaker for prompt timeouts/rejects
+	deliveryTimeoutBackoffs      []time.Duration               // optional test override for prompt timeout backoff ladder
+	deliveryRejectBackoffs       []time.Duration               // optional test override for repeated agent_not_ready/agent_blocked backoff
+	deliveryCircuitThreshold     int                           // optional test override for consecutive prompt timeouts before opening circuit
+	deliveryCircuitProbeInterval time.Duration                 // optional test override for read-only recovery probe interval when circuit is open
+	baselineMu                   sync.Mutex                    // guards baselineInFlight and baselineWarnAt outside Super.mu
+	baselineInFlight             map[string]bool               // key → whether a pre-delivery baseline read is currently executing
+	baselineWarnAt               map[string]time.Time          // key → last time a baseline timeout warning was emitted
+	webTypingUntil               time.Time                     // deadline until which Web UI reports active typing/upload
+	routerWakeCh                 chan struct{}                 // non-blocking wake signal for Run() on immediate/debounce-due delivery
+	routerDebounceTimer          *time.Timer                   // one-shot wake timer aligned to the next router debounce deadline
+	routerDebounceDueAt          time.Time                     // scheduled fire time of routerDebounceTimer
 	lastChatDelete               []string
 	lastChatDeleteUntil          time.Time
 	chatDeleteHold               map[string]time.Time  // entry ID → hold deadline during client 5s undo window

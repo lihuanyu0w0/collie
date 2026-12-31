@@ -424,25 +424,12 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 // agent's composer box without being submitted (Enter swallowed), without ever
 // matching empty/placeholder prompt text.
 func screenHasUnsentPrompt(screen, prompt string) bool {
-	tailLinesList := bottomNonEmptyLines(screen, 10)
-	if len(tailLinesList) == 0 {
-		return false
-	}
-	// bottomNonEmptyLines returns lines bottom-to-top (index 0 is bottom-most).
-	// Limit the scan to the active composer box (from the bottom-most prompt line
-	// downward) so an earlier sent turn in scrollback above an empty composer is
-	// never mistaken for an unsent draft.
-	activeLines := tailLinesList
-	for i, l := range tailLinesList {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "›") || strings.HasPrefix(t, "❯") || strings.HasPrefix(t, ">") {
-			activeLines = tailLinesList[:i+1]
-			break
-		}
-	}
-	lowTail := strings.ToLower(strings.Join(activeLines, "\n"))
-	if strings.Contains(lowTail, "[pasted content") || strings.Contains(lowTail, "[pasted text") {
+	if screenHasUnsentPasteBanner(screen) {
 		return true
+	}
+	activeLines, _ := activeComposerLines(screen)
+	if len(activeLines) == 0 {
+		return false
 	}
 	first := strings.TrimSpace(firstLine(prompt))
 	runes := []rune(first)

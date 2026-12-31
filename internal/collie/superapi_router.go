@@ -1,9 +1,11 @@
 package collie
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // ---------------------------------------------------------------- router control
@@ -119,11 +121,30 @@ func (s *Server) superRestartRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart"})
 		return
 	}
+	s.sup.mu.Lock()
+	unresponsive := s.sup.routerDeliveryUnresponsiveLocked()
+	s.sup.mu.Unlock()
+	if unresponsive {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		s.sup.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 重启冷切前的会话（"+s.sup.now().Format("01-02 15:04")+"）")
+		archiveCancel()
+		s.sup.RestartRouter(ctx)
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart", "handover_skipped": true})
+		return
+	}
 	pct, err := s.sup.RequestHandover(ctx)
 	if err != nil {
 		if errors.Is(err, ErrHandoverRouterDown) {
 			s.sup.RestartRouter(ctx)
 			writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart"})
+			return
+		}
+		if errors.Is(err, ErrHandoverPromptFailed) || isHandoverPromptTimeoutOrTransportErr(err) {
+			archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+			s.sup.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 重启冷切前的会话（"+s.sup.now().Format("01-02 15:04")+"）")
+			archiveCancel()
+			s.sup.RestartRouter(ctx)
+			writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart", "handover_skipped": true})
 			return
 		}
 		writeHandoverError(w, err)

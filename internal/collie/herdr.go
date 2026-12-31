@@ -253,6 +253,37 @@ func isHerdrUnavailableErr(err error) bool {
 	return strings.Contains(low, "herdr socket unavailable") || isHerdrTransportErr(err)
 }
 
+// isHerdrPromptTimeoutErr reports whether a prompt RPC failed due to a socket
+// read/write timeout or context deadline while waiting for the target pane.
+func isHerdrPromptTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var he *HerdrError
+	if errors.As(err, &he) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "i/o timeout") || strings.Contains(low, "deadline exceeded")
+}
+
+// isHandoverPromptTimeoutOrTransportErr reports whether delivering a handover
+// prompt failed because the old pane or herdr socket timed out or dropped the
+// connection, making a cold switch safer than blocking the user.
+func isHandoverPromptTimeoutOrTransportErr(err error) bool {
+	return errors.Is(err, ErrHandoverPaneUnresponsive) ||
+		isHerdrPromptTimeoutErr(err) ||
+		isHerdrTransportErr(err) ||
+		isHerdrUnavailableErr(err)
+}
+
 var (
 	herdrStarted    atomic.Int64 // unix seconds of the last start we made
 	herdrBootMu     sync.Mutex
@@ -1074,15 +1105,23 @@ func (h *Herdr) Agents(ctx context.Context) ([]Agent, error) {
 }
 
 func (h *Herdr) Read(ctx context.Context, paneID, source, format string, lines int) (ReadResult, error) {
+	rr, _, err := h.readWithPresence(ctx, paneID, source, format, lines)
+	return rr, err
+}
+
+func (h *Herdr) readWithPresence(ctx context.Context, paneID, source, format string, lines int) (ReadResult, bool, error) {
 	p := map[string]any{"pane_id": paneID, "source": source, "format": format, "strip_ansi": format != "ansi"}
 	if lines > 0 {
 		p["lines"] = lines
 	}
 	var r struct {
-		Read ReadResult `json:"read"`
+		Read *ReadResult `json:"read"`
 	}
 	err := h.Call(ctx, "pane.read", p, &r)
-	return r.Read, err
+	if err != nil || r.Read == nil {
+		return ReadResult{}, false, err
+	}
+	return *r.Read, true, nil
 }
 
 func (h *Herdr) ProcessInfo(ctx context.Context, paneID string) (PaneProcessInfo, error) {

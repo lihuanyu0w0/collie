@@ -209,8 +209,10 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 			delete(sp.authWallPending, routerName)
 		}
 		sp.routerWasAlive = true
+		sp.clearRouterDeliveryBackoffLocked()
 		if paneID != "" {
 			now := sp.now()
+			sp.armPaneStartupGateLocked(paneID, rkind, now)
 			persistedWin := launchWin
 			if err != nil && !launchWinFromProc {
 				persistedWin = contextWindowSpec{}

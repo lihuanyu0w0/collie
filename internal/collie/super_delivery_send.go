@@ -314,9 +314,17 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 	}
 	var err error
-	if isNativeBypassCheckedKind(dialogKind) && dialogPane != "" && sp.nativePaneShowingDialog(pctx, dialogPane) {
-		err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
-	} else {
+	if (isNativeBypassCheckedKind(dialogKind) || canonicalSessionKind(normalizeRouterLiveKind(dialogKind)) == "agy") && dialogPane != "" {
+		if screen, hasScreen, _ := sp.readDetectionScreenWithPresence(pctx, dialogPane); hasScreen {
+			if screenAsks(screen) {
+				sp.s.herdr.invalidateScreenProbe(dialogPane)
+				err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+			} else if screenHasUnsentPasteBanner(screen) {
+				err = &HerdrError{Code: "agent_blocked", Message: "agent composer holds an unsent paste"}
+			}
+		}
+	}
+	if err == nil {
 		err = sp.s.herdr.Prompt(pctx, promptTarget, prompt)
 	}
 	var he *HerdrError
@@ -369,11 +377,17 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			}
 			sp.mu.Unlock()
 		}
+		backoffPane := firstNonEmpty(dialogPane, routerPane)
+		if backoffPane == "" && strings.Contains(promptTarget, ":") {
+			backoffPane = promptTarget
+		}
+		sp.recordPaneDeliveryError(ctx, target, backoffPane, live, err, sp.now())
 		if !errors.As(err, &he) || (he.Code != "agent_blocked" && he.Code != "agent_not_ready") {
 			log.Printf("deliver to %s: %v", target, err)
 		}
 		return
 	}
+	sp.recordPaneDeliverySuccess(firstNonEmpty(dialogPane, routerPane))
 	consumeHandoffAfterUnlock := false
 	defer func() {
 		if consumeHandoffAfterUnlock {

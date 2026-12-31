@@ -64,6 +64,8 @@ var (
 	codexPromptLineRe    = regexp.MustCompile(`^\s*›(?:\s*$|\s+\S)`)
 	codexNumberedItemRe  = regexp.MustCompile(`^\s*›\s*\d+[.)]\s`)
 	codexBootOnlyLineRe  = regexp.MustCompile(`(?i)^(?:booting|starting|loading|initializing|connecting|launching)\b`)
+	unsentPasteLinesRe   = regexp.MustCompile(`(?i)(?:^|[\s….,(])\+\s*[1-9]\d*\s+more\s+lines?\b`)
+	agyBannerLineRe      = regexp.MustCompile(`(?i)\bantigravity\s+cli\b`)
 )
 
 func bottomNonEmptyLines(screen string, n int) []string {
@@ -213,6 +215,98 @@ func screenLooksCodexBooting(screen string) bool {
 	}
 	for _, l := range lines {
 		if codexBootOnlyLineRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// activeComposerLines extracts the bottom active input box (from the bottom-most
+// prompt line downward) so scrollback above an empty composer is never confused
+// with an unsent draft or stuck paste.
+func activeComposerLines(screen string) ([]string, bool) {
+	tailLinesList := bottomNonEmptyLines(screen, 10)
+	if len(tailLinesList) == 0 {
+		return nil, false
+	}
+	for i, l := range tailLinesList {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "›") || strings.HasPrefix(t, "❯") || strings.HasPrefix(t, ">") {
+			return tailLinesList[:i+1], true
+		}
+	}
+	return tailLinesList, false
+}
+
+// screenHasUnsentPasteBanner reports whether the active composer box holds an
+// unsubmitted multi-line paste banner (such as "[pasted content ...]" or
+// Antigravity CLI's "> + 283 more lines ... + 71 more lines").
+func screenHasUnsentPasteBanner(screen string) bool {
+	activeLines, hasPrompt := activeComposerLines(screen)
+	if len(activeLines) == 0 {
+		return false
+	}
+	lowTail := strings.ToLower(strings.Join(activeLines, "\n"))
+	if strings.Contains(lowTail, "[pasted content") || strings.Contains(lowTail, "[pasted text") {
+		return true
+	}
+	if !hasPrompt {
+		return false
+	}
+	for _, l := range activeLines {
+		if unsentPasteLinesRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// screenLooksAgyReady reports whether a detection screen positively displays a
+// live, idle Antigravity CLI interactive composer/footer (no dialog, no auth
+// wall, no active working spinner, no bare shell prompt, no unsent stuck paste).
+func screenLooksAgyReady(screen string) bool {
+	if strings.TrimSpace(screen) == "" {
+		return false
+	}
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) ||
+		screenLooksLikeBareShell(screen) || screenHasUnsentPasteBanner(screen) {
+		return false
+	}
+	if _, authWall := detectCLIAuthWall(screen); authWall {
+		return false
+	}
+	for _, l := range bottomNonEmptyLines(screen, 8) {
+		if idlePromptLineRe.MatchString(l) {
+			return true
+		}
+		if idleFooterLineRe.MatchString(l) && !codexBootOnlyLineRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// screenLooksTUIBooting reports whether a detection screen displays startup or
+// splash/loading lines (e.g. "Loading...", "Initializing...", or an Antigravity
+// CLI banner without a live composer/footer) before the TUI is ready for input.
+func screenLooksTUIBooting(screen string) bool {
+	if strings.TrimSpace(screen) == "" {
+		return false
+	}
+	if screenAsks(screen) || screenLooksIdle(screen) || screenLooksCodexReady(screen) || screenLooksAgyReady(screen) {
+		return false
+	}
+	if _, authWall := detectCLIAuthWall(screen); authWall {
+		return false
+	}
+	if ok, _ := screenHasAgentUI(screen); ok {
+		return false
+	}
+	if screenLooksLikeBareShell(screen) {
+		return true
+	}
+	for _, l := range bottomNonEmptyLines(screen, 8) {
+		if codexBootOnlyLineRe.MatchString(l) || agyBannerLineRe.MatchString(l) {
 			return true
 		}
 	}

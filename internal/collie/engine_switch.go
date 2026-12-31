@@ -430,6 +430,7 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	effPrev := sp.effectiveRouterSettingsLocked()
 	curKind := effPrev.RouterKind
 	wasFallback := sp.routerFallbackLocked() != nil && sp.routerFallbackLocked().Active
+	wasUnresponsive := sp.routerDeliveryUnresponsiveLocked()
 	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
 	launchOrOverlapBusy := sp.routerLaunching || sp.routerOverlappedClosings > 0
 	sp.mu.Unlock()
@@ -442,11 +443,15 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	forceBusy := body.Force && errors.Is(preflightErr, ErrHandoverRouterBusy)
 	routerDown := errors.Is(preflightErr, ErrHandoverRouterDown)
 	sameKind := curKind == webKind
-	needDirectRestart := routerDown || forceBusy || wasFaultOrRetry
+	needDirectRestart := routerDown || body.Force || wasFaultOrRetry || wasUnresponsive
+	handoverSkipped := wasUnresponsive
 
 	// For a normal idle cross-engine handover, trigger RequestHandover before
 	// mutating Settings so a race with a newly started turn queues cleanly
 	// without leaving persisted settings diverged from the running router.
+	// If delivering the handover prompt fails or times out because the old
+	// engine is frozen/unresponsive, never lock out switching: automatically
+	// fall back to a cold switch backed by on-disk memory/ + messages.md.
 	if !sameKind || wasFallback {
 		if !needDirectRestart {
 			pct, err := sp.RequestHandover(ctx)
@@ -455,8 +460,15 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 				case !body.Force && errors.Is(err, ErrHandoverRouterBusy):
 					writeQueued()
 					return
+				case errors.Is(err, ErrHandoverInProgress), errors.Is(err, ErrHandoverHubUpdating):
+					writeHandoverError(w, err)
+					return
 				case errors.Is(err, ErrHandoverRouterDown), body.Force && errors.Is(err, ErrHandoverRouterBusy):
 					needDirectRestart = true
+				case errors.Is(err, ErrHandoverPromptFailed), isHandoverPromptTimeoutOrTransportErr(err):
+					log.Printf("engine switch %s -> %s: handover prompt failed (%v); falling back to cold switch", curKind, webKind, err)
+					needDirectRestart = true
+					handoverSkipped = true
 				default:
 					writeHandoverError(w, err)
 					return
@@ -484,7 +496,7 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 	res, wantRestart, releaseBarrier := sp.applyRouterEngineSwitchForRestart(
 		webKind, body.Model, body.Effort, body.EffortExplicit, plugin, now,
 		func(prevKind string, prevFallback bool) bool {
-			return !(prevKind == webKind && !prevFallback && !forceBusy && !wasFaultOrRetry && !(s.herdr != nil && routerDown))
+			return !(prevKind == webKind && !prevFallback && !forceBusy && !wasFaultOrRetry && !wasUnresponsive && !(s.herdr != nil && routerDown))
 		},
 	)
 	defer releaseBarrier()
@@ -506,8 +518,21 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp["switched"] = true
-	if res.wasQuotaErr {
-		sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
+	if res.wasQuotaErr || handoverSkipped {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
+		if handoverSkipped && !res.wasQuotaErr {
+			title = "Collie · 切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
+		}
+		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
+		archiveCancel()
+	}
+	if handoverSkipped {
+		resp["handover_skipped"] = true
+		sp.mu.Lock()
+		sp.addSilentEntryLocked("event", mainThread, "原引擎无响应，已跳过交接并保留磁盘记忆，正在直接切换至 "+sp.formatRouterTargetLabel(webKind, res.model), "", "info")
+		sp.changedLocked()
+		sp.mu.Unlock()
 	}
 	sp.restartRouterGuarded(ctx, "engine switch restart")
 	releaseBarrier()
@@ -533,8 +558,9 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	}
 	routerDown := !alive || isRouterDeadStatus(a.Status)
 	routerIdle := routerAtIdleBoundary(a.Status, sp.routerStaleForPaneLocked(a))
+	wasUnresponsive := sp.routerDeliveryUnresponsiveLocked()
 	wasFaultOrRetry := sp.routerInFaultOrRetryLocked()
-	if !routerDown && !sp.routerRetrying && (!routerIdle || !sp.routerAskedAt.IsZero()) {
+	if !routerDown && !sp.routerRetrying && !wasUnresponsive && (!routerIdle || !sp.routerAskedAt.IsZero()) {
 		sp.mu.Unlock()
 		return false
 	}
@@ -583,7 +609,8 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 		return true
 	}
 
-	needDirectRestart := routerDown || wasFaultOrRetry
+	needDirectRestart := routerDown || wasFaultOrRetry || wasUnresponsive
+	handoverSkipped := wasUnresponsive
 	if !needDirectRestart {
 		if _, err := sp.RequestHandover(ctx); err != nil {
 			switch {
@@ -599,6 +626,10 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 				return true
 			case errors.Is(err, ErrHandoverRouterDown):
 				needDirectRestart = true
+			case isHandoverPromptTimeoutOrTransportErr(err):
+				log.Printf("queued engine switch handover timed out (%s): %v; falling back to cold switch", webKind, err)
+				needDirectRestart = true
+				handoverSkipped = true
 			default:
 				log.Printf("queued engine switch handover failed (%s): %v", webKind, err)
 				sp.mu.Lock()
@@ -626,8 +657,20 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
 	}
-	if res.wasQuotaErr {
-		sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切换模型前的会话（"+now.Format("01-02 15:04")+"）")
+	if res.wasQuotaErr || handoverSkipped {
+		archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+		title := "Collie · 切换模型前的会话（" + now.Format("01-02 15:04") + "）"
+		if handoverSkipped && !res.wasQuotaErr {
+			title = "Collie · 排队切引擎冷切前的会话（" + now.Format("01-02 15:04") + "）"
+		}
+		sp.archiveRouterSessionBeforeSwitch(archiveCtx, title)
+		archiveCancel()
+	}
+	if handoverSkipped {
+		sp.mu.Lock()
+		sp.addSilentEntryLocked("event", mainThread, "原引擎无响应，排队的切换已跳过交接并保留磁盘记忆，正在切至 "+sp.formatRouterTargetLabel(webKind, res.model), "", "info")
+		sp.changedLocked()
+		sp.mu.Unlock()
 	}
 	sp.restartRouterGuarded(ctx, "queued engine switch restart ("+webKind+")")
 	releaseBarrier()
@@ -721,6 +764,7 @@ func (sp *Super) applyRouterEngineSwitchForRestart(
 	sp.routerNeedsNetRebuild = false
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
+	sp.clearRouterDeliveryBackoffLocked()
 	resolvedSwitchIDs := sp.resolveOpenSwitchCardsLocked("已切至 "+sp.formatRouterTargetLabel(webKind, model), now)
 	if blocked := slices.Clone(sp.routerBlockedTriggersLocked()); len(blocked) > 0 {
 		sp.requeueTriggersForRouterLocked(blocked)

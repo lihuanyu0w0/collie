@@ -2020,7 +2020,7 @@ func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine,
 				if info.Agent.Status == "blocked" {
 					return finish(true)
 				}
-				if got == "codex" || detectKind == "codex" {
+				if got == "codex" || detectKind == "codex" || got == "agy" || detectKind == "agy" {
 					if info.Agent.Ready || (!info.Agent.LaunchPending && (info.Agent.Status == "idle" || info.Agent.Status == "done")) {
 						return finish(false)
 					}

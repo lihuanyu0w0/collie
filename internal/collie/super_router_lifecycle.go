@@ -120,9 +120,12 @@ func (sp *Super) workspaceOfPane(ctx context.Context, paneID string) string {
 	}
 	if sp != nil && sp.s != nil && sp.s.herdr != nil {
 		var p Pane
-		if err := sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": paneID}, &struct {
+		gctx, gcancel := context.WithTimeout(ctx, 2*time.Second)
+		err := sp.s.herdr.Call(gctx, "pane.get", map[string]any{"pane_id": paneID}, &struct {
 			Pane *Pane `json:"pane"`
-		}{&p}); err == nil && strings.TrimSpace(p.WorkspaceID) != "" {
+		}{&p})
+		gcancel()
+		if err == nil && strings.TrimSpace(p.WorkspaceID) != "" {
 			return strings.TrimSpace(p.WorkspaceID)
 		}
 	}
@@ -178,6 +181,10 @@ func (sp *Super) closeRouterPaneOnly(ctx context.Context, obsoletePane, keepPane
 		sp.s.herdr.ForgetPane(obsoletePane)
 	}
 	sp.clearRouterBypassState(obsoletePane)
+	sp.mu.Lock()
+	sp.clearPaneDeliveryBackoffLocked(obsoletePane)
+	sp.clearPaneStartupGateLocked(obsoletePane)
+	sp.mu.Unlock()
 }
 
 func (sp *Super) liveLocalRouterAgents(ctx context.Context) ([]liveAgent, bool) {
@@ -409,6 +416,7 @@ func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, si
 
 	sp.mu.Lock()
 	sp.resetRouterForRestartLocked()
+	sp.clearRouterDeliveryBackoffLocked(oldPane)
 	sp.routerOverlappedClosings++
 	sp.mu.Unlock()
 	sp.flush()
@@ -514,6 +522,7 @@ func (sp *Super) resetRouterForRestartLocked() {
 		}
 	}
 	sp.resetRouterTurnStateLocked()
+	sp.clearRouterDeliveryBackoffLocked()
 	sp.resetRouterBaselineLocked(true)
 	sp.routerLaunchAt = time.Time{}
 	sp.routerErr = nil

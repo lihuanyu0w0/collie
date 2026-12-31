@@ -18,10 +18,12 @@ import (
 
 // Manual handover guard errors, mapped to HTTP status codes by the API layer.
 var (
-	ErrHandoverRouterDown  = errors.New("collie router is not running")
-	ErrHandoverInProgress  = errors.New("a handover is already in progress")
-	ErrHandoverRouterBusy  = errors.New("collie is still answering; wait for the turn to finish")
-	ErrHandoverHubUpdating = errors.New("hub is updating")
+	ErrHandoverRouterDown       = errors.New("collie router is not running")
+	ErrHandoverInProgress       = errors.New("a handover is already in progress")
+	ErrHandoverRouterBusy       = errors.New("collie is still answering; wait for the turn to finish")
+	ErrHandoverHubUpdating      = errors.New("hub is updating")
+	ErrHandoverPromptFailed     = errors.New("deliver handover prompt failed")
+	ErrHandoverPaneUnresponsive = errors.New("pane unresponsive after prompt timeout")
 )
 
 // Collie's own session grows with every event it handles. Before it fills up,
@@ -889,6 +891,10 @@ func (sp *Super) sendHandoverPromptWithSoftGuard(ctx context.Context, a liveAgen
 		sp.mu.Unlock()
 		return nil, 0, "", ErrHandoverRouterBusy
 	}
+	if a.Pane != "" && sp.isPaneDeliveryUnresponsiveForHandoverLocked(a.Pane, sp.now()) {
+		sp.mu.Unlock()
+		return nil, 0, "", fmt.Errorf("%w: %w (%s)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
+	}
 	stale := sp.routerStaleForPaneLocked(a)
 	sp.handoverStarting = true
 	sp.mu.Unlock()
@@ -931,18 +937,24 @@ func (sp *Super) sendHandoverPromptWithSoftGuard(ctx context.Context, a liveAgen
 	}
 
 	prompt := sp.handoverPrompt(usage)
-	err := sp.s.herdr.Prompt(ctx, firstNonEmpty(a.Pane, routerName), prompt)
+	pctx, pcancel := sp.handoverPromptContext(ctx)
+	err := sp.s.herdr.Prompt(pctx, firstNonEmpty(a.Pane, routerName), prompt)
 	if stale && isAgentBlockedWorkingErr(err) {
-		err = sp.s.herdr.PromptPaneDirect(ctx, a.Pane, prompt)
+		err = sp.s.herdr.PromptPaneDirect(pctx, a.Pane, prompt)
 	}
+	pcancel()
 	if err != nil {
 		release()
+		if a.Pane != "" {
+			sp.recordPaneDeliveryError(ctx, routerName, a.Pane, &a, err, sp.now())
+		}
 		var he *HerdrError
 		if errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 			return nil, 0, "", ErrHandoverRouterBusy
 		}
-		return nil, 0, "", err
+		return nil, 0, "", fmt.Errorf("%w: %w", ErrHandoverPromptFailed, err)
 	}
+	sp.recordPaneDeliverySuccess(a.Pane)
 	return release, preUserCnt, preHandoffHash, nil
 }
 
@@ -1130,21 +1142,29 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			release, preUserCnt, preHandoffHash, err := sp.sendHandoverPrompt(ctx, a, u)
 			if err != nil {
 				log.Printf("pending auto-handover prompt: %v", err)
+				if errors.Is(err, ErrHandoverPromptFailed) || isHandoverPromptTimeoutOrTransportErr(err) {
+					archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+					sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 配置冷切前的会话（"+now.Format("01-02 15:04")+"）")
+					archiveCancel()
+					directRestart = true
+				} else {
+					sp.mu.Lock()
+					sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
+					sp.mu.Unlock()
+					return
+				}
+			} else {
+				defer release()
+				hNew := &handover{at: now, kind: kind, session: sess, pane: a.Pane, pct: u.Pct(), preUserCnt: preUserCnt, preHandoffHash: preHandoffHash}
 				sp.mu.Lock()
-				sp.pendingHandoverRetryAfter = now.Add(30 * time.Second)
+				sp.handover = hNew
+				sp.routerIdleSince = time.Time{}
+				sp.pendingHandoverRetryAfter = time.Time{}
+				sp.addSilentEntryLocked("event", mainThread, "Collie 新模型配置已保存，正在无感交接记忆并切换新会话", "", "info")
 				sp.mu.Unlock()
+				sp.setActiveHandover(hNew)
 				return
 			}
-			defer release()
-			hNew := &handover{at: now, kind: kind, session: sess, pane: a.Pane, pct: u.Pct(), preUserCnt: preUserCnt, preHandoffHash: preHandoffHash}
-			sp.mu.Lock()
-			sp.handover = hNew
-			sp.routerIdleSince = time.Time{}
-			sp.pendingHandoverRetryAfter = time.Time{}
-			sp.addSilentEntryLocked("event", mainThread, "Collie 新模型配置已保存，正在无感交接记忆并切换新会话", "", "info")
-			sp.mu.Unlock()
-			sp.setActiveHandover(hNew)
-			return
 		}
 		if directRestart || healthyIdle {
 			sp.mu.Lock()
@@ -1834,6 +1854,9 @@ func (sp *Super) RequestHandover(ctx context.Context) (int, error) {
 	release, preUserCnt, preHandoffHash, err := sp.sendHandoverPrompt(ctx, a, u)
 	if err != nil {
 		log.Printf("manual handover prompt: %v", err)
+		if errors.Is(err, ErrHandoverPromptFailed) {
+			return 0, err
+		}
 		return 0, fmt.Errorf("deliver handover prompt: %w", err)
 	}
 	defer release()

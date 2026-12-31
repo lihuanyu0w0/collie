@@ -489,6 +489,8 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 			recovered.Triggers = ids
 			recovered.PaneID = firstNonEmpty(live.Pane, delivery.PaneID)
 			recovered.Session = firstNonEmpty(live.Session, delivery.Session)
+			sp.clearPaneDeliveryBackoffLocked(recovered.PaneID)
+			sp.clearPaneStartupGateLocked(recovered.PaneID)
 			sp.clearRouterFreshLocked()
 			sp.recordRouterDeliveryLocked(delivered, &recovered, reader)
 			sp.routerRestoredTurn = &routerActiveTurnCheckpoint{

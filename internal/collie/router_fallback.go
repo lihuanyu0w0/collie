@@ -1950,14 +1950,27 @@ func (sp *Super) RestorePrimaryRouter(ctx context.Context) (kind, model string, 
 		}
 	}
 
-	if errors.Is(preflightErr, ErrHandoverRouterDown) {
+	sp.mu.Lock()
+	unresponsive := sp.routerDeliveryUnresponsiveLocked()
+	sp.mu.Unlock()
+	if errors.Is(preflightErr, ErrHandoverRouterDown) || unresponsive {
+		if unresponsive {
+			archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+			sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切回主模型冷切前的会话（"+now.Format("01-02 15:04")+"）")
+			archiveCancel()
+		}
 		if err := sp.RestartRouter(ctx); err != nil {
 			log.Printf("restore primary restart: %v", err)
 		}
 		return primaryKind, primaryModel, "restart", nil
 	}
 	if _, err := sp.RequestHandover(ctx); err != nil {
-		if errors.Is(err, ErrHandoverRouterDown) {
+		if errors.Is(err, ErrHandoverRouterDown) || errors.Is(err, ErrHandoverPromptFailed) || isHandoverPromptTimeoutOrTransportErr(err) {
+			if !errors.Is(err, ErrHandoverRouterDown) {
+				archiveCtx, archiveCancel := context.WithTimeout(ctx, 3*time.Second)
+				sp.archiveRouterSessionBeforeSwitch(archiveCtx, "Collie · 切回主模型冷切前的会话（"+now.Format("01-02 15:04")+"）")
+				archiveCancel()
+			}
 			_ = sp.RestartRouter(ctx)
 			return primaryKind, primaryModel, "restart", nil
 		}

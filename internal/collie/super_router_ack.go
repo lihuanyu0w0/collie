@@ -444,11 +444,30 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		}
 	}
 	if due.Attempts < maxRouterDeliveryRetries {
-		e := sp.s.herdr.Prompt(ctx, routerName, due.Prompt)
-		if e != nil && routerStale && isAgentBlockedWorkingErr(e) {
-			e = sp.s.herdr.PromptPaneDirect(ctx, checkPane, due.Prompt)
+		if screenHasUnsentPasteBanner(rr.Text) {
+			log.Printf("router delivery retry skipped (unsent paste stuck in composer): triggers=%v pane=%s attempt=%d/%d",
+				due.TriggerIDs, checkPane, due.Attempts+1, maxRouterDeliveryRetries)
+			sp.mu.Lock()
+			if sp.paneDeliveryBackoff == nil {
+				sp.paneDeliveryBackoff = map[string]*panePromptBackoff{}
+			}
+			st := sp.paneDeliveryBackoff[checkPane]
+			if st == nil {
+				st = &panePromptBackoff{paneID: checkPane}
+				sp.paneDeliveryBackoff[checkPane] = st
+			}
+			sp.openPaneDeliveryCircuitLocked(routerName, checkPane, st, rr.Text, "unsent paste stuck in composer after Enter", now)
+			sp.mu.Unlock()
+			return true
 		}
+		pctx, pcancel := sp.deliveryPromptContext(ctx)
+		e := sp.s.herdr.Prompt(pctx, routerName, due.Prompt)
+		if e != nil && routerStale && isAgentBlockedWorkingErr(e) {
+			e = sp.s.herdr.PromptPaneDirect(pctx, checkPane, due.Prompt)
+		}
+		pcancel()
 		if e == nil {
+			sp.recordPaneDeliverySuccess(checkPane)
 			retryAt := time.Now()
 			log.Printf("router delivery retry: triggers=%v pane=%s mid_turn=%v attempt=%d/%d elapsed=%s",
 				due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts+1, maxRouterDeliveryRetries, now.Sub(due.DeliveredAt).Round(time.Millisecond))
@@ -473,6 +492,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 			sp.mu.Unlock()
 			return true
 		}
+		sp.recordPaneDeliveryError(ctx, routerName, checkPane, &a, e, sp.now())
 		var he *HerdrError
 		if errors.As(e, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 			log.Printf("router delivery retry deferred (%s): triggers=%v pane=%s attempt=%d/%d", he.Code, due.TriggerIDs, checkPane, due.Attempts+1, maxRouterDeliveryRetries)
