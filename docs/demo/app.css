@@ -32184,6 +32184,17 @@ a.msg-worker-row:focus-visible {
   opacity: .84;
   transition: opacity 140ms ease, color 140ms ease;
 }
+.msg-report-worker .wk-ind {
+  width: 12px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  contain: layout style paint;
+}
+.msg-report-worker.state-stopped:not(:hover) .mrw-label {
+  color: var(--fg-3);
+}
 .msg-report-worker .mrw-label {
   min-width: 0;
   overflow: hidden;

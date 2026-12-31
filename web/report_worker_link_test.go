@@ -539,7 +539,143 @@ const enLink = superThread.querySelector('.msg.assistant[data-id="e2"] a.msg-rep
 assert.equal(enLink.textContent.trim(), "压测终版");
 assert.equal(enLink.getAttribute("aria-label"), "Open original reply from 压测终版");
 
-console.log("OK: trimmed source worker report shortcuts verified (bare icon+label+chev, single/multi, canonical report_workers only, plain-zero, click-to-drawer, in-place patch, ZH+EN)");
+// Scenario 2: Live worker states on .msg-report-worker (never hardcode checkmark for non-done states).
+T.setLang("zh");
+T.setSup({
+  workers: [
+    { name: "wk-run", label: "构建检查", kind: "codex", status: "working", ended: false },
+    { name: "wk-retry", label: "依赖拉取", kind: "codex", status: "retrying", ended: false },
+    { name: "wk-blk", label: "发版确认", kind: "claude", status: "blocked", ended: false },
+    { name: "wk-err", label: "单测执行", kind: "codex", status: "error", ended: false },
+    { name: "wk-stop", label: "旧任务", kind: "codex", status: "done", ended: true, stopped: true },
+    { name: "wk-done", label: "报告汇总", kind: "claude", status: "done", ended: true },
+  ],
+  entries: [
+    {
+      id: "s1", role: "collie", text: "各助手当前状态如下。", at: "2026-12-30T05:00:00Z",
+      report_workers: [
+        { name: "wk-run", label: "构建检查" },
+        { name: "wk-retry", label: "依赖拉取" },
+        { name: "wk-blk", label: "发版确认" },
+        { name: "wk-err", label: "单测执行" },
+        { name: "wk-stop", label: "旧任务" },
+        { name: "wk-done", label: "报告汇总" },
+      ],
+    },
+  ],
+});
+T.renderSuper({ force: true });
+const s1 = superThread.querySelector('.msg.assistant[data-id="s1"]');
+assert.ok(s1, "s1 rendered");
+const pS1 = s1.querySelector("p");
+
+const rwRun = s1.querySelector('a.msg-report-worker[data-open-worker="wk-run"]');
+assert.ok(rwRun.classList.contains("state-running"), "working maps to state-running");
+assert.equal(rwRun.querySelector(".mrw-ico"), null, "working MUST NOT draw static checkmark");
+assert.ok(rwRun.querySelector(".wk-ind .dl-spin"), "working renders spinner indicator");
+assert.equal(rwRun.querySelector(".dl-state").textContent, "进行中");
+
+const rwRetry = s1.querySelector('a.msg-report-worker[data-open-worker="wk-retry"]');
+assert.ok(rwRetry.classList.contains("state-retrying"), "retrying maps to state-retrying");
+assert.equal(rwRetry.querySelector(".mrw-ico"), null, "retrying MUST NOT draw static checkmark");
+assert.ok(rwRetry.querySelector(".wk-ind .dl-spin.is-attn"), "retrying renders attention spinner");
+assert.equal(rwRetry.querySelector(".dl-state").textContent, "重试中");
+
+const rwBlk = s1.querySelector('a.msg-report-worker[data-open-worker="wk-blk"]');
+assert.ok(rwBlk.classList.contains("state-blocked"), "blocked maps to state-blocked");
+assert.equal(rwBlk.querySelector(".mrw-ico"), null, "blocked MUST NOT draw static checkmark");
+assert.ok(rwBlk.querySelector(".wk-ind .dl-dot.is-attn"), "blocked renders attention dot");
+assert.equal(rwBlk.querySelector(".dl-state").textContent, "待查看");
+
+const rwErr = s1.querySelector('a.msg-report-worker[data-open-worker="wk-err"]');
+assert.ok(rwErr.classList.contains("state-error"), "error maps to state-error");
+assert.equal(rwErr.querySelector(".mrw-ico"), null, "error MUST NOT draw static checkmark");
+assert.ok(rwErr.querySelector(".wk-ind .dl-dot.is-danger"), "error renders danger dot");
+assert.equal(rwErr.querySelector(".dl-state").textContent, "出错");
+
+const rwStop = s1.querySelector('a.msg-report-worker[data-open-worker="wk-stop"]');
+assert.ok(rwStop.classList.contains("state-stopped"), "stopped maps to state-stopped");
+assert.equal(rwStop.querySelector(".mrw-ico"), null, "stopped MUST NOT draw static checkmark");
+assert.ok(rwStop.querySelector(".wk-ind .dl-dot.is-stopped"), "stopped renders stopped dot");
+assert.equal(rwStop.querySelector(".dl-state").textContent, "已中止");
+
+const rwDone = s1.querySelector('a.msg-report-worker[data-open-worker="wk-done"]');
+assert.equal(rwDone.classList.contains("state-running"), false, "done has no active state class");
+assert.ok(rwDone.querySelector("svg.mrw-ico"), "done draws static checkmark");
+assert.equal(rwDone.querySelector(".dl-state"), null, "done stays bare icon+label+chev");
+
+// Scenario 3: SSE transition working -> done updates in-place without rebuilding prose <p>.
+T.setSup({
+  workers: [
+    { name: "wk-run", label: "构建检查", kind: "codex", status: "done", ended: true },
+    { name: "wk-retry", label: "依赖拉取", kind: "codex", status: "retrying", ended: false },
+    { name: "wk-blk", label: "发版确认", kind: "claude", status: "blocked", ended: false },
+    { name: "wk-err", label: "单测执行", kind: "codex", status: "error", ended: false },
+    { name: "wk-stop", label: "旧任务", kind: "codex", status: "done", ended: true, stopped: true },
+    { name: "wk-done", label: "报告汇总", kind: "claude", status: "done", ended: true },
+  ],
+  entries: [
+    {
+      id: "s1", role: "collie", text: "各助手当前状态如下。", at: "2026-12-30T05:00:00Z",
+      report_workers: [
+        { name: "wk-run", label: "构建检查" },
+        { name: "wk-retry", label: "依赖拉取" },
+        { name: "wk-blk", label: "发版确认" },
+        { name: "wk-err", label: "单测执行" },
+        { name: "wk-stop", label: "旧任务" },
+        { name: "wk-done", label: "报告汇总" },
+      ],
+    },
+  ],
+});
+T.renderSuper();
+const s1After = superThread.querySelector('.msg.assistant[data-id="s1"]');
+assert.equal(s1After.querySelector("p"), pS1, "SSE working->done patch preserves prose <p>");
+const rwRunAfter = s1After.querySelector('a.msg-report-worker[data-open-worker="wk-run"]');
+assert.ok(rwRunAfter.querySelector("svg.mrw-ico"), "working->done swaps spinner to checkmark");
+assert.equal(rwRunAfter.querySelector(".dl-spin"), null, "working->done removes spinner");
+assert.equal(rwRunAfter.querySelector(".dl-state"), null, "working->done removes inline state label");
+
+// Scenario 4: Cross-topic adjacent spawn dispatch row dedup.
+// Spawn event is on topic A, immediately following Collie reply is on topic B and references both wk-cross and wk-other.
+// wk-cross should be deduplicated (dispatch row right above already represents it), while wk-other stays visible.
+// After an intervening user message, referencing wk-cross again still renders normally.
+T.setSup({
+  workers: [
+    { name: "wk-cross", label: "前端修复", kind: "codex", status: "working", ended: false, topic: "前端修复" },
+    { name: "wk-other", label: "后台巡检", kind: "claude", status: "done", ended: true, topic: "日常巡检" },
+  ],
+  entries: [
+    { id: "uA", role: "user", text: "帮忙修一下按钮状态", at: "2026-12-30T06:00:00Z", topic: "前端修复" },
+    { id: "spA", role: "event", tone: "spawn", ref: "wk-cross", text: "派出 wk-cross", at: "2026-12-30T06:00:10Z", topic: "前端修复" },
+    {
+      id: "cB", role: "collie", text: "已切独立 worktree 推进，顺便附上巡检结果。", at: "2026-12-30T06:00:20Z", topic: "进度同步",
+      report_workers: [
+        { name: "wk-cross", label: "前端修复" },
+        { name: "wk-other", label: "后台巡检" },
+      ],
+    },
+    { id: "u2", role: "user", text: "进度怎么样？", at: "2026-12-30T06:01:00Z", topic: "进度同步" },
+    {
+      id: "cLater", role: "collie", text: "前端修复还在跑。", at: "2026-12-30T06:01:10Z", topic: "进度同步",
+      report_workers: [{ name: "wk-cross", label: "前端修复" }],
+    },
+  ],
+});
+T.renderSuper({ force: true });
+const spEl = superThread.querySelector('.event.is-dispatch[data-id="spA"]');
+const cB = superThread.querySelector('.msg.assistant[data-id="cB"]');
+assert.ok(spEl, "cross-topic spawn event row remains visible");
+assert.ok(cB, "cB rendered");
+assert.equal(cB.querySelector('a.msg-report-worker[data-open-worker="wk-cross"]'), null, "cross-topic adjacent spawn dedups duplicate report_worker row");
+assert.ok(cB.querySelector('a.msg-report-worker[data-open-worker="wk-other"]'), "non-duplicate report_worker in same reply still renders");
+const cLater = superThread.querySelector('.msg.assistant[data-id="cLater"]');
+const cLaterCross = cLater.querySelector('a.msg-report-worker[data-open-worker="wk-cross"]');
+assert.ok(cLaterCross, "non-adjacent reference after intervening messages still renders");
+assert.ok(cLaterCross.querySelector(".wk-ind .dl-spin"), "non-adjacent live worker still shows live spinner");
+assert.equal(cLaterCross.querySelector(".mrw-ico"), null, "non-adjacent live worker does not show checkmark");
+
+console.log("OK: trimmed source worker report shortcuts verified (live states, SSE working->done patch, cross-topic adjacent dedup, single/multi, canonical report_workers only, plain-zero, click-to-drawer, in-place patch, ZH+EN)");
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, workerJSPath)

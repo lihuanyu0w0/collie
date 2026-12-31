@@ -1342,9 +1342,15 @@
     return `<div class="msg-workers" role="group" aria-label="${esc(groupLbl)}">${rows}</div>`;
   }
 
-  function resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers) {
+  function resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers, extraSkipRefs = null) {
     if (!e || e.role !== "collie" || !Array.isArray(e.report_workers) || !e.report_workers.length) return [];
     const skip = new Set((attachedWorkers || []).map((w) => String(w?.ref || "").trim()).filter(Boolean));
+    if (extraSkipRefs) {
+      for (const ref of extraSkipRefs) {
+        const s = String(ref || "").trim();
+        if (s) skip.add(s);
+      }
+    }
     const out = [];
     for (const it of e.report_workers) {
       const name = String(typeof it === "string" ? it : it?.name || "").trim();
@@ -1357,17 +1363,32 @@
       const liveA = pane ? find(pane) : null;
       const label = (w?.label || (typeof it === "object" ? it?.label : "") || rp?.label || (liveA ? agentLabelOf(liveA) : "") || name).trim();
       const histId = (!pane && rp?.id) ? String(rp.id) : "";
-      const tip = tx("reportRef.openTip", "查看 {name} 的原版回复", { name: label });
-      out.push({ name, label, href: `#/w/${encodeURIComponent(name)}`, paneId: pane, histId, tip, sig: `${name}|${label}|${pane}|${histId}|${curLang()}` });
+      const disp = resolveSuperSpawnDispatchInfo({ ref: name, at: (w && !w.ended) ? (e.at || 0) : 0 }, +new Date(e.at) || 0, workerByNameMap);
+      const dState = disp.dState || "done";
+      const dlIndHtml = disp.dlIndHtml || "";
+      const dlStateText = disp.dlStateText || "";
+      const dlStateCls = disp.dlStateCls || "";
+      const tip = dState === "done"
+        ? tx("reportRef.openTip", "查看 {name} 的原版回复", { name: label })
+        : `${label} · ${dlStateText}`;
+      const sig = `${name}|${label}|${pane}|${histId}|${dState}|${dlStateText}|${dlStateCls}|${dlIndHtml}|${curLang()}`;
+      out.push({ name, label, href: `#/w/${encodeURIComponent(name)}`, paneId: pane, histId, tip, dState, dlIndHtml, dlStateText, dlStateCls, sig });
     }
     return out;
   }
 
   function renderReportWorkersHtml(refs) {
     if (!refs?.length) return "";
-    const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
+    const doneIco = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
     const chev = '<svg class="dl-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25"/></svg>';
-    const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${chev}</a>`).join("");
+    const items = refs.map((r) => {
+      const dState = r.dState || "done";
+      const isDone = dState === "done";
+      const cls = isDone ? "msg-report-worker" : `msg-report-worker state-${dState}`;
+      const indHtml = isDone ? doneIco : `<span class="wk-ind" aria-hidden="true">${r.dlIndHtml || ""}</span>`;
+      const stateHtml = isDone ? "" : `<span class="dl-sep" aria-hidden="true">·</span><span class="dl-state${r.dlStateCls || ""}">${esc(r.dlStateText || "")}</span>`;
+      return `<a class="${cls}" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${indHtml}<span class="mrw-label">${esc(r.label)}</span>${stateHtml}${chev}</a>`;
+    }).join("");
     return `<div class="msg-report-workers" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${items}</div>`;
   }
 
@@ -1657,7 +1678,7 @@
     const renderOpts = () => ((hasDecisionCard && !isSettledReceipt) ? replyOptsMarkup(e, ei, allEntries, actionPendIds, optsArg) : "");
     const attachedWorkers = resolveAttachedWorkerInfos(attachedSpawnsByCollie?.get(eKey), workerByNameMap);
     const workersSig = attachedWorkers.length ? attachedWorkers.map((w) => w.sig).join("\x1f") : "";
-    const reportWorkers = resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers);
+    const reportWorkers = resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers, st.adjacentDispatchRefs);
     const reportWorkersSig = reportWorkers.length ? reportWorkers.map((w) => w.sig).join("\x1f") : "";
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, inPlaceByTarget, threadInfo, knownThreadInfo, st.inPlaceCollieReplies, settledReceiptHtml);
     const artifactsSig = entryArtifactsSig(e);
@@ -1759,6 +1780,7 @@
         msgSig,
         canPromoteEventInPlace: true,
         isDispatch: true,
+        ref: info.ref,
         tagName: info.evTagName,
         href: info.evHref,
         title: info.dlTitle,
@@ -2204,7 +2226,19 @@
           sepSinceTalk = false;
         } else if (e.role === "collie") {
           st.prevUserChannel = "";
+          let adjRefs = null;
+          for (let k = items.length - 1; k >= 0; k--) {
+            const pit = items[k];
+            if (pit && pit.isDispatch && pit.ref) {
+              if (!adjRefs) adjRefs = new Set();
+              adjRefs.add(pit.ref);
+            } else {
+              break;
+            }
+          }
+          st.adjacentDispatchRefs = adjRefs;
           items.push(buildSuperCollieItem(e, ei, eKey, at, eRoot, cont, hasDecisionCard, qi, st, { sameTopic: sameTopicCont, topicSwitch, topicCont: topicBarCont, topicPill: topicPillSwitch, hideTopicTitle: hideSameTopicTitle }));
+          st.adjacentDispatchRefs = null;
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.sinceUser++; st.lastEvent = ""; st.lastEventId = ""; st.lastCollie = eKey; st.sinceCollie = 0; st.lastTalkRoot = eRoot; st.lastTalkTopicId = curTopicId;
