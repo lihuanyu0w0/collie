@@ -915,6 +915,9 @@ func isDreamNonRetryableError(msg string, isAuthWall bool) bool {
 
 // checkDream runs every tick: drives a dream in progress, or starts the nightly one.
 func (sp *Super) checkDream(ctx context.Context, live map[string]liveAgent, queued, routerStale bool) {
+	if sp.assertHAWritable() != nil {
+		return
+	}
 	sp.mu.Lock()
 	if sp.workerRecoveryBlocked {
 		sp.mu.Unlock()

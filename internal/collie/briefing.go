@@ -114,6 +114,9 @@ func (sp *Super) checkRoutines(ctx context.Context, live map[string]liveAgent, q
 }
 
 func (sp *Super) checkRoutinesAt(_ context.Context, now time.Time, _ map[string]liveAgent, _ bool) {
+	if sp.assertHAWritable() != nil {
+		return
+	}
 	sp.mu.Lock()
 	if sp.workerRecoveryBlocked || sp.dream != nil || sp.handover != nil || sp.isHubUpdatingLocked() || sp.st.Settings.Paused {
 		sp.mu.Unlock()

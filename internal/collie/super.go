@@ -50,6 +50,7 @@ type Super struct {
 	topicsCache               superTopicsCache // guarded by topicsMu
 	dirty                     bool
 	dirtyGen                  uint64
+	lastFlushAt               atomic.Int64 // UnixNano of most recent committed state flush
 	sseGen                    atomic.Uint64
 	deletedTimers             []string
 	subs                      map[chan struct{}]bool

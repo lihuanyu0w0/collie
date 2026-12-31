@@ -178,7 +178,10 @@ func cliCallWithTimeout(method, path string, body any, timeout time.Duration) ([
 
 const cliReconnectWindow = 3500 * time.Millisecond
 
-var errCLIAddrMissing = errors.New("collie server addr missing")
+var (
+	errCLIAddrMissing   = errors.New("collie server addr missing")
+	errNodeHubSwitching = errors.New("collie node is switching active hub")
+)
 
 type cliAddrMissingError struct {
 	dir string
@@ -297,7 +300,7 @@ func doCLIRequestWithTarget(
 	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 800*time.Millisecond) {
 		base, tok, err := resolveTarget()
 		if err != nil {
-			if !errors.Is(err, errCLIAddrMissing) || delay >= time.Until(deadline) {
+			if (!errors.Is(err, errCLIAddrMissing) && !errors.Is(err, errNodeHubSwitching)) || delay >= time.Until(deadline) {
 				return nil, err, nil
 			}
 			if !sleepCLIReconnect(ctx, delay) {
@@ -369,10 +372,21 @@ func approvalConsumeResponseError(body []byte, fallback string) error {
 	return errors.New(fallback)
 }
 
-// cliTarget finds the hub: on a computer joined with `collie node`, its hub
-// (with this computer's token); otherwise the hub running on this machine.
+// cliTarget finds the hub: on a computer joined with `collie node`, its active
+// hub (preferring node-active.json written by collie node on connect/failover,
+// falling back to node.json); otherwise the hub running on this machine.
 func cliTarget() (base, token string, err error) {
 	if c, ok := loadNodeConfig(); ok {
+		if st, stOK := loadNodeActiveState(); stOK && isConfiguredNodeHub(c, st.Hub) {
+			if st.Switching {
+				return "", "", errNodeHubSwitching
+			}
+			tok := strings.TrimSpace(st.Token)
+			if tok == "" {
+				tok = c.Token
+			}
+			return normalizeBaseURL(st.Hub), tok, nil
+		}
 		return normalizeBaseURL(c.Hub), c.Token, nil
 	}
 	dir := collieDir()

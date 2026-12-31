@@ -95,6 +95,14 @@ type Server struct {
 
 	superCacheMu sync.Mutex
 	superCache   [2]superHTTPCacheSlot
+
+	haMu sync.RWMutex
+	ha   *haController // nil in standalone mode (zero overhead)
+
+	nodeHAMu        sync.RWMutex
+	nodeDeviceID    string
+	nodeEpoch       uint64
+	nodePaneWorkers map[string]nodePaneWorkerClaim
 }
 
 func (s *Server) broadcasterRunning() bool {
@@ -431,7 +439,7 @@ func (s *Server) Routes() http.Handler {
 	s.superRoutes(mux)
 	s.peerRoutes(mux)
 	s.hubRoutes(mux)
-	return securityHeaders(cors(apiGzip(mux)))
+	return securityHeaders(cors(apiGzip(s.haWriteGate(mux))))
 }
 
 // machineRoutes are the endpoints about one machine's panes. The hub serves

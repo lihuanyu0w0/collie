@@ -890,7 +890,11 @@ func (s *Server) hubRoutes(mux *http.ServeMux) {
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	mux.HandleFunc("POST /api/pair", s.pair)
 	mux.HandleFunc("GET /api/node/connect", s.nodeConnect)
+	mux.HandleFunc("GET /api/node/ready", s.nodeReady)
 	mux.HandleFunc("POST /api/node/local-session", s.nodeLocalSession)
+	mux.HandleFunc("GET /api/ha/status", s.haStatus)
+	mux.HandleFunc("POST /api/ha/drain", s.haDrain)
+	mux.HandleFunc("POST /api/ha/resume", s.haResume)
 	api("POST /api/pair/new", s.pairNew)
 	api("GET /api/pair/status", s.pairStatus)
 	api("GET /api/local-app", s.localApp)
@@ -1364,6 +1368,16 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 		return
 	}
+	if !s.haReady() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"code":  "hub_not_active",
+			"error": "hub is not active",
+			"role":  s.haRoleString(),
+			"epoch": s.haEpoch(),
+		})
+		return
+	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "collie-node") {
 		writeJSON(w, 400, map[string]any{"error": "upgrade required"})
 		return
@@ -1377,7 +1391,19 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: collie-node\r\nConnection: Upgrade\r\n\r\n")
+	hubID, _ := s.hubIdentitySummary()
+	haGroup := s.haGroup()
+	haEpoch := s.haEpoch()
+	var hdr strings.Builder
+	hdr.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: collie-node\r\nConnection: Upgrade\r\n")
+	if v := sanitizeHeaderHint(hubID); v != "" {
+		hdr.WriteString("X-Collie-Hub-ID: " + v + "\r\n")
+	}
+	if v := sanitizeHeaderHint(haGroup); v != "" {
+		hdr.WriteString("X-Collie-HA-Group: " + v + "\r\n")
+	}
+	hdr.WriteString("X-Collie-HA-Epoch: " + strconv.FormatUint(haEpoch, 10) + "\r\n\r\n")
+	buf.WriteString(hdr.String())
 	if err := buf.Flush(); err != nil {
 		conn.Close()
 		return

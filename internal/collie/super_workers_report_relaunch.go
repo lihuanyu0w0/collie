@@ -649,8 +649,15 @@ func (sp *Super) activeWorkerPaneContexts(machine string) []nodePaneContext {
 			continue
 		}
 		local, _ := split(w.PaneID)
+		var epoch uint64
+		if sp.s != nil {
+			epoch = sp.s.haEpoch()
+		}
 		pc := nodePaneContext{
 			PaneID:          local,
+			WorkerID:        w.ID,
+			DeviceID:        machine,
+			Epoch:           epoch,
 			Name:            w.Name,
 			Kind:            canonicalSessionKind(w.Kind),
 			Cwd:             w.Cwd,

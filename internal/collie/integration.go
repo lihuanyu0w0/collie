@@ -399,6 +399,7 @@ type IntegrationManager struct {
 	mu      sync.Mutex
 	baseCtx context.Context
 	started bool
+	paused  bool
 	items   map[string]*managedIntegration
 	records map[string]IntegrationRecord
 	buckets map[string]*tokenBucket
@@ -596,6 +597,73 @@ func (m *IntegrationManager) Stop(timeout time.Duration) {
 	}
 }
 
+// PauseAdapters cancels all running integration loops (e.g. Feishu WS) during
+// an HA drain without permanently tearing down the manager, so ResumeAdapters
+// can restore them if a planned switchover rolls back.
+func (m *IntegrationManager) PauseAdapters(timeout time.Duration) {
+	if m == nil {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	m.mu.Lock()
+	m.paused = true
+	var cancels []context.CancelFunc
+	var dones []chan struct{}
+	for _, item := range m.items {
+		if item.cancel != nil {
+			cancels = append(cancels, item.cancel)
+			item.cancel = nil
+		}
+		if item.done != nil {
+			dones = append(dones, item.done)
+			item.done = nil
+		}
+	}
+	m.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+	if len(dones) == 0 {
+		return
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, ch := range dones {
+		select {
+		case <-ch:
+		case <-deadline.C:
+			return
+		}
+	}
+}
+
+// ResumeAdapters lifts an HA drain pause and restarts enabled adapters.
+func (m *IntegrationManager) ResumeAdapters() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if !m.paused {
+		m.mu.Unlock()
+		return
+	}
+	m.paused = false
+	started := m.started
+	kinds := make([]string, 0, len(m.items))
+	for k := range m.items {
+		kinds = append(kinds, k)
+	}
+	m.mu.Unlock()
+	if !started {
+		return
+	}
+	for _, k := range kinds {
+		m.Reload(k)
+	}
+}
+
 func (m *IntegrationManager) configLocked(kind string) IntegrationConfig {
 	rec := m.records[kind]
 	cfg := IntegrationConfig{
@@ -670,7 +738,7 @@ func (m *IntegrationManager) Reload(kind string) {
 		m.notifyChanged()
 		return
 	}
-	if !m.started || m.baseCtx == nil || m.baseCtx.Err() != nil {
+	if !m.started || m.paused || m.baseCtx == nil || m.baseCtx.Err() != nil {
 		item.health.State = HealthConnecting
 		m.mu.Unlock()
 		m.notifyChanged()

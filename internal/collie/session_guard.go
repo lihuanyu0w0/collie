@@ -29,12 +29,20 @@ type livePaneSession struct {
 	Path    string
 }
 
+type nodePaneWorkerClaim struct {
+	workerID string
+	epoch    uint64
+}
+
 // nodePaneContext is the internal hub-to-node tunnel payload used to keep a
 // remote node's local transcript-guard state (launch clock, worker name,
 // initial prompt fingerprint, explicit session binding, and claimed/historical
 // session exclusions) synchronized with the hub.
 type nodePaneContext struct {
 	PaneID          string            `json:"pane_id,omitempty"`
+	WorkerID        string            `json:"worker_id,omitempty"` // immutable Worker.ID incarnation check
+	DeviceID        string            `json:"device_id,omitempty"` // target machine device ID check
+	Epoch           uint64            `json:"epoch,omitempty"`     // sender hub HA epoch anti-replay
 	Name            string            `json:"name,omitempty"`
 	Kind            string            `json:"kind,omitempty"`
 	Cwd             string            `json:"cwd,omitempty"`
@@ -838,6 +846,12 @@ func (s *Server) syncRemotePaneContext(ctx context.Context, machine string, payl
 	if s == nil || machine == "" || s.herdr == nil {
 		return
 	}
+	if payload.DeviceID == "" {
+		payload.DeviceID = machine
+	}
+	if payload.Epoch == 0 {
+		payload.Epoch = s.haEpoch()
+	}
 	client, err := s.herdr.Client(machine)
 	if err != nil {
 		return
@@ -867,6 +881,8 @@ func (s *Server) syncRemoteMachineSessions(machine string) {
 		return
 	}
 	payload := nodePaneContext{
+		DeviceID:        machine,
+		Epoch:           s.haEpoch(),
 		ExcludeSessions: s.collectRemoteExcludeSessions(machine),
 		Panes:           s.sup.activeWorkerPaneContexts(machine),
 	}
@@ -876,7 +892,69 @@ func (s *Server) syncRemoteMachineSessions(machine string) {
 	s.syncRemotePaneContext(context.Background(), machine, payload)
 }
 
+// setNodeSessionIdentity records the active Hub's device ID and HA epoch on a
+// node Server so incoming nodePaneContext payloads can reject cross-hub
+// misdelivery and stale-epoch replays.
+func (s *Server) setNodeSessionIdentity(deviceID string, epoch uint64) {
+	if s == nil {
+		return
+	}
+	s.nodeHAMu.Lock()
+	if strings.TrimSpace(deviceID) != "" {
+		s.nodeDeviceID = strings.TrimSpace(deviceID)
+	}
+	if epoch > s.nodeEpoch {
+		s.nodeEpoch = epoch
+	}
+	s.nodeHAMu.Unlock()
+}
+
+func (s *Server) validateNodePaneContext(pc nodePaneContext) error {
+	if s == nil {
+		return nil
+	}
+	s.nodeHAMu.RLock()
+	defer s.nodeHAMu.RUnlock()
+	wantDevice := s.nodeDeviceID
+	minEpoch := s.nodeEpoch
+	claims := s.nodePaneWorkers
+
+	var check func(item nodePaneContext, inheritedEpoch uint64) error
+	check = func(item nodePaneContext, inheritedEpoch uint64) error {
+		if wantDevice != "" && item.DeviceID != "" && item.DeviceID != wantDevice {
+			return fmt.Errorf("device_id mismatch: got %q, want %q", item.DeviceID, wantDevice)
+		}
+		effEpoch := item.Epoch
+		if effEpoch == 0 {
+			effEpoch = inheritedEpoch
+		}
+		if minEpoch > 0 && effEpoch < minEpoch {
+			return fmt.Errorf("stale_epoch: got %d, min %d", effEpoch, minEpoch)
+		}
+		if item.PaneID != "" && item.WorkerID != "" && !item.MarkStarted && claims != nil {
+			local, _ := split(item.PaneID)
+			if prev, ok := claims[local]; ok && prev.workerID != "" && prev.workerID != item.WorkerID && effEpoch <= prev.epoch {
+				return fmt.Errorf("worker_id mismatch for pane %s: got %q, want %q", local, item.WorkerID, prev.workerID)
+			}
+		}
+		for _, sub := range item.Panes {
+			if err := check(sub, effEpoch); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return check(pc, pc.Epoch)
+}
+
 func (s *Server) applyNodePaneContext(pc nodePaneContext) {
+	if pc.Epoch > 0 {
+		s.nodeHAMu.Lock()
+		if pc.Epoch > s.nodeEpoch {
+			s.nodeEpoch = pc.Epoch
+		}
+		s.nodeHAMu.Unlock()
+	}
 	for _, entry := range pc.ExcludeSessions {
 		if k, sid, ok := strings.Cut(entry, ":"); ok {
 			s.excludeSession(k, sid)
@@ -884,6 +962,14 @@ func (s *Server) applyNodePaneContext(pc nodePaneContext) {
 	}
 	if pc.PaneID != "" {
 		local, _ := split(pc.PaneID)
+		if pc.WorkerID != "" {
+			s.nodeHAMu.Lock()
+			if s.nodePaneWorkers == nil {
+				s.nodePaneWorkers = map[string]nodePaneWorkerClaim{}
+			}
+			s.nodePaneWorkers[local] = nodePaneWorkerClaim{workerID: pc.WorkerID, epoch: pc.Epoch}
+			s.nodeHAMu.Unlock()
+		}
 		if pc.MarkStarted {
 			s.markStarted(local)
 			if s.node && pc.Name != "" && !isHubSystemName(pc.Name) && memGuardGOOS == "linux" {
@@ -913,6 +999,12 @@ func (s *Server) applyNodePaneContext(pc nodePaneContext) {
 		}
 	}
 	for _, sub := range pc.Panes {
+		if sub.Epoch == 0 {
+			sub.Epoch = pc.Epoch
+		}
+		if sub.DeviceID == "" {
+			sub.DeviceID = pc.DeviceID
+		}
 		s.applyNodePaneContext(sub)
 	}
 }
@@ -922,6 +1014,10 @@ func (s *Server) applyNodePaneContext(pc nodePaneContext) {
 func (s *Server) handleNodePaneContext(w http.ResponseWriter, r *http.Request) {
 	var pc nodePaneContext
 	if !decode(w, r, &pc) {
+		return
+	}
+	if err := s.validateNodePaneContext(pc); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	s.applyNodePaneContext(pc)

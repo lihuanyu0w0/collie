@@ -81,6 +81,7 @@ func newSuper(s *Server, dir string) (*Super, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	sp.lastFlushAt.Store(sp.now().UnixNano())
 	var bindSock string
 	var isolated, adopt bool
 	if s != nil {
@@ -589,6 +590,51 @@ func stateSilentlyChangedSinceSnapshot(snap, cur *State, saved *flushCache) bool
 	return false
 }
 
+func (sp *Super) assertHAWritable() error {
+	if sp == nil || sp.s == nil {
+		return nil
+	}
+	return sp.s.getHAController().AssertWritable()
+}
+
+func (sp *Super) assertHAFlushWritable(forDrain bool) error {
+	if sp == nil || sp.s == nil {
+		return nil
+	}
+	return sp.s.getHAController().AssertFlushWritable(forDrain)
+}
+
+func (sp *Super) lastFlushTime() time.Time {
+	if sp == nil {
+		return time.Time{}
+	}
+	ns := sp.lastFlushAt.Load()
+	if ns <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
+func (sp *Super) entrySeq() int64 {
+	if sp == nil {
+		return 0
+	}
+	sp.mu.Lock()
+	var seq int64
+	if sp.st != nil {
+		seq = int64(sp.st.Seq)
+		for _, e := range sp.st.Entries {
+			if e != nil {
+				if n := idNum(e.ID); n > seq {
+					seq = n
+				}
+			}
+		}
+	}
+	sp.mu.Unlock()
+	return seq
+}
+
 func (sp *Super) flush() {
 	_ = sp.flushErr()
 }
@@ -599,7 +645,16 @@ func (sp *Super) flushErr() error {
 	}
 	sp.flushMu.Lock()
 	defer sp.flushMu.Unlock()
-	return sp.flushLocked(false, nil, nil)
+	return sp.flushLockedOpts(false, false, nil, nil)
+}
+
+func (sp *Super) flushForDrainErr() error {
+	if sp == nil || sp.db == nil {
+		return nil
+	}
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+	return sp.flushLockedOpts(false, true, nil, nil)
 }
 
 // flushLocked persists sp.st to SQLite while the caller holds sp.flushMu (and
@@ -608,6 +663,13 @@ func (sp *Super) flushErr() error {
 // uncommitted state in sp.st, and applyOnSuccess commits that change under
 // sp.mu only after the save succeeds.
 func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess func()) error {
+	return sp.flushLockedOpts(force, false, mutateSnap, applyOnSuccess)
+}
+
+func (sp *Super) flushLockedOpts(force, forDrain bool, mutateSnap func(*State), applyOnSuccess func()) error {
+	if err := sp.assertHAFlushWritable(forDrain); err != nil {
+		return err
+	}
 	sp.mu.Lock()
 	if sp.st == nil || (!force && !sp.dirty) {
 		sp.mu.Unlock()
@@ -662,11 +724,15 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	if saveFn == nil {
 		saveFn = saveStateCachedWithSearchDelta
 	}
+	if err := sp.assertHAFlushWritable(forDrain); err != nil {
+		return err
+	}
 	searchDelta, err := saveFn(sp.db, snap, delTimers, workCache)
 	if err != nil {
 		log.Printf("save state: %v", err)
 		return err
 	}
+	sp.lastFlushAt.Store(sp.now().UnixNano())
 
 	sp.mu.Lock()
 	if sp.saved == nil {

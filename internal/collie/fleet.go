@@ -936,6 +936,56 @@ func (h *Herdr) detach(id string, m *Machine) {
 	}
 }
 
+// ConnectedRemoteIDs returns the IDs of all currently online remote nodes.
+func (h *Herdr) ConnectedRemoteIDs() []string {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var ids []string
+	for id, m := range h.remote {
+		if m != nil && m.Online {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// DetachAllRemote forcefully closes and detaches every remote node tunnel
+// attached to this Hub (used when draining with disconnect_nodes or losing HA lease).
+func (h *Herdr) DetachAllRemote() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	var closers []func()
+	for id, m := range h.remote {
+		if m != nil {
+			m.Online = false
+			if m.close != nil {
+				closers = append(closers, m.close)
+			}
+		}
+		delete(h.remote, id)
+		delete(h.remoteSlowUntil, id)
+		delete(h.remoteProbing, id)
+	}
+	cb := h.onChange
+	h.mu.Unlock()
+	for _, fn := range closers {
+		fn()
+	}
+	if len(closers) > 0 {
+		h.rev.Add(1)
+		if cb != nil {
+			cb()
+		}
+	}
+	return len(closers)
+}
+
 // Client returns the HTTP client for a remote machine's node API.
 func (h *Herdr) Client(machine string) (*http.Client, error) {
 	_, client, err := h.MachineInfo(machine)
