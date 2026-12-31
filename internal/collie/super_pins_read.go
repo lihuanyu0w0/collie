@@ -368,6 +368,7 @@ func (sp *Super) PinTopic(topic string, pinned *bool) (bool, []string, error) {
 	if sp.db == nil {
 		sp.st.PinnedTopics = next
 		out := sp.pinnedTopicsLocked()
+		sp.topicGen++
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return want, out, nil
@@ -380,6 +381,7 @@ func (sp *Super) PinTopic(topic string, pinned *bool) (bool, []string, error) {
 	}, func() {
 		sp.st.PinnedTopics = slices.Clone(next)
 		out = sp.pinnedTopicsLocked()
+		sp.topicGen++
 		sp.broadcastSSELocked()
 	})
 	if err != nil {
@@ -441,6 +443,7 @@ func (sp *Super) ReorderPinnedTopics(order []string) ([]string, error) {
 	if sp.db == nil {
 		sp.st.PinnedTopics = next
 		out := sp.pinnedTopicsLocked()
+		sp.topicGen++
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return out, nil
@@ -453,6 +456,7 @@ func (sp *Super) ReorderPinnedTopics(order []string) ([]string, error) {
 	}, func() {
 		sp.st.PinnedTopics = slices.Clone(next)
 		out = sp.pinnedTopicsLocked()
+		sp.topicGen++
 		sp.broadcastSSELocked()
 	})
 	if err != nil {

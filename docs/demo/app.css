@@ -2236,6 +2236,7 @@ html.is-idle .working-row .wk-t {
 .thread > .tools + .msg, .thread > .tools + .say { margin-top: calc(22px - var(--thread-gap)); }
 #super-thread > .say, #super-thread > .mine, #super-thread > .event { contain: layout style; }
 #super-thread > .event { contain: layout style paint; }
+#wd-thread > .turn { contain: layout style; }
 @supports (content-visibility: hidden) {
   #super-thread > .is-layout-parked {
     content-visibility: hidden;
@@ -2243,6 +2244,16 @@ html.is-idle .working-row .wk-t {
 }
 @supports (-webkit-touch-callout: none) {
   #super-thread > .is-layout-parked {
+    content-visibility: visible;
+  }
+}
+@supports (content-visibility: hidden) {
+  #wd-thread > .is-layout-parked {
+    content-visibility: hidden;
+  }
+}
+@supports (-webkit-touch-callout: none) {
+  #wd-thread > .is-layout-parked {
     content-visibility: visible;
   }
 }

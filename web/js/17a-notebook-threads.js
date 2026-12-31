@@ -2389,6 +2389,10 @@
     const box = focusId && view === "collie" ? $("#super-thread") : null;
     if (!box?.parentElement) return false;
     const id = typeof CSS?.escape === "function" ? CSS.escape(focusId) : focusId;
+    const parked = box.querySelector(`.is-layout-parked[data-id="${id}"]`);
+    if (parked?._collieDeferredItem && typeof unparkSuperRowBatch === "function") {
+      unparkSuperRowBatch(box.parentElement, [parked]);
+    }
     const target = box.querySelector(`.msg[data-id="${id}"], .event[data-id="${id}"]`);
     if (!target) return false;
     const sc = box.parentElement;

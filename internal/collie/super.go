@@ -50,6 +50,9 @@ type Super struct {
 	topicsCache               superTopicsCache // guarded by topicsMu
 	dirty                     bool
 	dirtyGen                  uint64
+	flushGen                  uint64
+	timerGen                  uint64
+	topicGen                  uint64
 	sseGen                    atomic.Uint64
 	deletedTimers             []string
 	subs                      map[chan struct{}]bool

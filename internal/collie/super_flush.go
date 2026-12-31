@@ -695,6 +695,7 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	if applyOnSuccess != nil {
 		applyOnSuccess()
 	}
+	sp.flushGen++
 	if sp.dirtyGen == gen && !stateSilentlyChangedSinceSnapshot(snap, sp.st, sp.saved) {
 		sp.st.trim() // history beyond the working set stays in SQLite
 		sp.saved.prune(sp.st)

@@ -2283,38 +2283,67 @@
   }
 
   let _superRichLayoutRAF = 0;
+  let _superRichLayoutTimer = 0;
   let _superRichLayoutPendingFull = false;
+  let _superRichLayoutHydrateNodes = null;
   function cancelSuperRichLayoutSync() {
     if (_superRichLayoutRAF) {
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_superRichLayoutRAF);
       _superRichLayoutRAF = 0;
     }
+    if (_superRichLayoutTimer) {
+      clearTimeout(_superRichLayoutTimer);
+      _superRichLayoutTimer = 0;
+    }
     _superRichLayoutPendingFull = false;
+    _superRichLayoutHydrateNodes = null;
   }
-  function scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTail, onlyNodes) {
+  function scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTail, onlyNodes, opts = null) {
     const keepFull = _superRichLayoutPendingFull && Array.isArray(onlyNodes);
     const targetNodes = keepFull ? null : onlyNodes;
+    const prevHydrate = _superRichLayoutHydrateNodes;
+    const nextHydrate = opts?.hydrateFirst && Array.isArray(onlyNodes) && onlyNodes.length
+      ? (prevHydrate ? [...prevHydrate, ...onlyNodes] : onlyNodes)
+      : prevHydrate;
     cancelSuperRichLayoutSync();
-    if (typeof syncVisibleRichLayoutInSuperThread !== "function") return;
+    if (typeof syncVisibleRichLayoutInSuperThread !== "function") {
+      if (nextHydrate?.length) hydrateRichNodes(box, nextHydrate);
+      return;
+    }
     if (typeof requestAnimationFrame !== "function") {
+      if (nextHydrate?.length) hydrateRichNodes(box, nextHydrate);
       syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
       return;
     }
     _superRichLayoutPendingFull = !Array.isArray(targetNodes);
+    _superRichLayoutHydrateNodes = nextHydrate || null;
     const gen = superDomGen;
     const rootAtSchedule = activeThreadRoot;
-    let ranSync = false;
-    const id = requestAnimationFrame(() => {
-      ranSync = true;
+    const runSync = () => {
       _superRichLayoutRAF = 0;
+      _superRichLayoutTimer = 0;
       _superRichLayoutPendingFull = false;
+      const toHydrate = _superRichLayoutHydrateNodes;
+      _superRichLayoutHydrateNodes = null;
       if (view !== "collie" || superDomGen !== gen || activeThreadRoot !== rootAtSchedule || !box?.isConnected) return;
+      if (toHydrate?.length) hydrateRichNodes(box, toHydrate);
       const wasAtBottom = !anchorWin && ScrollController.isStickyBottom() && !isCollieAutoScrollLocked(box);
       const reading = !wasAtBottom ? ScrollController.readingPosition : null;
       const changed = syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
       if (changed && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling && !_isGlideActive()) {
         if (wasAtBottom) ScrollController.restoreGeometry(scroller, { atBottom: true });
         else if (reading?.anchorId) ScrollController.restoreGeometry(scroller, reading);
+      }
+    };
+    const postPaint = !!(nextHydrate?.length && typeof setTimeout === "function");
+    let ranSync = false;
+    const id = requestAnimationFrame(() => {
+      ranSync = true;
+      _superRichLayoutRAF = 0;
+      if (postPaint) {
+        _superRichLayoutTimer = setTimeout(runSync, 0);
+      } else {
+        runSync();
       }
     });
     if (!ranSync) _superRichLayoutRAF = id;
@@ -2338,7 +2367,10 @@
         && !(collieInitialAnchor?.mode === "unread-auto" && !collieInitialAnchor.atBottom);
       const earlierPrepend = !ctx.force && !!ctx.opts?.earlierPrepend && collieVisible && !ctx.drawerFreezeMain;
       const allowOptFlip = collieVisible && !ctx.drawerFreezeMain && !prefersReducedMotion();
-      const res = patchSuperThread(box, items, { onBeforeLayoutMutate: ctx.ensureLiveAnchor, allowEnterAnim, earlierPrepend, allowOptFlip, scroller });
+      const deferOffscreenRange = ctx.opts?.deferMenu && typeof computeSuperSwitchVisibleWindow === "function"
+        ? computeSuperSwitchVisibleWindow(items, scroller, ctx)
+        : null;
+      const res = patchSuperThread(box, items, { onBeforeLayoutMutate: ctx.ensureLiveAnchor, allowEnterAnim, earlierPrepend, allowOptFlip, scroller, deferOffscreenRange });
       domMutated = res.mutated;
       domLayoutChanged = res.layoutChanged;
       patchFullRebuild = !!res.fullRebuild;
@@ -2370,6 +2402,7 @@
           if (typeof messageActions !== "undefined") messageActions.hydrate(nodes);
         }));
       let hydratedNodes = null;
+      let deferredHydrateFirst = false;
       if ((!patchFullRebuild || preParked) && box._collieNodes instanceof Map) {
         const changedNodes = [];
         for (const el of box._collieNodes.values()) {
@@ -2381,7 +2414,11 @@
             changedNodes.push(el);
           }
         }
-        hydrateRichNodes(box, changedNodes);
+        if (ctx.opts?.deferMenu && typeof requestAnimationFrame === "function" && changedNodes.length) {
+          deferredHydrateFirst = true;
+        } else {
+          hydrateRichNodes(box, changedNodes);
+        }
         if (typeof messageActions !== "undefined") messageActions.hydrate(changedNodes);
         hydratedNodes = changedNodes;
       } else {
@@ -2421,7 +2458,9 @@
       }
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
-          scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, hydratedNodes);
+          scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, hydratedNodes, deferredHydrateFirst ? { hydrateFirst: true } : null);
+        } else if (deferredHydrateFirst && hydratedNodes?.length) {
+          hydrateRichNodes(box, hydratedNodes);
         }
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: true };
@@ -2429,9 +2468,10 @@
       if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
         return {
           newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: false,
-          deferredRichSync: { preferTail: preferTailRich, onlyNodes: hydratedNodes },
+          deferredRichSync: { preferTail: preferTailRich, onlyNodes: hydratedNodes, hydrateFirst: deferredHydrateFirst },
         };
       }
+      if (deferredHydrateFirst && hydratedNodes?.length) hydrateRichNodes(box, hydratedNodes);
       return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: false };
     } else {
       renderPendingBar({ skipJump: true, entries: ctx.knownEntries, threadInfo: ctx.knownThreadInfo });
@@ -2988,7 +3028,7 @@
         liveAnchor, prevScrollTop, newTailCollieEl: patched?.newTailCollieEl || null, firstNewTailEl: patched?.firstNewTailEl || null,
         scrollLock, preReadingTail, newExternalArrivals, firstNewExternalId,
       });
-      if (patched?.deferredRichSync) scheduleVisibleRichLayoutInSuperThread(box, scroller, patched.deferredRichSync.preferTail, patched.deferredRichSync.onlyNodes);
+      if (patched?.deferredRichSync) scheduleVisibleRichLayoutInSuperThread(box, scroller, patched.deferredRichSync.preferTail, patched.deferredRichSync.onlyNodes, patched.deferredRichSync.hydrateFirst ? { hydrateFirst: true } : null);
     } finally {
       if (patched?.pendingOptFlips?.length) {
         playOptCollapseFlips(box, scroller, patched.pendingOptFlips, { wk, wkMountedNow });

@@ -2120,21 +2120,146 @@ window.__collieRegisterWorker = function(__H) {
       armThreadBottomPin(wdThreadEl);
     }
   }
+  let _wdParkedTurns = [];
+  let _wdUnparkTimer = 0;
+  let _wdUnparkIdleId = 0;
+  let _wdUnparkGen = 0;
+  let _wdUnparkScrollBound = null;
+  function cancelWdTurnUnpark(opts = null) {
+    _wdUnparkGen++;
+    if (_wdUnparkTimer) { clearTimeout(_wdUnparkTimer); _wdUnparkTimer = 0; }
+    if (_wdUnparkIdleId && typeof cancelIdleCallback === "function") {
+      try { cancelIdleCallback(_wdUnparkIdleId); } catch {}
+      _wdUnparkIdleId = 0;
+    }
+    if (_wdUnparkScrollBound) {
+      _wdUnparkScrollBound.removeEventListener?.("scroll", _onWdParkedScroll);
+      _wdUnparkScrollBound = null;
+    }
+    const prev = _wdParkedTurns;
+    _wdParkedTurns = [];
+    if (opts?.restore && prev.length) {
+      for (let i = 0; i < prev.length; i++) {
+        const el = prev[i];
+        if (!el?.classList) continue;
+        el.classList.remove("is-layout-parked");
+        if (el.style) el.style.containIntrinsicBlockSize = "";
+      }
+    }
+  }
+  function unparkWdTurnBatch(batch) {
+    if (!batch?.length || !wdThreadEl) return;
+    const sc = scroller(wdThreadEl);
+    const atBot = !sc || wdThreadEl._trackedAtBottom !== false || nearBottom(wdThreadEl);
+    const prevSH = sc ? sc.scrollHeight : 0;
+    const prevST = sc ? sc.scrollTop : 0;
+    let changed = false;
+    for (let i = 0; i < batch.length; i++) {
+      const el = batch[i];
+      if (!el?.isConnected || !el.classList?.contains?.("is-layout-parked")) continue;
+      el.classList.remove("is-layout-parked");
+      if (el.style) el.style.containIntrinsicBlockSize = "";
+      changed = true;
+    }
+    if (changed && sc) {
+      markProgrammaticScroll(80);
+      if (atBot) sc.scrollTop = sc.scrollHeight;
+      else {
+        const dh = sc.scrollHeight - prevSH;
+        if (Math.abs(dh) > 0.5) sc.scrollTop = Math.max(0, prevST + dh);
+      }
+    }
+  }
+  function _onWdParkedScroll() {
+    if (!_wdParkedTurns.length) return;
+    const batch = _wdParkedTurns.splice(0, 4);
+    unparkWdTurnBatch(batch);
+    if (!_wdParkedTurns.length) cancelWdTurnUnpark();
+  }
+  function parkOffscreenWdTurnsForReopen() {
+    cancelWdTurnUnpark();
+    if (!wdThreadEl || typeof supportsCvHiddenParking !== "function" || !supportsCvHiddenParking()) return false;
+    const kids = wdThreadEl.children;
+    if (!kids || kids.length <= 4) return false;
+    const turns = [];
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (ch?.classList?.contains?.("turn")) turns.push(ch);
+    }
+    if (turns.length <= 4) return false;
+    const keepTail = 3;
+    const parked = [];
+    for (let i = turns.length - keepTail - 1; i >= 0; i--) {
+      const el = turns[i];
+      if (el.style) el.style.containIntrinsicBlockSize = "280px";
+      el.classList.add("is-layout-parked");
+      parked.push(el);
+    }
+    if (!parked.length) return false;
+    _wdParkedTurns = parked;
+    const sc = scroller(wdThreadEl);
+    if (sc && typeof sc.addEventListener === "function") {
+      _wdUnparkScrollBound = sc;
+      sc.addEventListener("scroll", _onWdParkedScroll, { passive: true });
+    }
+    return true;
+  }
+  function scheduleUnparkWdTurns() {
+    if (!_wdParkedTurns.length) return;
+    const gen = ++_wdUnparkGen;
+    const step = (deadline) => {
+      _wdUnparkTimer = 0;
+      _wdUnparkIdleId = 0;
+      if (_wdUnparkGen !== gen || !_wdParkedTurns.length) {
+        if (!_wdParkedTurns.length) cancelWdTurnUnpark();
+        return;
+      }
+      if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 6) {
+        queue();
+        return;
+      }
+      const batch = _wdParkedTurns.splice(0, 2);
+      unparkWdTurnBatch(batch);
+      if (_wdParkedTurns.length) queue();
+      else cancelWdTurnUnpark();
+    };
+    const queue = () => {
+      if (typeof requestIdleCallback === "function") {
+        _wdUnparkIdleId = requestIdleCallback(step, { timeout: 300 });
+      } else {
+        _wdUnparkTimer = setTimeout(() => step(null), 16);
+      }
+    };
+    queue();
+  }
+  function cancelWdOpenMount() {
+    if (!wdDrawer) return;
+    if (wdDrawer._openMountRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(wdDrawer._openMountRAF);
+      wdDrawer._openMountRAF = 0;
+    }
+    if (wdDrawer._openMountTimer) {
+      clearTimeout(wdDrawer._openMountTimer);
+      wdDrawer._openMountTimer = 0;
+    }
+  }
   function mountWdThread(msgs, emptyMsg, opts = {}) {
     if (!wdThreadEl) return;
     const { cacheKey = "", rawSig = "", isAlive = null, allowReveal = false, switchFade = false, noBirthPace = false } = opts;
     const mobile = !isDesktopDrawerViewport();
     const alive = () => !isAlive || isAlive();
     const desktopGlideOpen = !mobile && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open";
-    const desktopColdSlice = !mobile && !wdThreadEl._sig && Array.isArray(msgs) && msgs.length > (switchFade ? 24 : 6);
-    const useDesktopTail = desktopGlideOpen ? (Array.isArray(msgs) && msgs.length > 6) : desktopColdSlice;
+    const desktopColdSlice = !mobile && !wdThreadEl._sig && Array.isArray(msgs) && msgs.length > 4;
+    const useDesktopTail = desktopGlideOpen ? (Array.isArray(msgs) && msgs.length > 4) : desktopColdSlice;
     const paintNow = (tailOnlyPrepping) => {
       if (!alive()) return;
       const sliceDesktop = !tailOnlyPrepping && useDesktopTail;
       const deferDesktopBackfill = sliceDesktop && desktopGlideOpen;
+      const deferRichHydrate = !mobile && !tailOnlyPrepping && (desktopGlideOpen || sliceDesktop) && typeof requestAnimationFrame === "function";
       drawThread(msgs, wdThreadEl, emptyMsg, {
         tailGroups: tailOnlyPrepping ? wdMobileTailGroups() : ((mobile || sliceDesktop) ? wdDesktopTailGroups() : 0),
         deferBackfill: tailOnlyPrepping || deferDesktopBackfill,
+        deferRichHydrate,
         skipSyncScroll: tailOnlyPrepping,
         revealFromSkel: !tailOnlyPrepping && allowReveal,
         noBirthPace: !!noBirthPace,
@@ -2156,7 +2281,7 @@ window.__collieRegisterWorker = function(__H) {
       if (deferDesktopBackfill && wdThreadEl._chunking && wdDrawer) {
         wdDrawer._onDesktopGlideSettled = () => {
           if (!alive()) return;
-          hydrateRichContent(wdThreadEl);
+          if (!wdThreadEl._tailRichHydrated) hydrateRichContent(wdThreadEl);
           wdThreadEl._startBackfill?.();
         };
       }
@@ -2194,6 +2319,29 @@ window.__collieRegisterWorker = function(__H) {
     if (mobile && isWdSlidePending()) {
       prewarmWdThreadMd(msgs, alive);
       scheduleAfterWdSlide(() => paintNow(false));
+      return;
+    }
+    if (!mobile && wdDrawer?._openingFrame0 && typeof requestAnimationFrame === "function") {
+      cancelWdOpenMount();
+      if (!wdThreadEl._sig && !wdThreadEl.querySelector?.(".turn") && !wdThreadEl.querySelector?.(".thread-skel")) {
+        wdThreadEl.innerHTML = SKELETON;
+      }
+      let ranSync = false;
+      const rafId = requestAnimationFrame(() => {
+        ranSync = true;
+        if (wdDrawer) wdDrawer._openMountRAF = 0;
+        if (!alive()) return;
+        if (typeof setTimeout === "function") {
+          const tid = setTimeout(() => {
+            if (wdDrawer) wdDrawer._openMountTimer = 0;
+            paintNow(false);
+          }, 0);
+          if (wdDrawer) wdDrawer._openMountTimer = tid;
+        } else {
+          paintNow(false);
+        }
+      });
+      if (!ranSync && wdDrawer) wdDrawer._openMountRAF = rafId;
       return;
     }
     paintNow(false);
@@ -3019,6 +3167,7 @@ window.__collieRegisterWorker = function(__H) {
     if (switchedTarget) {
       clearTimeout(wdDrawer._deferredDrawTimer);
       wdDrawer._deferredDrawTimer = 0;
+      cancelWdOpenMount();
       wdDrawer._onSlideSettled = null;
       wdDrawer._onPrepFrame = null;
       clearWdSwitchFade(wdThreadEl);
@@ -3090,6 +3239,9 @@ window.__collieRegisterWorker = function(__H) {
     applyWdModeUI();
     if (curWdMode() === "chat") resetWdScreen();
     const wasHidden = !!wdDrawer.hidden;
+    const parkedReopenTurns = (wasHidden && !hadWorker && !opts.immediate && desktopMode && typeof opts.restoreScrollTop !== "number")
+      ? parkOffscreenWdTurnsForReopen()
+      : (cancelWdTurnUnpark({ restore: true }), false);
     if (wasHidden) wdDrawer.hidden = false;
     if ("inert" in wdDrawer) wdDrawer.inert = false;
     if (!desktopMode && !hadWorker && !opts.immediate) {
@@ -3129,6 +3281,7 @@ window.__collieRegisterWorker = function(__H) {
       const cb = wdDrawer._onDesktopGlideSettled;
       wdDrawer._onDesktopGlideSettled = null;
       if (cb) cb();
+      if (_wdParkedTurns.length) scheduleUnparkWdTurns();
     };
     let glided = false;
     if (mobileSwap && !hadWorker && !opts.immediate) {
@@ -3148,6 +3301,7 @@ window.__collieRegisterWorker = function(__H) {
     }
     if (!glided && preStaged) clearPreStagedDesktopDrawer(appEl, preStaged);
     if (!glided && !hadWorker && __S._parkedSuperRows.length) scheduleUnparkSuperRows(sc);
+    if (!glided && parkedReopenTurns && _wdParkedTurns.length) scheduleUnparkWdTurns();
     if (!hadWorker && desktopMode && lockSnap && __S.view === "collie") {
       beginCollieLayoutLock(lockSnap, { trackTransition: false, duration: 240, skipInitialApply: glided });
     }
@@ -3157,7 +3311,13 @@ window.__collieRegisterWorker = function(__H) {
     if (typeof opts.restoreScrollTop !== "number" && wdThreadEl) {
       wdThreadEl._trackedAtBottom = true;
     }
-    openWorkerDrawerStream({ preserve: hadWorker && switchedTarget });
+    const deferFrame0Mount = !hadWorker && !opts.immediate && desktopMode && glided;
+    if (deferFrame0Mount) wdDrawer._openingFrame0 = true;
+    try {
+      openWorkerDrawerStream({ preserve: hadWorker && switchedTarget });
+    } finally {
+      if (deferFrame0Mount) wdDrawer._openingFrame0 = false;
+    }
     if (typeof opts.restoreScrollTop === "number") {
       scheduleWdScrollRestore(opts.restoreScrollTop);
     }
@@ -3212,6 +3372,8 @@ window.__collieRegisterWorker = function(__H) {
     if (ae && wdDrawer.contains?.(ae) && typeof ae.blur === "function") ae.blur();
     clearTimeout(wdDrawer._deferredDrawTimer);
     wdDrawer._deferredDrawTimer = 0;
+    cancelWdOpenMount();
+    cancelWdTurnUnpark();
     wdDrawer._onSlideSettled = null;
     wdDrawer._onPrepFrame = null;
     wdDrawer._slideSettleAt = 0;

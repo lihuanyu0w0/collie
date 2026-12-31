@@ -95,6 +95,14 @@ type Server struct {
 
 	superCacheMu sync.Mutex
 	superCache   [2]superHTTPCacheSlot
+
+	todayCacheMu  sync.Mutex
+	todayCache    map[string]todayHTTPCacheEntry
+	todayCacheSeq uint64
+
+	topicsCacheMu  sync.Mutex
+	topicsCache    map[topicsHTTPCacheSlot]topicsHTTPCacheEntry
+	topicsCacheSeq uint64
 }
 
 func (s *Server) broadcasterRunning() bool {

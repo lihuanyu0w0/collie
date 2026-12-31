@@ -259,7 +259,18 @@
       const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
       const needHydrate = [];
       for (let i = 0; i < valid.length; i++) {
-        const el = valid[i];
+        let el = valid[i];
+        if (el._collieDeferredItem) {
+          if (skipScrollAdjust) {
+            el._collieDeferredItem = null;
+          } else if (typeof materializeDeferredSuperRow === "function") {
+            const realEl = materializeDeferredSuperRow(superThread, el);
+            if (realEl && realEl !== el) {
+              el = realEl;
+              valid[i] = realEl;
+            }
+          }
+        }
         if (settleTheme) el.classList.add("is-theme-settle");
         el.classList.remove("is-layout-parked");
         if (el.style) el.style.containIntrinsicBlockSize = "";
@@ -434,6 +445,41 @@
     }
     return _parkedSuperRows.length > 0;
   }
+  function computeSuperSwitchVisibleWindow(items, sc, ctx) {
+    if (!Array.isArray(items) || items.length <= 10 || !sc || !supportsCvHiddenParking()) return null;
+    if (ctx?.shouldApplyUnreadAnchor) return null;
+    const hCache = sc._collieRowHCache instanceof Map ? sc._collieRowHCache : null;
+    const estH = (it) => {
+      const cached = hCache && it?.sig ? hCache.get(it.sig) : 0;
+      if (cached > 0) return cached;
+      if (it?.role === "collie") {
+        const len = typeof it.entry?.text === "string" ? it.entry.text.length : 0;
+        return len > 320 ? Math.min(720, 240 + Math.round(len / 4)) : 240;
+      }
+      return it?.role === "user" ? 88 : 40;
+    };
+    const scan = (s, step, minN, maxN, b) => {
+      let sum = 0, n = 0, idx = s;
+      for (let i = s; i >= 0 && i < items.length; i += step) {
+        idx = i; n++; sum += estH(items[i]);
+        if (n >= minN && (sum >= b || n >= maxN)) break;
+      }
+      return idx;
+    };
+    let k0 = 0, k1 = items.length - 1;
+    const vh = Number(sc.clientHeight) || (typeof innerHeight === "number" ? innerHeight : 800);
+    if (ctx?.forceBottom || ctx?.atBottom) k0 = scan(k1, -1, 4, 8, Math.max(760, Math.min(1150, Math.round(vh * 1.15))));
+    else if (ctx?.holdRestore && !ctx.holdRestore.atBottom && ctx.holdRestore.anchorId) {
+      const aid = ctx.holdRestore.anchorId;
+      let ai = -1;
+      for (let i = 0; i < items.length; i++) if (items[i]?.entryId === aid || items[i]?.key === aid) { ai = i; break; }
+      if (ai < 0) return null;
+      k0 = ai > 0 ? scan(ai - 1, -1, 1, 3, 600) : 0;
+      k1 = scan(ai, 1, 3, 6, 1200);
+    } else return null;
+    if (k0 <= 0 && k1 >= items.length - 1) return null;
+    return { k0, k1, estH };
+  }
   function preParkSuperRowsForSwitch(box, sc, ctx, hydrateFn) {
     const kids = box?.children;
     if (!kids || kids.length <= 10 || !sc || !supportsCvHiddenParking()) return false;
@@ -463,8 +509,19 @@
     } else return false;
     let cnt = 0;
     for (let i = 0; i < kids.length; i++) {
-      if (i >= k0 && i <= k1) continue;
       const el = kids[i], cl = el?.classList;
+      if (i >= k0 && i <= k1) {
+        if (el?._collieDeferredItem) {
+          el._collieRichHydrated = false;
+          cnt++;
+        }
+        continue;
+      }
+      if (cl?.contains?.("is-layout-parked")) {
+        el._collieRichHydrated = false;
+        cnt++;
+        continue;
+      }
       if (!el?.style || !(cl?.contains("say") || cl?.contains("mine") || cl?.contains("event")) || cl.contains("flash") || hasMountedHtmlCardIn(el)) continue;
       el.style.containIntrinsicBlockSize = estH(el) + "px";
       cl.add("is-layout-parked");
@@ -630,6 +687,7 @@
           }
         }
       }
+      if (!chunk && _parkedSuperRows[0]?._collieDeferredItem) chunk = _parkedSuperRows.splice(0, 1);
       if (!chunk && _parkedSuperRows[0] && _parkedSuperRows[0]._collieRichHydrated === false) chunk = _parkedSuperRows.splice(0, 2);
       if (!chunk) chunk = _parkedThemeDirty ? _parkedSuperRows.splice(0, 1) : _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);

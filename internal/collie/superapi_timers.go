@@ -199,6 +199,7 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
 	}
+	sp.timerGen++
 	sp.changedLocked()
 	view := cloneTimer(t)
 	sp.mu.Unlock()
@@ -346,6 +347,7 @@ func (s *Server) superUpdateTimer(w http.ResponseWriter, r *http.Request) {
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
 	}
+	sp.timerGen++
 	sp.changedLocked()
 	view := cloneTimer(t)
 	sp.mu.Unlock()
@@ -365,6 +367,7 @@ func (s *Server) superDeleteTimer(w http.ResponseWriter, r *http.Request) {
 		if t.ID == id {
 			sp.st.Timers = append(sp.st.Timers[:i], sp.st.Timers[i+1:]...)
 			sp.deletedTimers = append(sp.deletedTimers, id)
+			sp.timerGen++
 			sp.changedLocked()
 			writeJSON(w, 200, map[string]any{"ok": true})
 			return

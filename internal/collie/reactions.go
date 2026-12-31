@@ -549,7 +549,7 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 			sp.markDirtyLocked()
 		}
 	} else {
-		sp.dirty = true
+		sp.markDirtyLocked()
 	}
 	if memIdx >= 0 {
 		sp.st.Entries[memIdx] = &cp
