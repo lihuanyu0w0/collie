@@ -163,14 +163,14 @@ func (s *Server) superToday(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	view, validUntil := s.buildTodayViewWithExpiry(r.Context(), now, todayStart, targetStart, targetStr)
+	view, validUntil, readErr := s.buildTodayViewWithExpiry(r.Context(), now, todayStart, targetStart, targetStr)
 	b, err := json.Marshal(view)
 	if err != nil {
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
 	etag := jsonContentETag(b)
-	if r.Context().Err() == nil {
+	if readErr == nil && r.Context().Err() == nil {
 		revAfter := s.computeTodayStateRev(now, todayStart, targetStart, targetStr)
 		if revAfter == revBefore {
 			s.storeTodayCache(targetStr, revAfter, b, etag, now, validUntil)
@@ -180,11 +180,11 @@ func (s *Server) superToday(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart time.Time, dateStr string) todayView {
-	view, _ := s.buildTodayViewWithExpiry(ctx, now, todayStart, dayStart, dateStr)
+	view, _, _ := s.buildTodayViewWithExpiry(ctx, now, todayStart, dayStart, dateStr)
 	return view
 }
 
-func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, dayStart time.Time, dateStr string) (todayView, time.Time) {
+func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, dayStart time.Time, dateStr string) (todayView, time.Time, error) {
 	sp := s.sup
 	loc := dayStart.Location()
 	dayEnd := dayStart.AddDate(0, 0, 1)
@@ -208,7 +208,7 @@ func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, 
 			Done:            []todayTopicItem{},
 			RemainingTimers: []todayTimerItem{},
 			Quiet:           []todayQuietItem{},
-		}, validUntil
+		}, validUntil, nil
 	}
 	st, cached := sp.snapshotMessagesLocked()
 	closedTopics := normalizeClosedTopics(sp.st.ClosedTopics)
@@ -279,7 +279,7 @@ func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, 
 	rdb := sp.readDB()
 	sp.mu.Unlock()
 
-	bs := collectTodayBuckets(ctx, now, dayStart, dayEnd, loc, isToday, st, cached, rdb, closedTopics, topicMeta, workers)
+	bs, readErr := collectTodayBuckets(ctx, now, dayStart, dayEnd, loc, isToday, st, cached, rdb, closedTopics, topicMeta, workers)
 	recent, done, quietFromEvents, totalArtifacts := buildTodayTopicSections(s, bs, now, dayStart, dayEnd, loc, isToday, closedTopics, topicMeta, readFloor, hasReadState, readCursors, activeRouterErr)
 	remainingTimers, quiet, stats := buildTodayScheduleAndQuiet(now, dayStart, dayEnd, dateStr, loc, isToday, timers, allTimers, builtinTimers, bs.knownRootByTopic, quietFromEvents, recent, done, totalArtifacts, len(bs.pendingItems), bs.activeWorkerCount)
 
@@ -310,5 +310,5 @@ func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, 
 		RemainingTimers: remainingTimers,
 		Quiet:           quiet,
 		Stats:           stats,
-	}, validUntil
+	}, validUntil, readErr
 }

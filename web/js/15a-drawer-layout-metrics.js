@@ -198,7 +198,9 @@
   function isUnparkingSuperRows() { return _inUnparkSuperRows; }
   function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
-    const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
+    const discardDeferred = !!(skipScrollAdjust && typeof skipScrollAdjust === "object" && skipScrollAdjust.discardDeferred);
+    skipScrollAdjust = !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust);
+    let valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
     const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie"
       && !ScrollController.smoothScrolling;
@@ -258,12 +260,23 @@
       if (adjustScroll) markProgrammaticScroll(120);
       const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
       const needHydrate = [];
+      const unparked = [];
       for (let i = 0; i < valid.length; i++) {
         let el = valid[i];
         if (el._collieDeferredItem) {
-          if (skipScrollAdjust) {
+          if (discardDeferred) {
+            if (el._collieKey && superThread?._collieNodes instanceof Map && superThread._collieNodes.get(el._collieKey) === el) {
+              superThread._collieNodes.delete(el._collieKey);
+            }
             el._collieDeferredItem = null;
-          } else if (typeof materializeDeferredSuperRow === "function") {
+            el.remove?.();
+            continue;
+          }
+          if (skipScrollAdjust) {
+            // Never clear _collieDeferredItem or remove is-layout-parked without materializing.
+            continue;
+          }
+          if (typeof materializeDeferredSuperRow === "function") {
             const realEl = materializeDeferredSuperRow(superThread, el);
             if (realEl && realEl !== el) {
               el = realEl;
@@ -274,6 +287,7 @@
         if (settleTheme) el.classList.add("is-theme-settle");
         el.classList.remove("is-layout-parked");
         if (el.style) el.style.containIntrinsicBlockSize = "";
+        unparked.push(el);
         if (!skipScrollAdjust && !el._collieRichHydrated) {
           el._collieRichHydrated = true;
           el._collieRichHydratedSig = el._collieSig;
@@ -281,8 +295,10 @@
           needHydrate.push(el);
         }
       }
-      if (needHydrate.length && _parkedHydrateFn) _parkedHydrateFn(needHydrate);
-      if (adjustScroll && superThread && typeof syncVisibleRichLayoutInSuperThread === "function") {
+      valid = unparked;
+      const hFn = _parkedHydrateFn || _defaultSuperRowHydrateFn;
+      if (needHydrate.length && hFn) hFn(needHydrate);
+      if (adjustScroll && valid.length && superThread && typeof syncVisibleRichLayoutInSuperThread === "function") {
         sc._colliePreW = scWPre;
         syncVisibleRichLayoutInSuperThread(superThread, sc, false, valid);
         sc._colliePreW = 0;
@@ -363,6 +379,7 @@
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
   let _parkedAboveSettled = false;
+  var _defaultSuperRowHydrateFn = null;
   function unparkNearViewportRows(sc) {
     const tight = _unparkTightBufOnce || !!sc?._colliePreParkPending || !!collieSmoothScroll;
     _unparkTightBufOnce = false;
@@ -384,8 +401,11 @@
     if (!_parkedSuperRows.length) {
       _parkedScrollKeep = false; _parkedThemeDirty = false; _parkedAboveSettled = false; _parkedHydrateFn = null; unbindParkedSuperScroll();
       if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
-    } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling) {
-      scheduleUnparkSuperRows(sc);
+    } else {
+      if (_parkedSuperScroller !== sc) bindParkedSuperScroll(sc);
+      if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling) {
+        scheduleUnparkSuperRows(sc);
+      }
     }
   }
   function scheduleScrollParkedUnpark(sc) {
@@ -394,8 +414,9 @@
     }
   }
   function flushParkedSuperRows(skipScrollAdjust) {
+    const skipScroll = !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust);
+    const discardDeferred = !!(skipScrollAdjust && typeof skipScrollAdjust === "object" && skipScrollAdjust.discardDeferred);
     _parkedSuperGen++;
-    _parkedScrollKeep = false;
     _parkedAboveSettled = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "collie" ? viewScroller("collie") : null);
@@ -406,12 +427,28 @@
     for (const ch of $("#super-thread")?.children || []) {
       if (ch?.classList?.contains?.("is-layout-parked") && !rows.includes(ch)) rows.push(ch);
     }
-    if (rows.length) unparkSuperRowBatch(sc, rows, !!(skipScrollAdjust === true || skipScrollAdjust?.skipScrollAdjust));
+    if (skipScroll && !discardDeferred) {
+      const deferredKeep = [];
+      const normalRows = [];
+      for (let i = 0; i < rows.length; i++) {
+        const el = rows[i];
+        if (!el || el.isConnected === false || !el.classList?.contains?.("is-layout-parked")) continue;
+        if (el._collieDeferredItem) deferredKeep.push(el);
+        else normalRows.push(el);
+      }
+      if (normalRows.length) unparkSuperRowBatch(sc, normalRows, true);
+      _parkedSuperRows = deferredKeep;
+      _parkedScrollKeep = deferredKeep.length > 0;
+      if (!deferredKeep.length) _parkedHydrateFn = null;
+    } else {
+      _parkedScrollKeep = false;
+      if (rows.length) unparkSuperRowBatch(sc, rows, discardDeferred ? { skipScrollAdjust: true, discardDeferred: true } : skipScroll);
+      _parkedHydrateFn = null;
+    }
     _parkedThemeDirty = false;
     _parkedAtScrollTop = -1;
     _unparkTightBufOnce = false;
-    _parkedHydrateFn = null;
-    if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
+    if (!_parkedSuperRows.length && typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
   }
   function bindParkedSuperScroll(sc) {
     if (_parkedSuperScroller === sc) return;
@@ -468,8 +505,16 @@
     };
     let k0 = 0, k1 = items.length - 1;
     const vh = Number(sc.clientHeight) || (typeof innerHeight === "number" ? innerHeight : 800);
-    if (ctx?.forceBottom || ctx?.atBottom) k0 = scan(k1, -1, 4, 8, Math.max(760, Math.min(1150, Math.round(vh * 1.15))));
-    else if (ctx?.holdRestore && !ctx.holdRestore.atBottom && ctx.holdRestore.anchorId) {
+    const focusTargetId = String(ctx?.opts?.focusTargetId || "").trim();
+    if (focusTargetId) {
+      let ai = -1;
+      for (let i = 0; i < items.length; i++) if (items[i]?.entryId === focusTargetId || items[i]?.key === focusTargetId) { ai = i; break; }
+      if (ai < 0) return null;
+      k0 = ai > 0 ? scan(ai - 1, -1, 2, 5, 700) : 0;
+      k1 = scan(ai, 1, 3, 7, 1100);
+    } else if (ctx?.forceBottom || ctx?.atBottom) {
+      k0 = scan(k1, -1, 4, 14, Math.max(760, Math.min(1150, Math.round(vh * 1.15))));
+    } else if (ctx?.holdRestore && !ctx.holdRestore.atBottom && ctx.holdRestore.anchorId) {
       const aid = ctx.holdRestore.anchorId;
       let ai = -1;
       for (let i = 0; i < items.length; i++) if (items[i]?.entryId === aid || items[i]?.key === aid) { ai = i; break; }
@@ -498,8 +543,16 @@
       return idx;
     };
     let k0 = 0, k1 = kids.length - 1;
-    if (ctx?.forceBottom || ctx?.atBottom) k0 = scan(k1, -1, 4, 14, 1400);
-    else if (ctx?.holdRestore && !ctx.holdRestore.atBottom && ctx.holdRestore.anchorId) {
+    const focusTargetId = String(ctx?.opts?.focusTargetId || "").trim();
+    if (focusTargetId) {
+      let ai = -1;
+      for (let i = 0; i < kids.length; i++) if (kids[i]?._collieEntryId === focusTargetId || kids[i]?._collieKey === focusTargetId) { ai = i; break; }
+      if (ai < 0) return false;
+      k0 = ai > 0 ? scan(ai - 1, -1, 2, 5, 700) : 0;
+      k1 = scan(ai, 1, 3, 7, 1100);
+    } else if (ctx?.forceBottom || ctx?.atBottom) {
+      k0 = scan(k1, -1, 4, 14, 1400);
+    } else if (ctx?.holdRestore && !ctx.holdRestore.atBottom && ctx.holdRestore.anchorId) {
       const aid = ctx.holdRestore.anchorId;
       let ai = -1;
       for (let i = 0; i < kids.length; i++) if (kids[i]?._collieEntryId === aid || kids[i]?._collieKey === aid) { ai = i; break; }
@@ -522,7 +575,7 @@
         cnt++;
         continue;
       }
-      if (!el?.style || !(cl?.contains("say") || cl?.contains("mine") || cl?.contains("event")) || cl.contains("flash") || hasMountedHtmlCardIn(el)) continue;
+      if (!el?.style || !(cl?.contains("say") || cl?.contains("mine") || cl?.contains("event")) || cl.contains("flash") || el._collieHasSuggest || hasMountedHtmlCardIn(el)) continue;
       el.style.containIntrinsicBlockSize = estH(el) + "px";
       cl.add("is-layout-parked");
       el._collieRichHydrated = false;
@@ -592,7 +645,7 @@
       if (inVis) {
         if (already) toUnpark.push(el);
       } else if (!already) {
-        if (el.classList.contains("flash") || hasMountedHtmlCardIn(el)) continue;
+        if (el.classList.contains("flash") || el._collieHasSuggest || hasMountedHtmlCardIn(el)) continue;
         const padY = el.classList.contains("event")
           ? (el.classList.contains("error") ? 18 : 8)
           : (realDom
@@ -606,12 +659,7 @@
     if (!toPark.length && !toUnpark.length && !_parkedSuperRows.length) return false;
     const scW = Math.round(sc.clientWidth || 0);
     const curSt = Number(sc.scrollTop) || 0;
-    // Pure write pass (0 interleaved layout reads).
-    for (let i = 0; i < toUnpark.length; i++) {
-      const el = toUnpark[i];
-      el.classList.remove("is-layout-parked");
-      el.style.containIntrinsicBlockSize = "";
-    }
+    // Pure write pass for newly parked rows (0 interleaved layout reads).
     if (scW > 0 && toPark.length) {
       if (!(sc._collieRowHCache instanceof Map) || sc._collieRowHCacheW !== scW) {
         sc._collieRowHCache = new Map();
@@ -628,8 +676,20 @@
         sc._collieRowHCache.set(el._collieSig, h);
       }
     }
-    _parkedAtScrollTop = curSt;
-    return commitParkedList(sc, kids, (visStart + visEnd) >> 1, keepDuringScroll, keepDuringScroll);
+    if (toUnpark.length) {
+      const needsMaterializeOrHydrate = toUnpark.some((el) => el._collieDeferredItem || el._collieRichHydrated === false);
+      if (needsMaterializeOrHydrate) {
+        unparkSuperRowBatch(sc, toUnpark);
+      } else {
+        for (let i = 0; i < toUnpark.length; i++) {
+          const el = toUnpark[i];
+          el.classList.remove("is-layout-parked");
+          el.style.containIntrinsicBlockSize = "";
+        }
+      }
+    }
+    _parkedAtScrollTop = Number(sc.scrollTop) || curSt;
+    return commitParkedList(sc, superThread.children, (visStart + visEnd) >> 1, keepDuringScroll, keepDuringScroll);
   }
   function scheduleUnparkSuperRows(sc, opts = null) {
     if (!_parkedSuperRows.length) {

@@ -2395,12 +2395,14 @@
     }
     const needScrollWork = ctx.busyChanged || ctx.topBarChanged || ctx.shouldApplyUnreadAnchor || ctx.holdRestore || ctx.forceBottom;
     if (domMutated) {
+      const hydrateRowBatch = (nodes) => {
+        hydrateRichNodes(box, nodes);
+        if (typeof messageActions !== "undefined") messageActions.hydrate(nodes);
+      };
+      _defaultSuperRowHydrateFn = hydrateRowBatch;
       const preParked = !!(ctx.opts?.deferMenu && (patchFullRebuild || patchAdded >= 8)
         && typeof preParkSuperRowsForSwitch === "function"
-        && preParkSuperRowsForSwitch(box, scroller, ctx, (nodes) => {
-          hydrateRichNodes(box, nodes);
-          if (typeof messageActions !== "undefined") messageActions.hydrate(nodes);
-        }));
+        && preParkSuperRowsForSwitch(box, scroller, ctx, hydrateRowBatch));
       let hydratedNodes = null;
       let deferredHydrateFirst = false;
       if ((!patchFullRebuild || preParked) && box._collieNodes instanceof Map) {

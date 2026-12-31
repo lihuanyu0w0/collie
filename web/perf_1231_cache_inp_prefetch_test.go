@@ -252,6 +252,326 @@ function extractFn(src, sig) {
   assert.equal(real0._collieDeferredItem, undefined, "materialized node clears deferred item");
 }
 
+// Runtime test 1b: R1 blind-review P0 + P1 + P2 regressions:
+//   - P0: flushParkedSuperRows(true) must NOT blank _collieDeferredItem; discardDeferred removes from DOM & _collieNodes
+//   - P1: parkOffscreenSuperRows toUnpark materializes deferred rows and hydrates rich + messageActions
+//   - P2: focusTargetId centers visible window, tail maxN >= 14, active suggest rows excluded from defer/park
+{
+  const makeRectNode = (tag = "DIV") => {
+    const cls = new Set();
+    const children = [];
+    const node = {
+      tagName: tag,
+      nodeType: 1,
+      isConnected: true,
+      dataset: {},
+      style: {},
+      parentNode: null,
+      children,
+      _rect: { top: -500, bottom: -400, height: 100 },
+      getBoundingClientRect() { return this._rect; },
+      querySelector() { return null; },
+      remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+      get firstChild() { return children[0] || null; },
+      get firstElementChild() { return children[0] || null; },
+      get nextElementSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx >= 0 ? (this.parentNode.children[idx + 1] || null) : null;
+      },
+      get className() { return [...cls].join(" "); },
+      set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      classList: {
+        add(...cs) { cs.forEach((c) => c && cls.add(c)); },
+        remove(...cs) { cs.forEach((c) => cls.delete(c)); },
+        contains(c) { return cls.has(c); },
+      },
+      appendChild(ch) {
+        if (ch._isFrag) {
+          for (const c of [...ch.children]) this.appendChild(c);
+          ch.children.length = 0;
+          return ch;
+        }
+        if (ch.parentNode) ch.parentNode.removeChild(ch);
+        ch.parentNode = this;
+        ch.isConnected = true;
+        children.push(ch);
+        return ch;
+      },
+      insertBefore(ch, ref) {
+        if (ch._isFrag) {
+          for (const c of [...ch.children]) this.insertBefore(c, ref);
+          ch.children.length = 0;
+          return ch;
+        }
+        if (ch.parentNode) ch.parentNode.removeChild(ch);
+        ch.parentNode = this;
+        ch.isConnected = true;
+        const idx = ref ? children.indexOf(ref) : -1;
+        if (idx >= 0) children.splice(idx, 0, ch);
+        else children.push(ch);
+        return ch;
+      },
+      removeChild(ch) {
+        const idx = children.indexOf(ch);
+        if (idx >= 0) children.splice(idx, 1);
+        ch.parentNode = null;
+        ch.isConnected = false;
+        return ch;
+      },
+      replaceChild(next, old) {
+        const idx = children.indexOf(old);
+        if (idx < 0) return old;
+        old.parentNode = null;
+        old.isConnected = false;
+        next.parentNode = this;
+        next.isConnected = true;
+        children[idx] = next;
+        return old;
+      },
+    };
+    return node;
+  };
+  const box = makeRectNode("DIV");
+  const sc = {
+    clientHeight: 800, clientWidth: 720, scrollTop: 400, scrollHeight: 4000,
+    getBoundingClientRect: () => ({ top: 0, bottom: 800, height: 800 }),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const hydratedCalls = [];
+  const actionCalls = [];
+  const sandbox = {
+    view: "collie",
+    todayViewActive: false,
+    superSearchOpen: false,
+    anchorWin: null,
+    collieScrolling: false,
+    collieTouchActive: false,
+    collieSmoothScroll: false,
+    programmaticScrollUntil: 0,
+    innerHeight: 800,
+    intModal: null,
+    performance: { now: () => 0 },
+    Date,
+    flashEntry: { id: "", until: 0 },
+    promotedPendingKeys: new Map(),
+    superAnimatedKeys: new Set(),
+    _parkedSuperRows: [],
+    _parkedSuperScroller: null,
+    _parkedSuperOnScroll: null,
+    _parkedSuperTimer: 0,
+    _parkedSuperGen: 0,
+    _parkedThemeDirty: false,
+    _parkedScrollKeep: false,
+    _parkedAboveSettled: false,
+    _parkedAtScrollTop: -1,
+    _unparkTightBufOnce: false,
+    _parkedHydrateFn: null,
+    _defaultSuperRowHydrateFn: (nodes) => { hydratedCalls.push(...nodes); actionCalls.push(...nodes); },
+    _inUnparkSuperRows: false,
+    ScrollController: {
+      smoothScrolling: false, readingPosition: { atBottom: true, scrollTop: 400 },
+      isStickyBottom: () => true, snapToBottom() {}, writeTop() {}, rememberReadingPosition() {},
+    },
+    $: (sel) => (sel === "#super-thread" ? box : sel === "#v-collie" ? { hidden: false, classList: { contains: () => false } } : null),
+    viewScroller: () => sc,
+    isLayoutGliding: () => false,
+    isCollieAutoScrollLocked: () => false,
+    isCollieNearBottom: () => true,
+    hasMountedHtmlCardIn: () => false,
+    markProgrammaticScroll() {},
+    cancelParkedSuperTimer() {},
+    unbindParkedSuperScroll() { sandbox._parkedSuperScroller = null; },
+    hydrateRichNodes: (_b, nodes) => hydratedCalls.push(...nodes),
+    messageActions: { hydrate: (nodes) => actionCalls.push(...nodes) },
+    markSuperAnimatedKey() {},
+    disposeHtmlCardsIn() {},
+    carryRichVisualState() {},
+    supportsCvHiddenParking: () => true,
+    _superPatchTpl: { innerHTML: "", content: { children: [] } },
+    parseSuperNode: (html) => {
+      const n = makeRectNode("DIV");
+      n.className = "say";
+      n._html = html;
+      return n;
+    },
+    document: {
+      createElement: (tag) => makeRectNode(tag.toUpperCase()),
+      createDocumentFragment: () => ({ _isFrag: true, children: [], get firstChild() { return this.children[0] || null; }, appendChild(c) { this.children.push(c); return c; } }),
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  vm.createContext(sandbox);
+  vm.runInContext([
+    extractFn(dockSrc, "function unparkSuperRowBatch("),
+    extractFn(dockSrc, "function unparkNearViewportRows("),
+    extractFn(dockSrc, "function flushParkedSuperRows("),
+    extractFn(dockSrc, "function bindParkedSuperScroll("),
+    extractFn(dockSrc, "function commitParkedList("),
+    extractFn(dockSrc, "function computeSuperSwitchVisibleWindow("),
+    extractFn(dockSrc, "function preParkSuperRowsForSwitch("),
+    extractFn(dockSrc, "function parkOffscreenSuperRows("),
+    extractFn(dockSrc, "function scheduleUnparkSuperRows("),
+    extractFn(motionSrc, "function stampSuperRowMeta("),
+    extractFn(motionSrc, "function canDeferSuperItem("),
+    extractFn(motionSrc, "function createDeferredSuperRow("),
+    extractFn(motionSrc, "function materializeDeferredSuperRow("),
+    extractFn(motionSrc, "function patchSuperThread("),
+  ].join("\n\n"), sandbox);
+
+  // Build 26 short items including an active suggest item at index 2 (e3)
+  const items = [];
+  for (let i = 1; i <= 26; i++) {
+    const id = "e" + i;
+    const isSuggest = i === 3;
+    items.push({
+      key: id,
+      entryId: id,
+      role: isSuggest ? "collie" : "event",
+      entry: isSuggest ? { id, suggest: "Proceed with next batch" } : null,
+      sig: "sig:" + id,
+      render: () => "<div class=\"say\" data-id=\"" + id + "\">body-" + id + "</div>",
+    });
+  }
+
+  // P2: tail maxN >= 14 on short rows (26 * 40px -> budget 920px stops at maxN=14)
+  const tailRange = sandbox.computeSuperSwitchVisibleWindow(items, sc, { forceBottom: true, atBottom: true });
+  assert.ok(tailRange, "tail range computed");
+  assert.equal(items.length - tailRange.k0, 14, "tail window keeps at least 14 short rows for 2912fbc1 suggest lookback");
+
+  // P2: focusTargetId centers visible window around e5 instead of tail
+  const focusRange = sandbox.computeSuperSwitchVisibleWindow(items, sc, { forceBottom: false, atBottom: true, opts: { focusTargetId: "e5" } });
+  assert.ok(focusRange && focusRange.k0 <= 4 && focusRange.k1 >= 4 && focusRange.k1 < 25, "focusTargetId centers visible window around e5");
+
+  // Mount with tailRange: e3 (active suggest) MUST NOT be deferred despite index < k0!
+  sandbox.patchSuperThread(box, items, { deferOffscreenRange: tailRange });
+  assert.equal(box.children[2]._collieDeferredItem, undefined, "active suggest item e3 must never be deferred");
+  assert.equal(box.children[2]._collieHasSuggest, true, "active suggest item stamped _collieHasSuggest");
+  assert.ok(box.children[0]._collieDeferredItem, "non-suggest offscreen e1 starts deferred");
+  assert.equal(box.children[0].classList.contains("is-layout-parked"), true, "e1 starts parked");
+
+  // P0 (leave-view path): flushParkedSuperRows(true) must NOT blank _collieDeferredItem or unpark deferred shells!
+  sandbox.flushParkedSuperRows(true);
+  assert.ok(box.children[0]._collieDeferredItem, "flushParkedSuperRows(true) preserves _collieDeferredItem");
+  assert.equal(box.children[0].classList.contains("is-layout-parked"), true, "flushParkedSuperRows(true) keeps deferred row parked");
+  assert.ok(sandbox._parkedSuperRows.includes(box.children[0]), "deferred row stays tracked for unparkNearViewportRows on view return");
+
+  // P1: parkOffscreenSuperRows when deferred row e1 moves into viewport must materialize + hydrate it!
+  box.children[0]._rect = { top: 100, bottom: 260, height: 160 };
+  for (let i = 1; i < box.children.length; i++) {
+    box.children[i]._rect = { top: 3000 + i * 100, bottom: 3080 + i * 100, height: 80 };
+  }
+  hydratedCalls.length = 0;
+  actionCalls.length = 0;
+  sandbox.parkOffscreenSuperRows(sc, { minRows: 10 });
+  assert.equal(box.children[0]._collieDeferredItem, undefined, "parkOffscreenSuperRows toUnpark materializes deferred e1");
+  assert.equal(box.children[0].classList.contains("is-layout-parked"), false, "e1 unparked after materialization");
+  assert.ok(box.children[0]._html && box.children[0]._html.includes("body-e1"), "e1 holds real rendered body, not 0px empty shell");
+  assert.ok(hydratedCalls.includes(box.children[0]), "e1 received rich hydration on toUnpark");
+  assert.ok(actionCalls.includes(box.children[0]), "e1 received messageActions hydration on toUnpark");
+  assert.equal(box.children[2].classList.contains("is-layout-parked"), false, "parkOffscreenSuperRows never parks active suggest row e3");
+
+  // P0 (re-render discard path): discardDeferred removes remaining deferred placeholders (e.g. e7 outside padRows=4) from DOM & _collieNodes cleanly.
+  assert.ok(box.children[6]._collieDeferredItem, "e7 (outside padRows) is still deferred");
+  sandbox.flushParkedSuperRows({ skipScrollAdjust: true, discardDeferred: true });
+  assert.equal(box._collieNodes.has("e7"), false, "discardDeferred removes deferred key from _collieNodes");
+  // Re-patching with overlapping keys must re-render e7 cleanly (never blank reuse) and materialize any surviving deferred row!
+  sandbox.patchSuperThread(box, items, {});
+  const e7Node = box._collieNodes.get("e7");
+  assert.ok(e7Node && e7Node._html && e7Node._html.includes("body-e7"), "re-patch after discardDeferred renders real e7 node");
+  assert.equal(e7Node._collieDeferredItem, undefined, "re-patched e7 is fully materialized");
+}
+
+// Runtime test 1c: R1 blind-review P1 worker drawer backfill freeze + close restore/cancel checks
+const wdSrc = fs.readFileSync("js/18-worker-drawer.js", "utf8");
+{
+  const drawCalls = [];
+  const rafQ = [];
+  const timerQ = [];
+  const cancelled = { idle: 0, raf: 0, timer: 0 };
+  const makeTurn = (parked) => {
+    const cls = new Set(parked ? ["turn", "is-layout-parked"] : ["turn"]);
+    return {
+      style: { containIntrinsicBlockSize: parked ? "280px" : "" },
+      classList: {
+        add(c) { cls.add(c); },
+        remove(c) { cls.delete(c); },
+        contains(c) { return cls.has(c); },
+      },
+    };
+  };
+  const orphanTurn = makeTurn(true);
+  const trackedTurn = makeTurn(true);
+  const wdThreadEl = {
+    _sig: "",
+    children: [orphanTurn, trackedTurn, makeTurn(false)],
+    querySelector: () => null,
+    classList: { contains: () => false },
+    innerHTML: "",
+  };
+  const wdDrawer = { _openingFrame0: true, _openMountRAF: 0, _openMountTimer: 0, _onDesktopGlideSettled: null };
+  const sandbox = {
+    __S: { _drawerGlideState: { drawerEl: wdDrawer, kind: "open" } },
+    wdDrawer,
+    wdThreadEl,
+    wdLastStatusCtx: null,
+    SKELETON: "<div class=\"thread-skel\"></div>",
+    _wdParkedTurns: [trackedTurn],
+    _wdUnparkTimer: 0,
+    _wdUnparkIdleId: 7,
+    _wdUnparkGen: 0,
+    _wdUnparkScrollBound: null,
+    isDesktopDrawerViewport: () => true,
+    isWdSheetPrepping: () => false,
+    isWdSlidePending: () => false,
+    wdMobileTailGroups: () => 8,
+    wdDesktopTailGroups: () => 2,
+    drawThread: (_msgs, el, _empty, opts) => {
+      el._chunking = true;
+      drawCalls.push(opts);
+    },
+    requestAnimationFrame: (fn) => { rafQ.push(fn); return rafQ.length; },
+    cancelAnimationFrame: () => { cancelled.raf++; },
+    cancelIdleCallback: () => { cancelled.idle++; },
+    setTimeout: (fn) => { timerQ.push(fn); return timerQ.length; },
+    clearTimeout: () => { cancelled.timer++; },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext([
+    extractFn(wdSrc, "function cancelWdTurnUnpark("),
+    extractFn(wdSrc, "function cancelWdOpenMount("),
+    extractFn(wdSrc, "function mountWdThread("),
+  ].join("\n\n"), sandbox);
+
+  // Start mountWdThread while desktop glide is open on Frame 0, then settle glide BEFORE Frame-1 callback runs.
+  const msgs = Array.from({ length: 10 }, (_, i) => ({ id: "m" + i }));
+  sandbox.mountWdThread(msgs, "empty", { cacheKey: "k1", rawSig: "s1" });
+  assert.equal(drawCalls.length, 0, "Frame 0 deferred mount waits for post-paint");
+  sandbox.__S._drawerGlideState = null; // glide finished early!
+  rafQ.shift()();
+  timerQ.shift()();
+  assert.equal(drawCalls.length, 1, "post-paint callback mounts thread");
+  assert.equal(drawCalls[0].deferBackfill, false, "paintNow re-reads live _drawerGlideState so backfill never stalls when glide already ended");
+  assert.equal(wdDrawer._onDesktopGlideSettled, null, "no dead _onDesktopGlideSettled handler registered after glide already ended");
+
+  // cancelWdTurnUnpark({ restore: true }) restores BOTH tracked AND orphaned #wd-thread > .turn.is-layout-parked rows!
+  sandbox.cancelWdTurnUnpark({ restore: true });
+  assert.equal(trackedTurn.classList.contains("is-layout-parked"), false, "tracked parked turn restored on close");
+  assert.equal(orphanTurn.classList.contains("is-layout-parked"), false, "orphaned parked turn restored on close");
+  assert.equal(orphanTurn.style.containIntrinsicBlockSize, "", "containIntrinsicBlockSize cleared on restore");
+  assert.equal(cancelled.idle, 1, "idle callback cancelled");
+
+  // Static check: closeWorkerDrawer & focusEntryInTopicStage invariants present in both web/ and docs/demo/
+  assert.ok(wdSrc.includes("cancelWdTurnUnpark({ restore: true })"), "closeWorkerDrawer restores parked turns on close");
+  assert.ok(wdSrc.includes("cancelIdleCallback(wdThreadEl._chunkIdleId)"), "closeWorkerDrawer cancels _chunkIdleId");
+  assert.ok(wdSrc.includes("cancelAnimationFrame(wdThreadEl._tailHydrateRAF)"), "closeWorkerDrawer cancels _tailHydrateRAF");
+  assert.ok(wdSrc.includes("clearTimeout(wdThreadEl._tailHydrateTimer)"), "closeWorkerDrawer cancels _tailHydrateTimer");
+  const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
+  assert.ok(nbSrc.includes("focusTargetId: focusMsgId"), "commitTopicFilter forwards focusTargetId on explicit jump");
+  assert.ok(nbSrc.includes("unparkNearViewportRows(sc)"), "focusEntryInTopicStage unparks surrounding viewport rows immediately after scrollIntoView");
+}
+
 // Runtime test 2: scheduleTodayRefresh defers during bootInFlight (desktop & mobile),
 // flushes cleanly after boot into post-paint idle, and enterTodayView cancels deferred warm.
 const todaySrc = fs.readFileSync("js/17b-today-view.js", "utf8");

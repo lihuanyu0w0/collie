@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -468,5 +469,147 @@ func TestSuperTodayAndTopicsHTTPCacheConcurrentRace(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("final today missing latest summary %q after concurrent race: %+v", finalMarker, tv.Recent)
+	}
+}
+
+func TestSuperTodayAndTopicsHTTPCacheSkipOnSQLiteReadError(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	sp := env.sp
+	srv := env.srv
+
+	now := time.Date(2026, 12, 31, 14, 0, 0, 0, time.Local)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return now }
+	sp.st.Seq = 10
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Cold Alpha", Text: "Cold history entry", At: now.Add(-2 * time.Hour)},
+		&Entry{ID: "e2", Role: "collie", Thread: mainThread, Topic: "Cold Alpha", Re: &Quote{Entry: "e1"}, Text: "Cold reply", At: now.Add(-1 * time.Hour)},
+	)
+	sp.changedLocked()
+	sp.mu.Unlock()
+	if err := sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Evict in-memory entries so SQLite read is required for complete data.
+	sp.mu.Lock()
+	sp.st.Entries = nil
+	sp.entryCache = map[string]*Entry{}
+	sp.mu.Unlock()
+
+	closedDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	_ = closedDB.Close()
+
+	// Temporarily inject closed readDB to simulate transient SQLite read error.
+	origRoDB := sp.roDB
+	sp.roDB = closedDB
+
+	errTodayRec := doGetWithETag(srv.superToday, "/api/super/today", "")
+	if errTodayRec.Code != http.StatusOK {
+		t.Fatalf("today during transient sqlite error = %d, want 200 fallback", errTodayRec.Code)
+	}
+	srv.todayCacheMu.Lock()
+	todayCacheLen := len(srv.todayCache)
+	srv.todayCacheMu.Unlock()
+	if todayCacheLen != 0 {
+		t.Fatalf("todayCache must NOT store result built with SQLite read error, got len=%d", todayCacheLen)
+	}
+
+	errLiveRec := doGetWithETag(srv.superTopicList, topicListPath+"?live=1", "")
+	if errLiveRec.Code != http.StatusOK {
+		t.Fatalf("live topics during transient sqlite error = %d, want 200 fallback", errLiveRec.Code)
+	}
+	srv.topicsCacheMu.Lock()
+	topicsCacheLen := len(srv.topicsCache)
+	srv.topicsCacheMu.Unlock()
+	if topicsCacheLen != 0 {
+		t.Fatalf("topicsCache must NOT store live result built with SQLite read error, got len=%d", topicsCacheLen)
+	}
+
+	// Restore healthy readDB: next requests must immediately fetch real SQLite rows and populate cache.
+	sp.roDB = origRoDB
+
+	okTodayRec := doGetWithETag(srv.superToday, "/api/super/today", errTodayRec.Header().Get("ETag"))
+	if okTodayRec.Code != http.StatusOK {
+		t.Fatalf("recovered today = %d, want 200", okTodayRec.Code)
+	}
+	var tv todayView
+	if err := json.Unmarshal(okTodayRec.Body.Bytes(), &tv); err != nil {
+		t.Fatalf("unmarshal recovered today: %v", err)
+	}
+	if len(tv.Recent) != 1 || tv.Recent[0].Topic != "Cold Alpha" {
+		t.Fatalf("recovered today missing SQLite topic Cold Alpha: %+v", tv.Recent)
+	}
+	srv.todayCacheMu.Lock()
+	todayCacheLen = len(srv.todayCache)
+	srv.todayCacheMu.Unlock()
+	if todayCacheLen == 0 {
+		t.Fatal("todayCache should populate once SQLite read succeeds")
+	}
+
+	okLiveRec := doGetWithETag(srv.superTopicList, topicListPath+"?live=1", errLiveRec.Header().Get("ETag"))
+	if okLiveRec.Code != http.StatusOK {
+		t.Fatalf("recovered live topics = %d, want 200", okLiveRec.Code)
+	}
+	var liveRes topicLiveResult
+	if err := json.Unmarshal(okLiveRec.Body.Bytes(), &liveRes); err != nil {
+		t.Fatalf("unmarshal recovered live topics: %v", err)
+	}
+	if len(liveRes.Live) != 1 || liveRes.Live[0].Topic != "Cold Alpha" {
+		t.Fatalf("recovered live topics missing SQLite topic Cold Alpha: %+v", liveRes.Live)
+	}
+	srv.topicsCacheMu.Lock()
+	topicsCacheLen = len(srv.topicsCache)
+	srv.topicsCacheMu.Unlock()
+	if topicsCacheLen == 0 {
+		t.Fatal("topicsCache should populate once SQLite read succeeds")
+	}
+}
+
+func TestETagMatchesMultiHeaderIfNoneMatch(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	srv := sp.s
+
+	rec := doGetWithETag(srv.superToday, "/api/super/today", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("today = %d", rec.Code)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+
+	// Multiple If-None-Match header lines: match appears on 2nd header line.
+	reqMulti := httptest.NewRequest(http.MethodGet, "/api/super/today", nil)
+	reqMulti.Header.Add("If-None-Match", `"stale-first-line"`)
+	reqMulti.Header.Add("If-None-Match", `"other", `+etag)
+	if !etagMatches(reqMulti, etag) {
+		t.Fatalf("etagMatches must match across multiple If-None-Match header lines")
+	}
+	rec304 := httptest.NewRecorder()
+	srv.superToday(rec304, reqMulti)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("multi-header If-None-Match today = %d, want 304", rec304.Code)
+	}
+
+	// Wildcard on 2nd If-None-Match header line.
+	reqStar := httptest.NewRequest(http.MethodGet, "/api/super/today", nil)
+	reqStar.Header.Add("If-None-Match", `"nope"`)
+	reqStar.Header.Add("If-None-Match", "*")
+	if !etagMatches(reqStar, etag) {
+		t.Fatalf("etagMatches must match wildcard on subsequent If-None-Match header line")
+	}
+
+	// Non-matching across multiple lines must remain false.
+	reqMiss := httptest.NewRequest(http.MethodGet, "/api/super/today", nil)
+	reqMiss.Header.Add("If-None-Match", `"miss-1"`)
+	reqMiss.Header.Add("If-None-Match", `"miss-2"`)
+	if etagMatches(reqMiss, etag) {
+		t.Fatalf("etagMatches must not match unrelated multi-line If-None-Match headers")
 	}
 }

@@ -336,11 +336,16 @@ func etagMatches(r *http.Request, etag string) bool {
 	if r == nil || etag == "" {
 		return false
 	}
-	inm := strings.TrimSpace(r.Header.Get("If-None-Match"))
-	if inm == "" {
+	vals := r.Header.Values("If-None-Match")
+	if len(vals) == 0 {
 		return false
 	}
-	return matchesIfNoneMatch(inm, etag)
+	for _, raw := range vals {
+		if inm := strings.TrimSpace(raw); inm != "" && matchesIfNoneMatch(inm, etag) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) superMemory(w http.ResponseWriter, r *http.Request) {

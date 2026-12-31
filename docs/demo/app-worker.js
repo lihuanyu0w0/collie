@@ -2138,12 +2138,20 @@ window.__collieRegisterWorker = function(__H) {
     }
     const prev = _wdParkedTurns;
     _wdParkedTurns = [];
-    if (opts?.restore && prev.length) {
+    if (opts?.restore) {
       for (let i = 0; i < prev.length; i++) {
         const el = prev[i];
         if (!el?.classList) continue;
         el.classList.remove("is-layout-parked");
         if (el.style) el.style.containIntrinsicBlockSize = "";
+      }
+      if (wdThreadEl?.children) {
+        for (let i = 0; i < wdThreadEl.children.length; i++) {
+          const ch = wdThreadEl.children[i];
+          if (!ch?.classList?.contains?.("is-layout-parked")) continue;
+          ch.classList.remove("is-layout-parked");
+          if (ch.style) ch.style.containIntrinsicBlockSize = "";
+        }
       }
     }
   }
@@ -2248,14 +2256,15 @@ window.__collieRegisterWorker = function(__H) {
     const { cacheKey = "", rawSig = "", isAlive = null, allowReveal = false, switchFade = false, noBirthPace = false } = opts;
     const mobile = !isDesktopDrawerViewport();
     const alive = () => !isAlive || isAlive();
-    const desktopGlideOpen = !mobile && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open";
+    const isDesktopGlideOpenNow = () => !mobile && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open";
     const desktopColdSlice = !mobile && !wdThreadEl._sig && Array.isArray(msgs) && msgs.length > 4;
-    const useDesktopTail = desktopGlideOpen ? (Array.isArray(msgs) && msgs.length > 4) : desktopColdSlice;
     const paintNow = (tailOnlyPrepping) => {
       if (!alive()) return;
-      const sliceDesktop = !tailOnlyPrepping && useDesktopTail;
-      const deferDesktopBackfill = sliceDesktop && desktopGlideOpen;
-      const deferRichHydrate = !mobile && !tailOnlyPrepping && (desktopGlideOpen || sliceDesktop) && typeof requestAnimationFrame === "function";
+      const desktopGlideOpenNow = isDesktopGlideOpenNow();
+      const useDesktopTailNow = desktopGlideOpenNow ? (Array.isArray(msgs) && msgs.length > 4) : desktopColdSlice;
+      const sliceDesktop = !tailOnlyPrepping && useDesktopTailNow;
+      const deferDesktopBackfill = sliceDesktop && desktopGlideOpenNow;
+      const deferRichHydrate = !mobile && !tailOnlyPrepping && (desktopGlideOpenNow || sliceDesktop) && typeof requestAnimationFrame === "function";
       drawThread(msgs, wdThreadEl, emptyMsg, {
         tailGroups: tailOnlyPrepping ? wdMobileTailGroups() : ((mobile || sliceDesktop) ? wdDesktopTailGroups() : 0),
         deferBackfill: tailOnlyPrepping || deferDesktopBackfill,
@@ -3168,6 +3177,21 @@ window.__collieRegisterWorker = function(__H) {
       clearTimeout(wdDrawer._deferredDrawTimer);
       wdDrawer._deferredDrawTimer = 0;
       cancelWdOpenMount();
+      cancelWdTurnUnpark({ restore: true });
+      if (wdThreadEl) {
+        if (wdThreadEl._chunkIdleId && typeof cancelIdleCallback === "function") {
+          try { cancelIdleCallback(wdThreadEl._chunkIdleId); } catch {}
+          wdThreadEl._chunkIdleId = 0;
+        }
+        if (wdThreadEl._tailHydrateRAF && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(wdThreadEl._tailHydrateRAF);
+          wdThreadEl._tailHydrateRAF = 0;
+        }
+        if (wdThreadEl._tailHydrateTimer) {
+          clearTimeout(wdThreadEl._tailHydrateTimer);
+          wdThreadEl._tailHydrateTimer = 0;
+        }
+      }
       wdDrawer._onSlideSettled = null;
       wdDrawer._onPrepFrame = null;
       clearWdSwitchFade(wdThreadEl);
@@ -3373,13 +3397,25 @@ window.__collieRegisterWorker = function(__H) {
     clearTimeout(wdDrawer._deferredDrawTimer);
     wdDrawer._deferredDrawTimer = 0;
     cancelWdOpenMount();
-    cancelWdTurnUnpark();
+    cancelWdTurnUnpark({ restore: true });
     wdDrawer._onSlideSettled = null;
     wdDrawer._onPrepFrame = null;
     wdDrawer._slideSettleAt = 0;
     cancelWdPrewarm();
     clearTimeout(wdThreadEl?._chunkTimer);
     if (wdThreadEl) {
+      if (wdThreadEl._chunkIdleId && typeof cancelIdleCallback === "function") {
+        try { cancelIdleCallback(wdThreadEl._chunkIdleId); } catch {}
+        wdThreadEl._chunkIdleId = 0;
+      }
+      if (wdThreadEl._tailHydrateRAF && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(wdThreadEl._tailHydrateRAF);
+        wdThreadEl._tailHydrateRAF = 0;
+      }
+      if (wdThreadEl._tailHydrateTimer) {
+        clearTimeout(wdThreadEl._tailHydrateTimer);
+        wdThreadEl._tailHydrateTimer = 0;
+      }
       stopTlLiveTicker(wdThreadEl);
       cancelThreadStreamPacer(wdThreadEl, { keepMeta: true });
       stopStreamBottomFollow(wdThreadEl);

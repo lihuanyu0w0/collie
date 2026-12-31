@@ -70,8 +70,14 @@ func collectTodayBuckets(
 	closedTopics map[string]string,
 	topicMeta map[string]TopicMeta,
 	workers []*Worker,
-) *todayBucketSet {
+) (*todayBucketSet, error) {
 	h := indexHistory(st, cached)
+	var readErr error
+	recordReadErr := func(err error) {
+		if err != nil && readErr == nil {
+			readErr = err
+		}
+	}
 
 	// Collect all entries on [dayStart, dayEnd): read-only SQLite WAL + in-memory entries.
 	dayByID := make(map[string]*Entry, 64)
@@ -92,7 +98,7 @@ func collectTodayBuckets(
 		}
 	}
 	if rdb != nil {
-		_ = loadEntryRows(rdb, `SELECT data, source_label, source_url, source_handoff FROM entries WHERE at >= ? AND at < ? ORDER BY n`, addDayEntry, dayStart.Unix(), dayEnd.Unix())
+		recordReadErr(loadEntryRows(rdb, `SELECT data, source_label, source_url, source_handoff FROM entries WHERE at >= ? AND at < ? ORDER BY n`, addDayEntry, dayStart.Unix(), dayEnd.Unix()))
 	}
 	for _, e := range st.Entries {
 		addDayEntry(e)
@@ -143,7 +149,7 @@ func collectTodayBuckets(
 			linkRoots = append(linkRoots, strings.TrimSpace(wk.OriginEntry))
 		}
 	}
-	_ = h.loadEntryLinks(ctx, rdb, st, linkRoots)
+	recordReadErr(h.loadEntryLinks(ctx, rdb, st, linkRoots))
 	hr := h.reader(st.Workers)
 
 	// Open pending items & active workers (live signals for today).
@@ -381,7 +387,7 @@ func collectTodayBuckets(
 		}
 	}
 	if len(legacyClosedIDs) > 0 {
-		_ = h.loadEntryLinks(ctx, rdb, st, legacyClosedIDs)
+		recordReadErr(h.loadEntryLinks(ctx, rdb, st, legacyClosedIDs))
 	}
 
 	return &todayBucketSet{
@@ -398,7 +404,7 @@ func collectTodayBuckets(
 		blockedWorkersByTopic:   blockedWorkersByTopic,
 		blockedWorkerErrByTopic: blockedWorkerErrByTopic,
 		activeWorkerCount:       activeWorkerCount,
-	}
+	}, readErr
 }
 
 func buildTodayTopicSections(
