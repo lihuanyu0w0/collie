@@ -32,9 +32,10 @@ type startAgentAnchor struct {
 }
 
 var (
-	nameTakenKeyRe  = regexp.MustCompile(`(?i)\b(terminal_id|pane_id|workspace_id|tab_id|cwd|status)=`)
-	bareShellLineRe = regexp.MustCompile(`(?i)(?:^[\w.-]+@[\w.-]+:[^$%#\n]*[$%#]\s*$|^[$%#]\s*$|\bcommand not found\b|\bsuspended\s+\(tty\b)`)
-	shellNamesSet   = map[string]bool{
+	nameTakenKeyRe          = regexp.MustCompile(`(?i)\b(terminal_id|pane_id|workspace_id|tab_id|cwd|status)=`)
+	bareShellLineRe         = regexp.MustCompile(`(?i)(?:^[\w.-]+@[\w.-]+:[^$%#\n]*[$%#]\s*$|^[$%#]\s*$|\bcommand not found\b|\bsuspended\s+\(tty\b)`)
+	strictBareShellPromptRe = regexp.MustCompile(`^[\w.-]+@[\w.-]+:[^$%#\n]*[$%#]\s*$|^[$%#]\s*$`)
+	shellNamesSet           = map[string]bool{
 		"sh": true, "bash": true, "zsh": true, "fish": true,
 		"dash": true, "ksh": true, "tcsh": true, "csh": true,
 		"login": true, "tmux": true,
@@ -160,8 +161,52 @@ func screenHasAgentUI(screen string) (bool, string) {
 	return false, ""
 }
 
+func hasBareAgentPromptBottom(lines []string) bool {
+	for _, l := range lines {
+		if idlePromptLineRe.MatchString(l) {
+			return true
+		}
+		if codexPromptLineRe.MatchString(l) && !codexNumberedItemRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+func lineLooksStrictBareShellPrompt(l string) bool {
+	if strictBareShellPromptRe.MatchString(l) {
+		return true
+	}
+	// Powerline/p10k shell prompts frequently use private-use glyphs alongside
+	// shell exit markers or directory segments.
+	return strings.ContainsAny(l, "\ue0b0\ue0b2\ue0b4\ue0b6") &&
+		(strings.Contains(l, "✘") || strings.Contains(l, "/") || strings.Contains(l, "~"))
+}
+
+// screenHasStrictBareShellPrompt reports whether the bottom of a pane displays
+// an unmistakable interactive shell prompt (including two-line Starship/Powerline
+// prompts such as "user@host:~/dir$\n❯") with no live agent UI footer, without
+// matching ordinary assistant prose mentioning "command not found".
+func screenHasStrictBareShellPrompt(screen string) bool {
+	if strings.TrimSpace(screen) == "" {
+		return false
+	}
+	if ok, _ := screenHasAgentUI(screen); ok {
+		return false
+	}
+	for _, l := range bottomNonEmptyLines(screen, 3) {
+		if lineLooksStrictBareShellPrompt(l) {
+			return true
+		}
+	}
+	return false
+}
+
 // screenLooksLikeBareShell reports whether a pane's screen bottom has returned
 // to an ordinary shell prompt (or shell fatal error) with no live agent UI.
+// Unmistakable shell prompts (including two-line Starship/Powerline prompts)
+// always classify as bare shell, whereas prose mentioning "command not found"
+// above a live agent prompt ("❯"/"›"/">") in a narrow terminal does not.
 func screenLooksLikeBareShell(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
@@ -171,13 +216,15 @@ func screenLooksLikeBareShell(screen string) bool {
 	}
 	lines := bottomNonEmptyLines(screen, 3)
 	for _, l := range lines {
-		if bareShellLineRe.MatchString(l) {
+		if lineLooksStrictBareShellPrompt(l) {
 			return true
 		}
-		// Powerline/p10k shell prompts frequently use private-use glyphs alongside
-		// shell exit markers or directory segments.
-		if strings.ContainsAny(l, "\ue0b0\ue0b2\ue0b4\ue0b6") &&
-			(strings.Contains(l, "✘") || strings.Contains(l, "/") || strings.Contains(l, "~")) {
+	}
+	if hasBareAgentPromptBottom(lines) {
+		return false
+	}
+	for _, l := range lines {
+		if bareShellLineRe.MatchString(l) {
 			return true
 		}
 	}

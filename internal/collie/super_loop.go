@@ -243,6 +243,7 @@ type liveAgent struct {
 	Session       string
 	TerminalTitle string
 	LaunchPending bool
+	StateSeq      uint64
 	cwd           string
 }
 
@@ -476,6 +477,7 @@ func indexLiveAgents(list []Agent, resolve func(liveAgent) liveAgent) (map[strin
 			Kind:          deref(a.Agent),
 			TerminalTitle: a.TerminalTitle,
 			LaunchPending: a.LaunchPending,
+			StateSeq:      a.StateSeq,
 			cwd:           deref(a.Cwd),
 		}
 		// Router and Dream are strictly Hub-local system sessions.

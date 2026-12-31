@@ -199,6 +199,7 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 		}
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
+		sp.clearRouterDeliveryBackoffLocked(paneID)
 		sp.resetRouterTurnStateLocked()
 		sp.resetRouterBaselineLocked(true)
 		sp.routerErr = nil
@@ -211,6 +212,7 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 		sp.routerWasAlive = true
 		if paneID != "" {
 			now := sp.now()
+			sp.armPaneStartupGateLocked(paneID, rkind, now)
 			persistedWin := launchWin
 			if err != nil && !launchWinFromProc {
 				persistedWin = contextWindowSpec{}

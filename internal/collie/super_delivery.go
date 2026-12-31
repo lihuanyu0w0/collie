@@ -125,27 +125,121 @@ func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool 
 	return false
 }
 
+type deliveryReadyOpts struct {
+	allowUnsentPaste      bool
+	ignoreDeliveryBackoff bool
+}
+
 // agentReadyForDelivery reports whether a live agent pane can safely receive a
-// queued prompt on this tick. For custom Codex TUI plugins / overrides launched
-// via shell input (HERDR_AGENT=codex), Herdr reports launch_pending=false and
-// agent_status=idle|done with interactive_ready=false; once the detection
-// screen is verified free of dialogs, auth walls, and boot banners, delivery
-// proceeds reliably without stalling on interactive_ready.
+// queued prompt on this tick. In addition to dialog, auth-wall, and Codex boot
+// checks, it enforces per-pane timeout backoff / circuit breaking and a live
+// TUI composer readiness gate for slow-init native CLIs (such as Antigravity
+// CLI) so large prompts are never injected before the TUI finishes booting or
+// concatenated into a frozen composer.
 func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liveAgent, stale bool) bool {
+	return sp.agentReadyForDeliveryOpts(ctx, target, a, stale, deliveryReadyOpts{})
+}
+
+// agentReadyForAck verifies liveness for post-delivery ACK checks without
+// short-circuiting on unsent paste banners or delivery backoff, so swallowed
+// Enter self-heal and circuit-open requeue can always drain routerPendingAck.
+func (sp *Super) agentReadyForAck(ctx context.Context, target string, a liveAgent, stale bool) bool {
+	return sp.agentReadyForDeliveryOpts(ctx, target, a, stale, deliveryReadyOpts{
+		allowUnsentPaste:      true,
+		ignoreDeliveryBackoff: true,
+	})
+}
+
+func (sp *Super) agentReadyForDeliveryOpts(ctx context.Context, target string, a liveAgent, stale bool, opts deliveryReadyOpts) bool {
 	if a.Kind == "" || a.Status == "blocked" || a.LaunchPending {
 		return false
 	}
-	if a.Ready {
-		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+	now := sp.now()
+	canonKind := canonicalSessionKind(normalizeRouterLiveKind(a.Kind))
+	nativeChecked := isNativeBypassCheckedKind(a.Kind) || canonKind == "agy"
+
+	var screen string
+	var hasScreen, readPresent, screenLoaded bool
+	ensureScreen := func() {
+		if screenLoaded {
+			return
+		}
+		screenLoaded = true
+		screen, hasScreen, readPresent = sp.readDetectionScreenWithPresence(ctx, a.Pane)
+	}
+
+	if a.Pane != "" && !opts.ignoreDeliveryBackoff {
+		skipNow, needScreen := sp.checkPaneDeliveryCooldown(target, a, now)
+		if skipNow {
 			return false
 		}
+		if needScreen {
+			ensureScreen()
+			if !sp.evaluatePaneDeliveryBackoff(target, a, screen, hasScreen, now) {
+				return false
+			}
+		}
+	}
+
+	authOptsForTarget := func(scr string) cliAuthDetectOptions {
+		if target == routerName {
+			return sp.routerScreenOptions(ctx, a.Pane, scr)
+		}
+		sp.mu.Lock()
+		w := cloneWorker(sp.st.Workers[target])
+		sp.mu.Unlock()
+		return sp.workerAuthDetectOptions(w)
+	}
+
+	if nativeChecked && a.Pane != "" {
+		ensureScreen()
+		if hasScreen && screenAsks(screen) {
+			sp.s.herdr.invalidateScreenProbe(a.Pane)
+			if canonKind == "agy" && sp.hasPaneStartupGate(a.Pane) {
+				_ = sp.evaluatePaneStartupGate(target, a, screen, hasScreen, readPresent, now)
+			}
+			return false
+		}
+		gated := canonKind == "agy" && sp.hasPaneStartupGate(a.Pane)
+		if gated {
+			if !sp.evaluatePaneStartupGate(target, a, screen, hasScreen, readPresent, now) {
+				return false
+			}
+		}
+		if hasScreen {
+			idleBoundary := routerAtIdleBoundary(a.Status, stale)
+			if idleBoundary {
+				if !opts.allowUnsentPaste && screenHasUnsentPasteBanner(screen) {
+					return false
+				}
+				if (!a.Ready || gated) && screenLooksLikeBareShell(screen) {
+					return false
+				}
+				if a.Ready && !gated && screenHasStrictBareShellPrompt(screen) {
+					return false
+				}
+				if (!a.Ready || gated || canonKind == "agy") && screenLooksTUIBooting(screen) {
+					return false
+				}
+				if canonKind == "agy" {
+					if _, isAuth := detectCLIAuthWallEx(screen, authOptsForTarget(screen)); isAuth {
+						return false
+					}
+				}
+			} else if !a.Ready && screenLooksLikeBareShell(screen) {
+				return false
+			}
+		}
+	}
+
+	if a.Ready {
 		return true
 	}
 	if a.Status == "unknown" || a.Status == "starting" || a.Status == "" {
 		return false
 	}
-	if a.Kind != "codex" {
-		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+	if canonKind != "codex" {
+		if canonKind == "agy" && routerAtIdleBoundary(a.Status, stale) && hasScreen && !hasBackground(screen) && !screenLooksAgyReady(screen) {
 			return false
 		}
 		return true
@@ -167,32 +261,13 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	// Check live detection screen when Herdr leaves interactive_ready=false so
 	// we never paste into a trust/approval dialog, auth wall, or booting TUI.
-	var screen string
-	var hasScreen bool
-	if a.Pane != "" && sp.s != nil && sp.s.herdr != nil {
-		rctx, rcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		rr, rerr := sp.s.herdr.Read(rctx, a.Pane, "detection", "text", 0)
-		rcancel()
-		if rerr == nil && strings.TrimSpace(rr.Text) != "" {
-			screen = rr.Text
-			hasScreen = true
-		}
-	}
+	ensureScreen()
 	if hasScreen {
 		if screenAsks(screen) {
 			sp.s.herdr.invalidateScreenProbe(a.Pane)
 			return false
 		}
-		var authOpts cliAuthDetectOptions
-		if target == routerName {
-			authOpts = sp.routerScreenOptions(ctx, a.Pane, screen)
-		} else {
-			sp.mu.Lock()
-			w := cloneWorker(sp.st.Workers[target])
-			sp.mu.Unlock()
-			authOpts = sp.workerAuthDetectOptions(w)
-		}
-		if _, isAuth := detectCLIAuthWallEx(screen, authOpts); isAuth {
+		if _, isAuth := detectCLIAuthWallEx(screen, authOptsForTarget(screen)); isAuth {
 			return false
 		}
 		if screenLooksCodexBooting(screen) {

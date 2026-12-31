@@ -681,6 +681,9 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		}
 		sp.initWorkerRetryMapsLocked()
 		sp.workerReadyAt[w.Name] = now
+		sp.clearPaneDeliveryBackoffLocked(pane)
+		sp.clearPaneStartupGateLocked(pane)
+		sp.armPaneStartupGateLocked(pane, canon, now)
 		delete(sp.workerMissed, w.Name)
 		delete(sp.workerPendingAck, w.Name)
 		if resume != "" {

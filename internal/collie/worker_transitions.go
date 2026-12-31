@@ -60,7 +60,10 @@ func (sp *Super) bindWorkerLocked(w *Worker, pane, workspace, session string) {
 		w.bindingAt = sp.now()
 	}
 	if paneChanged {
+		prevPane := w.PaneID
 		w.PaneID = pane
+		sp.clearPaneStartupGateLocked(prevPane)
+		sp.clearPaneDeliveryBackoffLocked(prevPane)
 		delete(sp.workerStaleWorking, w.Name)
 		sp.clearWorkerBlockedLocked(w.Name)
 	}
@@ -80,8 +83,11 @@ func (sp *Super) clearFailedWorkerBindingLocked(ref workerRef) bool {
 	if w == nil || w.Status != workerStatusFailed || w.Hibernating {
 		return false
 	}
+	prevPane := w.PaneID
 	w.WorkspaceHistory = remove(w.WorkspaceHistory, w.WorkspaceID)
 	w.PaneID, w.WorkspaceID = "", ""
+	sp.clearPaneStartupGateLocked(prevPane)
+	sp.clearPaneDeliveryBackoffLocked(prevPane)
 	w.bindingAt = sp.now()
 	return true
 }

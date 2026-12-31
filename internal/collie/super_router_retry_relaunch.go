@@ -78,6 +78,9 @@ func (sp *Super) routerInFaultOrRetryLocked() bool {
 	if sp.routerRetrying || (sp.routerRetries > 0 && sp.routerAskedAt.IsZero()) {
 		return true
 	}
+	if sp.routerDeliveryUnresponsiveLocked() {
+		return true
+	}
 	return sp.routerErr != nil && sp.routerErr.Code != "launch_failed"
 }
 
@@ -707,6 +710,8 @@ func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind,
 			sp.bypassCheckedAt = map[string]time.Time{}
 		}
 		sp.bypassCheckedAt[paneID] = nowLaunch
+		sp.clearRouterDeliveryBackoffLocked(oldPane)
+		sp.armPaneStartupGateLocked(paneID, rkind, nowLaunch)
 		if network && eff.AskPermissions {
 			delete(sp.bypassVerified, paneID)
 			delete(sp.bypassCheckedAt, paneID)

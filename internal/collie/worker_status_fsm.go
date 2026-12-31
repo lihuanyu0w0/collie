@@ -271,6 +271,12 @@ func (sp *Super) clearWorkerEndedRuntimeLocked(name string) {
 	if sp == nil || name == "" {
 		return
 	}
+	if sp.st != nil {
+		if w := sp.st.Workers[name]; w != nil && w.PaneID != "" {
+			sp.clearPaneStartupGateLocked(w.PaneID)
+			sp.clearPaneDeliveryBackoffLocked(w.PaneID)
+		}
+	}
 	sp.cancelWorkerRetryLocked(name)
 	sp.cancelWorkerSpawnLocked(name)
 	sp.cancelWorkerOneShotRetireLocked(name)
@@ -317,6 +323,7 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 		))
 		return false
 	}
+	prevPane := w.PaneID
 	if sp != nil && (candidate.PaneID != w.PaneID || candidate.WorkspaceID != w.WorkspaceID || candidate.Session != w.Session) {
 		w.bindingAt = sp.now()
 	}
@@ -333,9 +340,19 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 	if sp == nil || reason == workerTransitionStopRequested || reason == workerTransitionStopRollback {
 		return true
 	}
-	if w.Ended && !w.Hibernating {
-		sp.clearWorkerEndedRuntimeLocked(w.Name)
-		return true
+	if prevPane != "" && prevPane != candidate.PaneID {
+		sp.clearPaneStartupGateLocked(prevPane)
+		sp.clearPaneDeliveryBackoffLocked(prevPane)
+	}
+	if w.Ended {
+		sp.clearPaneStartupGateLocked(prevPane)
+		sp.clearPaneDeliveryBackoffLocked(prevPane)
+		sp.clearPaneStartupGateLocked(candidate.PaneID)
+		sp.clearPaneDeliveryBackoffLocked(candidate.PaneID)
+		if !w.Hibernating {
+			sp.clearWorkerEndedRuntimeLocked(w.Name)
+			return true
+		}
 	}
 	name := w.Name
 	if next != workerStatusRetrying && (prev == workerStatusRetrying ||
