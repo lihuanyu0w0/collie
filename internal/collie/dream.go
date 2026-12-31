@@ -435,11 +435,12 @@ func (sp *Super) dreaming() bool {
 }
 
 func (sp *Super) lastDream() time.Time {
-	if sp.db == nil {
+	rdb := sp.readDB()
+	if rdb == nil {
 		return time.Time{}
 	}
 	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k='last_dream'`).Scan(&raw) == nil {
+	if rdb.QueryRow(`SELECT v FROM kv WHERE k='last_dream'`).Scan(&raw) == nil {
 		if t, err := time.Parse(time.RFC3339, raw); err == nil {
 			return t
 		}
@@ -480,11 +481,12 @@ func (sp *Super) clearActiveDream() {
 }
 
 func (sp *Super) loadActiveDream() (activeDreamMarker, bool) {
-	if sp.db == nil {
+	rdb := sp.readDB()
+	if rdb == nil {
 		return activeDreamMarker{}, false
 	}
 	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, activeDreamKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+	if rdb.QueryRow(`SELECT v FROM kv WHERE k=?`, activeDreamKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
 		return activeDreamMarker{}, false
 	}
 	var m activeDreamMarker
@@ -495,11 +497,12 @@ func (sp *Super) loadActiveDream() (activeDreamMarker, bool) {
 }
 
 func (sp *Super) loadDreamRecoveryRetries(day string) int {
-	if sp.db == nil || day == "" {
+	rdb := sp.readDB()
+	if rdb == nil || day == "" {
 		return 0
 	}
 	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, dreamRecoveryRetryKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+	if rdb.QueryRow(`SELECT v FROM kv WHERE k=?`, dreamRecoveryRetryKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
 		return 0
 	}
 	var rec dreamRecoveryRetry

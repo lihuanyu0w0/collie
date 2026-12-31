@@ -315,13 +315,13 @@ func (sp *Super) ensureApprovalTokensLoadedLocked() {
 	if sp.approvalLegacyCutoff.IsZero() {
 		sp.approvalLegacyCutoffLocked(sp.now())
 	}
-	if sp.approvalLoaded || sp.db == nil {
+	if sp.approvalLoaded || sp.readDB() == nil {
 		sp.approvalLoaded = true
 		return
 	}
 	sp.approvalLoaded = true
 	cutoff := sp.now().Add(-approvalRetainWindow).Unix()
-	rows, err := sp.db.Query(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE created_at >= ?`, cutoff)
+	rows, err := sp.readDB().Query(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE created_at >= ?`, cutoff)
 	if err != nil {
 		return
 	}
@@ -579,10 +579,11 @@ func (sp *Super) lookupApprovalTokenLocked(token string) *approvalToken {
 	if rec, ok := sp.approvalTokens[token]; ok && rec != nil {
 		return rec
 	}
-	if sp.db == nil {
+	rdb := sp.readDB()
+	if rdb == nil {
 		return nil
 	}
-	row := sp.db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE token = ?`, token)
+	row := rdb.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE token = ?`, token)
 	rec := scanApprovalTokenRow(row)
 	if rec != nil {
 		sp.approvalTokens[rec.Token] = rec
@@ -603,10 +604,11 @@ func (sp *Super) findApprovalByEntryLocked(entryID string) *approvalToken {
 			}
 		}
 	}
-	if best != nil || sp.db == nil {
+	rdb := sp.readDB()
+	if best != nil || rdb == nil {
 		return best
 	}
-	row := sp.db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE entry_id = ? ORDER BY created_at DESC LIMIT 1`, entryID)
+	row := rdb.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE entry_id = ? ORDER BY created_at DESC LIMIT 1`, entryID)
 	rec := scanApprovalTokenRow(row)
 	if rec != nil {
 		sp.approvalTokens[rec.Token] = rec

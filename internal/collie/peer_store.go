@@ -46,11 +46,32 @@ const peerSelectCols = `id, hub_id, name, addrs, mode, status, inbound_hash, pro
 		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send,
 		       last_error, last_error_at, revoked_reason`
 
+func (pm *PeerManager) overlayPendingLastOKLocked(p *Peer) {
+	if p == nil {
+		return
+	}
+	if ts := pm.pendingLastOK[p.ID]; ts > p.LastOKAt {
+		p.LastOKAt = ts
+	}
+	if ts := pm.inFlightLastOK[p.ID]; ts > p.LastOKAt {
+		p.LastOKAt = ts
+	}
+}
+
+func (pm *PeerManager) overlayPendingLastOK(p *Peer) {
+	if pm == nil || p == nil {
+		return
+	}
+	pm.mu.Lock()
+	pm.overlayPendingLastOKLocked(p)
+	pm.mu.Unlock()
+}
+
 func (pm *PeerManager) ListPeers() ([]*Peer, error) {
 	if pm == nil || pm.db == nil {
 		return nil, nil
 	}
-	rows, err := pm.db.Query(`SELECT ` + peerSelectCols + ` FROM peers ORDER BY created_at ASC, id ASC`)
+	rows, err := pm.readDB().Query(`SELECT ` + peerSelectCols + ` FROM peers ORDER BY created_at ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +84,17 @@ func (pm *PeerManager) ListPeers() ([]*Peer, error) {
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	pm.mu.Lock()
+	if len(pm.pendingLastOK) > 0 || len(pm.inFlightLastOK) > 0 {
+		for _, p := range out {
+			pm.overlayPendingLastOKLocked(p)
+		}
+	}
+	pm.mu.Unlock()
+	return out, nil
 }
 
 func (pm *PeerManager) GetPeer(id string) (*Peer, error) {
@@ -74,10 +105,13 @@ func (pm *PeerManager) GetPeer(id string) (*Peer, error) {
 	if id == "" {
 		return nil, nil
 	}
-	row := pm.db.QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE id = ?`, id)
+	row := pm.readDB().QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE id = ?`, id)
 	p, err := scanPeer(row.Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
+	}
+	if err == nil {
+		pm.overlayPendingLastOK(p)
 	}
 	return p, err
 }
@@ -90,10 +124,13 @@ func (pm *PeerManager) GetPeerByHubID(hubID string) (*Peer, error) {
 	if hubID == "" {
 		return nil, nil
 	}
-	row := pm.db.QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE hub_id = ?`, hubID)
+	row := pm.readDB().QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE hub_id = ?`, hubID)
 	p, err := scanPeer(row.Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
+	}
+	if err == nil {
+		pm.overlayPendingLastOK(p)
 	}
 	return p, err
 }

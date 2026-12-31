@@ -123,26 +123,27 @@ func (sp *Super) workerAskSilencedLocked(w *Worker, now time.Time) bool {
 	return at.IsZero() || now.Sub(at) < sp.bypassBlockedGrace()
 }
 
-func (s *Server) workerLivePaneDisplayLocked(w *Worker, live workerLiveSnapshot, now time.Time) (workerDisplayStatus, string, bool) {
+func (s *Server) workerLivePaneDisplayLocked(w *Worker, live workerLiveSnapshot, now time.Time) (workerDisplayStatus, string, bool, bool) {
 	if w.PaneID == "" || len(live.byPane) == 0 {
-		return workerDisplayStatus{}, "", false
+		return workerDisplayStatus{}, "", false, false
 	}
 	a, found := live.byPane[w.PaneID]
 	if !found || !workerMatchesLivePane(w, a, live.at) {
-		return workerDisplayStatus{}, "", false
+		return workerDisplayStatus{}, "", false, false
 	}
 	status := ""
+	seenDirty := false
 	if a.Kind != "" && !w.Ended && !w.Stopped && !w.Hibernating {
-		status = s.seen.statusSince(a.Pane, a.Status, w.CreatedAt)
+		status, seenDirty = s.seen.statusSinceInMem(a.Pane, a.Status, w.CreatedAt)
 	}
-	return s.sup.workerDisplayStatusLocked(w, status, now), a.Pane, true
+	return s.sup.workerDisplayStatusLocked(w, status, now), a.Pane, true, seenDirty
 }
 
-func (s *Server) workerDisplayLocked(w *Worker, live workerLiveSnapshot, now time.Time) (workerDisplayStatus, string) {
-	if display, pane, ok := s.workerLivePaneDisplayLocked(w, live, now); ok {
-		return display, pane
+func (s *Server) workerDisplayLocked(w *Worker, live workerLiveSnapshot, now time.Time) (workerDisplayStatus, string, bool) {
+	if display, pane, ok, seenDirty := s.workerLivePaneDisplayLocked(w, live, now); ok {
+		return display, pane, seenDirty
 	}
-	return s.sup.workerDisplayStatusLocked(w, "", now), ""
+	return s.sup.workerDisplayStatusLocked(w, "", now), "", false
 }
 
 func (sp *Super) workerDisplayStatusLocked(w *Worker, live string, now time.Time) workerDisplayStatus {
@@ -226,6 +227,7 @@ type workerStateSnap struct {
 	lastReadEntryID string
 	generation      uint64
 	byPane          map[string]workerPaneDisplay
+	seenDirty       bool
 }
 
 func (snap *workerStateSnap) add(w *Worker, display workerDisplayStatus, pane string) {
@@ -261,8 +263,12 @@ func (s *Server) workerStateSnapshot(live workerLiveSnapshot, now time.Time) wor
 	}
 	sp := s.sup
 	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	return s.workerStateSnapshotLocked(live, now)
+	snap := s.workerStateSnapshotLocked(live, now)
+	sp.mu.Unlock()
+	if snap.seenDirty {
+		s.seen.schedulePersist()
+	}
+	return snap
 }
 
 func (s *Server) workerStateSnapshotLocked(live workerLiveSnapshot, now time.Time) workerStateSnap {
@@ -278,8 +284,11 @@ func (s *Server) workerStateSnapshotLocked(live workerLiveSnapshot, now time.Tim
 		if w == nil || w.PaneID == "" {
 			continue
 		}
-		if display, pane, ok := s.workerLivePaneDisplayLocked(w, live, now); ok {
+		if display, pane, ok, seenDirty := s.workerLivePaneDisplayLocked(w, live, now); ok {
 			snap.add(w, display, pane)
+			if seenDirty {
+				snap.seenDirty = true
+			}
 		}
 	}
 	return snap

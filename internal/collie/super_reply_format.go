@@ -185,9 +185,6 @@ func (sp *Super) backfillMentionedBareWorkersLocked(thread, text, replyTopic, re
 		}
 		if wChanged {
 			changed = true
-			if sp.saved != nil {
-				sp.saved.invalidateWorker(w.Name)
-			}
 		}
 	}
 	if len(spawnTopicTargets) > 0 {
@@ -213,9 +210,6 @@ func (sp *Super) backfillMentionedBareWorkersLocked(thread, text, replyTopic, re
 				if _, ok := sp.entryCache[ent.ID]; ok {
 					sp.entryCache[ent.ID] = &cp
 				}
-			}
-			if sp.saved != nil && ent.ID != "" {
-				delete(sp.saved.entries, ent.ID)
 			}
 			changed = true
 		}

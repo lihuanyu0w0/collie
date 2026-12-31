@@ -229,6 +229,7 @@ func serve() {
 		log.Fatal(err)
 	}
 	sup.flush()
+	_ = srv.seen.flush()
 	os.Remove(filepath.Join(dir, "addr"))
 }
 

@@ -27,12 +27,15 @@ type seenPanesDisk struct {
 }
 
 type seenPanes struct {
-	mu         sync.Mutex
-	persistMu  sync.Mutex
-	db         *sql.DB
-	at         map[string]time.Time // pane → when you last had it open in Collie
-	doneSince  map[string]time.Time // pane → when it turned "done"
-	errorSince map[string]time.Time // pane → when it turned "error"
+	mu          sync.Mutex
+	persistMu   sync.Mutex // lock order: persistMu -> mu (never acquired while holding Super.mu)
+	persistDone chan struct{}
+	db          *sql.DB
+	writeFn     func(db *sql.DB, payload []byte) error // optional test hook
+	dirty       bool
+	at          map[string]time.Time // pane → when you last had it open in Collie
+	doneSince   map[string]time.Time // pane → when it turned "done"
+	errorSince  map[string]time.Time // pane → when it turned "error"
 }
 
 func (sp *seenPanes) ensureMapsLocked() {
@@ -98,7 +101,7 @@ func pruneSeenTimeMap(m map[string]time.Time, limit int) {
 }
 
 func (sp *seenPanes) snapshotDiskLocked() (*sql.DB, []byte) {
-	if sp.db == nil {
+	if sp.db == nil && sp.writeFn == nil {
 		return nil, nil
 	}
 	pruneSeenTimeMap(sp.at, seenPanesMaxEntries)
@@ -116,13 +119,106 @@ func (sp *seenPanes) snapshotDiskLocked() (*sql.DB, []byte) {
 	return sp.db, b
 }
 
-func (sp *seenPanes) writeDisk(db *sql.DB, payload []byte) {
-	if db == nil || len(payload) == 0 {
-		return
+// writePending serializes snapshots and SQLite writes under persistMu -> mu so
+// concurrent writers can never overwrite newer watermarks with older snapshots,
+// and failed writes preserve dirty state for the next retry or shutdown flush.
+func (sp *seenPanes) writePending() (bool, error) {
+	if sp == nil {
+		return false, nil
 	}
 	sp.persistMu.Lock()
 	defer sp.persistMu.Unlock()
-	_, _ = db.Exec(upsertKVSQL, seenPanesKVKey, string(payload))
+
+	sp.mu.Lock()
+	if !sp.dirty || (sp.db == nil && sp.writeFn == nil) {
+		sp.mu.Unlock()
+		return false, nil
+	}
+	db, payload := sp.snapshotDiskLocked()
+	writeFn := sp.writeFn
+	sp.dirty = false
+	sp.mu.Unlock()
+
+	if len(payload) == 0 || (db == nil && writeFn == nil) {
+		return false, nil
+	}
+	var err error
+	if writeFn != nil {
+		err = writeFn(db, payload)
+	} else {
+		_, err = db.Exec(upsertKVSQL, seenPanesKVKey, string(payload))
+	}
+	if err != nil {
+		sp.mu.Lock()
+		sp.dirty = true
+		sp.mu.Unlock()
+		return false, err
+	}
+	return true, nil
+}
+
+// schedulePersist starts a single-flight coalesced background persist loop if
+// seen state is dirty. Callers MUST NOT hold Super.mu when calling flush or
+// writePending; schedulePersist itself is non-blocking and never touches SQLite.
+func (sp *seenPanes) schedulePersist() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	if !sp.dirty || (sp.db == nil && sp.writeFn == nil) || sp.persistDone != nil {
+		sp.mu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	sp.persistDone = done
+	sp.mu.Unlock()
+	go sp.persistLoop(done)
+}
+
+func (sp *seenPanes) persistLoop(done chan struct{}) {
+	defer close(done)
+	for {
+		wrote, err := sp.writePending()
+		if err != nil {
+			// Leave sp.dirty=true for the next mutation or shutdown flush
+			// without busy-spinning on a broken or closed DB handle.
+			sp.mu.Lock()
+			if sp.persistDone == done {
+				sp.persistDone = nil
+			}
+			sp.mu.Unlock()
+			return
+		}
+		sp.mu.Lock()
+		if !wrote || !sp.dirty || (sp.db == nil && sp.writeFn == nil) {
+			if sp.persistDone == done {
+				sp.persistDone = nil
+			}
+			sp.mu.Unlock()
+			return
+		}
+		sp.mu.Unlock()
+	}
+}
+
+// flush waits for any in-flight async persistence and synchronously writes any
+// remaining dirty watermarks. Safe to call during graceful shutdown and safe
+// concurrently with schedulePersist.
+func (sp *seenPanes) flush() error {
+	if sp == nil {
+		return nil
+	}
+	for {
+		sp.mu.Lock()
+		done := sp.persistDone
+		sp.mu.Unlock()
+		if done == nil {
+			break
+		}
+		<-done
+	}
+	_, err := sp.writePending()
+	return err
 }
 
 // status is what to show for a pane herdr reports as status.
@@ -130,7 +226,14 @@ func (sp *seenPanes) status(pane, status string) string {
 	return sp.statusSince(pane, status, time.Time{})
 }
 
-func (sp *seenPanes) statusSince(pane, status string, createdAt time.Time) string {
+func (sp *seenPanes) statusInMem(pane, status string) (string, bool) {
+	return sp.statusSinceInMem(pane, status, time.Time{})
+}
+
+// statusSinceInMem updates in-memory seen watermarks without touching SQLite,
+// making it safe to call while holding Super.mu. Callers outside Super.mu
+// should call schedulePersist when dirty is true.
+func (sp *seenPanes) statusSinceInMem(pane, status string, createdAt time.Time) (string, bool) {
 	sp.mu.Lock()
 	sp.ensureMapsLocked()
 	dirty := false
@@ -151,23 +254,25 @@ func (sp *seenPanes) statusSince(pane, status string, createdAt time.Time) strin
 			res = "idle"
 		}
 	}
-	var db *sql.DB
-	var payload []byte
 	if dirty {
-		db, payload = sp.snapshotDiskLocked()
+		sp.dirty = true
 	}
 	sp.mu.Unlock()
+	return res, dirty
+}
+
+func (sp *seenPanes) statusSince(pane, status string, createdAt time.Time) string {
+	res, dirty := sp.statusSinceInMem(pane, status, createdAt)
 	if dirty {
-		sp.writeDisk(db, payload)
+		_, _ = sp.writePending()
 	}
 	return res
 }
 
-// observeError tracks when a pane entered terminal "error" and reports whether
-// a human has already viewed it since then.
-func (sp *seenPanes) observeError(pane, status string, createdAt time.Time) bool {
+// observeErrorInMem updates in-memory error watermarks without touching SQLite.
+func (sp *seenPanes) observeErrorInMem(pane, status string, createdAt time.Time) (bool, bool) {
 	if pane == "" {
-		return false
+		return false, false
 	}
 	sp.mu.Lock()
 	sp.ensureMapsLocked()
@@ -189,28 +294,39 @@ func (sp *seenPanes) observeError(pane, status string, createdAt time.Time) bool
 			seen = true
 		}
 	}
-	var db *sql.DB
-	var payload []byte
 	if dirty {
-		db, payload = sp.snapshotDiskLocked()
+		sp.dirty = true
 	}
 	sp.mu.Unlock()
+	return seen, dirty
+}
+
+// observeError tracks when a pane entered terminal "error" and reports whether
+// a human has already viewed it since then.
+func (sp *seenPanes) observeError(pane, status string, createdAt time.Time) bool {
+	seen, dirty := sp.observeErrorInMem(pane, status, createdAt)
 	if dirty {
-		sp.writeDisk(db, payload)
+		_, _ = sp.writePending()
 	}
 	return seen
 }
 
-func (sp *seenPanes) mark(pane string) {
+func (sp *seenPanes) markInMem(pane string) bool {
 	if pane == "" {
-		return
+		return false
 	}
 	sp.mu.Lock()
 	sp.ensureMapsLocked()
 	sp.at[pane] = time.Now()
-	db, payload := sp.snapshotDiskLocked()
+	sp.dirty = true
 	sp.mu.Unlock()
-	sp.writeDisk(db, payload)
+	return true
+}
+
+func (sp *seenPanes) mark(pane string) {
+	if sp.markInMem(pane) {
+		_, _ = sp.writePending()
+	}
 }
 
 // seenPane: the page has this pane open in front of you.
@@ -221,7 +337,9 @@ func (s *Server) seenPane(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) || body.Pane == "" {
 		return
 	}
-	s.seen.mark(body.Pane)
+	if s.seen.markInMem(body.Pane) {
+		s.seen.schedulePersist()
+	}
 	s.stateRev.Add(1)
 	if s.sup != nil {
 		s.sup.mu.Lock()

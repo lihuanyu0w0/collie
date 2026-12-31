@@ -390,8 +390,8 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 			target = cached
 		}
 	}
-	if target == nil && sp.db != nil {
-		target = loadEntryByID(sp.db, id)
+	if target == nil && sp.readDB() != nil {
+		target = loadEntryByID(sp.readDB(), id)
 		if target != nil {
 			sp.applyPendingSilentAckLocked(target)
 		}

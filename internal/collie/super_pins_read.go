@@ -580,16 +580,26 @@ type MarkChatReadResult struct {
 	Changed          bool
 }
 
-// minRecentEntryNum7dLocked returns the earliest entry number within the 7-day
-// retention window when backed by SQLite (or 0 when unavailable).
-func (sp *Super) minRecentEntryNum7dLocked() int64 {
-	if sp == nil || sp.db == nil {
+// minRecentEntryNum7d returns the earliest entry number within the 7-day
+// retention window via the read-only WAL pool (or 0 when unavailable).
+func (sp *Super) minRecentEntryNum7d() int64 {
+	if sp == nil {
+		return 0
+	}
+	rdb := sp.readDB()
+	if rdb == nil {
 		return 0
 	}
 	var minN int64
 	cutoff := sp.now().Add(-topicReadCursorMaxAge).Unix()
-	_ = sp.db.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff).Scan(&minN)
+	_ = rdb.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff).Scan(&minN)
 	return minN
+}
+
+// minRecentEntryNum7dLocked returns the earliest entry number within the 7-day
+// retention window when backed by SQLite (or 0 when unavailable).
+func (sp *Super) minRecentEntryNum7dLocked() int64 {
+	return sp.minRecentEntryNum7d()
 }
 
 // topicReadKeysForEntryLocked resolves the canonical topic_read_cursors keys
