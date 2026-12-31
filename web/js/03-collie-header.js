@@ -101,6 +101,7 @@
   const CHP_RING_C = 2 * Math.PI * 6;
   const CHP_DONE_WINDOW_MS = 90000;
   let chpSig = "", chpPopSig = "", chpPopStructSig = "", chpOpen = false, chpInitBound = false, chpMaintOpen = false, chpMaintT = 0;
+  let chpCloseCleanupTimer = 0, chpCloseCleanupHandler = null;
   let chpModelsInfo = null, chpModelsKind = "", chpModelsFromCache = false;
   let chpModelsLoading = false, chpModelsErr = false, chpModelsSeq = 0;
   let chpSettingsBase = null, chpSettingsLoaded = false, chpSettingsLoading = false;
@@ -1586,20 +1587,83 @@
     });
   }
 
+  function clearChpCloseCleanup(pop) {
+    if (chpCloseCleanupTimer) { clearTimeout(chpCloseCleanupTimer); chpCloseCleanupTimer = 0; }
+    if (chpCloseCleanupHandler && pop?.removeEventListener) {
+      pop.removeEventListener("transitionend", chpCloseCleanupHandler);
+    }
+    chpCloseCleanupHandler = null;
+  }
+  function chpExitTransitionMs(pop) {
+    if (!pop || !hasNativePopover) return 0;
+    try {
+      if (typeof CSS === "undefined" || typeof CSS.supports !== "function" || !CSS.supports("overlay", "auto")) return 0;
+      const raw = typeof getComputedStyle === "function" ? (getComputedStyle(pop)?.transitionDuration || "") : "";
+      let maxMs = 0;
+      for (const part of String(raw).split(",")) {
+        const t = part.trim();
+        if (!t) continue;
+        const v = parseFloat(t);
+        if (!Number.isFinite(v) || v <= 0) continue;
+        maxMs = Math.max(maxMs, t.endsWith("ms") ? v : v * 1000);
+      }
+      return maxMs;
+    } catch { return 0; }
+  }
+  function finishChpCloseVisuals(pop) {
+    clearChpCloseCleanup(pop);
+    if (!pop || chpOpen) return;
+    syncChpMaint(pop, false);
+    resetChpPopPos(pop);
+  }
+  function deferOrFinishChpCloseVisuals(pop, hadVisibleTransition) {
+    clearChpCloseCleanup(pop);
+    if (!pop) return;
+    if (chpMaintOpen) { chpMaintOpen = false; chpPopSig = ""; }
+    const durMs = hadVisibleTransition ? chpExitTransitionMs(pop) : 0;
+    if (durMs <= 0) {
+      syncChpMaint(pop, false);
+      resetChpPopPos(pop);
+      return;
+    }
+    const done = () => finishChpCloseVisuals(pop);
+    chpCloseCleanupHandler = (ev) => {
+      if (ev?.target !== pop) return;
+      if (ev.propertyName === "display" || ev.propertyName === "overlay") {
+        done();
+      } else if (ev.propertyName === "opacity") {
+        const curHandler = chpCloseCleanupHandler;
+        const finishLater = () => {
+          if (chpCloseCleanupHandler === curHandler && !chpOpen && !isPopoverShown(pop)) done();
+        };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(finishLater);
+        else finishLater();
+      }
+    };
+    pop.addEventListener?.("transitionend", chpCloseCleanupHandler);
+    chpCloseCleanupTimer = setTimeout(done, Math.min(2600, Math.ceil(durMs) + 80));
+  }
+
   function closeCollieHeadPop() {
     chpOpen = false;
     chpEngineMenuOpen = false;
     const pop = chpPopEl();
-    syncChpMaint(pop, false);
     syncChpExpanded(false);
     if (pop) {
-      resetChpPopPos(pop);
+      const canNative = hasNativePopover && typeof pop.hidePopover === "function";
+      const wasShown = canNative && isPopoverShown(pop);
       pop.classList.remove("chp-fallback-open");
-      if (hasNativePopover && typeof pop.hidePopover === "function") {
-        try { if (isPopoverShown(pop)) pop.hidePopover(); } catch {}
+      if (canNative) {
+        try { if (wasShown) pop.hidePopover(); } catch {}
+        deferOrFinishChpCloseVisuals(pop, wasShown);
       } else {
+        clearChpCloseCleanup(pop);
+        syncChpMaint(pop, false);
+        resetChpPopPos(pop);
         pop.hidden = true;
       }
+    } else {
+      syncChpMaint(pop, false);
     }
   }
 
@@ -2316,6 +2380,8 @@
       }
       chpOpen = true;
       chpLastReposW = window.innerWidth || 0;
+      clearChpCloseCleanup(pop);
+      syncChpMaint(pop, false);
       resetChpPopPos(pop);
       syncChpExpanded(true);
       try { closeCollieMenus(); } catch {}
@@ -2358,10 +2424,9 @@
       chpOpen = open;
       syncChpExpanded(open);
       if (!open) {
-        syncChpMaint(pop, false);
-        resetChpPopPos(pop);
         pop.classList.remove("chp-fallback-open");
         chpEngineMenuOpen = false;
+        if (!chpCloseCleanupTimer) deferOrFinishChpCloseVisuals(pop, true);
       }
     });
     pop.addEventListener("keydown", (e) => {

@@ -11405,6 +11405,7 @@ html.is-idle .td-live-upd::after {
 
 /* Shared Thick-Frosted Parallel Worker Switcher Popover (Mobile Main Left Island + Desktop/Mobile Worker Drawer Header) */
 .mob-wk-pop[popover] {
+  flex-direction: column;
   width: min(318px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   max-height: min(492px, calc(100dvh - 110px));
@@ -11418,6 +11419,7 @@ html.is-idle .td-live-upd::after {
   overflow: hidden;
   contain: layout style;
   isolation: isolate;
+  pointer-events: none;
 }
 .mob-wk-pop[popover][data-mode="drawer"] {
   width: min(334px, calc(100vw - 24px));
@@ -11426,7 +11428,7 @@ html.is-idle .td-live-upd::after {
 .mob-wk-pop[popover]:is(:popover-open, .\:popover-open),
 .mob-wk-pop.is-open {
   display: flex;
-  flex-direction: column;
+  pointer-events: auto;
 }
 @supports not selector(:popover-open) {
   .mob-wk-pop[popover]:not(.\:popover-open):not(.is-open) { display: none; }
@@ -11796,7 +11798,8 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
   dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop { transition-duration: .06s; }
 }
 .sheet form { display: flex; flex-direction: column; max-height: inherit; }
-dialog.sheet[open] { display: flex; flex-direction: column; overflow: hidden; }
+dialog.sheet { flex-direction: column; overflow: hidden; }
+dialog.sheet[open] { display: flex; }
 dialog.sheet > form { flex: 1 1 auto; min-height: 0; max-height: none; }
 dialog#launch {
   height: min(520px, calc(var(--vh, 100dvh) - 48px));
@@ -28330,6 +28333,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 /* ── Popover surface (native Top Layer; tokens shared with .pm-pop) ──── */
 .chp-pop {
   box-sizing: border-box;
+  flex-direction: column;
   width: min(336px, calc(100vw - 24px));
   max-height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
   padding: 0;
@@ -28348,12 +28352,12 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
 }
 .chp-pop::backdrop { background: transparent; }
-.chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; }
+.chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; pointer-events: none; }
 .chp-pop:is(:popover-open, .chp-fallback-open) {
   display: flex;
-  flex-direction: column;
+  pointer-events: auto;
 }
-.chp-pop.chp-fallback-open { display: block; z-index: var(--z-header-pop); }
+.chp-pop.chp-fallback-open { display: flex; z-index: var(--z-header-pop); }
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes chp-pop-in {

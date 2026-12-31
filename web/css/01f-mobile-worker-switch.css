@@ -152,6 +152,7 @@
 
 /* Shared Thick-Frosted Parallel Worker Switcher Popover (Mobile Main Left Island + Desktop/Mobile Worker Drawer Header) */
 .mob-wk-pop[popover] {
+  flex-direction: column;
   width: min(318px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   max-height: min(492px, calc(100dvh - 110px));
@@ -165,6 +166,7 @@
   overflow: hidden;
   contain: layout style;
   isolation: isolate;
+  pointer-events: none;
 }
 .mob-wk-pop[popover][data-mode="drawer"] {
   width: min(334px, calc(100vw - 24px));
@@ -173,7 +175,7 @@
 .mob-wk-pop[popover]:is(:popover-open, .\:popover-open),
 .mob-wk-pop.is-open {
   display: flex;
-  flex-direction: column;
+  pointer-events: auto;
 }
 @supports not selector(:popover-open) {
   .mob-wk-pop[popover]:not(.\:popover-open):not(.is-open) { display: none; }

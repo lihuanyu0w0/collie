@@ -51,6 +51,7 @@
 /* ── Popover surface (native Top Layer; tokens shared with .pm-pop) ──── */
 .chp-pop {
   box-sizing: border-box;
+  flex-direction: column;
   width: min(336px, calc(100vw - 24px));
   max-height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
   padding: 0;
@@ -69,12 +70,12 @@
   height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
 }
 .chp-pop::backdrop { background: transparent; }
-.chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; }
+.chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; pointer-events: none; }
 .chp-pop:is(:popover-open, .chp-fallback-open) {
   display: flex;
-  flex-direction: column;
+  pointer-events: auto;
 }
-.chp-pop.chp-fallback-open { display: block; z-index: var(--z-header-pop); }
+.chp-pop.chp-fallback-open { display: flex; z-index: var(--z-header-pop); }
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes chp-pop-in {
