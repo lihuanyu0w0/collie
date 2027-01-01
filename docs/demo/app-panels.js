@@ -14296,6 +14296,82 @@ window.__collieRegisterPanels = function(__H) {
     return tx("identity.saveFailed", "保存失败，请稍后重试");
   }
   let prefsSettingsSeq = 0;
+  const PREFS_BUILTIN_IM_KINDS = new Set(["feishu", "telegram", "wechat"]);
+  let prefsIntFetchPromise = null;
+  function prefsCachedIntData() {
+    if (__S?.intPayload && Array.isArray(__S.intPayload.integrations)) return __S.intPayload;
+    if (autoCache?.integrations?.intData && Array.isArray(autoCache.integrations.intData.integrations)) {
+      return autoCache.integrations.intData;
+    }
+    return __S?.intPayload || autoCache?.integrations?.intData || null;
+  }
+  function fetchPrefsIntegrationsCached() {
+    if (typeof fetchIntegrationsCached === "function") {
+      return Promise.resolve(fetchIntegrationsCached()).then((res) => res?.intData || res || prefsCachedIntData());
+    }
+    const cached = prefsCachedIntData();
+    if (cached && Array.isArray(cached.integrations)) {
+      return Promise.resolve(cached);
+    }
+    if (prefsIntFetchPromise) return prefsIntFetchPromise;
+    if (typeof api !== "function") return Promise.resolve(cached);
+    const p = api("/api/super/integrations", { etagKey: "integrations" }).then((r) => {
+      const nextInt = r && !r._notModified ? r : prefsCachedIntData();
+      if (nextInt && Array.isArray(nextInt.integrations)) {
+        if (__S) __S.intPayload = nextInt;
+        if (autoCache) {
+          autoCache.integrations = {
+            ...(autoCache.integrations || {}),
+            intData: nextInt,
+          };
+        }
+      }
+      return nextInt || null;
+    }).catch(() => prefsCachedIntData()).finally(() => {
+      if (prefsIntFetchPromise === p) prefsIntFetchPromise = null;
+    });
+    return (prefsIntFetchPromise = p);
+  }
+  function collectActiveNotifyChannelParts(setData, intData) {
+    const s = setData?.settings || null;
+    const notifyFallback = intData?.notify || null;
+    const policy = intData?.policy || {};
+    const localOnly = policy.local_only === true;
+    const disabledKinds = new Set(
+      Array.isArray(policy.disabled_integrations)
+        ? policy.disabled_integrations.map((k) => String(k || "").trim().toLowerCase()).filter(Boolean)
+        : [],
+    );
+    const parts = [];
+    const seen = new Set();
+    const pushPart = (label) => {
+      const v = String(label || "").trim();
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      parts.push(v);
+    };
+    const ints = Array.isArray(intData?.integrations) ? intData.integrations : [];
+    if (!localOnly) {
+      for (const item of ints) {
+        if (!item || typeof item !== "object") continue;
+        const kind = String(item.kind || "").trim().toLowerCase();
+        if (!kind || !PREFS_BUILTIN_IM_KINDS.has(kind) || disabledKinds.has(kind)) continue;
+        if (!item.enabled || !item.configured) continue;
+        const rawState = String(item?.health?.state || "").trim().toLowerCase();
+        const effState = typeof intEffectiveState === "function" ? intEffectiveState(item) : (rawState || "connected");
+        if (effState === "error" || effState === "disabled" || effState === "unconfigured") continue;
+        const label = typeof humanizeProviderName === "function"
+          ? humanizeProviderName(kind, { integrations: ints })
+          : (item.name ? (typeof locInt === "function" ? locInt(item.name) : item.name) : kind);
+        pushPart(label || kind);
+      }
+    }
+    const hasLark = s ? !!s.notify_lark : !!notifyFallback?.notify_lark;
+    const hasWebhook = s ? !!String(s.notify_webhook || "").trim() : !!String(notifyFallback?.notify_webhook || "").trim();
+    if (hasLark && !localOnly && !disabledKinds.has("feishu") && !disabledKinds.has("lark")) pushPart("lark-cli");
+    if (hasWebhook && !localOnly && !disabledKinds.has("webhook")) pushPart("Webhook");
+    return parts;
+  }
   const PHRASE_PREVIEW_ROTATE_MS = 2500;
   const PHRASE_PREVIEW_FADE_MS = 160;
   let phrasePreviewTimer = 0;
@@ -14514,7 +14590,8 @@ window.__collieRegisterPanels = function(__H) {
     }
     if (!body?._prefsRendered) renderPrefs();
     else syncPhrasePreviewForVisibility();
-    if ((__S.prefsTab === "collie" || __S.prefsTab === "notify") && !autoCache.settings?.data) {
+    if ((__S.prefsTab === "collie" && !autoCache.settings?.data)
+      || (__S.prefsTab === "notify" && (!autoCache.settings?.data || !prefsCachedIntData()))) {
       openPrefs();
     }
   }
@@ -14546,7 +14623,13 @@ window.__collieRegisterPanels = function(__H) {
         }).catch(() => {});
       }
       const nextSig = computeSettingsSig(r);
-      if (!warm || body?._prefsSettingsSig !== nextSig) {
+      if (!warm || body?._prefsSettingsSig !== nextSig || body?._prefsSig !== computePrefsSig()) {
+        renderPrefs();
+      }
+    }).catch(() => {});
+    fetchPrefsIntegrationsCached().then((intRes) => {
+      if (seq !== prefsSettingsSeq || __S.view !== "prefs" || !intRes) return;
+      if (body?._prefsSig !== computePrefsSig()) {
         renderPrefs();
       }
     }).catch(() => {});
@@ -14558,6 +14641,8 @@ window.__collieRegisterPanels = function(__H) {
     const devOn = prefs.devMode();
     const langPref = prefs.lang();
     const setData = autoCache?.settings?.data || null;
+    const intData = prefsCachedIntData();
+    const notifyChanSig = collectActiveNotifyChannelParts(setData, intData).join(",");
     const setSig = setData ? computeSettingsSig(setData) : "";
     const machines = (__S.state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: __S.state.ok }]);
     const machSig = machines.map((m) => `${m.id}:${m.alias || m.name}:${m.online ? 1 : 0}`).join(",");
@@ -14567,7 +14652,7 @@ window.__collieRegisterPanels = function(__H) {
       `dbar:${composerDispatchBarEnabled() ? 1 : 0}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
       `id:${identityProfile.rev}:${identityProfile.loaded ? 1 : 0}`,
-      `set:${setSig}`, `m:${machSig}`, `pn:1`, `pe:0`,
+      `set:${setSig}`, `nch:${notifyChanSig}`, `m:${machSig}`, `pn:1`, `pe:0`,
     ].join("|");
   }
   function renderPrefs(restore = null) {
@@ -14640,9 +14725,7 @@ window.__collieRegisterPanels = function(__H) {
       ? settingsCollieHTML(setData)
       : `<div class="card set-sec"><p class="panel-intro">${esc(tx("common.loading", "读取中…"))}</p></div>`;
     const notifyLevelVal = s?.notify_level === "normal" ? "normal" : "quiet";
-    const notifyChanParts = [];
-    if (s?.notify_lark) notifyChanParts.push("lark-cli");
-    if (s?.notify_webhook) notifyChanParts.push("Webhook");
+    const notifyChanParts = collectActiveNotifyChannelParts(setData, prefsCachedIntData());
     const notifyChanSummary = notifyChanParts.length
       ? tx("prefs.notifyChanActive", "已启用：{list}", { list: notifyChanParts.join(" · ") })
       : tx("prefs.notifyChanNone", "暂未配置外部推送渠道，可在「自动化 → 接入」添加飞书或 Webhook");

@@ -20343,9 +20343,8 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return false;
     const entry = allEntries?.[idx];
-    if (entry?.pick) return false;
+    if (entry?.pick || sup.dismissed?.[id]) return false;
     if (sup.hasPending) return (pendIds || activeCardPendingIdSet()).has(id);
-    if (getEntryGraph(allEntries).replyByTarget.has(id)) return false;
     return true;
   }
   function isPureCheckEntry(entry) {
@@ -20410,21 +20409,6 @@
     }
     if (dismissedLocal.has(e.id)) {
       return { state: "dismissed", text: "", replyText: "", at: dismissedAt.get(e.id) || "", sending: false, inPlace: false };
-    }
-    if (Array.isArray(allEntries) && idx >= 0) {
-      const next = getEntryGraph(allEntries).replyByTarget.get(e.id);
-      if (next) {
-        const txt = threadEntryPlainText(next).trim();
-        const matchedOpt = (e.options || []).some((o) => o === txt);
-        return {
-          state: matchedOpt ? "picked" : "custom",
-          text: txt,
-          replyText: next.text || "",
-          at: next.at || "",
-          sending: false,
-          inPlace: !!next.in_place,
-        };
-      }
     }
     return { state: "dismissed", text: "", replyText: "", at: "", sending: false, inPlace: false };
   }
@@ -20809,10 +20793,7 @@
         return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}">${ICON_CHECK_BOX}<span class="reply-ack-label">${esc(tx("collie.markHandled", "标为已处理"))}</span></button></div>`;
       }
       const isReplied = e.pick?.state === "custom"
-        || (!dismissedLocal.has(e.id) && e.pick?.state !== "dismissed" && (
-          getEntryGraph(allEntries).replyByTarget.has(e.id)
-          || pendingSays.some((m) => userReplyResolvesEntry(m, e, allEntries))
-        ));
+        || (!dismissedLocal.has(e.id) && e.pick?.state !== "dismissed" && pendingSays.some((m) => !!m?._resolveOpt && userReplyResolvesEntry(m, e, allEntries)));
       const doneLbl = isReplied ? tx("collie.receiptReplied", "已文字回复") : tx("collie.handledBtn", "已处理");
       const checkRx = normalizeEntryReactions(e);
       const checkRxHtml = checkRx.length ? renderReceiptReactionSlotHtml(e.id, checkRx, { silentAck: !!e.silent_ack, busy: msgActionInFlight.has("ask:" + e.id) }) : "";
@@ -35146,6 +35127,7 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
+    const isResolveOpt = !isPick && !!opts.resolveOpt;
     const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
     const stayInToday = fromToday;
     if (!isPick) lastWebSayAt = Date.now();
@@ -35218,6 +35200,7 @@
         at: new Date().toISOString(),
         pending: true,
         ...(isInPlace ? { in_place: true } : {}),
+        ...(isResolveOpt ? { _resolveOpt: true } : {}),
         ...(effTopic ? { topic: effTopic } : {}),
         re: normRe,
       };
@@ -35315,6 +35298,7 @@
         ...(opts.replyTo ? { reply_to: String(opts.replyTo) } : {}),
         ...(normRe?.excerpt && normRe.text ? { quote_text: normRe.text } : {}),
         ...(effTopic ? { topic: effTopic } : {}),
+        ...(!isPick ? { resolve_opt: isResolveOpt } : {}),
         client_msg_id: clientMsgID,
         machine: "machine" in p ? (t.machine || "local") : "",
         kind: "kind" in p ? t.kind : "",
@@ -35711,7 +35695,10 @@
     }
     busyReplyOpts.add(id);
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
-    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const prevQuote = getInlineCommentQuote(id);
+    const isComment = typeof opts.isComment === "boolean"
+      ? opts.isComment
+      : (!!prevQuote || !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`));
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
     let text = rawTrim;
@@ -35730,7 +35717,6 @@
       }
     }
     const prevDraft = getInlineDraft(id);
-    const prevQuote = getInlineCommentQuote(id);
     clearInlineDraft(id);
     clearInlineCommentQuote(id);
     clearCollieInlineFocusHold();
@@ -35763,6 +35749,7 @@
         undefined,
         {
           inPlace: isInPlace,
+          resolveOpt: !isComment,
           scrollBottom: !isComment && nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
@@ -35975,7 +35962,7 @@
       const id = sendBtn.dataset.inlineSend;
       const box = sendBtn.closest("[data-inline-box]");
       const inp = box?.querySelector?.("[data-inline-input]");
-      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "");
+      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "", { isComment: !!box?.classList?.contains?.("is-comment") });
       else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
@@ -36254,7 +36241,7 @@
     ev.preventDefault();
     const id = form.dataset.inlineBox;
     const inp = form.querySelector?.("[data-inline-input]");
-    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "");
+    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "", { isComment: !!form.classList?.contains?.("is-comment") });
   });
   document.addEventListener("input", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -36381,7 +36368,7 @@
         if (String(inp.value || "").trim() || getInlineFiles(id).length) {
           const form = inp.closest?.("form.reply-inline");
           if (form?.requestSubmit) form.requestSubmit();
-          else submitInlineDecision(id, inp.value);
+          else submitInlineDecision(id, inp.value, { isComment: !!form?.classList?.contains?.("is-comment") });
         }
       }
     } else if (ev.key === "Escape" && !isIMEComposing(ev, ime)) {
@@ -36721,15 +36708,17 @@
     const explicitRe = ctx?.explicitRe || null;
     const effTopic = ctx?.topic || re?.topic || "";
     const isInPlace = !!(explicitRe?.entry && !ctx?.nearBot);
-    const targetEntry = explicitRe?.entry ? findChatEntryById(explicitRe.entry) : null;
+    const isSupplement = !!(explicitRe?.mode === "supplement" && explicitRe?.entry);
+    const targetEntry = isSupplement ? findChatEntryById(explicitRe.entry) : null;
     const canSettleOpt = !targetEntry?.pick || targetEntry.pick.state === "receded";
-    const marksDecision = !!(targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
+    const marksDecision = !!(isSupplement && targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
     if (marksDecision) {
       pickedReplyOpts.set(targetEntry.id, { state: "custom", text: String(text || "").trim(), at: new Date().toISOString(), sending: true, inPlace: isInPlace });
     }
     try {
       await sendSuper(text, re, !!explicitRe, undefined, {
         inPlace: isInPlace,
+        resolveOpt: isSupplement,
         scrollBottom: !isInPlace,
         commitRead: !isInPlace && !activeThreadRoot,
         ...(effTopic ? { topic: effTopic } : {}),
@@ -36783,10 +36772,12 @@
       const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
         ? getActiveTopicSendContext()
         : null;
+      const activeTopic = cleanTopicText(topicCtx?.topic || "");
+      const topic = activeTopic || cleanTopicText(explicitRe?.topic || "");
       const re = explicitRe
-        ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
-        : (topicCtx?.re || null);
-      const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
+        ? (activeTopic && explicitRe.topic !== activeTopic ? { ...explicitRe, topic: activeTopic } : explicitRe)
+        : (!activeTopic ? (topicCtx?.re || null) : null);
+      const topicReplyTo = !explicitRe && !activeTopic ? (topicCtx?.replyTo || "") : "";
       const fromToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
       const nearBot = fromToday || !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
@@ -36798,7 +36789,7 @@
       }
       setReply(null);
       syncComposerSuggest();
-      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId, sgAutoRe, sgLast };
+      return { re, explicitRe, topic, topicReplyTo, nearBot, restore: keepSnap, sgId, sgAutoRe, sgLast };
     },
     onError: (ctx) => {
       if (ctx?.sgId) { sg.sup.delete(ctx.sgId); sg.pend = ctx.sgId; }
@@ -37027,7 +37018,7 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return true;
     if (!pendingSays.length) return false;
-    return pendingSays.some((m) => userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
+    return pendingSays.some((m) => !!m?._resolveOpt && userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
   }
   function activePending() {
     const list = sup.pending || [];
@@ -64402,12 +64393,17 @@
   }
   function getActiveTopicSendContext() {
     if (!activeThreadRoot) return null;
-    const { th, entries } = resolveFilteredSuperEntries(allKnownEntries()) || {}, topic = cleanTopicText(th?.topic || _topicFilterFallbackTopic || "");
+    const { th, entries } = resolveFilteredSuperEntries(allKnownEntries()) || {};
+    const topic = cleanTopicText(th?.topic || _topicFilterFallbackTopic || "");
+    if (topic) {
+      return { rootId: th?.rootId || activeThreadRoot, topic, re: null, replyTo: "" };
+    }
+    // Untitled pure reply-chain thread has no topic string to attribute to: keep chaining onto the thread's latest entry.
     const list = entries?.length ? entries : (th?.list || []);
-    let targetMsg = [...list].reverse().find((m) => m?.id && !isPendingChatDelete(m.id) && m.role !== "event")
+    const targetMsg = [...list].reverse().find((m) => m?.id && !isPendingChatDelete(m.id) && m.role !== "event")
       || (th?.latest?.id && !isPendingChatDelete(th.latest.id) ? th.latest : (/^e\d+$/.test(activeThreadRoot || "") ? { id: activeThreadRoot, role: "collie", text: "" } : null));
-    const re = targetMsg?.id ? { entry: targetMsg.id, who: typeof threadWhoLabel === "function" ? threadWhoLabel(targetMsg) : identityDisplayName(), text: targetMsg.text || "", ...(topic ? { topic } : {}) } : null;
-    return { rootId: th?.rootId || activeThreadRoot, topic, re, replyTo: targetMsg?.id || "" };
+    const re = targetMsg?.id ? { entry: targetMsg.id, who: typeof threadWhoLabel === "function" ? threadWhoLabel(targetMsg) : identityDisplayName(), text: targetMsg.text || "" } : null;
+    return { rootId: th?.rootId || activeThreadRoot, topic: "", re, replyTo: targetMsg?.id || "" };
   }
   function resolveFilteredSuperEntries(knownEntries, knownThreadInfo, opts = null) {
     if (!activeThreadRoot) return null;
@@ -64897,6 +64893,27 @@
     if (resetNb) { _nbWkFoldRoot = ""; _nbWkExpRoot = ""; notesWbExpanded.clear(); }
   };
   var _topicFilterOrigin = "";
+  function clearMismatchedReplyToForTopic(targetTopic = "") {
+    if (typeof replyTo === "undefined" || !replyTo) return false;
+    const nextTopic = typeof cleanTopicText === "function" ? cleanTopicText(targetTopic) : String(targetTopic || "").trim();
+    const replyTopic = typeof cleanTopicText === "function" ? cleanTopicText(replyTo.topic || "") : String(replyTo.topic || "").trim();
+    const sameTopic = !!(nextTopic && replyTopic && (
+      replyTopic === nextTopic
+      || (typeof normalizeTopicKey === "function" && normalizeTopicKey(replyTopic) === normalizeTopicKey(nextTopic))
+    ));
+    if (sameTopic) return false;
+    if (replyTo.mode === "supplement") {
+      const inp = typeof $ === "function" ? $("#super-input") : null;
+      if (inp) {
+        if (replyTo.entry && typeof setInlineDraft === "function") setInlineDraft(replyTo.entry, inp.value);
+        inp.value = "";
+        if (typeof grow === "function") grow(inp);
+      }
+    }
+    if (typeof setReply === "function") setReply(null);
+    else replyTo = null;
+    return true;
+  }
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
@@ -64906,7 +64923,16 @@
       ? { type: "today" }
       : (departingRoot ? { type: "topic", rootId: departingRoot, topic: departingTopic } : { type: "main" });
     const resolvedPre = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
-    const toTarget = { type: "topic", rootId: canonRoot, topic: cleanTopicText(opts.fallbackTopic || resolvedPre?.topic || "") };
+    let fallbackEntryTopic = "";
+    if (!opts.fallbackTopic && !resolvedPre?.topic && info?.byId) {
+      let cur = info.byId.get(canonRoot) || info.byId.get(focusMsgId) || null;
+      for (let hop = 0; hop < 8 && cur && !fallbackEntryTopic; hop++) {
+        fallbackEntryTopic = cleanTopicText(cur.topic || "");
+        const pid = cur.re?.entry || "";
+        cur = pid ? info.byId.get(pid) : null;
+      }
+    }
+    const toTarget = { type: "topic", rootId: canonRoot, topic: cleanTopicText(opts.fallbackTopic || resolvedPre?.topic || fallbackEntryTopic || "") };
     const slideDir = (!opts.immediate && !opts.skipSlideAnim && (wasToday || departingRoot !== canonRoot))
       ? _tfResolveDir(fromTarget, toTarget)
       : "";
@@ -64923,6 +64949,7 @@
     }
     if ((opts._departSnap || (sc && sc.clientHeight > 0)) && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
     clearStageTransient();
+    clearMismatchedReplyToForTopic(toTarget.topic);
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
@@ -65087,6 +65114,7 @@
     const returnToToday = !!(opts.fromEsc && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today");
     if (typeof _topicFilterOrigin !== "undefined") _topicFilterOrigin = "";
     if (returnToToday && typeof enterTodayView === "function") {
+      clearMismatchedReplyToForTopic("");
       const backDate = typeof _todaySavedScrollPos !== "undefined" && _todaySavedScrollPos ? _todaySavedScrollPos.date : "";
       enterTodayView(backDate, { fromTopicReturn: true, ...(opts.swipeFrom ? { swipeFrom: opts.swipeFrom } : null) });
       return;
@@ -65100,6 +65128,7 @@
     tsLRUSaveActive();
     tdOpenSeq++;
     clearStageTransient();
+    clearMismatchedReplyToForTopic("");
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     _resetTopicScroll(true);
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };

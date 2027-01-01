@@ -14335,9 +14335,9 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
 
 /* ─── image lightbox ─── */
 dialog.lightbox {
-  --lb-backdrop: rgba(16, 16, 20, .74);
+  --lb-backdrop: rgba(12, 12, 16, .93);
   --lb-surface: var(--img-bg);
-  position: fixed; inset: 0; width: 100%; max-width: 100%; height: var(--vh); max-height: var(--vh);
+  position: fixed; inset: 0; width: 100%; max-width: 100%; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh;
   margin: 0; padding: 0; border: 0; background: transparent; color: #f4f4f2;
   overflow: hidden; overscroll-behavior: contain; outline: none; user-select: none; -webkit-user-select: none;
   opacity: 0;
@@ -14346,15 +14346,17 @@ dialog.lightbox {
   transition-timing-function: cubic-bezier(.22, 1, .36, 1);
   transition-behavior: allow-discrete;
 }
-:root[data-theme="dark"] dialog.lightbox { --lb-backdrop: rgba(8, 8, 10, .84); }
+:root[data-theme="dark"] dialog.lightbox { --lb-backdrop: rgba(8, 8, 10, .94); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) dialog.lightbox { --lb-backdrop: rgba(8, 8, 10, .84); }
+  :root:not([data-theme="light"]) dialog.lightbox { --lb-backdrop: rgba(8, 8, 10, .94); }
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.lightbox { transform: scale(.985); }
 }
 dialog.lightbox::backdrop {
   background-color: rgba(8, 8, 10, 0);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   transition-property: background-color, display, overlay;
   transition-duration: .18s;
   transition-timing-function: cubic-bezier(.22, 1, .36, 1);
@@ -14383,7 +14385,7 @@ dialog.lightbox[open][data-closing] { display: flex; flex-direction: column; }
   position: absolute; top: 0; left: 0; right: 0; z-index: 4;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
-  background: linear-gradient(180deg, rgba(10, 10, 12, .62) 0%, rgba(10, 10, 12, .26) 68%, rgba(10, 10, 12, 0) 100%);
+  background: linear-gradient(180deg, rgba(10, 10, 14, .82) 0%, rgba(10, 10, 14, .46) 68%, rgba(10, 10, 14, 0) 100%);
   pointer-events: none;
 }
 .lb-info {
@@ -14407,16 +14409,16 @@ dialog.lightbox[open][data-closing] { display: flex; flex-direction: column; }
 .lb-meta:empty { display: none; }
 .lb-actions {
   flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 3px;
-  border-radius: 11px; background: rgba(18, 18, 22, .62);
-  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 11px; background: rgba(16, 16, 20, .78);
+  border: 1px solid rgba(255, 255, 255, .14);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
   pointer-events: auto;
 }
 .lb-mode-seg {
   flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 3px;
-  border-radius: 11px; background: rgba(18, 18, 22, .62);
-  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 11px; background: rgba(16, 16, 20, .78);
+  border: 1px solid rgba(255, 255, 255, .14);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   pointer-events: auto;
 }
@@ -14433,8 +14435,8 @@ dialog.lightbox[open][data-closing] { display: flex; flex-direction: column; }
 .lb-mode-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, .62); outline-offset: -2px; }
 .lb-diff-pick {
   flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px;
-  border-radius: 11px; background: rgba(18, 18, 22, .62);
-  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 11px; background: rgba(16, 16, 20, .78);
+  border: 1px solid rgba(255, 255, 255, .14);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   pointer-events: auto; max-width: 100%;
 }
@@ -14556,7 +14558,7 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 .lb-diff-slider {
   --pos: 50%;
   --diff-max-w: min(100%, 92vw);
-  --diff-max-h: min(84dvh, calc(var(--vh) - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  --diff-max-h: min(84vh, calc(100vh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   position: relative;
   width: min(var(--diff-nat-w, 1280px), var(--diff-max-w), calc(var(--diff-max-h) * var(--diff-ar, 1.6)));
   max-width: var(--diff-max-w);
@@ -14565,11 +14567,16 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
   border-radius: 10px;
   overflow: hidden;
   background: var(--lb-surface);
-  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 18px 56px rgba(0, 0, 0, .48), 0 0 0 1px rgba(255, 255, 255, .16);
   -webkit-user-select: none;
   user-select: none;
   touch-action: none;
   cursor: ew-resize;
+}
+@supports (height: 100dvh) {
+  .lb-diff-slider {
+    --diff-max-h: min(84dvh, calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
 }
 .lb-diff-layer {
   position: absolute;
@@ -14689,7 +14696,7 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
 .lb-diff-slider[data-edge="left"] .lb-diff-tag.is-left { opacity: .24; }
 .lb-diff-slider[data-edge="right"] .lb-diff-tag.is-right { opacity: .24; }
 .lb-diff-side {
-  --diff-side-h: min(82dvh, calc(var(--vh) - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  --diff-side-h: min(82vh, calc(100vh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -14700,11 +14707,19 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
   min-width: 0;
   min-height: 0;
 }
+@supports (height: 100dvh) {
+  .lb-diff-side {
+    --diff-side-h: min(82dvh, calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+}
 .lb-diff-pane {
   position: relative;
   margin: 0;
   min-width: 0;
   min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: fit-content;
   height: fit-content;
   max-width: 100%;
@@ -14712,13 +14727,13 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
   border-radius: 10px;
   overflow: hidden;
   background: var(--lb-surface);
-  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .42), 0 0 0 1px rgba(255, 255, 255, .14);
 }
 .lb-diff-pane .lb-diff-img {
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: calc(var(--diff-side-h) - 2px);
+  max-height: var(--diff-side-h);
 }
 .lb-diff-pane .lb-diff-tag { max-width: calc(100% - 20px); }
 @media (forced-colors: active) {
@@ -14783,7 +14798,10 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
   }
   .lb-diff-slider {
     --diff-max-w: min(100%, 94vw);
-    --diff-max-h: min(76dvh, calc(var(--vh) - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    --diff-max-h: min(78vh, calc(100vh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+  dialog.lightbox.has-diff-pick .lb-diff-slider {
+    --diff-max-h: min(72vh, calc(100vh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }
   .lb-diff-tag {
     bottom: 8px;
@@ -14797,14 +14815,31 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
   .lb-diff-tag.is-left { left: 8px; }
   .lb-diff-tag.is-right { right: 8px; }
   .lb-diff-side {
-    --diff-side-h: min(76dvh, calc(var(--vh) - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    --diff-side-h: min(80vh, calc(100vh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
     --diff-pane-h: calc((var(--diff-side-h) - 8px) / 2);
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     width: min(100%, 94vw);
   }
+  dialog.lightbox.has-diff-pick .lb-diff-side {
+    --diff-side-h: min(74vh, calc(100vh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+  @supports (height: 100dvh) {
+    .lb-diff-slider {
+      --diff-max-h: min(78dvh, calc(100dvh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    }
+    dialog.lightbox.has-diff-pick .lb-diff-slider {
+      --diff-max-h: min(72dvh, calc(100dvh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    }
+    .lb-diff-side {
+      --diff-side-h: min(80dvh, calc(100dvh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    }
+    dialog.lightbox.has-diff-pick .lb-diff-side {
+      --diff-side-h: min(74dvh, calc(100dvh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    }
+  }
   .lb-diff-pane { max-height: var(--diff-pane-h); }
-  .lb-diff-pane .lb-diff-img { max-height: calc(var(--diff-pane-h) - 2px); }
+  .lb-diff-pane .lb-diff-img { max-height: var(--diff-pane-h); }
   .lb-img { --lb-max-w: min(100%, 94vw); --lb-fit-h: min(86dvh, calc(var(--vh) - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
   .lb-img.is-svg { padding: 6px; }
   .lb-svg {
@@ -23142,7 +23177,7 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-canvas: calc(100vw - var(--side-w));
     --notes-free: calc((var(--notes-canvas) - var(--col)) / 2);
     --notes-shift-abs: min(
-      calc(var(--notes-reserve) / 2),
+      calc((var(--notes-w) + var(--notes-right)) / 2),
       max(0px, calc(var(--notes-free) - 20px))
     );
     --notes-shift: calc(-1 * var(--notes-shift-abs));

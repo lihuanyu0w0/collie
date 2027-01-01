@@ -1425,11 +1425,11 @@ window.__collieRegisterViewer = function(__H) {
   }
   const isLbComparableItem = (it) => !!(it && (it.path || it.url || it.svgNode || it.svgHtml));
   const lbCanCompare = () => lbItems.length >= 2 && lbItems.filter(isLbComparableItem).length >= 2;
-  const lbItemShortName = (item, fallback) => {
+  const lbItemShortName = (item, fallback = tx("lb.image", "图片")) => {
     if (!item) return fallback;
     if (item.title) return item.title;
-    const raw = cleanImgName(item.path || item.url, item.alt || fallback);
-    return item.path ? cleanAttachName(raw) || raw : raw;
+    if (item.alt && !item.path) return item.alt;
+    return cleanImgName(item.path || item.url, item.alt || fallback);
   };
   function defaultLbComparePair(anchorIdx) {
     const n = lbItems.length;
@@ -1586,11 +1586,13 @@ window.__collieRegisterViewer = function(__H) {
         sliderImg.onload = () => onDim(sliderImg);
         sliderImg.onerror = null;
         sliderImg.src = u;
+        if (sliderImg.complete && sliderImg.naturalWidth > 0) onDim(sliderImg);
       }
       if (sideImg) {
         sideImg.onload = () => onDim(sideImg);
         sideImg.onerror = null;
         sideImg.src = u;
+        if (sideImg.complete && sideImg.naturalWidth > 0) onDim(sideImg);
       }
     };
     if (item.svgNode || item.svgHtml) {
@@ -1730,7 +1732,10 @@ window.__collieRegisterViewer = function(__H) {
   const cleanImgName = (raw, fallback = tx("lb.image", "图片")) => {
     const s = String(raw || "").split(/[?#]/)[0].replace(/\/+$/, "");
     const n = s.split("/").pop() || "";
-    try { return decodeURIComponent(n) || fallback; } catch { return n || fallback; }
+    let decoded = n;
+    try { decoded = decodeURIComponent(n); } catch {}
+    const cleaned = decoded ? (cleanAttachName(decoded) || decoded) : "";
+    return cleaned || fallback;
   };
   function updateLbMeta() {
     if (!lbMeta) return;
@@ -1998,7 +2003,7 @@ window.__collieRegisterViewer = function(__H) {
     syncLbCompareChrome();
 
     const name = item.title || cleanImgName(item.path || item.url, item.alt || tx("lb.image", "图片"));
-    lbName.textContent = item.title || (item.alt && !item.path ? item.alt : name);
+    lbName.textContent = lbItemShortName(item, tx("lb.image", "图片"));
     lbCurMeta = null;
     updateLbMeta();
     setLbReady(false);
