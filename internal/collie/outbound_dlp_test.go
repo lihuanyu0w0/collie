@@ -331,7 +331,7 @@ func TestOutboundDLPBusAllChannelsAndAuditRedaction(t *testing.T) {
 		t.Fatalf("webhook requests = %d, want 1", len(webhookBodies))
 	}
 	if !strings.Contains(webhookBodies[0], "hub daily summary ok") ||
-		strings.Contains(webhookBodies[0], "AKIA" + "IOSFODNN7REALKEY") ||
+		strings.Contains(webhookBodies[0], "AKIA"+"IOSFODNN7REALKEY") ||
 		strings.Contains(webhookBodies[0], "private telegram reply") {
 		t.Fatalf("unexpected webhook payload: %s", webhookBodies[0])
 	}

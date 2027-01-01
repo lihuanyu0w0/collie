@@ -1800,8 +1800,8 @@ func TestStartupFooterBootDetectionAndNoFalsePositive(t *testing.T) {
 			wantAgyReady:      true,
 		},
 		{
-			name: "prose sentence containing waiting for startup at bottom without prompt",
-			screen: "The worker is waiting for startup before accepting tasks.",
+			name:              "prose sentence containing waiting for startup at bottom without prompt",
+			screen:            "The worker is waiting for startup before accepting tasks.",
 			wantStartupFooter: false,
 			wantBooting:       false,
 			wantIdle:          false,
