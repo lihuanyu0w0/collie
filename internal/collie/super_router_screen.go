@@ -82,10 +82,12 @@ var agentErrPrefixRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `(�
 var agentWarnRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `⚠(?:[\s:：\-—–·•|│\[\(【（]*(?:warn(?:ing)?\b|警告)|.*(?:is no longer available\.?\s+using\b|falling back to\b))`)
 
 // agentWarnHardAPIErrRe matches explicit HTTP/API/RPC crash headers that must
-// still be caught even when prefixed by "⚠ Warning" (e.g. "⚠ Warning: API Error: 529 overloaded"
-// or a "└ unexpected status 429 ..." continuation), while excluding bare
-// unanchored "budget exhausted" narrative prose.
-var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|\b` + hardBudgetOr402LeadPattern + `)`)
+// still be caught even when prefixed by "⚠ Warning" (e.g. "⚠ Warning: API Error: 529 overloaded",
+// "⚠ Warning: (code 402)", "⚠ Warning: 预算已耗尽", or a "└ unexpected status 429 ..."
+// continuation), while excluding bare unanchored "budget exhausted" narrative prose.
+// Word boundaries live inside hardBudgetOr402LeadPattern's ASCII branches so non-ASCII
+// and parenthesized branches ("(code 402)", "预算已耗尽") match cleanly in Go RE2.
+var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|` + hardBudgetOr402LeadPattern + `)`)
 
 // routerThinkingLineRe matches CLI thinking/reasoning chrome lines that must
 // never be read as fatal agent errors even when discussing quotas or limits.
@@ -99,9 +101,11 @@ var routerQuotaProseVetoRe = regexp.MustCompile(`(?i)(?:\b(?:remaining|remains?\
 
 // routerAssistantFatalLeadRe matches line-start fatal CLI quota/limit banners
 // (e.g. "Gemini quota reached. Resets in 2h.", "Third-party quota reached.",
-// "5-hour limit reached", "You have reached your ... quota limit", "Gemini 额度已满")
-// without matching mid-sentence narrative prose paraphrasing another worker's failure.
-var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt(?:-[\w.-]+)?|codex(?:\s+spark)?|openai|model|account|plan|individual)\s+(?:quota\s+(?:reached|exceeded|exhausted)|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满))|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)\b|limit\s+reached\b|(?:you(?:'ve|\s+have)\s+)?(?:hit|reached|exceeded)\s+(?:your|the)(?:\s+[\w-]+){0,5}\s+(?:limit|quota|budget)\b|额度(?:已|已经)?(?:用完|用尽|耗尽|满|不足))`)
+// "Claude [AI] usage limit reached", "Claude 5-hour limit reached",
+// "Gemini weekly limit reached", "Your quota has been reached",
+// "You have reached your ... quota limit", "Gemini 额度已满") without matching
+// mid-sentence narrative prose paraphrasing another worker's failure.
+var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt(?:-[\w.-]+)?|codex(?:\s+spark)?|openai|anthropic|google|model|account|plan|individual)(?:\s+(?:ai|pro|ultra|max|plus|team|enterprise|spark|opus|sonnet|haiku|flash|\d+(?:\.\d+)?)){0,2}\s+(?:(?:quota(?:\s+limit)?|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour|rate)\s+limit)\s+(?:has\s+been\s+|is\s+)?(?:reached|exceeded|exhausted|hit|depleted)\b|(?:额度|用量|配额)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满|不足|达到上限))|(?:your|the)\s+(?:[\w-]+\s+){0,3}(?:quota(?:\s+limit)?|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit|limit)\s+(?:has\s+been|is)\s+(?:reached|exceeded|exhausted|hit|depleted)\b|(?:your|the)\s+credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:has\s+been\s+|is\s+)?(?:reached|exceeded|exhausted|hit)\b|limit\s+reached\b|(?:you(?:'ve|\s+have)\s+)?(?:hit|reached|exceeded)\s+(?:your|the)(?:\s+[\w-]+){0,5}\s+(?:limit|quota|budget)\b|额度(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满|不足|达到上限))`)
 
 func matchesAgentWarnHardAPIErr(s string) bool {
 	return agentWarnHardAPIErrRe.MatchString(stripTimeBudgetPhrases(s))

@@ -193,13 +193,13 @@ const hardBudgetOr402Pattern = `(?:` +
 // machine code (insufficient_budget), or a complete English provider sentence
 // ("Your ... budget has been exhausted").
 const hardBudgetOr402LeadPattern = `(?:` +
-	`(?:api\s*error:\s*|unexpected\s+status\s*|http(?:\s+error)?\s+|(?:last\s+)?status(?:[_\s]+code)?[\s:=]+|error\s*[:：]\s*)402\b` +
+	`\b(?:api\s*error:\s*|unexpected\s+status\s*|http(?:\s+error)?\s+|(?:last\s+)?status(?:[_\s]+code)?[\s:=]+|error\s*[:：]\s*)402\b` +
 	`|\(\s*code\s+402\s*\)` +
-	`|402(?:\s*[:：]\s*|\s+)(?:payment[_\s-]+required|budget)\b` +
-	`|payment[_\s-]+required\b` +
-	`|(?:your|the)\s+(?:(?:monthly|daily|weekly|api|account|spending|billing|cost|credit)[_\s-]+)?budget(?:[_\s-]+limit)?\s+(?:has\s+been|is)\s+(?:exhausted|exceeded|reached|depleted)\b` +
-	`|exceeded\s+(?:your|the)(?:\s+[\w-]+){0,2}\s+budget\b` +
-	`|insufficient_budget\b` +
+	`|\b402(?:\s*[:：]\s*|\s+)(?:payment[_\s-]+required|budget)\b` +
+	`|\bpayment[_\s-]+required\b` +
+	`|\b(?:your|the)\s+(?:(?:monthly|daily|weekly|api|account|spending|billing|cost|credit)[_\s-]+)?budget(?:[_\s-]+limit)?\s+(?:has\s+been|is)\s+(?:exhausted|exceeded|reached|depleted)\b` +
+	`|\bexceeded\s+(?:your|the)(?:\s+[\w-]+){0,2}\s+budget\b` +
+	`|\binsufficient_budget\b` +
 	`|预算(?:已|已经)?(?:用完|用尽|耗尽|超限|不足|达到上限)` +
 	`)`
 

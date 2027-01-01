@@ -1255,7 +1255,12 @@ func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
 			"Worker beta stopped after hitting usage limit reached and quota exceeded on its account.",
 			"budget exhausted 停止。",
 			"⚠ Warning: worker-a previously hit budget exhausted and was paused.",
+			"⚠ Warning: 预算未达到上限，仅常规提醒。",
 			"已复核：worker-a 报告 usage limit reached for gemini-4-neon-medium，主路由自身无异常。",
+			"本轮总结：子助手汇报 Claude AI usage limit reached / Claude 5-hour limit reached / Gemini weekly limit reached / Your quota has been reached，主路由正常。",
+			"● 已核查：子助手反馈 Your quota has been reached，主路由配额健康。",
+			"Gemini weekly limit at 67% remaining.",
+			"Your quota has not been reached yet.",
 		}
 		for _, line := range proseLines {
 			if isAgentErrLine(line) {
@@ -1363,6 +1368,8 @@ func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
 			`API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
 			"⎿  API Error: 402 Payment Required",
 			"⚠ API Error: 402 Your account budget has been exhausted",
+			"⚠ Warning: (code 402)",
+			"⚠ Warning: 预算已耗尽",
 			"■ 402 Payment Required",
 			"Your monthly budget has been exhausted",
 			`{"error":{"code":402,"type":"budget_error","message":"Budget exhausted"}}`,
@@ -1379,8 +1386,15 @@ func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
 		explicitErrLines := []string{
 			"API Error: 402 Payment Required",
 			"⚠ API Error: 402 Your account budget has been exhausted",
+			"⚠ Warning: (code 402)",
+			"⚠ Warning: 预算已耗尽",
 			"■ 402 Payment Required",
 			"Gemini quota reached. Resets in 2h.",
+			"Claude usage limit reached",
+			"Claude AI usage limit reached. Resets at 14:00 UTC.",
+			"Claude 5-hour limit reached",
+			"Gemini weekly limit reached",
+			"Your quota has been reached",
 			"You have reached your Google AI Ultra quota limit for Gemini 3.1 Pro.",
 			"Select login method:",
 		}
@@ -1390,6 +1404,12 @@ func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
 			}
 			if !routerTranscriptAssistantLooksError(line) {
 				t.Errorf("routerTranscriptAssistantLooksError(%q) = false, want true for explicit router error", line)
+			}
+			scr := "reply with collie reply if needed.\n" + line + "\n❯ \n"
+			if line != "Select login method:" {
+				if got := routerScreenError(scr); got == "" {
+					t.Errorf("routerScreenError missed explicit line %q", line)
+				}
 			}
 		}
 
@@ -1404,6 +1424,24 @@ func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
 			{
 				name:     "explicit warn 402 triggers quota-switch card",
 				errLine:  "⚠ API Error: 402 Your account budget has been exhausted",
+				wantCode: "quota",
+				wantCard: true,
+			},
+			{
+				name:     "explicit warn (code 402) triggers quota-switch card",
+				errLine:  "⚠ Warning: (code 402)",
+				wantCode: "quota",
+				wantCard: true,
+			},
+			{
+				name:     "explicit warn Chinese budget exhausted triggers quota-switch card",
+				errLine:  "⚠ Warning: 预算已耗尽",
+				wantCode: "quota",
+				wantCard: true,
+			},
+			{
+				name:     "explicit Gemini weekly limit reached triggers quota-switch card",
+				errLine:  "Gemini weekly limit reached",
 				wantCode: "quota",
 				wantCard: true,
 			},
