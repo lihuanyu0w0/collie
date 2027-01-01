@@ -361,12 +361,12 @@ function seedData(T) {
   assert.equal(T.getNotesOpen(), false, "1279x800 keeps Notes closed by default until opened on demand");
   assert.equal(getEl("#v-collie").classList.contains("has-notes"), false, "1279x800 applies zero left shift on main chat");
 
-  // Open Notes overlay on demand
+  // Open Notes dropdown on demand (non-modal top-right floating card omits role=dialog/aria-modal)
   getEl("#open-notes-btn").dispatch("click");
-  assert.equal(T.getNotesOpen(), true, "1279x800 opens Notes overlay on click");
-  assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "1279x800 reveals #notes-pane overlay");
-  assert.equal(getEl("#notes-pane").getAttribute("role"), "dialog", "1279x800 Notes overlay sets role=dialog");
-  assert.equal(getEl("#notes-pane").getAttribute("aria-modal"), "true", "1279x800 Notes overlay sets aria-modal=true");
+  assert.equal(T.getNotesOpen(), true, "1279x800 opens Notes dropdown on click");
+  assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "1279x800 reveals #notes-pane dropdown");
+  assert.equal(getEl("#notes-pane").hasAttribute("role"), false, "1279x800 Notes dropdown omits modal dialog role");
+  assert.equal(getEl("#notes-pane").hasAttribute("aria-modal"), false, "1279x800 Notes dropdown omits aria-modal");
   assert.equal(getEl("#v-collie").classList.contains("has-notes"), true, "1279x800 activates #v-collie.has-notes for CSS overlay scrim");
   getEl("#np-close").dispatch("click");
   assert.equal(T.getNotesOpen(), false, "1279x800 closes Notes overlay cleanly");

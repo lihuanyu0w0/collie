@@ -1376,7 +1376,8 @@ const mkEntry = (n, role, text, extra = {}) => ({
   const sep15 = layoutNodes.find((x) => x.isSep);
   assert.ok(sep15 && sep15.y - scroller.scrollTop >= 12 && sep15.y - scroller.scrollTop <= 16, "divider e13 anchored at 14px, got " + (sep15 ? sep15.y - scroller.scrollTop : "none"));
 
-  // 16) P0-1 single-device: scrolled up in history -> leave #/collie -> new unreads -> forward click #/collie lands on new unread.
+  // 16) P0-1 single-device: scrolled up in history -> leave #/collie -> new unreads -> returning keeps reading position
+  // at e10 while rendering #unread-sep (e21); leaving from bottom -> new unreads -> returning anchors e21 at ~14px.
   T.clearProgScroll();
   serverLastRead = "e20";
   T.resetReadState("", "");
@@ -1398,9 +1399,32 @@ const mkEntry = (n, role, text, extra = {}) => ({
   ctx.location.hash = "#/collie";
   ctx.history.state = null;
   T.route();
-  assert.ok(threadBox.innerHTML.includes('id="unread-sep" data-first-unread="e21"'), "forward click with new unreads must jump to e21 instead of old e10 snapshot");
+  assert.ok(threadBox.innerHTML.includes('id="unread-sep" data-first-unread="e21"'), "returning to #/collie with new unreads must render #unread-sep at e21");
+  const e10Node16After = layoutNodes.find((x) => x.id === "e10");
+  assert.ok(e10Node16After && Math.abs(scroller.scrollTop - e10Node16After.y) <= 2, "returning from another view while previously scrolled up preserves reading position at e10");
+  assert.equal(serverLastRead, "e20", "preserving reading position across view switch must not mark e21..e28 read");
+
+  // Leaving from bottom -> new unreads -> returning anchors #unread-sep (e21) at ~14px.
+  T.clearProgScroll();
+  serverLastRead = "e20";
+  T.resetReadState("", "");
+  T.setView("collie");
+  ctx.location.hash = "#/collie";
+  ctx.history.state = { collieIdx: 4 };
+  T.setSup({ router: { status: "idle" }, entries: newerBatch, workers: [], pending: [], pinned: [], last_read_entry_id: "e20" });
+  T.renderSuper({ force: true, unreadAnchor: true });
+  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+  T.clearProgScroll();
+  ctx.location.hash = "#/auto";
+  ctx.history.state = null;
+  T.route();
+  T.setSup({ router: { status: "idle" }, entries: batch16, workers: [], pending: [], pinned: [], last_read_entry_id: "e20" });
+  ctx.location.hash = "#/collie";
+  ctx.history.state = null;
+  T.route();
+  assert.ok(threadBox.innerHTML.includes('id="unread-sep" data-first-unread="e21"'), "returning from bottom with new unreads must render e21 divider");
   const sep16 = layoutNodes.find((x) => x.isSep);
-  assert.ok(sep16 && sep16.y - scroller.scrollTop >= 12 && sep16.y - scroller.scrollTop <= 16, "e21 anchored at ~14px");
+  assert.ok(sep16 && sep16.y - scroller.scrollTop >= 12 && sep16.y - scroller.scrollTop <= 16, "e21 anchored at ~14px when returning from bottom");
 
   // 17) P0-3: Background tab receives >1 screen SSE unreads -> must NOT scroll to bottom or auto-mark read on foreground!
   fetchCalls.length = 0;
@@ -1776,7 +1800,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.updateSuperJump();
   assert.equal(T.getReadState().skippedUnreadReturn, null, "full cross-device read self-heals skippedUnreadReturn to null");
   assert.equal(getEl("#super-jump").hidden, true, "full cross-device read hides unread-return pill");
-  // Leaving #/collie via route() clears skippedUnreadReturn.
+  // Leaving #/collie via route() preserves skippedUnreadReturn across view switches (fcfff9d8).
   serverLastRead = "e4";
   T.resetReadState("", "");
   T.setView("collie");
@@ -1785,12 +1809,15 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.setSup({ router: { status: "idle", alive: true }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e4" });
   T.renderSuper({ force: true, unreadAnchor: true });
   await T.sendSuper("切页测试", null, false);
-  assert.ok(T.getReadState().skippedUnreadReturn, "precondition: armed before leaving #/collie");
+  const armedBeforeLeave = T.getReadState().skippedUnreadReturn;
+  assert.ok(armedBeforeLeave, "precondition: armed before leaving #/collie");
   T.clearProgScroll();
   ctx.location.hash = "#/auto";
   ctx.history.state = null;
   T.route();
-  assert.equal(T.getReadState().skippedUnreadReturn, null, "leaving #/collie clears skippedUnreadReturn");
+  assert.deepEqual(T.getReadState().skippedUnreadReturn, armedBeforeLeave, "leaving #/collie preserves skippedUnreadReturn across view switch");
+  // Clean up unread-return state before next subtest.
+  T.resetReadState("", "");
 
   // 22k) --opt & --re in-place settling zero regression while off-bottom with unread.
   fetchCalls.length = 0;

@@ -349,11 +349,8 @@ async function runSuite(label, appSrc) {
   jumped.length = 0;
   timers.length = 0;
   T.jumpToPinnedMessage("e6");
-  assert.equal(T.getNotesOpen(), false, label + ": mobile pin jump closes overlay sheet first");
-  const jumpTimer = timers.find((t) => t.ms === 180);
-  assert.ok(jumpTimer, label + ": mobile pin jump schedules jumpToEntry after sheet clears");
-  jumpTimer.fn();
-  assert.deepEqual(jumped, ["e6"], label + ": mobile pin jump executes jumpToEntry cleanly");
+  assert.equal(T.getNotesOpen(), false, label + ": mobile pin jump closes dropdown card first");
+  assert.deepEqual(jumped, ["e6"], label + ": mobile dropdown pin jump executes jumpToEntry immediately without 180ms delay");
 }
 
 (async () => {

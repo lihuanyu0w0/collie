@@ -2,7 +2,6 @@ package web
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,9 +53,7 @@ assert.equal(api.extractAgentStateTodo({ todo: { done: 0, total: 0 } }), null);
 assert.equal(api.extractAgentStateTodo(null), null);
 console.log("ok");
 `
-	cmd := exec.Command("node", "-e", script)
-	cmd.Dir = filepath.Join(".")
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, ".", script)
 	if err != nil {
 		t.Fatalf("node assertion failed: %v\n%s", err, out)
 	}

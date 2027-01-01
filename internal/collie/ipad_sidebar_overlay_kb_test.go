@@ -80,16 +80,16 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
       && src.includes("@media (min-width: 1001px) {\n  .app:is(.is-side-opening, .is-side-closing) #v-collie .viewer.chatbg,"),
     name + " sidebar collapse must stage --side-w on .app.is-side-closing and pre-promote #v-collie GPU layers from 1001px+",
   );
-  const notesMediaIdx = src.lastIndexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse) {");
+  const notesMediaIdx = src.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown");
   assert.ok(
-    notesMediaIdx > 0 && !src.slice(notesMediaIdx, notesMediaIdx + 900).includes("height: var(--side-full-h"),
-    name + " <1280px/touch fixed .notepane must track layout viewport (bottom: 0) rather than --side-full-h",
+    notesMediaIdx > 0 && !src.slice(notesMediaIdx, notesMediaIdx + 1000).includes("height: var(--side-full-h"),
+    name + " <1280px/touch fixed .notepane must track layout viewport rather than --side-full-h",
   );
   assert.ok(
     notesMediaIdx > 0
-      && src.slice(notesMediaIdx, notesMediaIdx + 1000).includes("width: min(460px, 92vw);")
-      && src.slice(notesMediaIdx, notesMediaIdx + 1000).includes("#v-collie.has-notes:not(.is-parked)"),
-    name + " tablet/iPad overlay .notepane must use unified min(460px, 92vw) width and lift #v-collie so .notes-scrim covers full viewport including sidebar (#t21025)",
+      && src.slice(notesMediaIdx, notesMediaIdx + 1100).includes("width: min(380px, calc(100vw - 24px));")
+      && src.slice(notesMediaIdx, notesMediaIdx + 1100).includes("#v-collie.has-notes:not(.is-parked)"),
+    name + " non-wide/iPad dropdown .notepane must use unified min(380px, calc(100vw - 24px)) width and lift #v-collie cleanly",
   );
   assert.ok(
     !src.includes(".app.is-side-closing #v-collie #crew { display: none; }"),

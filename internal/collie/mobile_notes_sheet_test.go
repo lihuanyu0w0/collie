@@ -33,90 +33,65 @@ for (const [name, src] of [
   assert.ok(!src.includes("np-back"), name + " must not contain redundant np-back arrow");
 }
 
-// 1b) Mobile (<= 760px) notebook sheet geometry, shadow, scrim, handle, and header match the unified drawers
-const mobileNotesIdx = cssSrc.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */");
-assert.ok(mobileNotesIdx > 0, "mobile unified bottom sheet section for .notepane must exist");
-const mobileNotesCss = cssSrc.slice(mobileNotesIdx, cssSrc.indexOf("@media (prefers-reduced-motion: reduce)", mobileNotesIdx));
+// 1b) Non-wide & mobile (<= 760px) notebook uses unified top-right dropdown card (no bottom sheet / handle / scrim)
+const dropNotesIdx = cssSrc.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown");
+assert.ok(dropNotesIdx > 0, "unified top-right dropdown section for .notepane must exist");
+const dropNotesCss = cssSrc.slice(dropNotesIdx, cssSrc.indexOf("@media (prefers-reduced-motion: reduce)", dropNotesIdx));
 
 assert.ok(
-  mobileNotesCss.includes("height: min(calc(var(--vh) * 0.92), calc(var(--vh) - max(36px, env(safe-area-inset-top) + 10px)));"),
-  "mobile .notepane height must match .filepane / .workerpane"
+  dropNotesCss.includes("width: min(380px, calc(100vw - 24px));") &&
+    dropNotesCss.includes("border-radius: 16px;") &&
+    dropNotesCss.includes("transform-origin: top right;"),
+  "non-wide #notes-pane.notepane must render as unified top-right dropdown card"
 );
-assert.ok(!mobileNotesCss.includes("var(--vh) * 0.80"), "legacy 0.80vh cap must be removed");
-assert.ok(mobileNotesCss.includes("border-radius: 20px 20px 0 0;"), "mobile .notepane border-radius must be 20px 20px 0 0");
-assert.ok(!mobileNotesCss.includes("18px 18px 0 0"), "legacy 18px radius must be removed");
+assert.ok(!dropNotesCss.includes("var(--vh) * 0.80"), "legacy 0.80vh cap must be removed");
 assert.ok(
-  mobileNotesCss.includes("box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);"),
-  "mobile light .notepane shadow must match lightweight unified bottom sheets"
-);
-assert.ok(
-  mobileNotesCss.includes(":root[data-theme=\"dark\"] .notepane,\n  :root[data-theme=\"dark\"] .notepane.is-expanded") &&
-    mobileNotesCss.includes("background: var(--bg);") &&
-    mobileNotesCss.includes("box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);"),
-  "mobile dark .notepane (including .is-expanded) must match lightweight unified sheet background and shadow"
+  dropNotesCss.includes(".notes-scrim {\n    display: none !important;") &&
+    dropNotesCss.includes("#notes-pane.notepane .np-handle { display: none; }"),
+  "unified dropdown hides legacy .notes-scrim and mobile bottom-sheet .np-handle"
 );
 assert.ok(
-  mobileNotesCss.includes("background: rgba(10, 10, 12, .38);") &&
-    mobileNotesCss.includes(':root[data-theme="dark"] .notes-scrim { background: rgba(0, 0, 0, .62); }') &&
-    mobileNotesCss.includes(':root:not([data-theme="light"]) .notes-scrim { background: rgba(0, 0, 0, .62); }'),
-  "mobile .notes-scrim light/dark opacity must match .drawer-scrim"
+  dropNotesCss.includes("/* Mobile (<= 760px): symmetric 12px horizontal margins matching top-left Collie dropdown */") &&
+    dropNotesCss.includes("left: max(12px, env(safe-area-inset-left, 0px));") &&
+    dropNotesCss.includes("right: max(12px, env(safe-area-inset-right, 0px));"),
+  "mobile <=760px dropdown keeps symmetric 12px horizontal margins"
 );
-
-// Grabber (24px height, 38x4 pill widening via pure GPU scaleX while dragging, touch-action: none)
+assert.ok(dropNotesCss.includes(".notepane .np-title { font-size: 14.5px; }"), "mobile .np-title must match .sd-title 14.5px");
 assert.ok(
-  /\.np-handle\s*\{[\s\S]*?height:\s*24px;\s*padding:\s*8px 0 4px;[\s\S]*?touch-action:\s*none;\s*cursor:\s*grab;/.test(mobileNotesCss),
-  "mobile .np-handle must be 24px tall with matching padding, touch-action:none and grab cursor"
-);
-assert.ok(
-  mobileNotesCss.includes(".notepane.is-dragging .np-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }"),
-  "mobile .np-handle-pill must widen via pure GPU transform: scaleX(1.16) without layout thrashing"
-);
-assert.ok(
-  mobileNotesCss.includes(".notepane.is-dragging") && mobileNotesCss.includes("transition: none !important;"),
-  "mobile .notepane.is-dragging must disable transitions for 1:1 drag tracking"
-);
-
-// Header padding, min-height, typography, close button aligned with .sd-head / .fv-head / .td-head / .wd-head
-assert.ok(
-  /\.notepane \.np-head\s*\{[\s\S]*?gap:\s*10px;[\s\S]*?padding:\s*2px 10px 10px 16px;\s*height:\s*auto;\s*min-height:\s*46px;\s*padding-top:\s*2px;[\s\S]*?touch-action:\s*none;/.test(mobileNotesCss),
-  "mobile .np-head must match .sd-head padding, min-height and touch-action: none"
-);
-assert.ok(mobileNotesCss.includes(".notepane .np-title { font-size: 14.5px; }"), "mobile .np-title must match .sd-title 14.5px");
-assert.ok(
-  mobileNotesCss.includes(".notepane .np-act-btn { min-inline-size: 30px; min-block-size: 30px; width: 30px; height: 30px;") &&
-    mobileNotesCss.includes(".notepane .np-act-btn svg { width: 16px; height: 16px; stroke-width: 1.7; }"),
+  dropNotesCss.includes(".notepane .np-act-btn { min-inline-size: 30px; min-block-size: 30px; width: 30px; height: 30px;") &&
+    dropNotesCss.includes(".notepane .np-act-btn svg { width: 16px; height: 16px; stroke-width: 1.7; }"),
   "mobile .np-act-btn close button must match .sd-act-btn dimensions and icon stroke"
 );
 
-// Scroll containment on scrim, sheet, and body (zero background scroll bleed-through)
+// Scroll containment on scrim, card, and body (zero background scroll bleed-through)
 assert.ok(
   /\.notes-scrim\s*\{[\s\S]*?overflow:\s*hidden;\s*overscroll-behavior:\s*contain;\s*touch-action:\s*none;/.test(cssSrc),
   ".notes-scrim must trap background scroll chaining"
 );
 assert.ok(
   /\.notepane\s*\{[\s\S]*?overflow:\s*hidden;\s*overscroll-behavior:\s*contain;/.test(cssSrc) &&
-    mobileNotesCss.includes("overscroll-behavior: contain;"),
+    dropNotesCss.includes("overscroll-behavior: contain;"),
   ".notepane must set overscroll-behavior: contain"
 );
 assert.ok(/\.np-body\s*\{[\s\S]*?overscroll-behavior:\s*contain;/.test(cssSrc), ".np-body must contain scroll chaining");
 
-// Desktop & tablet rules remain intact (zero regression)
+// Desktop floating card rules remain intact (zero regression)
 assert.ok(
   /\.notepane\s*\{[\s\S]*?border-radius:\s*14px;/.test(cssSrc) &&
-    /\.notepane \.np-head\s*\{[\s\S]*?height:\s*auto;[\s\S]*?min-height:\s*calc\(var\(--head-h\) \+ env\(safe-area-inset-top\)\);[\s\S]*?padding:\s*env\(safe-area-inset-top\) max\(10px, env\(safe-area-inset-right, 0px\)\) 0 16px;[\s\S]*?border-bottom:\s*1px solid var\(--line\);/.test(cssSrc),
-  "desktop floating card and tablet slide-over header rules must remain intact"
+    /\.np-head\s*\{[\s\S]*?height:\s*38px;[\s\S]*?padding:\s*5px 8px 1px 14px;/.test(cssSrc),
+  "desktop floating card header rules must remain intact"
 );
 
-// Shared mobile drag helper wired to #notes-pane and allows .np-handle
+// Shared mobile drag helper remains clean without binding legacy bottom-sheet drag to #notes-pane
 assert.ok(
   appSrc.includes('button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a') &&
-    appSrc.includes('bindDrawerSheetDrag(\n    notesPane,\n    notesScrim,\n    [$("#np-handle"), npHeadEl],'),
-  "app.js must wire shared bindDrawerSheetDrag to #notes-pane with #np-handle and #np-head"
+    !appSrc.includes('bindDrawerSheetDrag(\n    notesPane,'),
+  "app.js must not bind bottom-sheet drag to unified dropdown #notes-pane"
 );
 
 // Demo synced
-assert.ok(demoCssSrc.includes("height: min(calc(var(--vh) * 0.92), calc(var(--vh) - max(36px, env(safe-area-inset-top) + 10px)));"), "docs/demo/app.css must be synced");
-assert.ok(demoAppSrc.includes("bindDrawerSheetDrag(\n    notesPane,"), "docs/demo/app.js must be synced");
+assert.ok(demoCssSrc.includes("width: min(380px, calc(100vw - 24px));"), "docs/demo/app.css must be synced");
+assert.ok(!demoAppSrc.includes("bindDrawerSheetDrag(\n    notesPane,"), "docs/demo/app.js must be synced");
 
 // ─── 2. Runtime VM Tests: Mobile Drag/Tap/Close + Tablet & Desktop Zero Regression ───
 function makeClassList() {
@@ -299,76 +274,30 @@ function openMobileNotes() {
   assert.equal(notesPane.inert, false);
 }
 
-// 2a) Mobile partial pull-down (< threshold, slow) tracks finger and snaps back cleanly without closing
+// 2a) Mobile dropdown opens cleanly, ignores legacy bottom-sheet drag, and blurs focused close button on close
 openMobileNotes();
 nowMs = 2000;
-npHandle.dispatch("pointerdown", { target: npHandle, pointerId: 1, pointerType: "touch", clientX: 195, clientY: 100 });
-nowMs = 2400;
-npHandle.dispatch("pointermove", { target: npHandle, pointerId: 1, pointerType: "touch", clientX: 195, clientY: 160 });
-assert.equal(notesPane.classList.contains("is-dragging"), true, "dragging down on #np-handle adds .is-dragging");
-assert.equal(notesPane.style.transform, "translate3d(0, 60px, 0)", "sheet follows finger during pull-down");
-assert.ok(Number(notesScrim.style.opacity) < 1 && Number(notesScrim.style.opacity) > 0, "scrim opacity fades smoothly with drag distance");
-nowMs = 2700;
-npHandle.dispatch("pointerup", { target: npHandle, pointerId: 1, pointerType: "touch", clientX: 195, clientY: 160 });
-assert.equal(notesPane.classList.contains("is-dragging"), false, "releasing drag clears .is-dragging");
-assert.equal(notesPane.style.transform, "", "releasing drag clears inline transform");
-assert.equal(notesScrim.style.opacity, "", "releasing drag restores scrim opacity");
-assert.equal(T.getNotesOpen(), true, "short slow drag snaps back and stays open");
-// Immediate post-drag synthetic click is ignored by skipClickUntil
-nowMs = 2720;
-npHandle.dispatch("click");
-assert.equal(T.getNotesOpen(), true, "post-drag click within guard window does not dismiss sheet");
+npHead.dispatch("pointerdown", { target: npTitle, pointerId: 1, pointerType: "touch", clientX: 120, clientY: 110 });
+npHead.dispatch("pointermove", { target: npTitle, pointerId: 1, pointerType: "touch", clientX: 120, clientY: 260 });
+assert.equal(notesPane.classList.contains("is-dragging"), false, "mobile dropdown card never enters bottom-sheet drag");
+assert.equal(notesPane.style.transform, "", "zero inline drag transform on mobile dropdown #notes-pane");
+npHead.dispatch("pointerup", { target: npTitle, pointerId: 1, pointerType: "touch", clientX: 120, clientY: 260 });
+assert.equal(T.getNotesOpen(), true, "pointer gesture on header does not unexpectedly dismiss dropdown");
 
-// 2b) Mobile pull-down past threshold on #np-handle dismisses sheet cleanly
-nowMs = 3000;
-npHandle.dispatch("pointerdown", { target: npHandle, pointerId: 2, pointerType: "touch", clientX: 195, clientY: 100 });
-nowMs = 3180;
-npHandle.dispatch("pointermove", { target: npHandle, pointerId: 2, pointerType: "touch", clientX: 195, clientY: 260 });
-assert.equal(notesPane.style.transform, "translate3d(0, 160px, 0)");
-nowMs = 3220;
-npHandle.dispatch("pointerup", { target: npHandle, pointerId: 2, pointerType: "touch", clientX: 195, clientY: 260 });
-assert.equal(T.getNotesOpen(), false, "pull-down past threshold closes mobile notes sheet");
+npClose.focus();
+const blursBefore = npClose._blurCount;
+npClose.dispatch("click");
+assert.equal(T.getNotesOpen(), false, "clicking #np-close dismisses mobile notes dropdown");
 assert.equal(getEl("#v-collie").classList.contains("has-notes"), false);
 assert.equal(notesPane.classList.contains("is-hidden"), true);
 assert.equal(notesPane.getAttribute("aria-hidden"), "true");
 assert.equal(notesPane.inert, true);
-assert.equal(notesPane.style.transform, "");
-assert.equal(notesScrim.style.opacity, "");
+assert.equal(npClose._blurCount, blursBefore + 1, "closing notes dropdown blurs focused descendant before aria-hidden");
 
-// 2c) Mobile pull-down from #np-head title area dismisses sheet; horizontal swipe cancels drag
+// 2b) Toggling #open-notes-btn opens and closes mobile notes dropdown cleanly
 openMobileNotes();
-nowMs = 4000;
-npHead.dispatch("pointerdown", { target: npTitle, pointerId: 3, pointerType: "touch", clientX: 120, clientY: 110 });
-npHead.dispatch("pointermove", { target: npTitle, pointerId: 3, pointerType: "touch", clientX: 165, clientY: 114 });
-assert.equal(notesPane.classList.contains("is-dragging"), false, "horizontal swipe does not start vertical sheet drag");
-npHead.dispatch("pointerup", { target: npTitle, pointerId: 3, pointerType: "touch", clientX: 165, clientY: 114 });
-assert.equal(T.getNotesOpen(), true);
-
-nowMs = 4200;
-npHead.dispatch("pointerdown", { target: npTitle, pointerId: 4, pointerType: "touch", clientX: 120, clientY: 110 });
-nowMs = 4260;
-npHead.dispatch("pointermove", { target: npTitle, pointerId: 4, pointerType: "touch", clientX: 122, clientY: 190 });
-nowMs = 4290;
-npHead.dispatch("pointerup", { target: npTitle, pointerId: 4, pointerType: "touch", clientX: 122, clientY: 190 });
-assert.equal(T.getNotesOpen(), false, "fast downward flick on #np-head dismisses mobile notes sheet");
-
-// 2d) Pressing #np-close does NOT initiate drag, blurs focused close button, and closes cleanly
-openMobileNotes();
-npClose.focus();
-const blursBefore = npClose._blurCount;
-nowMs = 5000;
-npHead.dispatch("pointerdown", { target: npClose, pointerId: 5, pointerType: "touch", clientX: 360, clientY: 110 });
-npHead.dispatch("pointermove", { target: npClose, pointerId: 5, pointerType: "touch", clientX: 360, clientY: 260 });
-assert.equal(notesPane.classList.contains("is-dragging"), false, "pointerdown on #np-close must not hijack click into drag");
-npClose.dispatch("click");
-assert.equal(T.getNotesOpen(), false, "clicking #np-close dismisses mobile notes sheet");
-assert.equal(npClose._blurCount, blursBefore + 1, "closing notes sheet blurs focused descendant before aria-hidden");
-
-// 2e) Tapping #np-handle without dragging dismisses sheet
-openMobileNotes();
-nowMs = 6000;
-npHandle.dispatch("click");
-assert.equal(T.getNotesOpen(), false, "tapping #np-handle closes mobile notes sheet");
+getEl("#open-notes-btn").dispatch("click");
+assert.equal(T.getNotesOpen(), false, "tapping #open-notes-btn toggles mobile notes dropdown closed");
 
 // 2f) Tablet (768x1024) & Desktop (1440x900): drag helper is completely inactive (zero transform jitter)
 for (const [w, h, openViaBtn] of [[768, 1024, true], [1440, 900, false]]) {

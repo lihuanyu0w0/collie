@@ -52,13 +52,13 @@ for (const [name, src] of [
     /\.np-body\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;[^}]*scrollbar-gutter:\s*stable;/,
     name + " .np-body must set scrollbar-gutter: stable so expanding +N never causes a scrollbar-width jump",
   );
-  const mobIdx = src.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet");
-  assert.ok(mobIdx > 0, name + " mobile notes media block must exist");
-  const mobCss = src.slice(mobIdx);
+  const dropIdx = src.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): unified top-right dropdown");
+  assert.ok(dropIdx > 0, name + " non-wide dropdown notes media block must exist");
+  const dropCss = src.slice(dropIdx);
   assert.match(
-    mobCss,
-    /\.notepane \.np-body,\s*\.notepane\.is-expanded \.np-body\s*\{[^}]*scrollbar-gutter:\s*auto;/,
-    name + " mobile <=760px .np-body must reset scrollbar-gutter: auto",
+    dropCss,
+    /#notes-pane\.notepane \.np-body,\s*#notes-pane\.notepane\.is-expanded \.np-body\s*\{[^}]*scrollbar-gutter:\s*auto;/,
+    name + " non-wide dropdown .np-body must reset scrollbar-gutter: auto",
   );
 
   // 2) Primary active rows (.np-th-list > .th-pop-item) must NOT be clamped to max-width: 100%,

@@ -803,11 +803,11 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(threadInnerWrites, 0, "appending message must NOT write innerHTML");
   assert.equal(threadBox._colliePatchStats.fullRebuilds, 1, "appending message must NOT trigger fullRebuild");
   assert.equal(threadBox._colliePatchStats.lastAdded, 1, "only 1 new node inserted");
-  // Former bottom-most e300 flips its reply->comment icon in-place (preserving exact DOM node identity);
-  // all other 299+ existing nodes remain untouched.
-  assert.equal(threadBox._colliePatchStats.lastUpdated, 1, "only former bottom-most e300 patches reply->comment icon in-place");
+  // All Collie messages (including bottom-most e300) consistently use the comment bubble icon,
+  // so appending e301 reuses 100% of existing 300+ nodes with 0 in-place updates.
+  assert.equal(threadBox._colliePatchStats.lastUpdated, 0, "all Collie cards keep unified comment icon so appending e301 touches 0 existing nodes");
   assert.equal(threadBox._colliePatchStats.lastRemoved, 0, "0 nodes removed");
-  assert.equal(threadBox._colliePatchStats.lastReused, snapNodes300.length - 1, "all other existing nodes untouched");
+  assert.equal(threadBox._colliePatchStats.lastReused, snapNodes300.length, "100% of existing nodes untouched");
   for (let i = 0; i < snapNodes300.length; i++) {
     assert.equal(threadBox.children[i] === snapNodes300[i], true, "DOM node identity preserved at index " + i);
   }

@@ -65,8 +65,7 @@ assert.ok(
   "grabber pills must animate GPU transform instead of layout-thrashing width",
 );
 assert.ok(
-  cssSrc.includes(".side-drawer.is-dragging .sd-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }") &&
-    cssSrc.includes(".notepane.is-dragging .np-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }"),
+  cssSrc.includes(".side-drawer.is-dragging .sd-handle-pill { background: var(--fg-3); transform: scaleX(1.16); }"),
   "grabber pills must widen via compositor transform: scaleX(1.16)",
 );
 assert.ok(
@@ -327,14 +326,6 @@ flushRAF();
 
 const drawers = [
   {
-    name: "notes",
-    open: () => getEl("#open-notes-btn").dispatch("click"),
-    isClosed: () => !T.getNotesOpen() && getEl("#notes-pane").classList.contains("is-hidden"),
-    drawer: getEl("#notes-pane"),
-    scrim: getEl("#notes-scrim"),
-    handle: getEl("#np-handle"),
-  },
-  {
     name: "worker",
     open: () => T.openWorkerDrawer({ worker: "fps-worker" }),
     isClosed: () => getEl("#worker-drawer").hidden && !getEl("#app").classList.contains("has-worker"),
@@ -432,14 +423,16 @@ for (const d of drawers) {
 // 2d) prefers-reduced-motion: reduce never leaves will-change lingering
 reducedMotion = true;
 nowMs += 500;
-getEl("#open-notes-btn").dispatch("click");
-const npHandle = getEl("#np-handle");
-npHandle.dispatch("pointerdown", { target: npHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 100 });
-npHandle.dispatch("pointermove", { target: npHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 160 });
+T.openWorkerDrawer({ worker: "fps-worker" });
+flushRAF(); flushRAF(); advanceTimers(500); flushRAF();
+const wdHandle = getEl("#wd-handle");
+wdHandle.dispatch("pointerdown", { target: wdHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 100 });
+wdHandle.dispatch("pointermove", { target: wdHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 160 });
 flushRAF();
-assert.equal(getEl("#notes-pane").style.willChange, "", "reduced-motion must not promote will-change");
-npHandle.dispatch("pointerup", { target: npHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 160 });
-assert.equal(getEl("#notes-pane").style.willChange, "", "reduced-motion keeps will-change empty after release");
+assert.equal(getEl("#worker-drawer").style.willChange, "", "reduced-motion must not promote will-change");
+wdHandle.dispatch("pointerup", { target: wdHandle, pointerId: 21, pointerType: "touch", clientX: 195, clientY: 160 });
+assert.equal(getEl("#worker-drawer").style.willChange, "", "reduced-motion keeps will-change empty after release");
+T.closeWorkerDrawer({ immediate: true });
 reducedMotion = false;
 
 // ─── 3. Quota Mobile Sheet rAF Zero-Reflow Drag Test ───

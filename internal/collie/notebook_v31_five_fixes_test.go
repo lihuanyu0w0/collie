@@ -93,8 +93,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
 
   // P0-3: drawer (<1280px / touch) line-1 alignment, zero resting unpinned pin fence on hover & touch,
   // hover-capable drawer reveals pin button beside title on hover/focus-within, touch shows ONLY pinned solid pin with 36x36 extended hit area.
-  const drawerIdx = css.lastIndexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
-  assert.ok(drawerIdx >= 0, label + ": drawer media query exists");
+  const drawerIdx = css.indexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
+  assert.ok(drawerIdx >= 0, label + ": non-wide notes media query exists");
   const drawerEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", drawerIdx);
   const drawerBlock = drawerEnd > drawerIdx ? css.slice(drawerIdx, drawerEnd) : css.slice(drawerIdx);
   assert.ok(drawerBlock.includes(".notepane .th-pop-main { align-items: start; }"), label + ": P0-3 aligns drawer .th-pop-main to line 1");

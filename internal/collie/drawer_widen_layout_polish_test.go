@@ -44,11 +44,12 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
       && src.includes("var(--drawer-widen-delta, 0px)"),
     name + " must expand #v-collie .viewer.chatbg and .collie-top by --drawer-widen-delta on widen so translated bubbles and header actions never clip",
   );
+  const drawerWidenRule = src.match(/\.app\.has-drawer\.is-drawer-widening \.side-drawer:not\(\[hidden\]\):not\(\.is-closing\),\s*\.app\.has-drawer\.is-drawer-narrowing \.side-drawer:not\(\[hidden\]\):not\(\.is-closing\)\s*\{[^}]*\}/)?.[0] || "";
   assert.ok(
-    src.includes("transform: translate3d(0, 0, 0);")
-      && src.includes("border-left: 1px solid var(--line);")
-      && src.includes("backface-visibility: hidden;")
-      && !src.includes("will-change: clip-path;"),
+    drawerWidenRule.includes("transform: translate3d(0, 0, 0);")
+      && drawerWidenRule.includes("border-left: 1px solid var(--line);")
+      && drawerWidenRule.includes("backface-visibility: hidden;")
+      && !drawerWidenRule.includes("will-change: clip-path;"),
     name + " must keep right-pinned fixed drawer smoothly resizing width with 1px left seam, zero clip-path jump, and Safari backface shield",
   );
   assert.ok(

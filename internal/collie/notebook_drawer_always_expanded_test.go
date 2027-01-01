@@ -43,10 +43,10 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 // ─── 1. Static CSS & docs/demo Parity Contracts ───
 assert.ok(demoCssSrc.startsWith(cssSrc), "docs/demo/app.css must stay strictly synced with web/app.css");
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  const drawerStart = css.lastIndexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
-  assert.ok(drawerStart > 0, label + ": drawer media block exists");
-  const mobileStart = css.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet", drawerStart);
-  assert.ok(mobileStart > drawerStart, label + ": mobile sheet media block follows drawer block");
+  const drawerStart = css.indexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
+  assert.ok(drawerStart > 0, label + ": non-wide notes media block exists");
+  const mobileStart = css.indexOf("/* Mobile (<= 760px): symmetric 12px horizontal margins", drawerStart);
+  assert.ok(mobileStart > drawerStart, label + ": mobile dropdown media block follows non-wide block");
   const drawerCss = css.slice(drawerStart, mobileStart);
 
   assert.ok(
@@ -471,8 +471,8 @@ function runSuite(label, src) {
     assert.equal(T.getNotesExpanded(), false, label + " " + tc.name + ": desktop notesExpanded stays false");
     assert.equal(notesPane.classList.contains("is-expanded"), true, label + " " + tc.name + ": #notes-pane has .is-expanded");
     assert.equal(notesPane.getAttribute("data-expanded"), "true");
-    assert.equal(notesPane.getAttribute("role"), "dialog", label + " " + tc.name + ": open drawer exposes dialog role");
-    assert.equal(notesPane.getAttribute("aria-modal"), "true", label + " " + tc.name + ": open drawer exposes aria-modal=true");
+    assert.equal(notesPane.hasAttribute("role"), false, label + " " + tc.name + ": unified dropdown omits modal dialog role");
+    assert.equal(notesPane.hasAttribute("aria-modal"), false, label + " " + tc.name + ": unified dropdown omits aria-modal");
     assert.equal(npExpBtn.hidden, true, label + " " + tc.name + ": hides #np-exp-btn");
     assert.equal(npExpBtn.tabIndex, -1);
     assert.equal(npExpBtn.getAttribute("aria-hidden"), "true");
@@ -563,7 +563,7 @@ function runSuite(label, src) {
   T.syncNotebookVisibility({ immediate: true });
   drainRAF(3, 16);
   npBody.scrollTop = 180;
-  assert.equal(notesPane.getAttribute("role"), "dialog");
+  assert.equal(notesPane.hasAttribute("role"), false, label + ": 1100px unified dropdown omits dialog role");
   fireResize(1440);
   assert.equal(getEl("#v-collie").classList.contains("no-notes-anim"), true, label + ": widening while open suppresses stray transitions");
   drainRAF(3, 16);

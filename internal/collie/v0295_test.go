@@ -361,10 +361,10 @@ assert.ok(cssSrc.includes(".mine-media") && cssSrc.includes(".msg.user.is-media-
 assert.ok(allAppSrc.includes("function syncPeerModalTabs") && allAppSrc.includes("function patchPeerQRCard") && allAppSrc.includes("invitesByMode"), "peer modal must mount once, cache invites, and patch in-place");
 assert.ok(appSrc.includes("async function smartScrollCollie") && appSrc.includes("function syncSideActive") && appSrc.includes("function setCollieParked"), "smartScrollCollie, O(1) syncSideActive, and parked #v-collie must exist");
 
-// 1c) Homepage & README Gemini / Antigravity copy
-assert.ok(homeHtml.includes("Gemini") && homeHtml.includes("专武") && homeHtml.includes("Cursor"), "docs/index.html must include restrained bilingual Gemini/Antigravity positioning");
-assert.ok(readmeEn.includes("Gemini command deck") && readmeEn.includes("Cursor"), "README.md must include English Gemini/Antigravity callout");
-assert.ok(readmeZh.includes("Gemini 专武") && readmeZh.includes("Cursor"), "README.zh-CN.md must include Chinese Gemini/Antigravity callout");
+// 1c) Homepage & README multi-engine / Antigravity copy
+assert.ok(homeHtml.includes("Antigravity") && homeHtml.includes("Claude Code") && homeHtml.includes("Cursor"), "docs/index.html must include restrained bilingual multi-engine positioning");
+assert.ok(readmeEn.includes("agy") && readmeEn.includes("cursor") && readmeEn.includes("claude"), "README.md must include English multi-engine callout");
+assert.ok(readmeZh.includes("agy") && readmeZh.includes("cursor") && readmeZh.includes("claude"), "README.zh-CN.md must include Chinese multi-engine callout");
 
 // ─── 2. Runtime VM Tests ───
 function makeClassList() {

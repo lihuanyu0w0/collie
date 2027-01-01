@@ -471,7 +471,8 @@ assert.doesNotMatch(appJs, /<div class="set-actions">[\s\S]*?>保存<\/button>/,
 assert.match(appJs, /data-act="logout"/, "prefs must expose logout button");
 assert.match(appJs, /enhanceDirInput\(form\.worker_cwd/, "settings worker_cwd must use unified dir picker");
 assert.match(appJs, /enhanceDirInput\(cwdInput/, "launcher #l-cwd must use unified dir picker");
-assert.doesNotMatch(html, /<select[^>]*data-native/, "no HTML select may opt out of custom dropdown");
+const nativeSelectIds = [...html.matchAll(/<select\b[^>]*\bdata-native\b[^>]*>/g)].map((m) => (m[0].match(/\bid="([^"]+)"/) || [])[1] || m[0]);
+assert.deepEqual(nativeSelectIds, ["lb-pick-left", "lb-pick-right"], "only lightbox dual-diff pickers may opt out of custom dropdown via data-native");
 assert.doesNotMatch(appJs, /<select[^>]*data-native/, "no dynamic JS select may opt out of custom dropdown");
 
 // 3b. Automation 4-tab contracts (memory, timers, inbox, integrations) & Unified 3-tab Settings (collie, notify, appearance):

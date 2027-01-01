@@ -659,7 +659,8 @@ const hook = [
   "    handleClapClick: (id, btn) => handleClapClick(id, btn),",
   "    handleQuickOptionClick: (ev, o) => handleQuickOptionClick(ev, o),",
   "    setDrawerOpen: (rootId) => { activeThreadRoot = rootId || ''; $('#app').classList.toggle('has-thread', !!rootId); },",
-  "    setReadCursor: (id) => { readCursorId = id; serverReadCursorId = id; },",
+  "    setReadCursor: (id) => { readCursorId = id; serverReadCursorId = id; clearCollieDeferredNew(); },",
+  "    releaseBottomForScrollUp: () => { ScrollController.cancelInitialAnchor(); ScrollController.releaseBottomStick({ cancelRAF: true }); clearCollieDeferredNew(); },",
   "    getAnimatedKeysSize: () => superAnimatedKeys.size,",
   "    getStickBottom: () => collieStickBottom,",
   "    isRevealScrollActive: () => collieRevealScrollActive,",
@@ -820,6 +821,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
 
   // 9) Scrolled-up / Unread anchor state: 0 animation, 0px scroll drift, #super-jump nudges & rolls badge!
   M.setReadCursor("e305");
+  M.releaseBottomForScrollUp();
   scroller.scrollTop = 400; // clearly above bottom (4000 - 400 - 700 = 2900 > 42)
   M.updateSuperJump();
   assert.equal(jumpBtn.hidden, false, "#super-jump visible when scrolled up");

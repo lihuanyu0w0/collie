@@ -63,7 +63,7 @@ for (const [name, html] of [["web/index.html", webHTML], ["docs/demo/index.html"
   assert.ok(subSlice.includes('id="collie-head-eng"'), name + ": Row 2 missing #collie-head-eng icon slot");
   assert.ok(subSlice.includes('id="collie-head-model"'), name + ": Row 2 missing #collie-head-model");
   assert.ok(subSlice.includes('id="collie-head-effort"'), name + ": Row 2 missing #collie-head-effort slot");
-  assert.ok(subSlice.includes('class="hdr-chev"'), name + ": Row 2 missing .hdr-chev");
+  assert.ok(!subSlice.includes('class="hdr-chev"'), name + ": Row 2 removes legacy .hdr-chev chevron");
   assert.ok(
     subSlice.indexOf('id="collie-head-eng"') < subSlice.indexOf('id="collie-head-model"')
     && subSlice.indexOf('id="collie-head-model"') < subSlice.indexOf('id="collie-head-effort"'),

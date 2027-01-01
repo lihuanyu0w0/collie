@@ -44,7 +44,6 @@ for (const [name, src] of [["web/quota.css", quotaCssSrc], ["docs/demo/quota.css
 for (const [name, src] of [["web/app*.js", allAppSrc], ["docs/demo/app*.js", demoAppSrc]]) {
   for (const needle of [
     "scrollAreas: [$(\"#fv-body\")]",
-    "scrollAreas: [$(\"#np-body\")]",
     "scrollAreas: [wdThreadEl, wdLogEl]",
     "scrollAreas: [$(\"#int-modal-body\")]",
     "scrollAreas: [sheet.querySelector(\".sheet-body\")]",
@@ -635,7 +634,7 @@ assert.equal(wdDrawer.hidden, true);
 assert.equal(T.getReturnStack().length, 0);
 assert.equal(histIdx, histBeforeWorkerMd);
 
-// ─── 2i) Notes pane (#np-body) pull-from-top dismisses cleanly and clears any stale stack ───
+// ─── 2i) Notes pane uses unified top-right dropdown on mobile (no bottom-sheet pull-to-dismiss) ───
 T.setSidePaneOverlay("notes");
 T.syncNotebookVisibility({ immediate: true });
 assert.equal(T.getNotesOpen(), true);
@@ -645,11 +644,11 @@ npBody.dispatch("touchstart", touchEv(npBody, [[195, 200]]));
 nowMs += 24;
 npBody.dispatch("touchmove", touchEv(npBody, [[195, 340]]));
 flushRAF();
-assert.equal(npPane.classList.contains("is-dragging"), true);
-nowMs += 16;
+assert.equal(npPane.classList.contains("is-dragging"), false, "dropdown 小本本 must not enter bottom-sheet drag state");
 npBody.dispatch("touchend", { target: npBody, touches: [] });
+getEl("#np-close").dispatch("click");
 advanceTimers(350);
-assert.equal(T.getNotesOpen(), false, "pulling #np-body from top dismisses 小本本");
+assert.equal(T.getNotesOpen(), false, "closing dropdown 小本本 via #np-close clears overlay cleanly");
 assert.equal(T.getReturnStack().length, 0);
 assert.equal(T.getFileNavStack().length, 0);
 

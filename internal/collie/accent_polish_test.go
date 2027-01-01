@@ -95,10 +95,14 @@ assert.ok(
   "done button must stay muted until hover/focus on desktop and remain clearly visible on touch/mobile devices"
 );
 
-// True attention anchors use --attn cleanly
-for (const sel of [".count-pill.attn", ".count-pill.unread", ".super-jump .sj-badge", "#router-ctx.warn"]) {
+// True attention anchors use --attn cleanly; .super-jump unread states use single-point --ok accent
+for (const sel of [".count-pill.attn", ".count-pill.unread", "#router-ctx.warn"]) {
   assert.ok(cssBlock(sel).includes("--attn"), sel + " must use --attn");
 }
+assert.ok(
+  cssBlock(".super-jump.stage-unread:not(.has-live-delta) svg").includes("var(--ok)"),
+  ".super-jump unread arrow must use single-point --ok accent",
+);
 assert.ok(
   cssBlock(".toast.attn").includes("var(--attn-solid)") && !cssBlock(".toast.attn").includes("#b45309"),
   ".toast.attn must use --attn-solid token instead of hardcoded amber"

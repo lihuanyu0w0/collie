@@ -2,39 +2,38 @@ package web
 
 import (
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestFeishuSidebarAppLink(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not available")
+	tmpDir := t.TempDir()
+	appPath := filepath.Join(tmpDir, "app.js")
+	panelsPath := filepath.Join(tmpDir, "app-panels.js")
+	i18nPath := filepath.Join(tmpDir, "i18n.js")
+	if err := os.WriteFile(appPath, AppJS(), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
 	}
-
-	appJS := string(AppJS())
-	panelsJS := string(AppPanelsJS())
+	if err := os.WriteFile(panelsPath, AppPanelsJS(), 0o600); err != nil {
+		t.Fatalf("write app-panels.js: %v", err)
+	}
 	i18nBytes, err := os.ReadFile("i18n.js")
 	if err != nil {
 		t.Fatalf("read i18n.js: %v", err)
 	}
-	i18nJS := string(i18nBytes)
+	if err := os.WriteFile(i18nPath, i18nBytes, 0o600); err != nil {
+		t.Fatalf("write i18n.js: %v", err)
+	}
 
 	script := `
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 
-const raw = fs.readFileSync(0, "utf8");
-const sep1 = "\n/*__PANELS_SPLIT__*/\n";
-const sep2 = "\n/*__I18N_SPLIT__*/\n";
-const idx1 = raw.indexOf(sep1);
-const idx2 = raw.indexOf(sep2);
-assert.ok(idx1 > 0 && idx2 > idx1, "expected bundle split markers");
-const mainSrc = raw.slice(0, idx1);
-const panelsSrc = raw.slice(idx1 + sep1.length, idx2);
-const i18nSrc = raw.slice(idx2 + sep2.length);
+const mainSrc = fs.readFileSync(process.argv[1], "utf8");
+const panelsSrc = fs.readFileSync(process.argv[2], "utf8");
+const i18nSrc = fs.readFileSync(process.argv[3], "utf8");
 
 const noop = () => {};
 const listeners = new Map();
@@ -275,9 +274,7 @@ Promise.resolve().then(async () => {
 });
 `
 
-	cmd := exec.Command(node, "-e", script)
-	cmd.Stdin = strings.NewReader(appJS + "\n/*__PANELS_SPLIT__*/\n" + panelsJS + "\n/*__I18N_SPLIT__*/\n" + i18nJS)
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, "", script, appPath, panelsPath, i18nPath)
 	if err != nil {
 		t.Fatalf("node test failed: %v\n%s", err, string(out))
 	}

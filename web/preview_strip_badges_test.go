@@ -1,31 +1,29 @@
 package web
 
 import (
-	"os/exec"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestPreviewStripInlineStatusBadges(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not available")
+	tmpDir := t.TempDir()
+	appPath := filepath.Join(tmpDir, "app.js")
+	panelsPath := filepath.Join(tmpDir, "app-panels.js")
+	if err := os.WriteFile(appPath, AppJS(), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
 	}
-
-	appJS := AppJS()
-	panelsJS := AppPanelsJS()
+	if err := os.WriteFile(panelsPath, AppPanelsJS(), 0o600); err != nil {
+		t.Fatalf("write app-panels.js: %v", err)
+	}
 
 	script := `
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 
-const appSrc = fs.readFileSync(0, "utf8");
-const sep = "\n/*__PANELS_SPLIT__*/\n";
-const splitIdx = appSrc.indexOf(sep);
-assert.ok(splitIdx > 0, "expected bundle split marker");
-const mainSrc = appSrc.slice(0, splitIdx);
-const panelsSrc = appSrc.slice(splitIdx + sep.length);
+const mainSrc = fs.readFileSync(process.argv[1], "utf8");
+const panelsSrc = fs.readFileSync(process.argv[2], "utf8");
 
 const noop = () => {};
 function makeEl() {
@@ -183,9 +181,7 @@ assert.equal(p.cleanSearchReplyInline("**完成** [!danger:失败] [详情](http
 assert.equal(p.cleanSearchHitSnippet("保留 [!ok:未闭合"), "保留 [!ok:未闭合");
 `
 
-	cmd := exec.Command(node, "-e", script)
-	cmd.Stdin = strings.NewReader(string(appJS) + "\n/*__PANELS_SPLIT__*/\n" + string(panelsJS))
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, "", script, appPath, panelsPath)
 	if err != nil {
 		t.Fatalf("node assertion failed: %v\n%s", err, string(out))
 	}

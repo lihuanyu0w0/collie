@@ -52,9 +52,9 @@ assert.equal(demoShareJsSrc, shareJsSrc, "docs/demo/share-card.js stays synced")
 
 // ── 1. Static CSS Contracts (P0-1, P1-2, P1-3, P1-4, P1-7, P2-9, P2-13) ──
 for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  // P0-1: centered .super-jump aligned to .cbox
+  // P0-1: centered .super-jump aligned to .cbox (unified inline liquid-glass pill without hanging top-right badge)
   assert.equal(/\.super-jump\s*\{\s*position:\s*absolute;\s*left:\s*50%;\s*right:\s*auto;\s*bottom:\s*calc\(100% \+ 10px\);\s*opacity:\s*1;\s*translate:\s*-50% 0;/.test(css), true, label + ": .super-jump centered cleanly above composer");
-  assert.equal(/\.super-jump\s+\.sj-badge\s*\{[^}]*left:\s*21px;\s*right:\s*auto;/.test(css), true, label + ": .super-jump .sj-badge keeps top-right offset on centered button");
+  assert.equal(css.includes(".super-jump.stage-unread {") && !/\.super-jump\s+\.sj-badge\s*\{[^}]*left:\s*21px;\s*right:\s*auto;/.test(css), true, label + ": .super-jump uses unified inline pill instead of hanging top-right badge");
   assert.equal(css.includes("left: calc(50% + (var(--comp-pl) - var(--comp-pr)) / 2);"), true, label + ": .super-jump centers over .cbox across asymmetric 1280px-1399px composer padding");
   assert.equal(
     css.includes("#v-collie:has("),

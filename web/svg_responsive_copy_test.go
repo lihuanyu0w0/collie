@@ -2,7 +2,6 @@ package web
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,11 +91,6 @@ func TestSvgResponsiveLightboxAndCopyContracts(t *testing.T) {
 
 func TestSvgResponsiveSizingAndCopyImageBehavior(t *testing.T) {
 	t.Parallel()
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not available in PATH")
-	}
-
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
@@ -540,8 +534,7 @@ main().catch((err) => {
   process.exit(1);
 });
 `
-	cmd := exec.Command(nodeBin, "-e", jsTest, root)
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, "", jsTest, root)
 	if err != nil {
 		t.Fatalf("svg responsive copy JS test failed: %v\n%s", err, string(out))
 	}

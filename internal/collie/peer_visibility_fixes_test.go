@@ -199,7 +199,7 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(!css.includes(".ev-peer-detail-meta"), label + " must not keep redundant .ev-peer-detail-meta noise bar");
   assert.ok(css.includes("--np-ease: cubic-bezier(.22, 1, .36, 1);"), label + " missing softened --np-ease curve (#t52134)");
   assert.ok(css.includes("transform 240ms var(--glass-ease-in)"), label + " missing softened desktop .notepane expand transition (#t52134)");
-  assert.ok(css.includes("transform 350ms var(--np-ease)"), label + " missing softened 350ms drawer/mobile .notepane expand (#t52134)");
+  assert.ok(css.includes("transform 180ms var(--glass-ease-in)"), label + " missing unified dropdown .notepane open transition");
   assert.ok(css.includes("#v-collie > .viewer.chatbg:not(.has-onb-shell) {\n  --super-tail-clearance: 10px;"), label + " missing permanent 10px tail clearance (#t52138/#t52808)");
   assert.ok(css.includes("#v-collie .working-row.say { margin-top: 0; padding-bottom: 6px; }"), label + " missing tightened #v-collie .working-row.say bottom padding (#t52138)");
 }

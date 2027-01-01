@@ -73,10 +73,10 @@ for (const [name, src] of [
     name + " .np-item and .np-file must cap max-width and allow min-width: 0",
   );
 
-  // 3) Tablet & mobile (< 1280px) notes sheet: harmonious typography + graceful 2-line clamp + top-aligned dots
-  const sheetIdx = src.indexOf("/* Narrow desktop & tablet (< 1280px):");
-  assert.ok(sheetIdx > 0, name + " narrow/tablet notes media block must exist");
-  const sheetCss = src.slice(sheetIdx, src.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet", sheetIdx));
+  // 3) Non-wide desktop & touch (< 1280px) notes dropdown card: harmonious typography + graceful 2-line clamp + top-aligned dots
+  const sheetIdx = src.indexOf("/* Non-wide desktop & touch (< 1280px, hover: none, pointer: coarse): compact dropdown card typography");
+  assert.ok(sheetIdx > 0, name + " non-wide/touch notes media block must exist");
+  const sheetCss = src.slice(sheetIdx, src.indexOf("/* Mobile (<= 760px): symmetric 12px horizontal margins", sheetIdx));
   assert.match(
     sheetCss,
     /\.notepane \.np-item-main\s*\{\s*align-items:\s*start;\s*\}/,

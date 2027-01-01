@@ -2,7 +2,6 @@ package web
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -159,8 +158,7 @@ assert.equal(sentReads[0].id, "e12");
 assert.equal(readSandbox.readCursorId, "e12");
 `
 
-	cmd := exec.Command("node", "-e", script, appJSPath)
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, "", script, appJSPath)
 	if err != nil {
 		t.Fatalf("node regression check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}

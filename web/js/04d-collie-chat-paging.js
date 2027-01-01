@@ -578,6 +578,7 @@
   let _chatEntriesCache = null;
   let _knownEntriesCache = null;
   let _lastRenderedSuperEntries = null;
+  let _lastRenderedSuperTopicRoot = "";
   function invalidateEntryCaches() {
     _chatEntriesCache = null;
     _knownEntriesCache = null;

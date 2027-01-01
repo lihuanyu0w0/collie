@@ -22624,6 +22624,7 @@
   let _chatEntriesCache = null;
   let _knownEntriesCache = null;
   let _lastRenderedSuperEntries = null;
+  let _lastRenderedSuperTopicRoot = "";
   function invalidateEntryCaches() {
     _chatEntriesCache = null;
     _knownEntriesCache = null;
@@ -32674,6 +32675,7 @@
 
   function detectSuperExternalArrivals(allEntries, prevEntries, { forceBottom, wantUnreadAnchor, earlierPrepend }) {
     if (forceBottom || wantUnreadAnchor || anchorWin || earlierPrepend
+      || _lastRenderedSuperTopicRoot !== (activeThreadRoot || "")
       || !Array.isArray(prevEntries) || !prevEntries.length) {
       return { count: 0, firstId: "" };
     }
@@ -32931,7 +32933,7 @@
           topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;
-        _lastRenderedSuperEntries = allEntries.slice();
+        _lastRenderedSuperEntries = allEntries.slice(); _lastRenderedSuperTopicRoot = activeThreadRoot || "";
         patched = applySuperThreadDomPatch(box, scroller, items, {
           opts, force, wantUnreadAnchor, restore, suppressAutoBottom, shouldApplyUnreadAnchor,
           drawerFreezeMain, atBottom, ensureLiveAnchor, busyChanged, topBarChanged,

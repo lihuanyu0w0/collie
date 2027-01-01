@@ -38,7 +38,7 @@ assert.ok(!/\.app:not\(\.in-detail\) \.main\s*\{\s*display:\s*none;/.test(cssSrc
 
 // 4) P0-4 + Unified left-bias desktop reading preference fix (all widths including >=1664px / 1920px)
 assert.ok(
-  cssSrc.includes("--notes-shift-abs: min(\n      calc(var(--notes-reserve) / 2),\n      max(0px, calc(var(--notes-free) - 20px))\n    );"),
+  cssSrc.includes("--notes-shift-abs: min(\n      calc((var(--notes-w) + var(--notes-right)) / 2),\n      max(0px, calc(var(--notes-free) - 20px))\n    );"),
   "P0-4: unified left-bias formula must center in remaining left space at all desktop widths",
 );
 assert.ok(!/#v-collie \.thread,\s*#v-collie \.working-row,\s*#v-collie \.composer\s*\{[^}]*transition:\s*transform/.test(cssSrc), "P0-4: must not put CSS transition: transform on 40k-node .thread");
