@@ -1249,7 +1249,7 @@
     if (!cl || typeof cl.contains !== "function") return false;
     return !!(
       cl.contains("code-block") || cl.contains("md-code") || cl.contains("md-table") || cl.contains("md-table-card") ||
-      cl.contains("md-math-block") || cl.contains("rv-card") || cl.contains("md-metrics") || cl.contains("md-steps") ||
+      cl.contains("md-math-block") || cl.contains("rv-card") || cl.contains("md-metrics") || cl.contains("md-steps") || cl.contains("md-compare") ||
       cl.contains("thumbs") || cl.contains("md-img-btn") || cl.contains("snap-card") || cl.contains("artifact-chips") ||
       cl.contains("file-gallery-wrap") || cl.contains("file-gallery") || cl.contains("md-gallery") ||
       cl.contains("att-video-wrap") || cl.contains("att-video-card") || cl.contains("msg-files") ||

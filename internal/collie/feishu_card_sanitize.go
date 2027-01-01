@@ -380,6 +380,11 @@ func convertFeishuFencedBlock(info string, bodyLines []string, removedIPv6 bool)
 			return rendered
 		}
 		return fallbackCleanLines(bodyLines, removedIPv6)
+	case "compare":
+		if rendered := renderFeishuCompareBlock(bodyLines, removedIPv6); len(rendered) > 0 {
+			return rendered
+		}
+		return fallbackCleanLines(bodyLines, removedIPv6)
 	case "svg":
 		return []string{renderFeishuSVGPlaceholder(rawBody)}
 	case "mermaid":
@@ -593,6 +598,115 @@ func renderFeishuStepsBlock(bodyLines []string, removedIPv6 bool) []string {
 			out = append(out, fmt.Sprintf("%s %s <font color='grey'>· %s</font>", badge, titleFmt, note))
 		} else {
 			out = append(out, fmt.Sprintf("%s %s", badge, titleFmt))
+		}
+	}
+	return out
+}
+
+func renderFeishuCompareBlock(bodyLines []string, removedIPv6 bool) []string {
+	var nonEmpty []string
+	for _, rawLine := range bodyLines {
+		if t := strings.TrimSpace(rawLine); t != "" {
+			nonEmpty = append(nonEmpty, t)
+		}
+	}
+	if len(nonEmpty) < 2 {
+		return nil
+	}
+	splitRow := func(ln string) []string {
+		if !strings.Contains(ln, "|") {
+			return nil
+		}
+		b := ln
+		if len(b) >= 2 && strings.HasPrefix(b, "|") && strings.HasSuffix(b, "|") {
+			b = b[1 : len(b)-1]
+		}
+		return splitUnescapedPipes(b)
+	}
+	head := splitRow(nonEmpty[0])
+	if head == nil {
+		return nil
+	}
+	start := 1
+	if len(nonEmpty) > 2 && feishuMetricsSepRe.MatchString(nonEmpty[1]) {
+		start = 2
+	}
+	var rows [][]string
+	for _, ln := range nonEmpty[start:] {
+		r := splitRow(ln)
+		if r == nil {
+			return nil
+		}
+		rows = append(rows, r)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	var rawPlans []string
+	if (len(head) == 3 || len(head) == 4) && rows[0] != nil {
+		for _, r := range rows {
+			if len(r) != len(head) {
+				return nil
+			}
+		}
+		rawPlans = head[1:]
+	} else if (len(head) == 2 || len(head) == 3) && head[0] != "" {
+		for _, r := range rows {
+			if len(r) != len(head)+1 {
+				return nil
+			}
+		}
+		rawPlans = head
+	} else {
+		return nil
+	}
+	var out []string
+	for idx, rawPlan := range rawPlans {
+		name := rawPlan
+		sub := ""
+		if p := strings.Index(name, "::"); p > 0 {
+			sub = strings.TrimSpace(name[p+2:])
+			name = strings.TrimSpace(name[:p])
+		}
+		rec := false
+		if strings.HasSuffix(name, "*") && !strings.HasSuffix(name, "**") {
+			name = strings.TrimSpace(strings.TrimSuffix(name, "*"))
+			rec = true
+		}
+		name = strings.TrimSpace(sanitizeFeishuInline(name, removedIPv6))
+		if name == "" {
+			return nil
+		}
+		header := fmt.Sprintf("**%d. %s**", idx+1, stripOuterBold(name))
+		if rec {
+			header += "（推荐）"
+		}
+		if sub != "" {
+			header += fmt.Sprintf(" <font color='grey'>· %s</font>", strings.TrimSpace(sanitizeFeishuInline(sub, removedIPv6)))
+		}
+		var details []string
+		for _, r := range rows {
+			dim := strings.TrimSpace(sanitizeFeishuInline(r[0], removedIPv6))
+			val := strings.TrimSpace(r[idx+1])
+			note := ""
+			if p := strings.Index(val, "::"); p > 0 {
+				note = strings.TrimSpace(val[p+2:])
+				val = strings.TrimSpace(val[:p])
+			}
+			val = strings.TrimSpace(sanitizeFeishuInline(val, removedIPv6))
+			if dim == "" || val == "" {
+				continue
+			}
+			if note != "" {
+				details = append(details, fmt.Sprintf("%s：%s（%s）", dim, val, strings.TrimSpace(sanitizeFeishuInline(note, removedIPv6))))
+			} else {
+				details = append(details, fmt.Sprintf("%s：%s", dim, val))
+			}
+		}
+		if len(details) > 0 {
+			out = append(out, fmt.Sprintf("- %s：%s", header, strings.Join(details, "；")))
+		} else {
+			out = append(out, "- "+header)
 		}
 	}
 	return out

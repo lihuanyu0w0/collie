@@ -192,6 +192,41 @@ func formatSearchReplyStepsBlock(bodyLines []string) string {
 	return strings.Join(items, " · ")
 }
 
+func formatSearchReplyCompareBlock(bodyLines []string) string {
+	for _, rawLine := range bodyLines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || !strings.Contains(line, "|") || feishuMetricsSepRe.MatchString(line) {
+			continue
+		}
+		trimmed := line
+		if len(trimmed) >= 2 && strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") {
+			trimmed = trimmed[1 : len(trimmed)-1]
+		}
+		parts := splitUnescapedPipes(trimmed)
+		if len(parts) < 2 {
+			continue
+		}
+		start := 0
+		if len(parts) >= 3 {
+			start = 1
+		}
+		var plans []string
+		for _, p := range parts[start:] {
+			if idx := strings.Index(p, "::"); idx >= 0 {
+				p = p[:idx]
+			}
+			p = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(p), "*"))
+			if c := cleanSearchReplyInline(p); c != "" {
+				plans = append(plans, c)
+			}
+		}
+		if len(plans) >= 2 {
+			return strings.Join(plans, " vs ")
+		}
+	}
+	return ""
+}
+
 // cleanSearchReplySnippet builds a compact 1-line plain-text summary of a
 // Collie reply for Cmd+K recent-prompt rows, stripping Markdown/metrics/code
 // fence noise, internal routing tags, and local filesystem paths.
@@ -238,6 +273,10 @@ func cleanSearchReplySnippet(e *Entry) string {
 					}
 				case "steps":
 					if s := formatSearchReplyStepsBlock(body); s != "" {
+						proseParts = append(proseParts, s)
+					}
+				case "compare":
+					if s := formatSearchReplyCompareBlock(body); s != "" {
 						proseParts = append(proseParts, s)
 					}
 				case "svg", "mermaid", "html-card", "html":
