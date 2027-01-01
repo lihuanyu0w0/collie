@@ -91,7 +91,8 @@ assert.ok(
 // 1f) Plan B head pop: long real catalog scrolls inside the model section so the
 //     context meter + manual handover CTA stay visible; JS clamp coordinates must
 //     neutralize CSS anchor area geometry (otherwise anchor resolution overrides
-//     the clamped phone rect), and phones always take the JS clamp path.
+//     the clamped mobile rect), and mobile viewports (<=760px) / hidden anchors
+//     always take the JS clamp path.
 assert.match(
   cssSrc,
   /\.chp-pop\s*\{[^}]*flex-direction:\s*column;/,
@@ -120,8 +121,8 @@ assert.match(
 );
 assert.ok(appSrc.includes('class="pop-sec pop-sec-models"') && appSrc.includes('class="pop-sec pop-sec-ctx"'), "pop template must tag model/context sections");
 assert.ok(
-  appSrc.includes("if (pop.classList.contains(\"chp-fallback-open\") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430))"),
-  "phones (<=430px) must always use the JS clamp path on open",
+  appSrc.includes("if (pop.classList.contains(\"chp-fallback-open\") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 760) || btnHidden)"),
+  "mobile viewports (<=760px) and hidden anchors must always use the JS clamp path on open",
 );
 assert.ok(appSrc.includes("setTimeout(clipClampIfNeeded, 260)"), "anchor path must re-check clipping after the entrance animation settles");
 // Open-time data arrival (async catalog + /api/super/settings) can change
