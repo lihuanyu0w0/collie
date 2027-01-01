@@ -64,9 +64,26 @@ func TestLightboxDualDiffCompare(t *testing.T) {
 			"-webkit-user-select: none;",
 			"max-width: calc(50% - 14px);",
 			".lb-diff-side {",
+			"--lb-backdrop: rgba(12, 12, 16, .93);",
+			"backdrop-filter: blur(8px);",
+			"--diff-max-h: min(84vh, calc(100vh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));",
+			"--diff-max-h: min(84dvh, calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));",
+			"--diff-side-h: min(82vh, calc(100vh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));",
+			"--diff-side-h: min(82dvh, calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));",
+			"--diff-side-h: min(80dvh, calc(100dvh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));",
 		} {
 			if !strings.Contains(pair.src, want) {
 				t.Errorf("%s missing %q", pair.label, want)
+			}
+		}
+		for _, forbidden := range []string{
+			"--diff-max-h: min(84dvh, calc(var(--vh)",
+			"--diff-side-h: min(82dvh, calc(var(--vh)",
+			"--diff-max-h: min(76dvh, calc(var(--vh)",
+			"--diff-side-h: min(76dvh, calc(var(--vh)",
+		} {
+			if strings.Contains(pair.src, forbidden) {
+				t.Errorf("%s must not use non-inheriting var(--vh) in dual-diff sizing (%q)", pair.label, forbidden)
 			}
 		}
 	}
@@ -617,12 +634,21 @@ A.thumbMeta.set("~/shots/e6bafb-after.png", { isThumb: false, size: 1300 });
   assert.equal(lbSideLabelLeft.textContent, "after.png");
   assert.equal(lbSideLabelRight.textContent, "before.png");
 
-  // Switch back to single mode -> restores single controls and displays current left slide.
+  // Switch back to single mode -> restores single controls, displays current left slide,
+  // and strips internal 6-hex upload prefix consistently with compare mode.
   btnSingle.dispatchEvent({ type: "click" });
   assert.equal(LB.state().mode, "single");
   assert.equal(lbDiffSlider.hidden, true);
   assert.equal(lbDiffSide.hidden, true);
   assert.equal(lbZoom.hidden, false, "single-mode zoom button restored");
+  assert.equal(lbName.textContent, "after.png", "single-mode #lb-name strips 6-hex random prefix just like compare mode");
+
+  // Single-mode openLightbox directly on hex-prefixed upload path strips prefix too.
+  lb.close();
+  A.thumbs.set("~/uploads/fad4ba-hero-light.png", "blob:cached/hero-light");
+  A.thumbMeta.set("~/uploads/fad4ba-hero-light.png", { isThumb: false, size: 2048 });
+  viewerApi.openLightbox([{ path: "~/uploads/fad4ba-hero-light.png", alt: "" }], 0);
+  assert.equal(lbName.textContent, "hero-light.png", "openLightbox strips 6-hex prefix in #lb-name");
 
   // Boundary: 1 image disables compare completely.
   lb.close();
