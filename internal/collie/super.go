@@ -410,6 +410,7 @@ type deliveryQueue struct {
 	entryCache                   map[string]*Entry     // older later/pending entries resolved from SQLite
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens               map[string]*approvalToken
+	approvalInFlightTargets      map[string]map[string]bool // token → in-flight canonical forge_comment targets
 	approvalLoaded               bool
 	approvalLegacyCutoff         time.Time
 	notifyBuf                    []notice

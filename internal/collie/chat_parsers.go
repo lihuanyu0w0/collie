@@ -932,6 +932,8 @@ func (t *transcript) acpLine(line []byte) bool {
 			m.Status = "running"
 			m.StartedAt = e.TS
 			m.DurationMs = 0
+			m.settledAtTurnEnd = false
+			t.turnEndClean = false
 		}
 		title := strings.TrimSpace(e.Title)
 		if title != "" && (m.Name == "" || title != doubaoPlaceholderTool) {
@@ -978,14 +980,19 @@ func (t *transcript) acpLine(line []byte) bool {
 		if e.Error || stLow == "failed" || stLow == "error" {
 			m.Error = true
 			m.Status = "error"
+			m.settledAtTurnEnd = false
 		} else if stLow == "completed" || stLow == "done" {
 			m.Error = false
 			m.Status = "done"
+			m.settledAtTurnEnd = false
 		} else if stLow == "in_progress" || stLow == "pending" || stLow == "running" {
 			m.Error = false
 			m.Status = "running"
+			m.settledAtTurnEnd = false
+			t.turnEndClean = false
 		} else if m.Output != "" {
 			m.Status = "done"
+			m.settledAtTurnEnd = false
 		}
 		if e.TS > 0 {
 			if m.StartedAt == 0 {
@@ -1001,14 +1008,19 @@ func (t *transcript) acpLine(line []byte) bool {
 	case "turn_end", "result":
 		t.sawExplicitTurnEnd = true
 		stLow := strings.ToLower(strings.TrimSpace(e.Status))
-		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled" &&
-			!t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+		cleanEnd := !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled"
+		changed := false
+		if cleanEnd {
+			t.finishRunningThoughts(e.TS)
+			changed = t.finishRunningToolsInCurrentTurn(e.TS)
+		}
+		if cleanEnd && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
 			t.turnEndUserCount = t.userCount
 			t.turnEndClean = true
 		} else {
 			t.turnEndClean = false
 		}
-		return false
+		return changed
 	case "error":
 		t.turnEndClean = false
 		if strings.TrimSpace(e.Text) == "" {

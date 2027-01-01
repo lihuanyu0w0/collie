@@ -53,13 +53,14 @@ type workerTurnActivity struct {
 }
 
 type workerTurnOutcome struct {
-	summary            string
-	foundNew           bool
-	newTurnID          string
-	newAssistantAt     int64
-	hasTranscript      bool
-	txPostReportWorked bool
-	activity           workerTurnActivity
+	summary              string
+	foundNew             bool
+	newTurnID            string
+	newAssistantAt       int64
+	hasTranscript        bool
+	cleanLocalTranscript bool
+	txPostReportWorked   bool
+	activity             workerTurnActivity
 }
 
 type pendingWorkerDelivery struct {

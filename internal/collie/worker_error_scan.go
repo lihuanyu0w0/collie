@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // workerToolCallHeaderRe matches TUI tool-invocation headers (e.g. Codex
@@ -531,6 +532,21 @@ func workerScreenLines(lines []string, boundary collieInputBoundary, start int) 
 	return stitchExplicitErrorBanners(out)
 }
 
+func summaryContainsRenderedLine(summary, clean string) bool {
+	if clean == "" || summary == "" {
+		return false
+	}
+	if strings.Contains(summary, clean) {
+		return true
+	}
+	normClean := strings.Join(strings.Fields(stripMarkdownInline(clean)), " ")
+	if len([]rune(normClean)) < 6 {
+		return false
+	}
+	normSummary := strings.Join(strings.Fields(stripMarkdownInline(summary)), " ")
+	return strings.Contains(normSummary, normClean)
+}
+
 func workerStopLine(tail []screenLineInfo, summary string, summaryIsErr bool) string {
 	if len(tail) > 16 {
 		tail = tail[len(tail)-16:]
@@ -550,7 +566,7 @@ func workerStopLine(tail []screenLineInfo, summary string, summaryIsErr bool) st
 		if !fromExplicitJSON && !hasExplicitErrorPrefix(l.trimmed) && !workerSummaryLeadRe.MatchString(clean) && !isContentBlockErrorBanner(clean) {
 			continue
 		}
-		if !summaryIsErr && !hasExplicitErrorPrefix(l.trimmed) && strings.Contains(summary, clean) {
+		if !summaryIsErr && !hasExplicitErrorPrefix(l.trimmed) && summaryContainsRenderedLine(summary, clean) {
 			continue
 		}
 		clipped := clip(clean, 200)
@@ -607,11 +623,18 @@ func (sp *Super) workerAgentError(ctx context.Context, w *Worker, summary string
 // output and the bottom of its terminal screen to catch model API errors and
 // CLI authentication walls, classifying whether backoff retry is appropriate.
 func (sp *Super) detectWorkerAPIError(ctx context.Context, w *Worker, summary string) workerAPIError {
+	return sp.detectWorkerAPIErrorWithTranscriptTrust(ctx, w, summary, false)
+}
+
+func (sp *Super) detectWorkerAPIErrorWithTranscriptTrust(ctx context.Context, w *Worker, summary string, trustCleanTranscript bool) workerAPIError {
 	if msg := workerSummaryError(summary); msg != "" {
 		return sp.enrichWorkerAPIError(w, classifyWorkerAPIError(msg))
 	}
 	if wall, ok := detectCLIAuthWallEx(summary, sp.workerAuthDetectOptions(w)); ok {
 		return workerAPIError{Message: clip(trimWorkerErrorLine(wall.Reason), 200), Retryable: false}
+	}
+	if trustCleanTranscript {
+		return workerAPIError{}
 	}
 	if msg, isAuthWall := sp.workerAgentError(ctx, w, summary); msg != "" {
 		if isAuthWall {
@@ -648,23 +671,102 @@ func workerActiveDiagnosticTail(infos []screenLineInfo) []screenLineInfo {
 	return infos[start:]
 }
 
+// workerTranscriptTailIsClean reports whether msgs from a local structured
+// transcript prove the worker's current foreground turn ended cleanly on a
+// normal non-error assistant message (no Error flag, no explicit ⚠/■ error
+// entry, no auth wall or API error lead). When true, wrapped PTY prose must
+// not override the structured transcript and falsely fail the worker.
+func workerTranscriptTailIsClean(
+	msgs []*Message,
+	base workerTurnBaseline,
+	turnAt, retrySentAt, reportAt time.Time,
+	reportDone, txPostReportWorked bool,
+	authOpts cliAuthDetectOptions,
+) bool {
+	if len(msgs) == 0 {
+		return false
+	}
+	var tailMsg *Message
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m == nil || m.background || m.Kind == "thought" {
+			continue
+		}
+		tailMsg = m
+		break
+	}
+	if tailMsg == nil || tailMsg.Kind != "assistant" {
+		return false
+	}
+	if tailMsg.Error || tailMsg.Phase == "interim" {
+		return false
+	}
+	if st := strings.ToLower(strings.TrimSpace(tailMsg.Status)); st != "" && st != "done" {
+		return false
+	}
+	txt := strings.TrimSpace(tailMsg.Text)
+	if txt == "" || hasExplicitErrorPrefix(txt) || workerSummaryError(txt) != "" {
+		return false
+	}
+	if _, isAuth := detectCLIAuthWallEx(txt, authOpts); isAuth {
+		return false
+	}
+	if !retrySentAt.IsZero() && tailMsg.StartedAt > 0 && tailMsg.StartedAt < retrySentAt.UnixMilli()-1000 {
+		return false
+	}
+	if !turnAt.IsZero() && tailMsg.StartedAt > 0 && tailMsg.StartedAt < turnAt.UnixMilli()-1000 {
+		return false
+	}
+	if base.active() {
+		_, _, _, bgReply, errReply, fresh := selectAssistantAfterBaselineWithMeta(msgs, base)
+		if fresh && !bgReply && !errReply {
+			return true
+		}
+		if reportDone && !txPostReportWorked && !reportAt.IsZero() &&
+			(turnAt.IsZero() || !reportAt.Before(turnAt)) &&
+			(retrySentAt.IsZero() || !reportAt.Before(retrySentAt)) &&
+			(base.deliveredAt.IsZero() || !reportAt.Before(base.deliveredAt)) {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
 func (sp *Super) localWorkerTailAPIError(w *Worker) (workerAPIError, bool) {
 	return sp.localWorkerTailAPIErrorEx(w, false)
 }
 
 func (sp *Super) localWorkerTailAPIErrorEx(w *Worker, requireExplicitError bool) (workerAPIError, bool) {
+	info, hasErr, _ := sp.inspectLocalWorkerTranscriptError(w, requireExplicitError)
+	return info, hasErr
+}
+
+func (sp *Super) inspectLocalWorkerTranscriptError(w *Worker, requireExplicitError bool) (workerAPIError, bool, bool) {
 	if sp == nil || w == nil || sp.s == nil {
-		return workerAPIError{}, false
+		return workerAPIError{}, false, false
 	}
 	paneID := strings.TrimSpace(w.PaneID)
 	localPane, machine := split(paneID)
 	if machine != "" {
-		return workerAPIError{}, false
+		return workerAPIError{}, false, false
 	}
+	authOpts := sp.workerAuthDetectOptions(w)
 	sp.mu.Lock()
 	base := sp.workerBaseline[w.Name]
 	turnAt := sp.workerTurnAt[w.Name]
 	retrySentAt := sp.workerRetrySentAt[w.Name]
+	reportAt := w.ReportAt
+	reportDone := false
+	if sp.st != nil {
+		if liveW := sp.st.Workers[w.Name]; liveW != nil {
+			reportAt = liveW.ReportAt
+			reportDone = sp.workerReportDoneActiveLocked(liveW)
+		}
+	}
+	if !reportDone {
+		reportDone = sp.workerReportDoneActiveLocked(w)
+	}
 	kind, sess, cwd, name := w.Kind, w.Session, w.Cwd, w.Name
 	sp.mu.Unlock()
 
@@ -689,6 +791,7 @@ func (sp *Super) localWorkerTailAPIErrorEx(w *Worker, requireExplicitError bool)
 	}
 
 	var errMsg, trPath, trFormat string
+	var cleanTurn bool
 	func() {
 		tr := sp.lockWorkerTranscript(*w, localPane, detail)
 		defer sp.transcriptsMu.Unlock()
@@ -708,6 +811,9 @@ func (sp *Super) localWorkerTailAPIErrorEx(w *Worker, requireExplicitError bool)
 		if len(msgs) == 0 {
 			return
 		}
+		turnEnded := tr.turnEndClean && tr.turnEndUserCount == tr.userCount && (tr.userCount > 0 || tr.sawExplicitTurnEnd)
+		worked := !reportAt.IsZero() && transcriptHasPostReportWorkWithTurnState(msgs, reportAt, turnAt, turnEnded)
+		cleanTurn = workerTranscriptTailIsClean(msgs, base, turnAt, retrySentAt, reportAt, reportDone, worked, authOpts)
 		last := msgs[len(msgs)-1]
 		if last == nil || last.Kind != "assistant" {
 			return
@@ -733,17 +839,17 @@ func (sp *Super) localWorkerTailAPIErrorEx(w *Worker, requireExplicitError bool)
 		trPath, trFormat = tr.path, tr.format
 	}()
 	if errMsg == "" {
-		return workerAPIError{}, false
+		return workerAPIError{}, false, cleanTurn
 	}
 	info := classifyWorkerAPIError(errMsg)
 	if info.Message == "" {
-		return workerAPIError{}, false
+		return workerAPIError{}, false, cleanTurn
 	}
 	hintPath := ""
 	if trFormat == "claude" {
 		hintPath = trPath
 	}
-	return sp.enrichWorkerAPIErrorWithPath(w, info, hintPath), true
+	return sp.enrichWorkerAPIErrorWithPath(w, info, hintPath), true, false
 }
 
 // detectWorkerStaleAPIError detects a worker that herdr still reports as
@@ -775,6 +881,17 @@ func (sp *Super) detectWorkerStaleAPIErrorWithLines(ctx context.Context, w *Work
 		return true
 	}
 	hasResend := screenHasResendPrompt(screen)
+	// Prefer a local structured transcript when present: explicit error tails
+	// fast-fail immediately, while a verified clean latest assistant turn
+	// (last.Error==false, no ⚠/■ banner, especially after report --done) is
+	// trusted over wrapped raw PTY text so prose never falsely kills the worker.
+	if info, hasErr, cleanTurn := sp.inspectLocalWorkerTranscriptError(w, hasBg); hasErr {
+		if accept(info) {
+			return info, true
+		}
+	} else if cleanTurn && !hasResend {
+		return workerAPIError{}, false
+	}
 	if tail == nil {
 		tail = workerActiveScreenLines(screen, sp.workerAuthDetectOptions(w))
 	}
@@ -791,9 +908,6 @@ func (sp *Super) detectWorkerStaleAPIErrorWithLines(ctx context.Context, w *Work
 				}
 			}
 		}
-	}
-	if info, ok := sp.localWorkerTailAPIErrorEx(w, hasBg); ok && accept(info) {
-		return info, true
 	}
 	if hasResend && !hasBg {
 		return sp.enrichWorkerAPIError(w, workerAPIError{

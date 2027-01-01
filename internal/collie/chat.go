@@ -55,6 +55,7 @@ type Message struct {
 	at               int64         // where in the log its line starts
 	background       bool          // Claude task-notification response, for worker settlement
 	postReportExempt bool          // parsed tool args prove harmless post-report cleanup (e.g. write_stdin poll/exit)
+	settledAtTurnEnd bool          // true when Status="done" and DurationMs were backfilled at ACP turn_end/result
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -122,6 +123,42 @@ func (t *transcript) hasRunningToolInCurrentTurn() bool {
 		}
 	}
 	return false
+}
+
+// finishRunningToolsInCurrentTurn settles any foreground tool calls in the
+// current turn that remain in Status=="running" when a non-error ACP
+// turn_end/result arrives (e.g. when an ACP provider omits a terminal
+// tool_call_update for an earlier step). Active turns before turn_end are
+// untouched so watchdog ACP 5x active-tool grace stays intact.
+func (t *transcript) finishRunningToolsInCurrentTurn(tsMs int64) bool {
+	if t == nil {
+		return false
+	}
+	changed := false
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m == nil {
+			continue
+		}
+		if t.turnID != "" && m.TurnID != "" && m.TurnID != t.turnID {
+			break
+		}
+		if m.Kind == "user" || m.Kind == "compaction" || m.Kind == "retry" {
+			break
+		}
+		if m.background {
+			continue
+		}
+		if m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") {
+			m.Status = "done"
+			m.settledAtTurnEnd = true
+			if tsMs > 0 && m.StartedAt > 0 {
+				m.DurationMs = max(int64(0), tsMs-m.StartedAt)
+			}
+			changed = true
+		}
+	}
+	return changed
 }
 
 // currentTurnTailIsError reports whether the latest substantive foreground

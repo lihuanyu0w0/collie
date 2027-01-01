@@ -72,6 +72,7 @@ type approvalToken struct {
 	UsedAt          time.Time `json:"used_at,omitempty"`
 	UsedAction      string    `json:"used_action,omitempty"`
 	UsedTarget      string    `json:"used_target,omitempty"`
+	UsedTargets     []string  `json:"used_targets,omitempty"`
 }
 
 // approvalContext carries caller session, pane, and thread identity used to
@@ -245,7 +246,7 @@ func (f *confirmFlag) Set(v string) error {
 }
 
 const (
-	approvalTokenSelectCols = `token, entry_id, thread, action, target, payload_sha256, session_id, pane_id, explicit_session, options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at, used_at, used_action, used_target`
+	approvalTokenSelectCols = `token, entry_id, thread, action, target, payload_sha256, session_id, pane_id, explicit_session, options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at, used_at, used_action, used_target, used_targets`
 
 	supportedApprovalActionsDesc = "feishu_reply | forge_comment | peer_send | peer_broadcast | plugin:<id>:<verb>"
 )
@@ -341,6 +342,7 @@ func cloneApprovalToken(rec *approvalToken) *approvalToken {
 	cp := *rec
 	cp.Options = slices.Clone(rec.Options)
 	cp.ApproveOpts = slices.Clone(rec.ApproveOpts)
+	cp.UsedTargets = slices.Clone(rec.UsedTargets)
 	return &cp
 }
 
@@ -472,6 +474,7 @@ func scanApprovalTokenRowErr(s approvalScanner) (*approvalToken, error) {
 		rec                    approvalToken
 		explicitSession        int
 		optsJSON, approveJSON  string
+		usedTargetsJSON        string
 		createdAt, activatedAt int64
 		expiresAt, usedAt      int64
 	)
@@ -479,13 +482,16 @@ func scanApprovalTokenRowErr(s approvalScanner) (*approvalToken, error) {
 		&rec.Token, &rec.EntryID, &rec.Thread, &rec.Action, &rec.Target, &rec.PayloadSHA256,
 		&rec.SessionID, &rec.PaneID, &explicitSession,
 		&optsJSON, &approveJSON, &rec.Status, &rec.PickedOption, &rec.TriggerID,
-		&createdAt, &activatedAt, &expiresAt, &usedAt, &rec.UsedAction, &rec.UsedTarget,
+		&createdAt, &activatedAt, &expiresAt, &usedAt, &rec.UsedAction, &rec.UsedTarget, &usedTargetsJSON,
 	); err != nil {
 		return nil, err
 	}
 	rec.ExplicitSession = explicitSession != 0
 	_ = json.Unmarshal([]byte(optsJSON), &rec.Options)
 	_ = json.Unmarshal([]byte(approveJSON), &rec.ApproveOpts)
+	if strings.TrimSpace(usedTargetsJSON) != "" {
+		_ = json.Unmarshal([]byte(usedTargetsJSON), &rec.UsedTargets)
+	}
 	if createdAt > 0 {
 		rec.CreatedAt = time.Unix(createdAt, 0)
 	}
@@ -535,9 +541,21 @@ func (sp *Super) persistApprovalTokenLocked(rec *approvalToken) error {
 	return writeApprovalToken(sp.db, rec)
 }
 
+func marshalApprovalUsedTargets(used []string) string {
+	if len(used) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(used)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 	optsJSON, _ := json.Marshal(rec.Options)
 	approveJSON, _ := json.Marshal(rec.ApproveOpts)
+	usedTargetsJSON := marshalApprovalUsedTargets(rec.UsedTargets)
 	var activatedUnix, usedUnix int64
 	if !rec.ActivatedAt.IsZero() {
 		activatedUnix = rec.ActivatedAt.Unix()
@@ -553,8 +571,8 @@ func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 		INSERT INTO approval_tokens(
 			token, entry_id, thread, action, target, payload_sha256, session_id, pane_id, explicit_session, options_json, approve_opts,
 			status, picked_option, trigger_id, created_at, activated_at, expires_at,
-			used_at, used_action, used_target
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			used_at, used_action, used_target, used_targets
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(token) DO UPDATE SET
 			entry_id=excluded.entry_id,
 			thread=excluded.thread,
@@ -573,10 +591,11 @@ func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 			expires_at=excluded.expires_at,
 			used_at=excluded.used_at,
 			used_action=excluded.used_action,
-			used_target=excluded.used_target
+			used_target=excluded.used_target,
+			used_targets=excluded.used_targets
 	`, rec.Token, rec.EntryID, rec.Thread, rec.Action, rec.Target, rec.PayloadSHA256, rec.SessionID, rec.PaneID, explicitSessionInt, string(optsJSON), string(approveJSON),
 		rec.Status, rec.PickedOption, rec.TriggerID, rec.CreatedAt.Unix(), activatedUnix, rec.ExpiresAt.Unix(),
-		usedUnix, rec.UsedAction, rec.UsedTarget)
+		usedUnix, rec.UsedAction, rec.UsedTarget, usedTargetsJSON)
 	return err
 }
 
@@ -646,7 +665,164 @@ type approvalScope struct {
 	label                         string
 }
 
+// normalizeForgeCommentTargetKey parses and canonicalizes one explicit forge
+// thread identifier into "<provider>:<owner>/<repo>#<number>". Wildcards and
+// malformed identifiers fail closed.
+func normalizeForgeCommentTargetKey(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "*?;\r\n") {
+		return "", false
+	}
+	prov, repo, num, ok := parseForgeThread(s)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s:%s#%d", prov, strings.ToLower(repo), num), true
+}
+
+// normalizeForgeCommentApprovalTargets validates and normalizes explicit
+// forge_comment targets provided via repeatable --approval-target, ";"-separated
+// approval_target, or approval_targets. Wildcards are always rejected. Any
+// multi-target declaration or forge-thread-shaped single target is strictly
+// verified through parseForgeThread (fail-closed on any invalid or empty item).
+func normalizeForgeCommentApprovalTargets(target string, extraTargets []string) (string, []string, error) {
+	var rawInputs []string
+	if strings.TrimSpace(target) != "" {
+		rawInputs = append(rawInputs, target)
+	}
+	for _, t := range extraTargets {
+		rawInputs = append(rawInputs, t)
+	}
+	if len(rawInputs) == 0 {
+		return "", nil, nil
+	}
+	isMultiInput := len(rawInputs) > 1
+	for _, r := range rawInputs {
+		if strings.Contains(r, ";") {
+			isMultiInput = true
+			break
+		}
+	}
+	if !isMultiInput {
+		s := strings.TrimSpace(rawInputs[0])
+		if s == "" {
+			return "", nil, nil
+		}
+		if strings.ContainsAny(s, "*?") {
+			return "", nil, fmt.Errorf("forge_comment approval_target %q does not allow wildcards", s)
+		}
+		if canon, ok := normalizeForgeCommentTargetKey(s); ok {
+			return canon, []string{canon}, nil
+		}
+		// Reject malformed forge-thread-shaped inputs (containing '/', '#', or '!')
+		// fail-closed while preserving backward compatibility for synthetic single
+		// targets used in pre-existing unit tests (e.g. "pr:42").
+		if strings.ContainsAny(s, "/#!") {
+			return "", nil, fmt.Errorf("invalid forge_comment approval_target %q: must be <provider>:<owner>/<repo>#<number>", s)
+		}
+		return s, nil, nil
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(rawInputs))
+	for _, item := range rawInputs {
+		for _, part := range strings.Split(item, ";") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				return "", nil, errors.New("forge_comment approval_target contains an empty target entry")
+			}
+			if strings.ContainsAny(trimmed, "*?") {
+				return "", nil, fmt.Errorf("forge_comment approval_target %q does not allow wildcards", trimmed)
+			}
+			canon, ok := normalizeForgeCommentTargetKey(trimmed)
+			if !ok {
+				return "", nil, fmt.Errorf("invalid forge_comment approval_target %q: must be <provider>:<owner>/<repo>#<number>", trimmed)
+			}
+			if _, dup := seen[canon]; dup {
+				continue
+			}
+			seen[canon] = struct{}{}
+			out = append(out, canon)
+		}
+	}
+	if len(out) == 0 {
+		return "", nil, errors.New("forge_comment approval_target cannot be empty")
+	}
+	return strings.Join(out, ";"), out, nil
+}
+
+// approvalForgeCommentTargetSet parses a persisted multi-target forge_comment
+// allowlist (stored as ";"-separated canonical threads in rec.Target). Returns
+// (targets, true) for multi-target tokens; if rec.Target contains ";" with any
+// invalid or wildcard entry, returns (nil, true) so callers fail closed.
+func approvalForgeCommentTargetSet(rec *approvalToken) (targets []string, isMulti bool) {
+	if rec == nil || rec.Action != approvalActionForgeComment || !strings.Contains(rec.Target, ";") {
+		return nil, false
+	}
+	parts := strings.Split(rec.Target, ";")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		canon, ok := normalizeForgeCommentTargetKey(part)
+		if !ok {
+			return nil, true
+		}
+		if _, dup := seen[canon]; dup {
+			continue
+		}
+		seen[canon] = struct{}{}
+		out = append(out, canon)
+	}
+	if len(out) < 2 {
+		return nil, true
+	}
+	return out, true
+}
+
+func appendUniqueApprovalTarget(list []string, target string) []string {
+	out := slices.Clone(list)
+	if !slices.Contains(out, target) {
+		out = append(out, target)
+	}
+	return out
+}
+
+func (sp *Super) isApprovalTargetInFlightLocked(token, target string) bool {
+	if sp == nil || token == "" || target == "" {
+		return false
+	}
+	return sp.approvalInFlightTargets[token][target]
+}
+
+func (sp *Super) markApprovalTargetInFlightLocked(token, target string) {
+	if sp == nil || token == "" || target == "" {
+		return
+	}
+	if sp.approvalInFlightTargets == nil {
+		sp.approvalInFlightTargets = map[string]map[string]bool{}
+	}
+	if sp.approvalInFlightTargets[token] == nil {
+		sp.approvalInFlightTargets[token] = map[string]bool{}
+	}
+	sp.approvalInFlightTargets[token][target] = true
+}
+
+func (sp *Super) clearApprovalTargetInFlightLocked(token, target string) {
+	if sp == nil || token == "" || target == "" {
+		return
+	}
+	if m := sp.approvalInFlightTargets[token]; m != nil {
+		delete(m, target)
+		if len(m) == 0 {
+			delete(sp.approvalInFlightTargets, token)
+		}
+	}
+}
+
 func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, options []string) (approvalScope, error) {
+	return normalizeApprovalScopeWithTargets(action, target, nil, payloadSHA256, approveOpts, options)
+}
+
+func normalizeApprovalScopeWithTargets(action, target string, extraTargets []string, payloadSHA256 string, approveOpts, options []string) (approvalScope, error) {
 	normAction, ok := normalizeApprovalAction(action)
 	if !ok {
 		return approvalScope{}, fmt.Errorf("invalid approval_action %q (supported: %s)", action, supportedApprovalActionsDesc)
@@ -655,12 +831,25 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 	if !ok {
 		return approvalScope{}, errors.New("invalid approval_payload_sha256: must be 64 lowercase hex characters")
 	}
+	hasExtraTargets := len(extraTargets) > 0
 	scope := approvalScope{action: normAction, target: strings.TrimSpace(target), payloadSHA256: normPayload, label: normAction}
 	if scope.action == "" {
-		if scope.target != "" || scope.payloadSHA256 != "" || len(approveOpts) > 0 {
+		if scope.target != "" || hasExtraTargets || scope.payloadSHA256 != "" || len(approveOpts) > 0 {
 			return approvalScope{}, fmt.Errorf("approval scope parameters (--approval-target / --approval-payload-sha256 / --approve-opt) require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
 		}
 		return approvalScope{}, nil
+	}
+	if scope.action == approvalActionForgeComment {
+		normTarget, _, err := normalizeForgeCommentApprovalTargets(target, extraTargets)
+		if err != nil {
+			return approvalScope{}, err
+		}
+		scope.target = normTarget
+	} else if hasExtraTargets {
+		if scope.target != "" || len(extraTargets) > 1 {
+			return approvalScope{}, fmt.Errorf("multiple approval targets are only supported for %s", approvalActionForgeComment)
+		}
+		scope.target = strings.TrimSpace(extraTargets[0])
 	}
 	if scope.action == approvalActionPeerBroadcast {
 		if !strings.HasPrefix(scope.target, "circle:") || strings.TrimSpace(strings.TrimPrefix(scope.target, "circle:")) == "" {
@@ -1435,6 +1624,7 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 			Message: "审批令牌无效或不存在，请先通过 `--opt` 卡片呈报草稿并由人类点选确认",
 		}
 	}
+	allowedForgeTargets, isMultiForge := approvalForgeCommentTargetSet(rec)
 	switch rec.Status {
 	case approvalStatusPending:
 		return nil, &ApprovalError{
@@ -1449,10 +1639,12 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 			Message: "审批令牌已失效（对应选项已取消、被拒绝、已关闭或已被新卡片顶替），请重新呈报草稿确认",
 		}
 	case approvalStatusInFlight:
-		return nil, &ApprovalError{
-			Code:    "approval_in_flight",
-			Status:  http.StatusConflict,
-			Message: "审批令牌正在执行外发中（防并发双发），请勿重复提交",
+		if !isMultiForge {
+			return nil, &ApprovalError{
+				Code:    "approval_in_flight",
+				Status:  http.StatusConflict,
+				Message: "审批令牌正在执行外发中（防并发双发），请勿重复提交",
+			}
 		}
 	case approvalStatusUsed:
 		return nil, &ApprovalError{
@@ -1462,6 +1654,10 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 		}
 	case approvalStatusActive:
 		if !rec.ExpiresAt.IsZero() && now.After(rec.ExpiresAt) {
+			if isMultiForge && len(rec.UsedTargets) > 0 && len(sp.approvalInFlightTargets[rec.Token]) == 0 {
+				rec.Status = approvalStatusUsed
+				_ = sp.persistApprovalTokenLocked(rec)
+			}
 			return nil, &ApprovalError{
 				Code:    "approval_expired",
 				Status:  http.StatusForbidden,
@@ -1500,6 +1696,58 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 		}
 		return rec, nil
 	}
+	if isMultiForge {
+		if action != "" && action != approvalActionForgeComment {
+			return nil, &ApprovalError{
+				Code:    "approval_scope_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌仅限 %s 操作，不能用于 %s", rec.Action, action),
+			}
+		}
+		if len(allowedForgeTargets) < 2 {
+			return nil, &ApprovalError{
+				Code:    "approval_target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: "多目标审批令牌目标列表无效，已拒绝外发",
+			}
+		}
+		canonTarget, ok := normalizeForgeCommentTargetKey(target)
+		if !ok || !slices.Contains(allowedForgeTargets, canonTarget) {
+			return nil, &ApprovalError{
+				Code:    "approval_target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定的目标集合（%s）不包含当前外发目标（%s）", rec.Target, target),
+			}
+		}
+		if slices.Contains(rec.UsedTargets, canonTarget) {
+			return nil, &ApprovalError{
+				Code:    "approval_used",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌中的目标（%s）已核销（每个目标至多一次），不可重复提交", canonTarget),
+			}
+		}
+		if sp.isApprovalTargetInFlightLocked(rec.Token, canonTarget) || rec.Status == approvalStatusInFlight {
+			return nil, &ApprovalError{
+				Code:    "approval_in_flight",
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("审批令牌中的目标（%s）正在执行外发中（防并发双发），请勿重复提交", canonTarget),
+			}
+		}
+		// Multi-target forge_comment cards do not require --approval-payload-sha256
+		// (so distinct comment bodies per PR/MR are never blocked), while still
+		// enforcing byte-level SHA-256 verification whenever explicitly bound.
+		if rec.PayloadSHA256 != "" {
+			psha := strings.TrimSpace(payloadSHA)
+			if psha == "" || subtle.ConstantTimeCompare([]byte(rec.PayloadSHA256), []byte(psha)) != 1 {
+				return nil, &ApprovalError{
+					Code:    "approval_payload_mismatch",
+					Status:  http.StatusForbidden,
+					Message: "审批令牌绑定了正文哈希（payload_sha256），外发正文与已确认内容不一致或未提供正文校验",
+				}
+			}
+		}
+		return rec, nil
+	}
 	if strings.TrimSpace(rec.Action) == "" {
 		if !sp.allowLegacyEmptyActionApprovalLocked(rec, now) {
 			return nil, &ApprovalError{
@@ -1516,11 +1764,23 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 			Message: fmt.Sprintf("审批令牌仅限 %s 操作，不能用于 %s", rec.Action, action),
 		}
 	}
-	if rec.Target != "" && target != "" && !strings.EqualFold(strings.TrimSpace(rec.Target), strings.TrimSpace(target)) {
-		return nil, &ApprovalError{
-			Code:    "approval_target_mismatch",
-			Status:  http.StatusForbidden,
-			Message: fmt.Sprintf("审批令牌绑定的目标（%s）与当前外发目标（%s）不一致", rec.Target, target),
+	if rec.Target != "" && target != "" {
+		recTargetNorm := strings.TrimSpace(rec.Target)
+		reqTargetNorm := strings.TrimSpace(target)
+		if rec.Action == approvalActionForgeComment {
+			if c, ok := normalizeForgeCommentTargetKey(recTargetNorm); ok {
+				recTargetNorm = c
+			}
+			if c, ok := normalizeForgeCommentTargetKey(reqTargetNorm); ok {
+				reqTargetNorm = c
+			}
+		}
+		if !strings.EqualFold(recTargetNorm, reqTargetNorm) {
+			return nil, &ApprovalError{
+				Code:    "approval_target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定的目标（%s）与当前外发目标（%s）不一致", rec.Target, target),
+			}
 		}
 	}
 	if rec.PayloadSHA256 != "" {
@@ -1571,11 +1831,12 @@ func (sp *Super) validateApprovalTokenWithContext(rawToken, action, target, payl
 // delivery fail before the write succeeds (in_flight -> active). Calling
 // Release() after Commit() is a safe no-op, so callers can `defer lease.Release()`.
 type approvalLease struct {
-	sp      *Super
-	token   string
-	action  string
-	target  string
-	settled bool
+	sp             *Super
+	token          string
+	action         string
+	target         string
+	allowedTargets []string
+	settled        bool
 }
 
 // acquireApprovalLease atomically transitions an active approval token into
@@ -1602,6 +1863,133 @@ func (sp *Super) acquireApprovalLeaseWithContext(rawToken, action, target, paylo
 	}
 	if err := sp.verifyApprovalContextLocked(rec, actx, approvalContextCheckUse); err != nil {
 		return nil, err
+	}
+	if allowedForgeTargets, isMultiForge := approvalForgeCommentTargetSet(rec); isMultiForge {
+		canonTarget, ok := normalizeForgeCommentTargetKey(target)
+		if !ok || len(allowedForgeTargets) < 2 || !slices.Contains(allowedForgeTargets, canonTarget) {
+			return nil, &ApprovalError{
+				Code:    "approval_target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定的目标集合（%s）不包含当前外发目标（%s）", rec.Target, target),
+			}
+		}
+		inFlight := sp.approvalInFlightTargets[rec.Token]
+		hasRemainingIdle := false
+		for _, t := range allowedForgeTargets {
+			if t == canonTarget || slices.Contains(rec.UsedTargets, t) || inFlight[t] {
+				continue
+			}
+			hasRemainingIdle = true
+			break
+		}
+		nextStatus := approvalStatusActive
+		if !hasRemainingIdle {
+			nextStatus = approvalStatusInFlight
+		}
+		if sp.db != nil {
+			nowUnix := now.Unix()
+			tx, err := sp.db.Begin()
+			if err != nil {
+				return nil, fmt.Errorf("begin approval lease tx: %w", err)
+			}
+			defer tx.Rollback()
+			var curStatus, curUsedJSON string
+			var curExpires int64
+			if err := tx.QueryRow(`SELECT status, expires_at, used_targets FROM approval_tokens WHERE token = ?`, rec.Token).Scan(&curStatus, &curExpires, &curUsedJSON); err != nil {
+				return nil, fmt.Errorf("read approval lease row: %w", err)
+			}
+			var curUsed []string
+			if strings.TrimSpace(curUsedJSON) != "" {
+				_ = json.Unmarshal([]byte(curUsedJSON), &curUsed)
+			}
+			if slices.Contains(curUsed, canonTarget) {
+				rec.UsedTargets = curUsed
+				return nil, &ApprovalError{
+					Code:    "approval_used",
+					Status:  http.StatusForbidden,
+					Message: fmt.Sprintf("审批令牌中的目标（%s）已核销（每个目标至多一次），不可重复提交", canonTarget),
+				}
+			}
+			if curStatus != approvalStatusActive || (curExpires > 0 && nowUnix > curExpires) {
+				delete(sp.approvalTokens, rec.Token)
+				switch curStatus {
+				case approvalStatusInFlight:
+					return nil, &ApprovalError{
+						Code:    "approval_in_flight",
+						Status:  http.StatusConflict,
+						Message: "审批令牌正在执行外发中（防并发双发），请勿重复提交",
+					}
+				case approvalStatusRevoked:
+					return nil, &ApprovalError{
+						Code:    "approval_revoked",
+						Status:  http.StatusForbidden,
+						Message: "审批令牌已失效（对应选项已取消、被拒绝、已关闭或已被新卡片顶替），请重新呈报草稿确认",
+					}
+				case approvalStatusActive:
+					if curExpires > 0 && nowUnix > curExpires {
+						if len(curUsed) > 0 && len(inFlight) == 0 {
+							_, _ = tx.Exec(`UPDATE approval_tokens SET status = ? WHERE token = ? AND status = ?`, approvalStatusUsed, rec.Token, approvalStatusActive)
+							_ = tx.Commit()
+						}
+						return nil, &ApprovalError{
+							Code:    "approval_expired",
+							Status:  http.StatusForbidden,
+							Message: "审批令牌已过期，请重新通过 `--opt` 卡片呈报草稿请人类确认",
+						}
+					}
+				}
+				return nil, &ApprovalError{
+					Code:    "approval_used",
+					Status:  http.StatusForbidden,
+					Message: "审批令牌已被使用（单次有效，不可重复复用），如需再次外发请重新请人类确认",
+				}
+			}
+			// Recompute remaining idle targets against DB used_targets in case cache lagged.
+			hasRemainingIdle = false
+			for _, t := range allowedForgeTargets {
+				if t == canonTarget || slices.Contains(curUsed, t) || inFlight[t] {
+					continue
+				}
+				hasRemainingIdle = true
+				break
+			}
+			nextStatus = approvalStatusActive
+			if !hasRemainingIdle {
+				nextStatus = approvalStatusInFlight
+			}
+			if nextStatus == approvalStatusInFlight {
+				res, err := tx.Exec(`
+					UPDATE approval_tokens
+					SET status = ?
+					WHERE token = ? AND status = ? AND (expires_at = 0 OR expires_at >= ?)
+				`, approvalStatusInFlight, rec.Token, approvalStatusActive, nowUnix)
+				if err != nil {
+					return nil, fmt.Errorf("acquire multi-target approval lease: %w", err)
+				}
+				n, err := res.RowsAffected()
+				if err != nil || n != 1 {
+					delete(sp.approvalTokens, rec.Token)
+					return nil, &ApprovalError{
+						Code:    "approval_in_flight",
+						Status:  http.StatusConflict,
+						Message: "审批令牌正在执行外发中（防并发双发），请勿重复提交",
+					}
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, fmt.Errorf("commit multi-target approval lease tx: %w", err)
+			}
+			rec.UsedTargets = curUsed
+		}
+		sp.markApprovalTargetInFlightLocked(rec.Token, canonTarget)
+		rec.Status = nextStatus
+		return &approvalLease{
+			sp:             sp,
+			token:          rec.Token,
+			action:         action,
+			target:         canonTarget,
+			allowedTargets: slices.Clone(allowedForgeTargets),
+		}, nil
 	}
 	usedTarget := strings.TrimSpace(target)
 	if sp.db != nil {
@@ -1670,8 +2058,10 @@ func (sp *Super) acquireApprovalLeaseWithContext(rawToken, action, target, paylo
 }
 
 // Commit finalizes a leased approval token as permanently used after the
-// external write has succeeded (in_flight -> used). Once external delivery has
-// succeeded, Commit never rolls the token back to active.
+// external write has succeeded (in_flight -> used, or for multi-target
+// forge_comment cards: records l.target in used_targets and marks status=used
+// once all approved targets are redeemed or expired). Once external delivery
+// has succeeded, Commit never rolls the token back.
 func (l *approvalLease) Commit() error {
 	if l == nil || l.sp == nil {
 		return nil
@@ -1684,6 +2074,56 @@ func (l *approvalLease) Commit() error {
 	}
 	l.settled = true
 	now := sp.now()
+	if len(l.allowedTargets) > 1 {
+		sp.clearApprovalTargetInFlightLocked(l.token, l.target)
+		rec := sp.lookupApprovalTokenLocked(l.token)
+		var baseUsed []string
+		var expiresAt time.Time
+		if rec != nil {
+			baseUsed = rec.UsedTargets
+			expiresAt = rec.ExpiresAt
+		}
+		nextUsed := appendUniqueApprovalTarget(baseUsed, l.target)
+		inFlight := sp.approvalInFlightTargets[l.token]
+		allUsed := true
+		hasRemainingIdle := false
+		for _, t := range l.allowedTargets {
+			if !slices.Contains(nextUsed, t) {
+				allUsed = false
+				if !inFlight[t] {
+					hasRemainingIdle = true
+				}
+			}
+		}
+		expired := !expiresAt.IsZero() && now.After(expiresAt)
+		nextStatus := approvalStatusActive
+		switch {
+		case allUsed || (expired && len(inFlight) == 0):
+			nextStatus = approvalStatusUsed
+		case !hasRemainingIdle:
+			nextStatus = approvalStatusInFlight
+		}
+		usedTargetsJSON := marshalApprovalUsedTargets(nextUsed)
+		var dbErr error
+		if sp.db != nil {
+			_, dbErr = sp.db.Exec(`
+				UPDATE approval_tokens
+				SET status = ?, used_at = ?, used_action = ?, used_target = ?, used_targets = ?
+				WHERE token = ? AND status IN (?, ?)
+			`, nextStatus, now.Unix(), l.action, l.target, usedTargetsJSON, l.token, approvalStatusActive, approvalStatusInFlight)
+		}
+		if rec != nil {
+			rec.Status = nextStatus
+			rec.UsedAt = now
+			rec.UsedAction = l.action
+			rec.UsedTarget = l.target
+			rec.UsedTargets = nextUsed
+		}
+		if dbErr != nil {
+			return fmt.Errorf("commit multi-target approval lease: %w", dbErr)
+		}
+		return nil
+	}
 	var dbErr error
 	if sp.db != nil {
 		_, dbErr = sp.db.Exec(`
@@ -1718,6 +2158,28 @@ func (l *approvalLease) Release() error {
 		return nil
 	}
 	l.settled = true
+	if len(l.allowedTargets) > 1 {
+		sp.clearApprovalTargetInFlightLocked(l.token, l.target)
+		rec := sp.lookupApprovalTokenLocked(l.token)
+		nextStatus := approvalStatusActive
+		if rec != nil && !rec.ExpiresAt.IsZero() && sp.now().After(rec.ExpiresAt) && len(rec.UsedTargets) > 0 && len(sp.approvalInFlightTargets[l.token]) == 0 {
+			nextStatus = approvalStatusUsed
+		}
+		if sp.db != nil {
+			if _, err := sp.db.Exec(`
+				UPDATE approval_tokens
+				SET status = ?
+				WHERE token = ? AND status IN (?, ?)
+			`, nextStatus, l.token, approvalStatusActive, approvalStatusInFlight); err != nil {
+				delete(sp.approvalTokens, l.token)
+				return fmt.Errorf("release multi-target approval lease: %w", err)
+			}
+		}
+		if rec != nil && (rec.Status == approvalStatusInFlight || rec.Status == approvalStatusActive) {
+			rec.Status = nextStatus
+		}
+		return nil
+	}
 	if sp.db != nil {
 		if _, err := sp.db.Exec(`
 			UPDATE approval_tokens
@@ -1810,7 +2272,23 @@ func validateStrictApprovalRecord(rec *approvalToken, action, target, payloadSHA
 			Message: fmt.Sprintf("approval token action %q does not match requested action %q", rec.Action, action),
 		}
 	}
-	if target != rec.Target {
+	if allowedForgeTargets, isMultiForge := approvalForgeCommentTargetSet(rec); isMultiForge {
+		canonTarget, ok := normalizeForgeCommentTargetKey(target)
+		if !ok || len(allowedForgeTargets) < 2 || !slices.Contains(allowedForgeTargets, canonTarget) {
+			return &ApprovalError{
+				Code:    "target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: "approval token target does not match requested target",
+			}
+		}
+		if slices.Contains(rec.UsedTargets, canonTarget) {
+			return &ApprovalError{
+				Code:    "already_used",
+				Status:  http.StatusConflict,
+				Message: "approval token target has already been used",
+			}
+		}
+	} else if target != rec.Target {
 		return &ApprovalError{
 			Code:    "target_mismatch",
 			Status:  http.StatusForbidden,
@@ -1901,6 +2379,78 @@ func (sp *Super) consumeApprovalTokenStrictWithContext(rawToken, rawAction, rawT
 		if err := validateStrictApprovalRecord(rec, action, target, payloadSHA, now); err != nil {
 			return nil, err
 		}
+		if allowedForgeTargets, isMultiForge := approvalForgeCommentTargetSet(rec); isMultiForge {
+			canonTarget, _ := normalizeForgeCommentTargetKey(target)
+			if sp.isApprovalTargetInFlightLocked(rec.Token, canonTarget) {
+				return nil, &ApprovalError{
+					Code:    "in_flight",
+					Status:  http.StatusConflict,
+					Message: "approval token target is currently in flight",
+				}
+			}
+			nextUsed := appendUniqueApprovalTarget(rec.UsedTargets, canonTarget)
+			inFlight := sp.approvalInFlightTargets[rec.Token]
+			allUsed := true
+			hasRemainingIdle := false
+			for _, t := range allowedForgeTargets {
+				if !slices.Contains(nextUsed, t) {
+					allUsed = false
+					if !inFlight[t] {
+						hasRemainingIdle = true
+					}
+				}
+			}
+			nextStatus := approvalStatusActive
+			if allUsed {
+				nextStatus = approvalStatusUsed
+			} else if !hasRemainingIdle {
+				nextStatus = approvalStatusInFlight
+			}
+			usedTargetsJSON := marshalApprovalUsedTargets(nextUsed)
+			res, err := tx.Exec(`
+				UPDATE approval_tokens
+				SET status = ?, used_at = ?, used_action = ?, used_target = ?, used_targets = ?
+				WHERE token = ? AND status = ? AND (expires_at = 0 OR expires_at >= ?)
+			`, nextStatus, nowUnix, action, canonTarget, usedTargetsJSON, rec.Token, approvalStatusActive, nowUnix)
+			if err != nil {
+				return nil, &ApprovalError{
+					Code:    "internal_error",
+					Status:  http.StatusInternalServerError,
+					Message: "failed to consume approval token",
+				}
+			}
+			n, err := res.RowsAffected()
+			if err != nil || n != 1 {
+				delete(sp.approvalTokens, rec.Token)
+				return nil, &ApprovalError{
+					Code:    "already_used",
+					Status:  http.StatusConflict,
+					Message: "approval token has already been used",
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, &ApprovalError{
+					Code:    "internal_error",
+					Status:  http.StatusInternalServerError,
+					Message: "failed to commit approval token consumption",
+				}
+			}
+			rec.Status = nextStatus
+			rec.UsedAt = consumedAt
+			rec.UsedAction = action
+			rec.UsedTarget = canonTarget
+			rec.UsedTargets = nextUsed
+			sp.approvalTokens[rec.Token] = rec
+			return &approvalConsumeResult{
+				Token:         rec.Token,
+				Action:        rec.Action,
+				Target:        canonTarget,
+				PayloadSHA256: rec.PayloadSHA256,
+				SessionID:     rec.SessionID,
+				PaneID:        rec.PaneID,
+				ConsumedAt:    consumedAt,
+			}, nil
+		}
 		res, err := tx.Exec(`
 			UPDATE approval_tokens
 			SET status = ?, used_at = ?, used_action = ?, used_target = ?
@@ -1971,6 +2521,40 @@ func (sp *Super) consumeApprovalTokenStrictWithContext(rawToken, rawAction, rawT
 	if err := validateStrictApprovalRecord(rec, action, target, payloadSHA, now); err != nil {
 		return nil, err
 	}
+	if allowedForgeTargets, isMultiForge := approvalForgeCommentTargetSet(rec); isMultiForge {
+		canonTarget, _ := normalizeForgeCommentTargetKey(target)
+		if sp.isApprovalTargetInFlightLocked(rec.Token, canonTarget) {
+			return nil, &ApprovalError{
+				Code:    "in_flight",
+				Status:  http.StatusConflict,
+				Message: "approval token target is currently in flight",
+			}
+		}
+		nextUsed := appendUniqueApprovalTarget(rec.UsedTargets, canonTarget)
+		allUsed := true
+		for _, t := range allowedForgeTargets {
+			if !slices.Contains(nextUsed, t) {
+				allUsed = false
+				break
+			}
+		}
+		if allUsed {
+			rec.Status = approvalStatusUsed
+		}
+		rec.UsedAt = consumedAt
+		rec.UsedAction = action
+		rec.UsedTarget = canonTarget
+		rec.UsedTargets = nextUsed
+		return &approvalConsumeResult{
+			Token:         rec.Token,
+			Action:        rec.Action,
+			Target:        canonTarget,
+			PayloadSHA256: rec.PayloadSHA256,
+			SessionID:     rec.SessionID,
+			PaneID:        rec.PaneID,
+			ConsumedAt:    consumedAt,
+		}, nil
+	}
 	rec.Status = approvalStatusUsed
 	rec.UsedAt = consumedAt
 	rec.UsedAction = action
@@ -2001,6 +2585,7 @@ func (sp *Super) approvalStatusForEntry(entryID string) (approvalToken, bool) {
 	cp := *rec
 	cp.Options = append([]string(nil), rec.Options...)
 	cp.ApproveOpts = append([]string(nil), rec.ApproveOpts...)
+	cp.UsedTargets = append([]string(nil), rec.UsedTargets...)
 	return cp, true
 }
 

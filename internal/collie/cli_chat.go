@@ -26,7 +26,7 @@ Fixed ` + "`parseReply`" + ` and verified ` + "`go test ./...`" + ` ($HOME untou
 EOF
 
 Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), compare (Dim|Plan1*[::Sub]|Plan2[|Plan3] + Dim|Val[::Note], 2-3 cols, links 1-3 --opt), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --collie-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
-Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|peer_send|peer_broadcast|plugin:<id>:<verb>) and --approval-target <id> (required --approval-payload-sha256 for peer_broadcast; optional for others); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
+Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|peer_send|peer_broadcast|plugin:<id>:<verb>) and --approval-target <id> (repeatable or ;-separated explicit threads for forge_comment, zero wildcards; required --approval-payload-sha256 for peer_broadcast, optional for others); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
 Follow-up prediction: --suggest "short human reply" shows one optional inline suggestion below an unreplied message (one decided ask written in the human's voice to Tab+Enter verbatim, not an assistant offer or A-or-B fork — use --opt for choices; click or press Tab to fill the composer; plain replies only, ignored with --opt or --check).
 
 Flags:
@@ -67,8 +67,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	sourceHandoff := fs.Bool("source-handoff", false, "hint that --source-url hands off to an external app so temporary browser stub tabs auto-close")
 	copyOpen := fs.Bool("copy-open", false, "show the Copy & open button on this reply (explicit draft mode for external chats)")
 	noCopyOpen := fs.Bool("no-copy-open", false, "legacy compatibility flag; force-hide the Copy & open button (overrides --copy-open)")
-	approvalAction := fs.String("approval-action", "", "optional external write scope bound to this --opt card (feishu_reply | forge_comment | peer_send | plugin:<id>:<verb>)")
-	approvalTarget := fs.String("approval-target", "", "optional target bound to this --opt card approval token")
+	approvalAction := fs.String("approval-action", "", "optional external write scope bound to this --opt card (feishu_reply | forge_comment | peer_send | peer_broadcast | plugin:<id>:<verb>)")
+	var approvalTargets flagList
+	fs.Var(&approvalTargets, "approval-target", "optional target bound to this --opt card approval token (repeatable or ;-separated explicit threads for forge_comment)")
 	approvalPayloadSHA256 := fs.String("approval-payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
 	approvalSession := fs.String("approval-session", "", "optional session_id strictly bound to this --opt card approval token")
 	var approveOpts flagList
@@ -153,15 +154,35 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 		body["copy_open"] = true
 	}
 	aa := strings.TrimSpace(*approvalAction)
+	normAA := ""
 	if aa != "" {
-		if _, ok := normalizeApprovalAction(aa); !ok {
+		var ok bool
+		normAA, ok = normalizeApprovalAction(aa)
+		if !ok {
 			return nil, "", fmt.Errorf("invalid --approval-action %q (supported: %s)", aa, supportedApprovalActionsDesc)
 		}
 		body["approval_action"] = aa
 	}
-	at := strings.TrimSpace(*approvalTarget)
-	if at != "" {
-		body["approval_target"] = at
+	at := ""
+	if len(approvalTargets) > 0 {
+		if aa == "" {
+			return nil, "", fmt.Errorf("--approval-target / --approval-payload-sha256 / --approval-session / --approve-opt require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
+		}
+		if normAA == approvalActionForgeComment {
+			normTarget, _, err := normalizeForgeCommentApprovalTargets("", []string(approvalTargets))
+			if err != nil {
+				return nil, "", err
+			}
+			at = normTarget
+		} else {
+			if len(approvalTargets) > 1 {
+				return nil, "", fmt.Errorf("multiple --approval-target values are only supported for --approval-action %s", approvalActionForgeComment)
+			}
+			at = strings.TrimSpace(approvalTargets[0])
+		}
+		if at != "" {
+			body["approval_target"] = at
+		}
 	}
 	apSHA, ok := normalizeApprovalPayloadSHA256(*approvalPayloadSHA256)
 	if !ok {

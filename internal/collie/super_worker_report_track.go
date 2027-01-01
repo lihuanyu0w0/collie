@@ -11,6 +11,54 @@ import (
 // at most by optional thinking, optional plan checklist closure, and the final
 // assistant reply — never by another substantive tool call, ask, or user turn.
 func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bool {
+	return transcriptHasPostReportWorkWithTurnState(msgs, reportAt, turnAt, false)
+}
+
+// hasCompletedToolBeforeReport reports whether a subsequent non-report,
+// non-exempt tool between turnMsgs[idx] and the closing report already reached
+// a terminal state, proving turnMsgs[idx] is a stale earlier step (e.g. an ACP
+// provider omitting a tool completion update) rather than a live tool running
+// concurrently with `collie report`.
+func hasCompletedToolBeforeReport(turnMsgs []*Message, idx, directReportIdx int, reportMs int64) bool {
+	endIdx := directReportIdx
+	if endIdx < 0 {
+		// Indirect report (wrapper script): stop before the command tool
+		// closest to reportMs so that indirect report itself is not treated as
+		// a completed tool between idx and reportMs.
+		bestIdx := -1
+		bestDist := int64(-1)
+		for j := idx + 1; j < len(turnMsgs); j++ {
+			m := turnMsgs[j]
+			if m == nil || m.Kind != "tool" || m.StartedAt <= 0 || !isCommandTool(m) || isCollieReportTool(m) {
+				continue
+			}
+			if m.StartedAt <= reportMs+postReportToolSkewMs {
+				d := toolDistanceToReportMs(m, reportMs)
+				if bestIdx < 0 || d <= bestDist {
+					bestIdx = j
+					bestDist = d
+				}
+			}
+		}
+		endIdx = bestIdx
+	}
+	if endIdx <= idx+1 {
+		return false
+	}
+	for j := idx + 1; j < endIdx; j++ {
+		later := turnMsgs[j]
+		if later == nil || later.Kind != "tool" || isPostReportExemptTool(later) || isCollieReportTool(later) {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(later.Status))
+		if st == "done" || st == "error" || st == "failed" || st == "interrupted" || st == "canceled" || st == "cancelled" || later.DurationMs > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func transcriptHasPostReportWorkWithTurnState(msgs []*Message, reportAt, turnAt time.Time, turnEnded bool) bool {
 	if len(msgs) == 0 || reportAt.IsZero() {
 		return false
 	}
@@ -113,7 +161,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				}
 				continue
 			}
-			if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+			if m.StartedAt >= reportMs || (!m.settledAtTurnEnd && m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
 				passedReport = true
 			}
 			afterDirectReport := directReportIdx >= 0 && i > directReportIdx && m.StartedAt >= turnMsgs[directReportIdx].StartedAt
@@ -133,12 +181,20 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				// Any non-plan tool started at/before reportAt (+ skew) that kept
 				// running past reportAt + postReportLongToolMs (e.g. a compound
 				// `collie report "phase 1" && ./build.sh` or sibling parallel tool),
-				// or is still running without a recorded duration.
-				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+				// excluding synthetic DurationMs backfilled at ACP turn_end.
+				if !m.settledAtTurnEnd && m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
 					return true
 				}
-				if m.Status == "running" && m.DurationMs == 0 && !isCollieReportTool(m) {
-					return true
+				// A still-running (DurationMs==0) tool only counts as post-report
+				// work while the turn has not cleanly ended AND the tool is at/after
+				// reportMs, after directReportIdx, or within the concurrent report
+				// window without an intervening completed step (preventing stale
+				// pre-report ACP tool shadows from false-triggering).
+				if !turnEnded && m.Status == "running" && m.DurationMs == 0 && !isCollieReportTool(m) {
+					if passedReport || (directReportIdx >= 0 && i > directReportIdx) ||
+						(m.StartedAt >= reportMs-postReportLongToolMs && !hasCompletedToolBeforeReport(turnMsgs, i, directReportIdx, reportMs)) {
+						return true
+					}
 				}
 				// After a confirmed direct `collie report` near reportMs, only a tool
 				// strictly started after reportTool (+ parallel batch skew, and after

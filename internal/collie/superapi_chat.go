@@ -622,6 +622,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		NoCopyOpen            bool     `json:"no_copy_open"`
 		ApprovalAction        string   `json:"approval_action"`
 		ApprovalTarget        string   `json:"approval_target"`
+		ApprovalTargets       []string `json:"approval_targets"`
 		ApprovalPayloadSHA256 string   `json:"approval_payload_sha256"`
 		ApprovalSession       string   `json:"approval_session"`
 		SessionID             string   `json:"session_id"`
@@ -668,7 +669,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	supersedes := cleanEntryIDList(body.Supersedes)
-	scope, err := normalizeApprovalScope(body.ApprovalAction, body.ApprovalTarget, body.ApprovalPayloadSHA256, body.ApprovalOptions, opts)
+	scope, err := normalizeApprovalScopeWithTargets(body.ApprovalAction, body.ApprovalTarget, body.ApprovalTargets, body.ApprovalPayloadSHA256, body.ApprovalOptions, opts)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return

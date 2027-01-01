@@ -592,7 +592,11 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 	}
 	payloadSHA := sha256HexString(commentBody)
 	preTarget := strings.TrimSpace(req.Thread)
-	if preTarget == "" && strings.TrimSpace(req.Repo) != "" && req.Number > 0 {
+	if preTarget != "" {
+		if prov, trRepo, trNum, ok := parseForgeThread(preTarget); ok {
+			preTarget = fmt.Sprintf("%s:%s#%d", prov, trRepo, trNum)
+		}
+	} else if strings.TrimSpace(req.Repo) != "" && req.Number > 0 {
 		preTarget = fmt.Sprintf("%s:%s#%d", kind, normalizeForgeRepo(req.Repo), req.Number)
 	}
 	if err := s.sup.validateApprovalTokenWithContext(token, approvalActionForgeComment, preTarget, payloadSHA, actx); err != nil {

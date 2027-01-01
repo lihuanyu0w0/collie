@@ -358,6 +358,19 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 					Value string `json:"value"`
 				}{Kind: "id", Value: w.Session}
 			}
+			authOpts := sp.workerAuthDetectOptions(w)
+			sp.mu.Lock()
+			retrySentAt := sp.workerRetrySentAt[w.Name]
+			reportDone := false
+			if sp.st != nil {
+				if liveW := sp.st.Workers[w.Name]; liveW != nil {
+					reportDone = sp.workerReportDoneActiveLocked(liveW)
+				}
+			}
+			if !reportDone {
+				reportDone = sp.workerReportDoneActiveLocked(w)
+			}
+			sp.mu.Unlock()
 			readLocal := func() workerTurnOutcome {
 				tr := sp.lockWorkerTranscript(*w, w.PaneID, info.Agent)
 				defer sp.transcriptsMu.Unlock()
@@ -366,16 +379,19 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				}
 				tr.update()
 				msgs := tr.view()
-				worked := !reportAt.IsZero() && transcriptHasPostReportWork(msgs, reportAt, turnAt)
+				turnEnded := tr.turnEndClean && tr.turnEndUserCount == tr.userCount && (tr.userCount > 0 || tr.sawExplicitTurnEnd)
+				worked := !reportAt.IsZero() && transcriptHasPostReportWorkWithTurnState(msgs, reportAt, turnAt, turnEnded)
+				cleanLocal := workerTranscriptTailIsClean(msgs, base, turnAt, retrySentAt, reportAt, reportDone, worked, authOpts)
 				act := selectTurnActivityAfterBaseline(msgs, tr, base)
 				txt, tid, sat, bgReply, errReply, ok := selectAssistantAfterBaselineWithMeta(msgs, base)
 				if ok && bgReply && !errReply {
 					act.bgReplyOnly = true
 				}
 				res := workerTurnOutcome{
-					hasTranscript:      true,
-					txPostReportWorked: worked,
-					activity:           act,
+					hasTranscript:        true,
+					cleanLocalTranscript: cleanLocal,
+					txPostReportWorked:   worked,
+					activity:             act,
 				}
 				if ok {
 					res.summary = clipWorkerTurnSummary(txt, w.Name, bin, tr.path)
