@@ -13,10 +13,9 @@ func TestTopbarOverflowWheelAndDragFixContracts(t *testing.T) {
 	css := string(AppCSS())
 	js := string(AppJS())
 
-	// 1. Conventional desktop flex shrink, opaque drag pill (incl. dark liquid-glass), & sleek inset ::after drop bar (no lollipop ::before).
+	// 1. Zero-truncation desktop flex-none pill, opaque drag pill (incl. dark liquid-glass), & sleek inset ::after drop bar (no lollipop ::before).
 	for _, want := range []string{
-		".tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }",
-		"min-width: 88px;",
+		".tc-pin-item { flex: none; min-width: 0; max-width: none; }",
 		".tc-pin-item.is-drag-shift {",
 		".tc-pin-item.is-dragging,\n#v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {",
 		"position: relative; z-index: 5; background: var(--bg-2); color: var(--fg); opacity: 1; pointer-events: none; transition: none;",

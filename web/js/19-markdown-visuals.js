@@ -1058,7 +1058,7 @@
       if (sHtml) return sHtml;
     }
     if (fenceTag === "compare" && raw.trim()) {
-      const cHtml = renderCompareBlock(raw, inlineFn);
+      const cHtml = renderCompareBlock(raw, inlineFn, opts?.compareOpt || null);
       if (cHtml) return cHtml;
     }
     if (fenceTag === "mermaid" && raw.trim()) {
@@ -1088,6 +1088,7 @@
     const out = [];
     let listContentIndent = 0;
     let detailsDepth = 0;
+    let cmpSeen = 0;
     const rawDetOpenRe = /^\s*<details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open)?)?)?\s*>/i;
     const rawDetCloseRe = /^\s*<\/details>\s*$/i;
     const rawDetInlineRe = /^\s*<details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open)?)?)?\s*>[\s\S]*<\/details>\s*$/i;
@@ -1118,8 +1119,17 @@
             out.push(line);
             continue;
           }
-          const fenceOpts = (untrustedBasic || (opts?.streaming && isOpenFence))
-            ? { untrustedBasic, streamingOpen: !!(opts?.streaming && isOpenFence) }
+          const fenceTag = String(info || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
+          let cmpOptForFence = null;
+          if (!untrustedBasic && !(opts?.streaming && isOpenFence) && fenceTag === "compare" && opts?.compareOpt) {
+            const parsedCmp = typeof parseCompareBlock === "function" ? parseCompareBlock(bodyLines.join("\n")) : null;
+            if (parsedCmp) {
+              cmpSeen++;
+              cmpOptForFence = { ...opts.compareOpt, blockIdx: cmpSeen };
+            }
+          }
+          const fenceOpts = (untrustedBasic || (opts?.streaming && isOpenFence) || cmpOptForFence)
+            ? { untrustedBasic, streamingOpen: !!(opts?.streaming && isOpenFence), ...(cmpOptForFence ? { compareOpt: cmpOptForFence } : {}) }
             : null;
           blocks.push(renderFencedBlock(info, bodyLines.join("\n"), inlineFn, fenceOpts));
           out.push(`${indentStr}\u0000${blocks.length - 1}\u0000`);

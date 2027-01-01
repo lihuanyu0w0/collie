@@ -145,9 +145,8 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-pin-dot {",
 			"width: 5px;",
 			"height: 5px;",
-			".tc-pin-dot.is-running { background: var(--sem-ok-dot); }",
 			".tc-pin-dot.is-attn { background: var(--sem-warn-dot); }",
-			".tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }",
+			".tc-pin-dot.is-running, .tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }",
 			".tc-head-acts {",
 			"#v-collie .d-head-acts > .tc-head-acts { order: -1; }",
 			"@media (min-width: 761px) and (hover: hover) and (pointer: fine)",
@@ -720,11 +719,12 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider exists between anchors and pinned topics");
   assert.equal(tcMainSep.classList.contains("is-muted"), false, "trayless soft-pill divider stays calmly visible without flickering");
 
-  // Active-only dots: running (green), attn (amber), idle (NO dot element at all!)
+  // Attention-only dots: attn (amber), running & idle omit dot completely (0px footprint)
   const dot0 = pinBtns()[0].querySelector(".tc-pin-dot");
   const dot1 = pinBtns()[1].querySelector(".tc-pin-dot");
   const dot2 = pinBtns()[2].querySelector(".tc-pin-dot");
-  assert.equal(dot0?.className, "tc-pin-dot is-running", "running worker topic must show 5px running dot");
+  assert.equal(dot0, null, "running worker topic must omit routine green dot in topbar");
+  assert.equal(pinBtns()[0].dataset.tcStatus, "running", "running worker topic preserves data-tc-status metadata");
   assert.equal(dot1?.className, "tc-pin-dot is-attn", "pending decision topic must show 5px attn dot");
   assert.equal(dot2, null, "idle topic must omit status dot completely (0px footprint)");
 
@@ -761,11 +761,12 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(tsbActRename.textContent, "重命名话题");
   assert.equal(tsbActClose.textContent, "结束话题");
 
-  // Clicking 1st topic keeps divider calmly visible and preserves 5px running dot
+  // Clicking 1st topic keeps divider calmly visible without routine green dot
   pinBtns()[0].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e10");
   assert.equal(tcMainSep.hidden, false, "divider stays visible when 1st topic is selected");
-  assert.equal(pinBtns()[0].querySelector(".tc-pin-dot")?.className, "tc-pin-dot is-running", "active running topic preserves 5px running dot");
+  assert.equal(pinBtns()[0].querySelector(".tc-pin-dot"), null, "active running topic omits routine green dot in topbar");
+  assert.equal(pinBtns()[0].dataset.tcStatus, "running", "active running topic keeps running status metadata");
 
   // Clicking already-selected topic stays calmly on that topic
   pinBtns()[0].dispatchEvent({ type: "click" });

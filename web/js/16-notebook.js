@@ -1313,6 +1313,7 @@
     notesOpen = wantOpen;
     if (wasNotesLeft !== notesLeft) col.classList.toggle("notes-left", notesLeft);
     if (hadNotes !== keepSlot) col.classList.toggle("has-notes", keepSlot);
+    if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics(true);
     if (dropdownNotes) {
       if (wantOpen) positionNotesDropdown();
     } else {

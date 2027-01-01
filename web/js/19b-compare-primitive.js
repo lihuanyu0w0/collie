@@ -1,4 +1,4 @@
-  // ───────────────────────────── frameless compare primitive + --opt linkage
+  // ───────────────────────────── frameless compare primitive + direct column --opt
   function splitComparePipeRow(rawLine) {
     const line = String(rawLine || "").trim();
     if (!line || !line.includes("|")) return null;
@@ -140,22 +140,44 @@
     return { dimHeader, plans, rows };
   }
 
-  function renderCompareBlock(raw, inlineFn = null) {
+  function renderCompareBlock(raw, inlineFn = null, cmpOpt = null) {
     const parsed = parseCompareBlock(raw);
     if (!parsed) return "";
     const fmt = (s) => (typeof inlineFn === "function" ? inlineFn(esc(s)) : esc(s));
+    const fmtBtn = (s) => fmt(s).replace(/<\/?(?:a|button)\b[^>]*>/gi, "");
     const colCount = parsed.plans.length;
     const rowTracks = parsed.rows.length + 1;
+    const bound = !!(
+      cmpOpt && cmpOpt.entryId && Array.isArray(cmpOpt.options) && cmpOpt.options.length >= colCount
+      && (cmpOpt.blockIdx === undefined || cmpOpt.lastBlockIdx === undefined || cmpOpt.blockIdx === cmpOpt.lastBlockIdx)
+    );
+    const mode = bound ? (cmpOpt.mode || "active") : "readonly";
+    const isInteractive = bound && (mode === "active" || mode === "receded");
+    const isSettled = bound && mode === "settled";
+    const pickedIdx = isSettled && Number.isInteger(cmpOpt.pickedIdx) && cmpOpt.pickedIdx >= 1 && cmpOpt.pickedIdx <= colCount
+      ? cmpOpt.pickedIdx
+      : 0;
+    const hasAnyRec = parsed.plans.some((p) => p.recommended);
     const recLabel = tx("md.compareRec", "推荐");
     const dimHeadHtml = `<div class="md-cmp-dim-head">${parsed.dimHeader ? fmt(parsed.dimHeader) : ""}</div>`;
     const dimLabelsHtml = parsed.rows.map((r) => `<div class="md-cmp-dim-lbl">${fmt(r.label)}</div>`).join("");
     const dimColHtml = `<div class="md-cmp-dim-col" aria-hidden="true">${dimHeadHtml}${dimLabelsHtml}</div>`;
     const planColsHtml = parsed.plans.map((p, idx) => {
       const num = idx + 1;
-      const aria = p.recommended
-        ? tx("md.compareOptionRecAria", "方案 {n}：{name}（推荐）", { n: num, name: p.name })
-        : tx("md.compareOptionAria", "方案 {n}：{name}", { n: num, name: p.name });
-      const recTagHtml = p.recommended ? `<span class="md-cmp-rec">${esc(recLabel)}</span>` : "";
+      const isSelected = pickedIdx === num;
+      const optVal = bound ? String(cmpOpt.options[idx] || "") : "";
+      const aria = isSelected
+        ? tx("md.compareOptionSelectedAria", "方案 {n}：{name}（已选）", { n: num, name: p.name })
+        : (p.recommended
+          ? tx("md.compareOptionRecAria", "方案 {n}：{name}（推荐）", { n: num, name: p.name })
+          : tx("md.compareOptionAria", "方案 {n}：{name}", { n: num, name: p.name }));
+      const eyebrowHtml = hasAnyRec
+        ? (p.recommended ? `<div class="md-cmp-eyebrow">${esc(recLabel)}</div>` : `<div class="md-cmp-eyebrow" aria-hidden="true"></div>`)
+        : "";
+      const titleNode = isInteractive
+        ? `<button type="button" class="md-cmp-hit" data-opt="${esc(optVal)}" data-entry="${esc(cmpOpt.entryId)}" data-cmp-idx="${num}" aria-label="${esc(aria)}" aria-pressed="false">${fmtBtn(p.name)}</button>`
+        : `<span class="md-cmp-title">${fmt(p.name)}</span>`;
+      const keyWrapHtml = `<span class="md-cmp-key-wrap" aria-hidden="true">${isInteractive ? `<span class="md-cmp-hover-cue">↵</span>` : ""}<span class="md-cmp-key">${num}</span>${isSelected ? `<svg class="md-cmp-sel-check" viewBox="0 0 16 16"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>` : ""}</span>`;
       const subHtml = p.sub ? `<div class="md-cmp-sub">${fmt(p.sub)}</div>` : "";
       const cellsHtml = parsed.rows.map((r) => {
         const cell = r.cells[idx];
@@ -164,16 +186,20 @@
         const noteHtml = cell.note ? `<span class="md-cmp-note">${fmt(cell.note)}</span>` : "";
         return `<div class="md-cmp-cell"${toneAttr}><span class="md-cmp-cell-k">${fmt(r.label)}</span><span class="${valCls}">${fmt(cell.value)}</span>${noteHtml}</div>`;
       }).join("");
-      return `<div class="md-cmp-col${p.recommended ? " is-rec" : ""}" role="group" aria-label="${esc(aria)}" data-cmp-idx="${num}"><div class="md-cmp-head"><div class="md-cmp-head-row"><span class="md-cmp-id"><span class="md-cmp-num" aria-hidden="true">${num}</span><span class="md-cmp-name">${fmt(p.name)}</span></span>${recTagHtml}</div>${subHtml}</div>${cellsHtml}</div>`;
+      const colCls = `md-cmp-col${p.recommended ? " is-rec" : ""}${isInteractive ? " is-clickable" : ""}${isSelected ? " is-selected" : ""}`;
+      return `<div class="${colCls}" role="group" aria-label="${esc(aria)}" data-cmp-idx="${num}"><div class="md-cmp-head">${eyebrowHtml}<div class="md-cmp-title-row">${titleNode}${keyWrapHtml}</div>${subHtml}</div>${cellsHtml}</div>`;
     }).join("");
-    return `<div class="md-compare" role="region" aria-label="${esc(tx("md.compareAria", "方案对照"))}" data-cols="${colCount}" style="--cmp-cols:${colCount};--cmp-rows:${rowTracks}"><div class="md-cmp-grid">${dimColHtml}${planColsHtml}</div></div>`;
+    const wrapCls = `md-compare${bound ? " is-compare-opt" : ""}${isInteractive ? " is-interactive" : ""}${mode === "receded" ? " is-receded" : ""}${isSettled ? " is-settled" : ""}${pickedIdx > 0 ? " has-picked" : ""}`;
+    const entryAttr = bound ? ` data-cmp-entry="${esc(cmpOpt.entryId)}"` : "";
+    return `<div class="${wrapCls}" role="region" aria-label="${esc(tx("md.compareAria", "方案对照"))}" data-cols="${colCount}"${entryAttr} style="--cmp-cols:${colCount};--cmp-rows:${rowTracks}"><div class="md-cmp-grid">${dimColHtml}${planColsHtml}</div></div>`;
   }
 
-  function countComparePlansInText(src) {
+  function countComparePlansMetaInText(src) {
     const text = String(src || "");
-    if (!text || !text.toLowerCase().includes("compare")) return 0;
+    if (!text || !text.toLowerCase().includes("compare")) return { plans: 0, blocks: 0 };
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    let count = 0;
+    let plans = 0;
+    let blocks = 0;
     let listContentIndent = 0;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -185,9 +211,15 @@
         const info = m[3];
         const allowedIndent = listContentIndent > 0 ? listContentIndent + 3 : 3;
         if (indent <= allowedIndent && !(fenceCh === "`" && info.includes("`"))) {
-          const j = typeof scanFencedBlockEnd === "function"
-            ? scanFencedBlockEnd(lines, i, indent, fenceCh, fenceLen, info, false)
-            : lines.length;
+          let j = lines.length;
+          if (typeof scanFencedBlockEnd === "function") {
+            j = scanFencedBlockEnd(lines, i, indent, fenceCh, fenceLen, info, false);
+          } else {
+            const closeRe = new RegExp(`^[ \\t]*${fenceCh === "~" ? "~" : "`"}{${fenceLen},}[ \\t]*$`);
+            for (let k = i + 1; k < lines.length; k++) {
+              if (closeRe.test(lines[k])) { j = k; break; }
+            }
+          }
           const tag = String(info || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
           if (tag === "compare") {
             const bodyLines = [];
@@ -195,7 +227,10 @@
               bodyLines.push(typeof stripMdIndent === "function" ? stripMdIndent(lines[k], indent) : lines[k]);
             }
             const parsed = parseCompareBlock(bodyLines.join("\n"));
-            if (parsed) count = parsed.plans.length;
+            if (parsed) {
+              blocks++;
+              plans = parsed.plans.length;
+            }
           }
           i = j;
           continue;
@@ -207,68 +242,9 @@
         else if (line.trim() && (typeof measureMdIndent === "function" ? measureMdIndent((line.match(/^[ \t]*/) || [""])[0]) : 0) === 0) listContentIndent = 0;
       }
     }
-    return count;
+    return { plans, blocks };
   }
 
-  function setCompareLinkedHover(msgEl, idx) {
-    if (!msgEl || typeof msgEl.querySelectorAll !== "function") return;
-    const active = idx === "1" || idx === "2" || idx === "3" ? idx : "";
-    const targets = msgEl.querySelectorAll(".md-cmp-col[data-cmp-idx], .reply-opt[data-cmp-idx]");
-    for (let i = 0; i < targets.length; i++) {
-      const node = targets[i];
-      const hit = !!(active && (node.dataset?.cmpIdx || node.getAttribute?.("data-cmp-idx")) === active);
-      node.classList?.toggle?.("is-linked-hover", hit);
-    }
+  function countComparePlansInText(src) {
+    return countComparePlansMetaInText(src).plans;
   }
-
-  function bindCompareOptLinkage() {
-    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
-    if (document._collieCompareBound) return;
-    document._collieCompareBound = true;
-    const LINK_SEL = ".md-cmp-col[data-cmp-idx], .reply-opt[data-cmp-idx]";
-    document.addEventListener("pointerover", (ev) => {
-      if (ev.pointerType === "touch") return;
-      const el = ev.target?.closest?.(LINK_SEL);
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl || !msgEl.querySelector?.(".md-compare")) return;
-      setCompareLinkedHover(msgEl, el.dataset?.cmpIdx || el.getAttribute?.("data-cmp-idx") || "");
-    });
-    document.addEventListener("pointerout", (ev) => {
-      if (ev.pointerType === "touch") return;
-      const el = ev.target?.closest?.(LINK_SEL);
-      if (!el) return;
-      if (ev.relatedTarget && typeof el.contains === "function" && el.contains(ev.relatedTarget)) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl) return;
-      const next = ev.relatedTarget?.closest?.(LINK_SEL);
-      if (next && next.closest?.(".msg") === msgEl) {
-        setCompareLinkedHover(msgEl, next.dataset?.cmpIdx || next.getAttribute?.("data-cmp-idx") || "");
-        return;
-      }
-      setCompareLinkedHover(msgEl, "");
-    });
-    document.addEventListener("focusin", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl || !msgEl.querySelector?.(".md-compare")) return;
-      setCompareLinkedHover(msgEl, el.dataset?.cmpIdx || el.getAttribute?.("data-cmp-idx") || "");
-    });
-    document.addEventListener("focusout", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl) return;
-      const next = ev.relatedTarget?.closest?.(".reply-opt[data-cmp-idx]");
-      if (next && next.closest?.(".msg") === msgEl) return;
-      setCompareLinkedHover(msgEl, "");
-    });
-    document.addEventListener("click", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (msgEl) setCompareLinkedHover(msgEl, "");
-    });
-  }
-  bindCompareOptLinkage();

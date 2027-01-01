@@ -187,7 +187,9 @@
   -webkit-tap-highlight-color: transparent;
   transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 160ms var(--glass-ease-press);
 }
-.tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }
+.tc-pin-item { flex: none; min-width: 0; max-width: none; }
+.tc-pin-item.is-fit-single { max-width: var(--tc-fit-single-max, 100%); }
+.tc-pin-item[data-tc-fit-hide="1"] { display: none; }
 @media (hover: hover) {
   .tc-seg-item:not(.is-selected):hover {
     background: var(--tc-hover-bg);
@@ -264,7 +266,7 @@
 
 /* Restrained visual cue for the single persistent recent-unpinned slot (left hairline separator + subtle clock icon, zero dashed border) */
 .tc-pin-item.is-recent {
-  min-width: 88px;
+  min-width: 0;
   padding: 0 10px;
   border: none;
   color: var(--fg-2);
@@ -300,7 +302,7 @@
 }
 .tc-pin-item.is-recent:is(.is-selected, :hover) .tc-recent-ico { opacity: .82; }
 
-/* Active-only 5px status micro-dots (idle topics omit dot completely with 0px footprint) */
+/* Attention-only 5px status micro-dot (running & idle topics omit dot completely with 0px footprint) */
 .tc-pin-dot {
   width: 5px;
   height: 5px;
@@ -308,9 +310,8 @@
   flex: none;
   transition: background-color 160ms ease;
 }
-.tc-pin-dot.is-running { background: var(--sem-ok-dot); }
 .tc-pin-dot.is-attn { background: var(--sem-warn-dot); }
-.tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }
+.tc-pin-dot.is-running, .tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }
 
 /* Native pointer drag-to-reorder visuals (desktop mouse only; sleek inset drop bar via ::after) */
 html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
@@ -332,8 +333,8 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 
 /* Inline rename capsule (isomorphic with .tc-seg-item pill; mounts in-place at target slot inside #tc-track) */
 .tsb-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--topic-dot, var(--topic-dot-0)); transition: background-color 160ms ease; }
-.tsb-rename-form[data-tsb-status="running"] .tsb-dot { width: 5px; height: 5px; background: var(--sem-ok-dot); }
 .tsb-rename-form[data-tsb-status="attn"] .tsb-dot { width: 5px; height: 5px; background: var(--sem-warn-dot); }
+.tsb-rename-form[data-tsb-status="running"] .tsb-dot,
 .tsb-rename-form[data-tsb-status="idle"] .tsb-dot { display: none; }
 .tsb-more-item, .topic-slice-retry {
   border: 0; background: transparent; cursor: pointer; touch-action: manipulation;
@@ -484,9 +485,8 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   }
 }
 
-/* Compact desktop & tablet landscape: tighten per-item cap while retaining internal horizontal scroll + edge fade */
+/* Compact desktop & tablet landscape: tighten horizontal padding while keeping full untruncated fitted topics */
 @container collie-top (inline-size <= 840px) {
-  .tc-pin-item { min-width: 84px; max-width: 120px; }
   .tc-seg-item { padding: 0 9px; }
   .tc-pin-item.is-recent { padding: 0 8px; }
   .tsb-rename-form { padding: 0 9px; max-width: min(220px, 100%); }

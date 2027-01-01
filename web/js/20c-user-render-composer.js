@@ -45,7 +45,7 @@
     }
     return set;
   }
-  function renderCollieBody(t, files = null, peerNote = false) {
+  function renderCollieBody(t, files = null, peerNote = false, compareOpt = null) {
     if (peerNote) {
       const clean = String(t ?? "").replace(
         /^(\*\*[^\n]+\*\*\s*发来(?:协查|协助|交接|知会|回信|回执))（#[^）\n]+）\s*·\s*(\*仅留便签)/,
@@ -54,7 +54,12 @@
       return md(clean);
     }
     const excludePathImages = explicitImagePathSet(files);
-    return md(t, excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true });
+    const mdOpts = excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true };
+    if (compareOpt) {
+      mdOpts.compareOpt = compareOpt;
+      mdOpts.noCache = true;
+    }
+    return md(t, mdOpts);
   }
   // Markdown as one plain line, for quotes: no marks, list dashes or breaks.
   function plainLine(t) {

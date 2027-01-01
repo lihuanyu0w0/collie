@@ -1673,7 +1673,7 @@
     if (e.target.closest("#v-collie .msg-acts button")) return;
     if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
-    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re, .msg-report-workers")) return;
+    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re, .msg-report-workers, .md-compare")) return;
     if (!m && !_msgShowTimeOpen) return;
     const openMsgs = _msgShowTimeOpen ? [...document.querySelectorAll("#v-collie .msg.show-time")] : [];
     if (!m && !openMsgs.length) { _msgShowTimeOpen = false; return; }

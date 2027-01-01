@@ -774,10 +774,11 @@ function makeHarness(initialLS = {}) {
     assert.equal(H.T.state().recentRoot, "e60", "background SSE new message/worker/timer in other unpinned topics MUST NOT hijack recent slot");
     assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "依赖升级"]);
 
-    // Live status update on the recent slot topic itself updates its dot cleanly while keeping clock icon
+    // Live status update on the recent slot topic keeps clock icon and omits routine green running dot
     H.T.pushSSE({ topics: noisyTopics.map((t) => (t.root_id === "e60" ? { ...t, router_busy: true } : t)) });
-    assert.equal(H.pinBtns()[4].querySelector(".tc-pin-dot")?.className, "tc-pin-dot is-running");
-    assert.ok(H.pinBtns()[4].querySelector(".tc-recent-ico"), "status dot keeps recent clock icon");
+    assert.equal(H.pinBtns()[4].dataset.tcStatus, "running", "recent slot preserves running status metadata");
+    assert.equal(H.pinBtns()[4].querySelector(".tc-pin-dot"), null, "recent slot omits routine green running dot in topbar");
+    assert.ok(H.pinBtns()[4].querySelector(".tc-recent-ico"), "status update keeps recent clock icon");
 
     // ── 3. Drag-and-drop strictly excludes recent slot; pinned drag stays before divider & recent slot ──
     const r0 = H.pinBtns()[0].getBoundingClientRect();

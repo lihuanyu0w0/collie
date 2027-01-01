@@ -15184,6 +15184,8 @@
     if (sig !== chpSig) {
       chpSig = sig;
       dot.className = "dot sm " + dotCls;
+      const dotSlot = dot.parentElement?.classList?.contains?.("chp-dot-slot") ? dot.parentElement : null;
+      if (dotSlot) dotSlot.hidden = dotCls === "online" || dotCls === "running";
       human.textContent = barText;
       human.classList.toggle("is-active", !!st.active);
       if (engEl) {
@@ -19408,6 +19410,14 @@
         wantDelHidden ? oDel.setAttribute?.("hidden", "") : oDel.removeAttribute?.("hidden");
       }
     }
+    const oHint = oldOpts.querySelector?.(".cmp-pick-hint"), nHint = newOpts.querySelector?.(".cmp-pick-hint");
+    if (oHint && nHint) {
+      const wantHintHidden = !!nHint.hidden;
+      if (oHint.hidden !== wantHintHidden) {
+        oHint.hidden = wantHintHidden;
+        wantHintHidden ? oHint.setAttribute?.("hidden", "") : oHint.removeAttribute?.("hidden");
+      }
+    }
     const oDis = oldOpts.querySelector?.("[data-dismiss]"), nDis = newOpts.querySelector?.("[data-dismiss]");
     if (!!oDis !== !!nDis) return null;
     if (oDis && oDis.hidden !== !!nDis.hidden) {
@@ -20663,6 +20673,37 @@
     const multi = lines.length > 1 || maxUnits * 13 > 230;
     return { width: INLINE_PILL_FIXED_W, multi };
   }
+  function resolveCompareOptState(e, idx, allEntries, pendIds = null) {
+    if (!e || e.role !== "collie" || !e.id) return null;
+    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return null;
+    const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
+    if (!optList.length) return null;
+    const meta = typeof countComparePlansMetaInText === "function"
+      ? countComparePlansMetaInText(e.text)
+      : { plans: typeof countComparePlansInText === "function" ? countComparePlansInText(e.text) : 0, blocks: 1 };
+    if (meta.plans < 2 || optList.length < meta.plans) return null;
+    const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
+    const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
+      && e.pick?.state === "receded";
+    if (isPending || isReceded) {
+      const mode = isPending ? "active" : "receded";
+      const sig = `${mode}|${meta.plans}|${meta.blocks}|${optList.slice(0, meta.plans).join("\x1e")}`;
+      return { entryId: e.id, options: optList, plans: meta.plans, lastBlockIdx: meta.blocks, mode, pickedIdx: 0, sig };
+    }
+    const res = resolveDecisionInfo(e, idx, allEntries);
+    let pickedIdx = 0;
+    if (res && res.state !== "dismissed" && res.state !== "superseded" && res.state !== "custom" && res.text) {
+      const boundOpts = optList.slice(0, meta.plans);
+      let mi = boundOpts.findIndex((o) => o === res.text);
+      if (mi < 0) {
+        const want = String(res.text).trim().toLowerCase();
+        mi = boundOpts.findIndex((o) => String(o).trim().toLowerCase() === want);
+      }
+      if (mi >= 0) pickedIdx = mi + 1;
+    }
+    const sig = `settled|${pickedIdx}|${meta.plans}|${meta.blocks}|${optList.slice(0, meta.plans).join("\x1e")}`;
+    return { entryId: e.id, options: optList, plans: meta.plans, lastBlockIdx: meta.blocks, mode: "settled", pickedIdx, sig };
+  }
   function replyOptsSig(e, idx, allEntries, pendIds = null, opts = null) {
     if (!e || e.role !== "collie" || !e.id) return "";
     const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
@@ -20683,7 +20724,8 @@
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
         const cmpPlans = isSwitchCard ? 0 : countComparePlansInText(e.text);
-        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}` : ""}`;
+        const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
+        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}:${isCompareBound ? 1 : 0}` : ""}`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {
@@ -20740,11 +20782,14 @@
           ? `<button type="button" class="reply-more-btn reply-dismiss-btn" data-dismiss="${esc(e.id)}"${inlineOpen ? " hidden" : ""} title="${esc(tx("collie.markHandled", "标为已处理"))}" aria-label="${esc(tx("collie.markHandled", "标为已处理"))}">${esc(tx("collie.receiptDismissedVal", "暂不处理"))}</button>`
           : "";
         const cmpPlans = countComparePlansInText(e.text);
-        return `<div class="decision-wrap${recCls}${inlineOpen ? " is-inline-open" : ""}" data-decision="${esc(e.id)}"><div class="reply-opts${recCls}" data-entry="${esc(e.id)}">${optList.map((o, i) => {
-          const cmpIdx = cmpPlans > 0 && i < cmpPlans ? i + 1 : 0;
-          const badgeHtml = cmpIdx ? `<span class="cmp-opt-badge" aria-hidden="true"><span class="cmp-opt-dot"></span><span class="cmp-opt-num">${cmpIdx}</span></span>` : "";
-          return `<button type="button" class="reply-opt" data-opt="${esc(o)}"${cmpIdx ? ` data-cmp-idx="${cmpIdx}"` : ""}>${badgeHtml}<span class="reply-opt-txt">${esc(o)}</span></button>`;
-        }).join("")}<div class="reply-opts-aux"><button type="button" class="reply-more-btn${isMobileTarget ? " is-active-target" : ""}" data-toggle-inline="${esc(e.id)}" aria-expanded="${inlineOpen || isMobileTarget ? "true" : "false"}"${inlineOpen ? " hidden" : ""}>${ICON_EDIT_MINI}<span>${esc(tx("collie.addNote", "补充一句"))}</span>${hasDraft ? `<span class="draft-dot" aria-label="${esc(tx("collie.hasDraft", "有草稿"))}"></span>` : ""}</button><form class="reply-inline${pill.multi ? " is-multiline" : ""}${savedFiles.length ? " has-files" : ""}" data-inline-box="${esc(e.id)}"${inlineOpen ? "" : " hidden"}><label for="${esc(taId)}" class="visually-hidden">${esc(tx("collie.addNote", "补充一句"))}</label><div class="ri-files"${savedFiles.length ? "" : " hidden"}>${filesHtml}</div><div class="ri-row"><div class="ri-ta-wrap" data-replicated-value="${esc(savedDraft)}"><textarea id="${esc(taId)}" class="ri-ta" data-inline-input="${esc(e.id)}" rows="1" placeholder="${esc(tx("collie.addNotePlaceholder", "补充一句…"))}" enterkeyhint="send">${esc(savedDraft)}</textarea></div><div class="ri-acts"><button type="button" class="reply-inline-attach" data-inline-attach="${esc(e.id)}" title="${esc(tx("common.attach", "添加图片或文件"))}" aria-label="${esc(tx("common.attach", "添加图片或文件"))}">${ICON_PLUS_MINI}</button><button type="submit" class="reply-inline-send" data-inline-send="${esc(e.id)}" title="${esc(tx("common.sendEnter", "发送 (Enter)"))}" aria-label="${esc(tx("common.send", "发送"))}"${canSend ? "" : " disabled"}>${ICON_SEND_UP}</button></div></div></form>${delegateHtml}${dismissHtml}</div></div></div>`;
+        const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
+        const visibleOpts = isCompareBound ? optList.slice(cmpPlans) : optList;
+        const optsHtml = visibleOpts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}"><span class="reply-opt-txt">${esc(o)}</span></button>`).join("");
+        const cmpHintHtml = isCompareBound
+          ? `<span class="cmp-pick-hint"${inlineOpen ? " hidden" : ""}>${esc(tx("md.comparePickHint", "点选任意列拍板"))}</span>`
+          : "";
+        const cmpBoundCls = isCompareBound ? " is-compare-bound" : "";
+        return `<div class="decision-wrap${cmpBoundCls}${recCls}${inlineOpen ? " is-inline-open" : ""}" data-decision="${esc(e.id)}"><div class="reply-opts${cmpBoundCls}${recCls}" data-entry="${esc(e.id)}">${optsHtml}<div class="reply-opts-aux">${cmpHintHtml}<button type="button" class="reply-more-btn${isMobileTarget ? " is-active-target" : ""}" data-toggle-inline="${esc(e.id)}" aria-expanded="${inlineOpen || isMobileTarget ? "true" : "false"}"${inlineOpen ? " hidden" : ""}>${ICON_EDIT_MINI}<span>${esc(tx("collie.addNote", "补充一句"))}</span>${hasDraft ? `<span class="draft-dot" aria-label="${esc(tx("collie.hasDraft", "有草稿"))}"></span>` : ""}</button><form class="reply-inline${pill.multi ? " is-multiline" : ""}${savedFiles.length ? " has-files" : ""}" data-inline-box="${esc(e.id)}"${inlineOpen ? "" : " hidden"}><label for="${esc(taId)}" class="visually-hidden">${esc(tx("collie.addNote", "补充一句"))}</label><div class="ri-files"${savedFiles.length ? "" : " hidden"}>${filesHtml}</div><div class="ri-row"><div class="ri-ta-wrap" data-replicated-value="${esc(savedDraft)}"><textarea id="${esc(taId)}" class="ri-ta" data-inline-input="${esc(e.id)}" rows="1" placeholder="${esc(tx("collie.addNotePlaceholder", "补充一句…"))}" enterkeyhint="send">${esc(savedDraft)}</textarea></div><div class="ri-acts"><button type="button" class="reply-inline-attach" data-inline-attach="${esc(e.id)}" title="${esc(tx("common.attach", "添加图片或文件"))}" aria-label="${esc(tx("common.attach", "添加图片或文件"))}">${ICON_PLUS_MINI}</button><button type="submit" class="reply-inline-send" data-inline-send="${esc(e.id)}" title="${esc(tx("common.sendEnter", "发送 (Enter)"))}" aria-label="${esc(tx("common.send", "发送"))}"${canSend ? "" : " disabled"}>${ICON_SEND_UP}</button></div></div></form>${delegateHtml}${dismissHtml}</div></div></div>`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {
@@ -31636,6 +31681,9 @@
       ? { copyOpenTarget, msgCtx, inPlaceReplies, inPlaceCollieReplies: st.inPlaceCollieReplies }
       : { msgCtx, inPlaceReplies, inPlaceCollieReplies: st.inPlaceCollieReplies };
     const rawOptsSig = hasDecisionCard ? replyOptsSig(e, ei, allEntries, actionPendIds, optsArg) : "";
+    const cmpOpt = hasDecisionCard && typeof resolveCompareOptState === "function"
+      ? resolveCompareOptState(e, ei, allEntries, actionPendIds)
+      : null;
     const isSettledReceipt = String(rawOptsSig || "").startsWith("rec|");
     const isPendingDec = String(rawOptsSig || "").startsWith("dec|");
     const settledReceiptHtml = (hasDecisionCard && isSettledReceipt) ? replyOptsMarkup(e, ei, allEntries, actionPendIds, optsArg) : "";
@@ -31656,7 +31704,7 @@
     const groundingInMeta = hasGrounding && !!optsSig;
     const hasGroundingInActs = hasGrounding && !groundingInMeta;
     const groundingMetaSig = groundingInMeta ? groundingSig : "";
-    const msgSig = `c|${curLang()}|${e.id || ""}|${at}|${srcSig}|${artifactsSig}|${e.text || ""}`;
+    const msgSig = `c|${curLang()}|${e.id || ""}|${at}|${srcSig}|${artifactsSig}|${cmpOpt ? cmpOpt.sig : ""}|${e.text || ""}`;
     const cmtNarrow = narrow();
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtAllowed = !!e.id && (!isPendingDec || !!cmtQuote);
@@ -31721,7 +31769,7 @@
         const groundingMetaHtml = groundingInMeta ? renderGroundingMetaHtml(e) : "";
         const optsHtml = renderOpts();
         const bodyText = e.tone === "quota-switch" && curLang() === "en" ? locEv(e.text) : e.text;
-        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note")}${artifactsHtml}${attachedWorkersHtml}${reportWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
+        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note", cmpOpt)}${artifactsHtml}${attachedWorkersHtml}${reportWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
       },
     };
     return item;
@@ -36020,26 +36068,44 @@
       else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
-    const b = ev.target.closest(".reply-opt[data-opt]") || ev.target.closest(".rr-orig-opt.is-clickable[data-opt]");
+    const b = ev.target.closest(".reply-opt[data-opt]") || ev.target.closest(".rr-orig-opt.is-clickable[data-opt]") || ev.target.closest(".md-cmp-hit[data-opt]");
     if (!b) return false;
     const isRepick = !!b.classList?.contains?.("rr-orig-opt");
-    const grp = b.closest(".reply-opts[data-entry]") || b.closest(".reply-receipt[data-entry]");
-    const id = grp?.dataset.entry;
+    const isCmpHit = !!b.classList?.contains?.("md-cmp-hit");
+    const grp = isCmpHit
+      ? (b.closest(".md-compare[data-cmp-entry]") || b.closest(".md-compare"))
+      : (b.closest(".reply-opts[data-entry]") || b.closest(".reply-receipt[data-entry]"));
+    const id = isCmpHit ? (b.dataset.entry || grp?.dataset?.cmpEntry || "") : grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     grp.dataset.busy = "1";
-    (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = true; });
+    const sibDec = isCmpHit ? grp.closest?.(".msg")?.querySelector?.(`.decision-wrap[data-decision="${CSS.escape(id)}"]`) : null;
+    const disableBtns = (disabled) => {
+      if (isCmpHit) {
+        grp.querySelectorAll?.(".md-cmp-hit")?.forEach?.((x) => { x.disabled = disabled; });
+        sibDec?.querySelectorAll?.("button")?.forEach?.((x) => { x.disabled = disabled; });
+      } else {
+        (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = disabled; });
+      }
+    };
+    disableBtns(true);
     const text = b.dataset.opt;
     clearInlineDraft(id);
     if (openInlineDecisionId === id) openInlineDecisionId = null;
     if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
     if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
+    const cmpCol = isCmpHit ? b.closest?.(".md-cmp-col") : null;
     const canPlayOptSettle = !isRepick && !prefersReducedMotion() && !document.hidden
       && typeof grp.getAnimations === "function" && !!grp.classList && !!b.classList;
     if (canPlayOptSettle) {
-      b.classList.add("is-chosen");
-      grp.classList.add("is-settling");
+      if (isCmpHit) {
+        cmpCol?.classList?.add?.("is-selected");
+        grp.classList.add("has-picked");
+      } else {
+        b.classList.add("is-chosen");
+        grp.classList.add("is-settling");
+      }
       await new Promise((r) => setTimeout(r, 80));
     }
     const e = findChatEntryById(id);
@@ -36088,8 +36154,10 @@
         receiptAnimSeen.delete(id);
         b.classList?.remove("is-chosen");
         grp.classList?.remove("is-settling");
+        cmpCol?.classList?.remove?.("is-selected");
+        grp.classList?.remove?.("has-picked");
         delete grp.dataset.busy;
-        grp.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+        disableBtns(false);
         toast(err?.message || tx("collie.quotaSwitchFailed", "切换失败，请稍后重试"), "attn", err?.toastOpts || null);
       } finally {
         busyReplyOpts.delete(id);
@@ -36124,8 +36192,10 @@
       receiptAnimSeen.delete(id);
       b.classList?.remove("is-chosen");
       grp.classList?.remove("is-settling");
+      cmpCol?.classList?.remove?.("is-selected");
+      grp.classList?.remove?.("has-picked");
       delete grp.dataset.busy;
-      grp.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+      disableBtns(false);
       toast(err.message, "attn", err?.toastOpts || null);
     } finally {
       busyReplyOpts.delete(id);
@@ -54642,7 +54712,7 @@
     if (e.target.closest("#v-collie .msg-acts button")) return;
     if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
-    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re, .msg-report-workers")) return;
+    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re, .msg-report-workers, .md-compare")) return;
     if (!m && !_msgShowTimeOpen) return;
     const openMsgs = _msgShowTimeOpen ? [...document.querySelectorAll("#v-collie .msg.show-time")] : [];
     if (!m && !openMsgs.length) { _msgShowTimeOpen = false; return; }
@@ -61692,6 +61762,7 @@
     notesOpen = wantOpen;
     if (wasNotesLeft !== notesLeft) col.classList.toggle("notes-left", notesLeft);
     if (hadNotes !== keepSlot) col.classList.toggle("has-notes", keepSlot);
+    if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics(true);
     if (dropdownNotes) {
       if (wantOpen) positionNotesDropdown();
     } else {
@@ -64107,7 +64178,7 @@
         entered.push(btn);
       }
       used.add(btn);
-      const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
+      const st = item.status || "idle", hasDot = st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
       nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}${_tcDrag?.started && _tcDrag.item !== btn && btn.classList?.contains?.("is-drag-shift") ? " is-drag-shift" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
       if (isRecent) btn.dataset.tcRecent = "1";
@@ -64121,9 +64192,16 @@
         renamingBtn = btn;
         btn.hidden = true;
         btn.dataset.tcRenaming = "1";
-      } else if (btn.dataset?.tcRenaming === "1") {
-        btn.hidden = false;
-        delete btn.dataset.tcRenaming;
+      } else {
+        if (btn.dataset?.tcRenaming === "1") {
+          btn.hidden = false;
+          delete btn.dataset.tcRenaming;
+        }
+        if (btn.dataset?.tcFitHide === "1") {
+          btn.hidden = false;
+          delete btn.dataset.tcFitHide;
+        }
+        btn.classList?.remove?.("is-fit-single");
       }
       const kids = [...(btn.children || [])];
       const curDot = kids.find((c) => c?.classList?.contains?.("tc-pin-dot")) || null;
@@ -64260,7 +64338,160 @@
       _stopTcThumbGlide();
       if (!trackVisible) _stopTcItemAnims();
     }
+    if (!skipReads && !renaming && !draggingActive && trackVisible) fitTopbarTopics();
     if (!skipReads && (domMutated || anySepChanged || !preG)) _syncTcTrackFade();
+  }
+  let _tcFitRAF = 0;
+  let _tcFitSettleTimer = 0;
+  function _clearTopbarFitHides(pins) {
+    for (let i = 0; i < pins.length; i++) {
+      const btn = pins[i];
+      if (!btn || btn.dataset?.tcRenaming === "1") continue;
+      if (btn.dataset?.tcFitHide === "1") {
+        btn.hidden = false;
+        delete btn.dataset.tcFitHide;
+      }
+      btn.classList?.remove?.("is-fit-single");
+    }
+    tsbEl?.style?.removeProperty?.("--tc-fit-single-max");
+  }
+  function fitTopbarTopics() {
+    if (!tsbEl || tsbEl.hidden || !tcTrackEl || tcTrackEl.hidden) return;
+    if (tsbRenameState || _tcDrag?.started) return;
+    const pins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item") && c.dataset?.tcRenaming !== "1");
+    if (!pins.length) {
+      if (tcMainSep) tcMainSep.hidden = true;
+      if (tcRecentSep) tcRecentSep.hidden = true;
+      return;
+    }
+    if (typeof narrow === "function" && narrow()) {
+      _clearTopbarFitHides(pins);
+      return;
+    }
+    const dHead = tsbEl.closest?.(".d-head");
+    const headR = dHead?.getBoundingClientRect?.();
+    if (!headR || !(headR.width >= 540)) {
+      _clearTopbarFitHides(pins);
+      return;
+    }
+    _clearTopbarFitHides(pins);
+    if (tcMainSep) tcMainSep.hidden = false;
+    const pinWidths = new Map();
+    for (let i = 0; i < pins.length; i++) {
+      const w = pins[i].getBoundingClientRect?.()?.width || 0;
+      if (!(w > 0)) return;
+      pinWidths.set(pins[i], Math.ceil(w));
+    }
+    const leftEl = dHead.querySelector?.("#collie-head-btn") || dHead.querySelector?.(".chp-title");
+    const rightEl = dHead.querySelector?.(".d-head-acts");
+    const leftR = leftEl?.getBoundingClientRect?.();
+    const rightR = rightEl?.getBoundingClientRect?.();
+    const air = 16;
+    const leftBound = (leftR && leftR.width > 0 ? leftR.right : headR.left + 20) + air;
+    const rightBound = (rightR && rightR.width > 0 ? rightR.left : headR.right - 20) - air;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(tsbEl) : null;
+    const cssMaxW = cs ? parseFloat(cs.maxWidth) : NaN;
+    let availW = Math.floor(Math.max(0, rightBound - leftBound));
+    if (cs?.position === "absolute") {
+      const tsbR = tsbEl.getBoundingClientRect?.();
+      if (tsbR && tsbR.width > 0) {
+        const cx = tsbR.left + tsbR.width / 2;
+        const symW = Math.floor(Math.max(0, Math.min(cx - leftBound, rightBound - cx)) * 2);
+        if (symW > 0) availW = Math.min(availW, symW);
+      }
+    }
+    if (Number.isFinite(cssMaxW) && cssMaxW > 0) availW = Math.min(availW, Math.floor(cssMaxW));
+    if (!(availW > 0)) return;
+    const gap = 3;
+    const sepW = 9;
+    let anchorsW = 12;
+    if (tcAnchorsEl) {
+      for (const ch of [...(tcAnchorsEl.children || [])]) {
+        if (!ch || ch.hidden || ch === tcMainSep) continue;
+        const w = ch.getBoundingClientRect?.()?.width || 0;
+        if (w > 0) anchorsW += Math.ceil(w) + gap;
+      }
+    }
+    const selectedPin = pins.find((b) => b.classList?.contains?.("is-selected")) || null;
+    const permPins = pins.filter((b) => !b.classList?.contains?.("is-temp") && !b.classList?.contains?.("is-recent"));
+    const recentPins = pins.filter((b) => b.classList?.contains?.("is-temp") || b.classList?.contains?.("is-recent"));
+    const kept = new Set();
+    let used = anchorsW + sepW;
+    if (selectedPin) {
+      const selW = (pinWidths.get(selectedPin) || 0) + gap;
+      kept.add(selectedPin);
+      used += selW;
+      if (used > availW) {
+        const singleMax = Math.max(96, availW - anchorsW - sepW - gap);
+        selectedPin.classList?.add?.("is-fit-single");
+        tsbEl.style?.setProperty?.("--tc-fit-single-max", `${singleMax}px`);
+      }
+    }
+    if (used <= availW) {
+      for (let i = 0; i < permPins.length; i++) {
+        const btn = permPins[i];
+        if (kept.has(btn)) continue;
+        const w = (pinWidths.get(btn) || 0) + gap;
+        if (used + w <= availW) {
+          kept.add(btn);
+          used += w;
+        } else {
+          break;
+        }
+      }
+      for (let i = 0; i < recentPins.length; i++) {
+        const btn = recentPins[i];
+        if (kept.has(btn)) continue;
+        const needsSep = kept.size > 0 && [...kept].some((b) => !b.classList?.contains?.("is-temp"));
+        const w = (pinWidths.get(btn) || 0) + gap + (needsSep ? sepW : 0);
+        if (used + w <= availW) {
+          kept.add(btn);
+          used += w;
+        }
+      }
+    }
+    for (let i = 0; i < pins.length; i++) {
+      const btn = pins[i];
+      const hide = !kept.has(btn);
+      btn.hidden = hide;
+      if (hide) btn.dataset.tcFitHide = "1";
+      else delete btn.dataset.tcFitHide;
+    }
+    // Exact real-DOM guard: never leave a partially clipped pin inside #tc-track
+    while (tcTrackEl.clientWidth > 0 && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) {
+      const drop = [...kept].reverse().find((b) => b !== selectedPin);
+      if (!drop) break;
+      kept.delete(drop);
+      drop.hidden = true;
+      drop.dataset.tcFitHide = "1";
+    }
+    if (tcMainSep) tcMainSep.hidden = kept.size === 0;
+    if (typeof tcRecentSep !== "undefined" && tcRecentSep) {
+      const keptArr = [...kept];
+      const showRecSep = keptArr.some((b) => b.classList?.contains?.("is-recent"))
+        && keptArr.some((b) => !b.classList?.contains?.("is-temp"));
+      tcRecentSep.hidden = !showRecSep;
+    }
+    _syncTcTrackFade();
+  }
+  function scheduleFitTopbarTopics(withSettle = false) {
+    if (typeof requestAnimationFrame === "function") {
+      if (!_tcFitRAF) {
+        _tcFitRAF = requestAnimationFrame(() => {
+          _tcFitRAF = 0;
+          fitTopbarTopics();
+        });
+      }
+    } else {
+      fitTopbarTopics();
+    }
+    if (withSettle && typeof setTimeout === "function") {
+      if (_tcFitSettleTimer) clearTimeout(_tcFitSettleTimer);
+      _tcFitSettleTimer = setTimeout(() => {
+        _tcFitSettleTimer = 0;
+        fitTopbarTopics();
+      }, 320);
+    }
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -65802,7 +66033,7 @@
   // ── Header Topic Segmented Switcher Event Wiring ──
   const _tcClearDrop = () => { tsbEl?.removeAttribute?.("data-drop"); for (const p of ["--drop-x", "--drop-y", "--drop-h"]) tsbEl?.style?.removeProperty?.(p); };
   const _tcPinSlots = () => !tcTrackEl ? [] : [...(tcTrackEl.children || [])].filter((ch) => {
-    const ok = ch?.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp") && !ch.classList.contains("is-recent");
+    const ok = ch && !ch.hidden && ch.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp") && !ch.classList.contains("is-recent");
     const r = ok && ch.dataset?.tcTopic ? ch.getBoundingClientRect?.() : null;
     return !!(r && r.width > 0 && r.height > 0);
   });
@@ -65866,7 +66097,26 @@
     tcTrackEl.scrollLeft += e.deltaY;
     e.preventDefault?.();
   }, { passive: false });
-  window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
+  window.addEventListener?.("resize", () => {
+    _syncTcTrackFade();
+    if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+  }, { passive: true });
+  if (typeof ResizeObserver === "function" && tsbEl) {
+    const dHeadEl = tsbEl.closest?.(".d-head");
+    if (dHeadEl) {
+      try {
+        const tcHeadRO = new ResizeObserver(() => {
+          if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+        });
+        tcHeadRO.observe(dHeadEl);
+      } catch {}
+    }
+  }
+  if (typeof document !== "undefined" && document.fonts?.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(() => {
+      if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+    }).catch(() => {});
+  }
   function canMobileTopicEdgeSwipe() {
     if (!activeThreadRoot) return false;
     if (sideOverlayOpen || superSearchOpen || isTopicRenameOrMergeActive() || activeWorkerKey) return false;
@@ -71815,7 +72065,7 @@
       if (sHtml) return sHtml;
     }
     if (fenceTag === "compare" && raw.trim()) {
-      const cHtml = renderCompareBlock(raw, inlineFn);
+      const cHtml = renderCompareBlock(raw, inlineFn, opts?.compareOpt || null);
       if (cHtml) return cHtml;
     }
     if (fenceTag === "mermaid" && raw.trim()) {
@@ -71845,6 +72095,7 @@
     const out = [];
     let listContentIndent = 0;
     let detailsDepth = 0;
+    let cmpSeen = 0;
     const rawDetOpenRe = /^\s*<details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open)?)?)?\s*>/i;
     const rawDetCloseRe = /^\s*<\/details>\s*$/i;
     const rawDetInlineRe = /^\s*<details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open)?)?)?\s*>[\s\S]*<\/details>\s*$/i;
@@ -71875,8 +72126,17 @@
             out.push(line);
             continue;
           }
-          const fenceOpts = (untrustedBasic || (opts?.streaming && isOpenFence))
-            ? { untrustedBasic, streamingOpen: !!(opts?.streaming && isOpenFence) }
+          const fenceTag = String(info || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
+          let cmpOptForFence = null;
+          if (!untrustedBasic && !(opts?.streaming && isOpenFence) && fenceTag === "compare" && opts?.compareOpt) {
+            const parsedCmp = typeof parseCompareBlock === "function" ? parseCompareBlock(bodyLines.join("\n")) : null;
+            if (parsedCmp) {
+              cmpSeen++;
+              cmpOptForFence = { ...opts.compareOpt, blockIdx: cmpSeen };
+            }
+          }
+          const fenceOpts = (untrustedBasic || (opts?.streaming && isOpenFence) || cmpOptForFence)
+            ? { untrustedBasic, streamingOpen: !!(opts?.streaming && isOpenFence), ...(cmpOptForFence ? { compareOpt: cmpOptForFence } : {}) }
             : null;
           blocks.push(renderFencedBlock(info, bodyLines.join("\n"), inlineFn, fenceOpts));
           out.push(`${indentStr}\u0000${blocks.length - 1}\u0000`);
@@ -76246,7 +76506,7 @@
     assistantEl._streamCommittedText = text;
     return { changed: true, fastPath: false };
   }
-  // ───────────────────────────── frameless compare primitive + --opt linkage
+  // ───────────────────────────── frameless compare primitive + direct column --opt
   function splitComparePipeRow(rawLine) {
     const line = String(rawLine || "").trim();
     if (!line || !line.includes("|")) return null;
@@ -76388,22 +76648,44 @@
     return { dimHeader, plans, rows };
   }
 
-  function renderCompareBlock(raw, inlineFn = null) {
+  function renderCompareBlock(raw, inlineFn = null, cmpOpt = null) {
     const parsed = parseCompareBlock(raw);
     if (!parsed) return "";
     const fmt = (s) => (typeof inlineFn === "function" ? inlineFn(esc(s)) : esc(s));
+    const fmtBtn = (s) => fmt(s).replace(/<\/?(?:a|button)\b[^>]*>/gi, "");
     const colCount = parsed.plans.length;
     const rowTracks = parsed.rows.length + 1;
+    const bound = !!(
+      cmpOpt && cmpOpt.entryId && Array.isArray(cmpOpt.options) && cmpOpt.options.length >= colCount
+      && (cmpOpt.blockIdx === undefined || cmpOpt.lastBlockIdx === undefined || cmpOpt.blockIdx === cmpOpt.lastBlockIdx)
+    );
+    const mode = bound ? (cmpOpt.mode || "active") : "readonly";
+    const isInteractive = bound && (mode === "active" || mode === "receded");
+    const isSettled = bound && mode === "settled";
+    const pickedIdx = isSettled && Number.isInteger(cmpOpt.pickedIdx) && cmpOpt.pickedIdx >= 1 && cmpOpt.pickedIdx <= colCount
+      ? cmpOpt.pickedIdx
+      : 0;
+    const hasAnyRec = parsed.plans.some((p) => p.recommended);
     const recLabel = tx("md.compareRec", "推荐");
     const dimHeadHtml = `<div class="md-cmp-dim-head">${parsed.dimHeader ? fmt(parsed.dimHeader) : ""}</div>`;
     const dimLabelsHtml = parsed.rows.map((r) => `<div class="md-cmp-dim-lbl">${fmt(r.label)}</div>`).join("");
     const dimColHtml = `<div class="md-cmp-dim-col" aria-hidden="true">${dimHeadHtml}${dimLabelsHtml}</div>`;
     const planColsHtml = parsed.plans.map((p, idx) => {
       const num = idx + 1;
-      const aria = p.recommended
-        ? tx("md.compareOptionRecAria", "方案 {n}：{name}（推荐）", { n: num, name: p.name })
-        : tx("md.compareOptionAria", "方案 {n}：{name}", { n: num, name: p.name });
-      const recTagHtml = p.recommended ? `<span class="md-cmp-rec">${esc(recLabel)}</span>` : "";
+      const isSelected = pickedIdx === num;
+      const optVal = bound ? String(cmpOpt.options[idx] || "") : "";
+      const aria = isSelected
+        ? tx("md.compareOptionSelectedAria", "方案 {n}：{name}（已选）", { n: num, name: p.name })
+        : (p.recommended
+          ? tx("md.compareOptionRecAria", "方案 {n}：{name}（推荐）", { n: num, name: p.name })
+          : tx("md.compareOptionAria", "方案 {n}：{name}", { n: num, name: p.name }));
+      const eyebrowHtml = hasAnyRec
+        ? (p.recommended ? `<div class="md-cmp-eyebrow">${esc(recLabel)}</div>` : `<div class="md-cmp-eyebrow" aria-hidden="true"></div>`)
+        : "";
+      const titleNode = isInteractive
+        ? `<button type="button" class="md-cmp-hit" data-opt="${esc(optVal)}" data-entry="${esc(cmpOpt.entryId)}" data-cmp-idx="${num}" aria-label="${esc(aria)}" aria-pressed="false">${fmtBtn(p.name)}</button>`
+        : `<span class="md-cmp-title">${fmt(p.name)}</span>`;
+      const keyWrapHtml = `<span class="md-cmp-key-wrap" aria-hidden="true">${isInteractive ? `<span class="md-cmp-hover-cue">↵</span>` : ""}<span class="md-cmp-key">${num}</span>${isSelected ? `<svg class="md-cmp-sel-check" viewBox="0 0 16 16"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>` : ""}</span>`;
       const subHtml = p.sub ? `<div class="md-cmp-sub">${fmt(p.sub)}</div>` : "";
       const cellsHtml = parsed.rows.map((r) => {
         const cell = r.cells[idx];
@@ -76412,16 +76694,20 @@
         const noteHtml = cell.note ? `<span class="md-cmp-note">${fmt(cell.note)}</span>` : "";
         return `<div class="md-cmp-cell"${toneAttr}><span class="md-cmp-cell-k">${fmt(r.label)}</span><span class="${valCls}">${fmt(cell.value)}</span>${noteHtml}</div>`;
       }).join("");
-      return `<div class="md-cmp-col${p.recommended ? " is-rec" : ""}" role="group" aria-label="${esc(aria)}" data-cmp-idx="${num}"><div class="md-cmp-head"><div class="md-cmp-head-row"><span class="md-cmp-id"><span class="md-cmp-num" aria-hidden="true">${num}</span><span class="md-cmp-name">${fmt(p.name)}</span></span>${recTagHtml}</div>${subHtml}</div>${cellsHtml}</div>`;
+      const colCls = `md-cmp-col${p.recommended ? " is-rec" : ""}${isInteractive ? " is-clickable" : ""}${isSelected ? " is-selected" : ""}`;
+      return `<div class="${colCls}" role="group" aria-label="${esc(aria)}" data-cmp-idx="${num}"><div class="md-cmp-head">${eyebrowHtml}<div class="md-cmp-title-row">${titleNode}${keyWrapHtml}</div>${subHtml}</div>${cellsHtml}</div>`;
     }).join("");
-    return `<div class="md-compare" role="region" aria-label="${esc(tx("md.compareAria", "方案对照"))}" data-cols="${colCount}" style="--cmp-cols:${colCount};--cmp-rows:${rowTracks}"><div class="md-cmp-grid">${dimColHtml}${planColsHtml}</div></div>`;
+    const wrapCls = `md-compare${bound ? " is-compare-opt" : ""}${isInteractive ? " is-interactive" : ""}${mode === "receded" ? " is-receded" : ""}${isSettled ? " is-settled" : ""}${pickedIdx > 0 ? " has-picked" : ""}`;
+    const entryAttr = bound ? ` data-cmp-entry="${esc(cmpOpt.entryId)}"` : "";
+    return `<div class="${wrapCls}" role="region" aria-label="${esc(tx("md.compareAria", "方案对照"))}" data-cols="${colCount}"${entryAttr} style="--cmp-cols:${colCount};--cmp-rows:${rowTracks}"><div class="md-cmp-grid">${dimColHtml}${planColsHtml}</div></div>`;
   }
 
-  function countComparePlansInText(src) {
+  function countComparePlansMetaInText(src) {
     const text = String(src || "");
-    if (!text || !text.toLowerCase().includes("compare")) return 0;
+    if (!text || !text.toLowerCase().includes("compare")) return { plans: 0, blocks: 0 };
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    let count = 0;
+    let plans = 0;
+    let blocks = 0;
     let listContentIndent = 0;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -76433,9 +76719,15 @@
         const info = m[3];
         const allowedIndent = listContentIndent > 0 ? listContentIndent + 3 : 3;
         if (indent <= allowedIndent && !(fenceCh === "`" && info.includes("`"))) {
-          const j = typeof scanFencedBlockEnd === "function"
-            ? scanFencedBlockEnd(lines, i, indent, fenceCh, fenceLen, info, false)
-            : lines.length;
+          let j = lines.length;
+          if (typeof scanFencedBlockEnd === "function") {
+            j = scanFencedBlockEnd(lines, i, indent, fenceCh, fenceLen, info, false);
+          } else {
+            const closeRe = new RegExp(`^[ \\t]*${fenceCh === "~" ? "~" : "`"}{${fenceLen},}[ \\t]*$`);
+            for (let k = i + 1; k < lines.length; k++) {
+              if (closeRe.test(lines[k])) { j = k; break; }
+            }
+          }
           const tag = String(info || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
           if (tag === "compare") {
             const bodyLines = [];
@@ -76443,7 +76735,10 @@
               bodyLines.push(typeof stripMdIndent === "function" ? stripMdIndent(lines[k], indent) : lines[k]);
             }
             const parsed = parseCompareBlock(bodyLines.join("\n"));
-            if (parsed) count = parsed.plans.length;
+            if (parsed) {
+              blocks++;
+              plans = parsed.plans.length;
+            }
           }
           i = j;
           continue;
@@ -76455,71 +76750,12 @@
         else if (line.trim() && (typeof measureMdIndent === "function" ? measureMdIndent((line.match(/^[ \t]*/) || [""])[0]) : 0) === 0) listContentIndent = 0;
       }
     }
-    return count;
+    return { plans, blocks };
   }
 
-  function setCompareLinkedHover(msgEl, idx) {
-    if (!msgEl || typeof msgEl.querySelectorAll !== "function") return;
-    const active = idx === "1" || idx === "2" || idx === "3" ? idx : "";
-    const targets = msgEl.querySelectorAll(".md-cmp-col[data-cmp-idx], .reply-opt[data-cmp-idx]");
-    for (let i = 0; i < targets.length; i++) {
-      const node = targets[i];
-      const hit = !!(active && (node.dataset?.cmpIdx || node.getAttribute?.("data-cmp-idx")) === active);
-      node.classList?.toggle?.("is-linked-hover", hit);
-    }
+  function countComparePlansInText(src) {
+    return countComparePlansMetaInText(src).plans;
   }
-
-  function bindCompareOptLinkage() {
-    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
-    if (document._collieCompareBound) return;
-    document._collieCompareBound = true;
-    const LINK_SEL = ".md-cmp-col[data-cmp-idx], .reply-opt[data-cmp-idx]";
-    document.addEventListener("pointerover", (ev) => {
-      if (ev.pointerType === "touch") return;
-      const el = ev.target?.closest?.(LINK_SEL);
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl || !msgEl.querySelector?.(".md-compare")) return;
-      setCompareLinkedHover(msgEl, el.dataset?.cmpIdx || el.getAttribute?.("data-cmp-idx") || "");
-    });
-    document.addEventListener("pointerout", (ev) => {
-      if (ev.pointerType === "touch") return;
-      const el = ev.target?.closest?.(LINK_SEL);
-      if (!el) return;
-      if (ev.relatedTarget && typeof el.contains === "function" && el.contains(ev.relatedTarget)) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl) return;
-      const next = ev.relatedTarget?.closest?.(LINK_SEL);
-      if (next && next.closest?.(".msg") === msgEl) {
-        setCompareLinkedHover(msgEl, next.dataset?.cmpIdx || next.getAttribute?.("data-cmp-idx") || "");
-        return;
-      }
-      setCompareLinkedHover(msgEl, "");
-    });
-    document.addEventListener("focusin", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl || !msgEl.querySelector?.(".md-compare")) return;
-      setCompareLinkedHover(msgEl, el.dataset?.cmpIdx || el.getAttribute?.("data-cmp-idx") || "");
-    });
-    document.addEventListener("focusout", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (!msgEl) return;
-      const next = ev.relatedTarget?.closest?.(".reply-opt[data-cmp-idx]");
-      if (next && next.closest?.(".msg") === msgEl) return;
-      setCompareLinkedHover(msgEl, "");
-    });
-    document.addEventListener("click", (ev) => {
-      const el = ev.target?.closest?.(".reply-opt[data-cmp-idx]");
-      if (!el) return;
-      const msgEl = el.closest?.(".msg");
-      if (msgEl) setCompareLinkedHover(msgEl, "");
-    });
-  }
-  bindCompareOptLinkage();
   // ───────────────────────────── input
   const SEQ = {
     "\r": "enter", "\x7f": "backspace", "\b": "backspace", "\t": "tab", "\x1b": "esc",
@@ -78425,7 +78661,7 @@
     }
     return set;
   }
-  function renderCollieBody(t, files = null, peerNote = false) {
+  function renderCollieBody(t, files = null, peerNote = false, compareOpt = null) {
     if (peerNote) {
       const clean = String(t ?? "").replace(
         /^(\*\*[^\n]+\*\*\s*发来(?:协查|协助|交接|知会|回信|回执))（#[^）\n]+）\s*·\s*(\*仅留便签)/,
@@ -78434,7 +78670,12 @@
       return md(clean);
     }
     const excludePathImages = explicitImagePathSet(files);
-    return md(t, excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true });
+    const mdOpts = excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true };
+    if (compareOpt) {
+      mdOpts.compareOpt = compareOpt;
+      mdOpts.noCache = true;
+    }
+    return md(t, mdOpts);
   }
   // Markdown as one plain line, for quotes: no marks, list dashes or breaks.
   function plainLine(t) {

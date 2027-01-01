@@ -2189,26 +2189,44 @@
       else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
-    const b = ev.target.closest(".reply-opt[data-opt]") || ev.target.closest(".rr-orig-opt.is-clickable[data-opt]");
+    const b = ev.target.closest(".reply-opt[data-opt]") || ev.target.closest(".rr-orig-opt.is-clickable[data-opt]") || ev.target.closest(".md-cmp-hit[data-opt]");
     if (!b) return false;
     const isRepick = !!b.classList?.contains?.("rr-orig-opt");
-    const grp = b.closest(".reply-opts[data-entry]") || b.closest(".reply-receipt[data-entry]");
-    const id = grp?.dataset.entry;
+    const isCmpHit = !!b.classList?.contains?.("md-cmp-hit");
+    const grp = isCmpHit
+      ? (b.closest(".md-compare[data-cmp-entry]") || b.closest(".md-compare"))
+      : (b.closest(".reply-opts[data-entry]") || b.closest(".reply-receipt[data-entry]"));
+    const id = isCmpHit ? (b.dataset.entry || grp?.dataset?.cmpEntry || "") : grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     grp.dataset.busy = "1";
-    (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = true; });
+    const sibDec = isCmpHit ? grp.closest?.(".msg")?.querySelector?.(`.decision-wrap[data-decision="${CSS.escape(id)}"]`) : null;
+    const disableBtns = (disabled) => {
+      if (isCmpHit) {
+        grp.querySelectorAll?.(".md-cmp-hit")?.forEach?.((x) => { x.disabled = disabled; });
+        sibDec?.querySelectorAll?.("button")?.forEach?.((x) => { x.disabled = disabled; });
+      } else {
+        (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = disabled; });
+      }
+    };
+    disableBtns(true);
     const text = b.dataset.opt;
     clearInlineDraft(id);
     if (openInlineDecisionId === id) openInlineDecisionId = null;
     if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
     if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
+    const cmpCol = isCmpHit ? b.closest?.(".md-cmp-col") : null;
     const canPlayOptSettle = !isRepick && !prefersReducedMotion() && !document.hidden
       && typeof grp.getAnimations === "function" && !!grp.classList && !!b.classList;
     if (canPlayOptSettle) {
-      b.classList.add("is-chosen");
-      grp.classList.add("is-settling");
+      if (isCmpHit) {
+        cmpCol?.classList?.add?.("is-selected");
+        grp.classList.add("has-picked");
+      } else {
+        b.classList.add("is-chosen");
+        grp.classList.add("is-settling");
+      }
       await new Promise((r) => setTimeout(r, 80));
     }
     const e = findChatEntryById(id);
@@ -2257,8 +2275,10 @@
         receiptAnimSeen.delete(id);
         b.classList?.remove("is-chosen");
         grp.classList?.remove("is-settling");
+        cmpCol?.classList?.remove?.("is-selected");
+        grp.classList?.remove?.("has-picked");
         delete grp.dataset.busy;
-        grp.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+        disableBtns(false);
         toast(err?.message || tx("collie.quotaSwitchFailed", "切换失败，请稍后重试"), "attn", err?.toastOpts || null);
       } finally {
         busyReplyOpts.delete(id);
@@ -2293,8 +2313,10 @@
       receiptAnimSeen.delete(id);
       b.classList?.remove("is-chosen");
       grp.classList?.remove("is-settling");
+      cmpCol?.classList?.remove?.("is-selected");
+      grp.classList?.remove?.("has-picked");
       delete grp.dataset.busy;
-      grp.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+      disableBtns(false);
       toast(err.message, "attn", err?.toastOpts || null);
     } finally {
       busyReplyOpts.delete(id);

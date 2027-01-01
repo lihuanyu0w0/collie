@@ -342,7 +342,7 @@
         entered.push(btn);
       }
       used.add(btn);
-      const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
+      const st = item.status || "idle", hasDot = st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
       nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}${_tcDrag?.started && _tcDrag.item !== btn && btn.classList?.contains?.("is-drag-shift") ? " is-drag-shift" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
       if (isRecent) btn.dataset.tcRecent = "1";
@@ -356,9 +356,16 @@
         renamingBtn = btn;
         btn.hidden = true;
         btn.dataset.tcRenaming = "1";
-      } else if (btn.dataset?.tcRenaming === "1") {
-        btn.hidden = false;
-        delete btn.dataset.tcRenaming;
+      } else {
+        if (btn.dataset?.tcRenaming === "1") {
+          btn.hidden = false;
+          delete btn.dataset.tcRenaming;
+        }
+        if (btn.dataset?.tcFitHide === "1") {
+          btn.hidden = false;
+          delete btn.dataset.tcFitHide;
+        }
+        btn.classList?.remove?.("is-fit-single");
       }
       const kids = [...(btn.children || [])];
       const curDot = kids.find((c) => c?.classList?.contains?.("tc-pin-dot")) || null;
@@ -495,7 +502,160 @@
       _stopTcThumbGlide();
       if (!trackVisible) _stopTcItemAnims();
     }
+    if (!skipReads && !renaming && !draggingActive && trackVisible) fitTopbarTopics();
     if (!skipReads && (domMutated || anySepChanged || !preG)) _syncTcTrackFade();
+  }
+  let _tcFitRAF = 0;
+  let _tcFitSettleTimer = 0;
+  function _clearTopbarFitHides(pins) {
+    for (let i = 0; i < pins.length; i++) {
+      const btn = pins[i];
+      if (!btn || btn.dataset?.tcRenaming === "1") continue;
+      if (btn.dataset?.tcFitHide === "1") {
+        btn.hidden = false;
+        delete btn.dataset.tcFitHide;
+      }
+      btn.classList?.remove?.("is-fit-single");
+    }
+    tsbEl?.style?.removeProperty?.("--tc-fit-single-max");
+  }
+  function fitTopbarTopics() {
+    if (!tsbEl || tsbEl.hidden || !tcTrackEl || tcTrackEl.hidden) return;
+    if (tsbRenameState || _tcDrag?.started) return;
+    const pins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item") && c.dataset?.tcRenaming !== "1");
+    if (!pins.length) {
+      if (tcMainSep) tcMainSep.hidden = true;
+      if (tcRecentSep) tcRecentSep.hidden = true;
+      return;
+    }
+    if (typeof narrow === "function" && narrow()) {
+      _clearTopbarFitHides(pins);
+      return;
+    }
+    const dHead = tsbEl.closest?.(".d-head");
+    const headR = dHead?.getBoundingClientRect?.();
+    if (!headR || !(headR.width >= 540)) {
+      _clearTopbarFitHides(pins);
+      return;
+    }
+    _clearTopbarFitHides(pins);
+    if (tcMainSep) tcMainSep.hidden = false;
+    const pinWidths = new Map();
+    for (let i = 0; i < pins.length; i++) {
+      const w = pins[i].getBoundingClientRect?.()?.width || 0;
+      if (!(w > 0)) return;
+      pinWidths.set(pins[i], Math.ceil(w));
+    }
+    const leftEl = dHead.querySelector?.("#collie-head-btn") || dHead.querySelector?.(".chp-title");
+    const rightEl = dHead.querySelector?.(".d-head-acts");
+    const leftR = leftEl?.getBoundingClientRect?.();
+    const rightR = rightEl?.getBoundingClientRect?.();
+    const air = 16;
+    const leftBound = (leftR && leftR.width > 0 ? leftR.right : headR.left + 20) + air;
+    const rightBound = (rightR && rightR.width > 0 ? rightR.left : headR.right - 20) - air;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(tsbEl) : null;
+    const cssMaxW = cs ? parseFloat(cs.maxWidth) : NaN;
+    let availW = Math.floor(Math.max(0, rightBound - leftBound));
+    if (cs?.position === "absolute") {
+      const tsbR = tsbEl.getBoundingClientRect?.();
+      if (tsbR && tsbR.width > 0) {
+        const cx = tsbR.left + tsbR.width / 2;
+        const symW = Math.floor(Math.max(0, Math.min(cx - leftBound, rightBound - cx)) * 2);
+        if (symW > 0) availW = Math.min(availW, symW);
+      }
+    }
+    if (Number.isFinite(cssMaxW) && cssMaxW > 0) availW = Math.min(availW, Math.floor(cssMaxW));
+    if (!(availW > 0)) return;
+    const gap = 3;
+    const sepW = 9;
+    let anchorsW = 12;
+    if (tcAnchorsEl) {
+      for (const ch of [...(tcAnchorsEl.children || [])]) {
+        if (!ch || ch.hidden || ch === tcMainSep) continue;
+        const w = ch.getBoundingClientRect?.()?.width || 0;
+        if (w > 0) anchorsW += Math.ceil(w) + gap;
+      }
+    }
+    const selectedPin = pins.find((b) => b.classList?.contains?.("is-selected")) || null;
+    const permPins = pins.filter((b) => !b.classList?.contains?.("is-temp") && !b.classList?.contains?.("is-recent"));
+    const recentPins = pins.filter((b) => b.classList?.contains?.("is-temp") || b.classList?.contains?.("is-recent"));
+    const kept = new Set();
+    let used = anchorsW + sepW;
+    if (selectedPin) {
+      const selW = (pinWidths.get(selectedPin) || 0) + gap;
+      kept.add(selectedPin);
+      used += selW;
+      if (used > availW) {
+        const singleMax = Math.max(96, availW - anchorsW - sepW - gap);
+        selectedPin.classList?.add?.("is-fit-single");
+        tsbEl.style?.setProperty?.("--tc-fit-single-max", `${singleMax}px`);
+      }
+    }
+    if (used <= availW) {
+      for (let i = 0; i < permPins.length; i++) {
+        const btn = permPins[i];
+        if (kept.has(btn)) continue;
+        const w = (pinWidths.get(btn) || 0) + gap;
+        if (used + w <= availW) {
+          kept.add(btn);
+          used += w;
+        } else {
+          break;
+        }
+      }
+      for (let i = 0; i < recentPins.length; i++) {
+        const btn = recentPins[i];
+        if (kept.has(btn)) continue;
+        const needsSep = kept.size > 0 && [...kept].some((b) => !b.classList?.contains?.("is-temp"));
+        const w = (pinWidths.get(btn) || 0) + gap + (needsSep ? sepW : 0);
+        if (used + w <= availW) {
+          kept.add(btn);
+          used += w;
+        }
+      }
+    }
+    for (let i = 0; i < pins.length; i++) {
+      const btn = pins[i];
+      const hide = !kept.has(btn);
+      btn.hidden = hide;
+      if (hide) btn.dataset.tcFitHide = "1";
+      else delete btn.dataset.tcFitHide;
+    }
+    // Exact real-DOM guard: never leave a partially clipped pin inside #tc-track
+    while (tcTrackEl.clientWidth > 0 && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) {
+      const drop = [...kept].reverse().find((b) => b !== selectedPin);
+      if (!drop) break;
+      kept.delete(drop);
+      drop.hidden = true;
+      drop.dataset.tcFitHide = "1";
+    }
+    if (tcMainSep) tcMainSep.hidden = kept.size === 0;
+    if (typeof tcRecentSep !== "undefined" && tcRecentSep) {
+      const keptArr = [...kept];
+      const showRecSep = keptArr.some((b) => b.classList?.contains?.("is-recent"))
+        && keptArr.some((b) => !b.classList?.contains?.("is-temp"));
+      tcRecentSep.hidden = !showRecSep;
+    }
+    _syncTcTrackFade();
+  }
+  function scheduleFitTopbarTopics(withSettle = false) {
+    if (typeof requestAnimationFrame === "function") {
+      if (!_tcFitRAF) {
+        _tcFitRAF = requestAnimationFrame(() => {
+          _tcFitRAF = 0;
+          fitTopbarTopics();
+        });
+      }
+    } else {
+      fitTopbarTopics();
+    }
+    if (withSettle && typeof setTimeout === "function") {
+      if (_tcFitSettleTimer) clearTimeout(_tcFitSettleTimer);
+      _tcFitSettleTimer = setTimeout(() => {
+        _tcFitSettleTimer = 0;
+        fitTopbarTopics();
+      }, 320);
+    }
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;

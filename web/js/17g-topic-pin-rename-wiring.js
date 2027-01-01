@@ -497,7 +497,7 @@
   // ── Header Topic Segmented Switcher Event Wiring ──
   const _tcClearDrop = () => { tsbEl?.removeAttribute?.("data-drop"); for (const p of ["--drop-x", "--drop-y", "--drop-h"]) tsbEl?.style?.removeProperty?.(p); };
   const _tcPinSlots = () => !tcTrackEl ? [] : [...(tcTrackEl.children || [])].filter((ch) => {
-    const ok = ch?.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp") && !ch.classList.contains("is-recent");
+    const ok = ch && !ch.hidden && ch.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp") && !ch.classList.contains("is-recent");
     const r = ok && ch.dataset?.tcTopic ? ch.getBoundingClientRect?.() : null;
     return !!(r && r.width > 0 && r.height > 0);
   });
@@ -561,7 +561,26 @@
     tcTrackEl.scrollLeft += e.deltaY;
     e.preventDefault?.();
   }, { passive: false });
-  window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
+  window.addEventListener?.("resize", () => {
+    _syncTcTrackFade();
+    if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+  }, { passive: true });
+  if (typeof ResizeObserver === "function" && tsbEl) {
+    const dHeadEl = tsbEl.closest?.(".d-head");
+    if (dHeadEl) {
+      try {
+        const tcHeadRO = new ResizeObserver(() => {
+          if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+        });
+        tcHeadRO.observe(dHeadEl);
+      } catch {}
+    }
+  }
+  if (typeof document !== "undefined" && document.fonts?.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(() => {
+      if (typeof scheduleFitTopbarTopics === "function") scheduleFitTopbarTopics();
+    }).catch(() => {});
+  }
   function canMobileTopicEdgeSwipe() {
     if (!activeThreadRoot) return false;
     if (sideOverlayOpen || superSearchOpen || isTopicRenameOrMergeActive() || activeWorkerKey) return false;

@@ -16,6 +16,16 @@
 #collie-head-btn .plan-title, #collie-head-human, #collie-head-model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #collie-head-btn .plan-title { font-weight: 600; font-size: 14px; letter-spacing: -.012em; color: var(--fg); flex: none; max-width: 160px; }
 .chp-dot-slot { display: inline-flex; align-items: center; justify-content: center; width: 11px; height: 11px; flex: none; }
+#collie-head-btn .chp-dot-slot[hidden],
+#collie-head-btn .chp-dot-slot:has(> .dot.sm.online),
+#collie-head-btn .chp-dot-slot:has(> .dot.sm.running) { display: none; }
+#collie-head-btn .chp-state-hit:has(> .chp-dot-slot[hidden]) #collie-head-human:not(:empty)::before,
+#collie-head-btn .chp-state-hit:has(> .chp-dot-slot > .dot.sm.running) #collie-head-human:not(:empty)::before {
+  content: "·";
+  margin-inline-end: 5px;
+  color: var(--fg-3);
+  opacity: .6;
+}
 #collie-head-btn .dot.sm { width: 6.5px; height: 6.5px; flex: none; }
 #collie-head-human { min-width: 0; font-size: 12px; font-weight: 450; color: var(--fg-2); }
 #collie-head-human:empty, .chp-warn[hidden] { display: none; }

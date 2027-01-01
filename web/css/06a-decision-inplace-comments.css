@@ -15,6 +15,7 @@
   border-color: var(--line-2);
   color: var(--fg-2);
   font-weight: 450;
+  box-shadow: none;
 }
 .decision-wrap.is-receded .reply-opt:first-child:not(:disabled):hover {
   opacity: 1;

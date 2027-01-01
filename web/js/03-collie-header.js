@@ -793,6 +793,8 @@
     if (sig !== chpSig) {
       chpSig = sig;
       dot.className = "dot sm " + dotCls;
+      const dotSlot = dot.parentElement?.classList?.contains?.("chp-dot-slot") ? dot.parentElement : null;
+      if (dotSlot) dotSlot.hidden = dotCls === "online" || dotCls === "running";
       human.textContent = barText;
       human.classList.toggle("is-active", !!st.active);
       if (engEl) {

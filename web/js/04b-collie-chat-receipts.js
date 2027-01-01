@@ -859,6 +859,14 @@
         wantDelHidden ? oDel.setAttribute?.("hidden", "") : oDel.removeAttribute?.("hidden");
       }
     }
+    const oHint = oldOpts.querySelector?.(".cmp-pick-hint"), nHint = newOpts.querySelector?.(".cmp-pick-hint");
+    if (oHint && nHint) {
+      const wantHintHidden = !!nHint.hidden;
+      if (oHint.hidden !== wantHintHidden) {
+        oHint.hidden = wantHintHidden;
+        wantHintHidden ? oHint.setAttribute?.("hidden", "") : oHint.removeAttribute?.("hidden");
+      }
+    }
     const oDis = oldOpts.querySelector?.("[data-dismiss]"), nDis = newOpts.querySelector?.("[data-dismiss]");
     if (!!oDis !== !!nDis) return null;
     if (oDis && oDis.hidden !== !!nDis.hidden) {
@@ -2114,6 +2122,37 @@
     const multi = lines.length > 1 || maxUnits * 13 > 230;
     return { width: INLINE_PILL_FIXED_W, multi };
   }
+  function resolveCompareOptState(e, idx, allEntries, pendIds = null) {
+    if (!e || e.role !== "collie" || !e.id) return null;
+    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return null;
+    const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
+    if (!optList.length) return null;
+    const meta = typeof countComparePlansMetaInText === "function"
+      ? countComparePlansMetaInText(e.text)
+      : { plans: typeof countComparePlansInText === "function" ? countComparePlansInText(e.text) : 0, blocks: 1 };
+    if (meta.plans < 2 || optList.length < meta.plans) return null;
+    const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
+    const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
+      && e.pick?.state === "receded";
+    if (isPending || isReceded) {
+      const mode = isPending ? "active" : "receded";
+      const sig = `${mode}|${meta.plans}|${meta.blocks}|${optList.slice(0, meta.plans).join("\x1e")}`;
+      return { entryId: e.id, options: optList, plans: meta.plans, lastBlockIdx: meta.blocks, mode, pickedIdx: 0, sig };
+    }
+    const res = resolveDecisionInfo(e, idx, allEntries);
+    let pickedIdx = 0;
+    if (res && res.state !== "dismissed" && res.state !== "superseded" && res.state !== "custom" && res.text) {
+      const boundOpts = optList.slice(0, meta.plans);
+      let mi = boundOpts.findIndex((o) => o === res.text);
+      if (mi < 0) {
+        const want = String(res.text).trim().toLowerCase();
+        mi = boundOpts.findIndex((o) => String(o).trim().toLowerCase() === want);
+      }
+      if (mi >= 0) pickedIdx = mi + 1;
+    }
+    const sig = `settled|${pickedIdx}|${meta.plans}|${meta.blocks}|${optList.slice(0, meta.plans).join("\x1e")}`;
+    return { entryId: e.id, options: optList, plans: meta.plans, lastBlockIdx: meta.blocks, mode: "settled", pickedIdx, sig };
+  }
   function replyOptsSig(e, idx, allEntries, pendIds = null, opts = null) {
     if (!e || e.role !== "collie" || !e.id) return "";
     const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
@@ -2134,7 +2173,8 @@
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
         const cmpPlans = isSwitchCard ? 0 : countComparePlansInText(e.text);
-        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}` : ""}`;
+        const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
+        return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}:${isCompareBound ? 1 : 0}` : ""}`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {
@@ -2191,11 +2231,14 @@
           ? `<button type="button" class="reply-more-btn reply-dismiss-btn" data-dismiss="${esc(e.id)}"${inlineOpen ? " hidden" : ""} title="${esc(tx("collie.markHandled", "标为已处理"))}" aria-label="${esc(tx("collie.markHandled", "标为已处理"))}">${esc(tx("collie.receiptDismissedVal", "暂不处理"))}</button>`
           : "";
         const cmpPlans = countComparePlansInText(e.text);
-        return `<div class="decision-wrap${recCls}${inlineOpen ? " is-inline-open" : ""}" data-decision="${esc(e.id)}"><div class="reply-opts${recCls}" data-entry="${esc(e.id)}">${optList.map((o, i) => {
-          const cmpIdx = cmpPlans > 0 && i < cmpPlans ? i + 1 : 0;
-          const badgeHtml = cmpIdx ? `<span class="cmp-opt-badge" aria-hidden="true"><span class="cmp-opt-dot"></span><span class="cmp-opt-num">${cmpIdx}</span></span>` : "";
-          return `<button type="button" class="reply-opt" data-opt="${esc(o)}"${cmpIdx ? ` data-cmp-idx="${cmpIdx}"` : ""}>${badgeHtml}<span class="reply-opt-txt">${esc(o)}</span></button>`;
-        }).join("")}<div class="reply-opts-aux"><button type="button" class="reply-more-btn${isMobileTarget ? " is-active-target" : ""}" data-toggle-inline="${esc(e.id)}" aria-expanded="${inlineOpen || isMobileTarget ? "true" : "false"}"${inlineOpen ? " hidden" : ""}>${ICON_EDIT_MINI}<span>${esc(tx("collie.addNote", "补充一句"))}</span>${hasDraft ? `<span class="draft-dot" aria-label="${esc(tx("collie.hasDraft", "有草稿"))}"></span>` : ""}</button><form class="reply-inline${pill.multi ? " is-multiline" : ""}${savedFiles.length ? " has-files" : ""}" data-inline-box="${esc(e.id)}"${inlineOpen ? "" : " hidden"}><label for="${esc(taId)}" class="visually-hidden">${esc(tx("collie.addNote", "补充一句"))}</label><div class="ri-files"${savedFiles.length ? "" : " hidden"}>${filesHtml}</div><div class="ri-row"><div class="ri-ta-wrap" data-replicated-value="${esc(savedDraft)}"><textarea id="${esc(taId)}" class="ri-ta" data-inline-input="${esc(e.id)}" rows="1" placeholder="${esc(tx("collie.addNotePlaceholder", "补充一句…"))}" enterkeyhint="send">${esc(savedDraft)}</textarea></div><div class="ri-acts"><button type="button" class="reply-inline-attach" data-inline-attach="${esc(e.id)}" title="${esc(tx("common.attach", "添加图片或文件"))}" aria-label="${esc(tx("common.attach", "添加图片或文件"))}">${ICON_PLUS_MINI}</button><button type="submit" class="reply-inline-send" data-inline-send="${esc(e.id)}" title="${esc(tx("common.sendEnter", "发送 (Enter)"))}" aria-label="${esc(tx("common.send", "发送"))}"${canSend ? "" : " disabled"}>${ICON_SEND_UP}</button></div></div></form>${delegateHtml}${dismissHtml}</div></div></div>`;
+        const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
+        const visibleOpts = isCompareBound ? optList.slice(cmpPlans) : optList;
+        const optsHtml = visibleOpts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}"><span class="reply-opt-txt">${esc(o)}</span></button>`).join("");
+        const cmpHintHtml = isCompareBound
+          ? `<span class="cmp-pick-hint"${inlineOpen ? " hidden" : ""}>${esc(tx("md.comparePickHint", "点选任意列拍板"))}</span>`
+          : "";
+        const cmpBoundCls = isCompareBound ? " is-compare-bound" : "";
+        return `<div class="decision-wrap${cmpBoundCls}${recCls}${inlineOpen ? " is-inline-open" : ""}" data-decision="${esc(e.id)}"><div class="reply-opts${cmpBoundCls}${recCls}" data-entry="${esc(e.id)}">${optsHtml}<div class="reply-opts-aux">${cmpHintHtml}<button type="button" class="reply-more-btn${isMobileTarget ? " is-active-target" : ""}" data-toggle-inline="${esc(e.id)}" aria-expanded="${inlineOpen || isMobileTarget ? "true" : "false"}"${inlineOpen ? " hidden" : ""}>${ICON_EDIT_MINI}<span>${esc(tx("collie.addNote", "补充一句"))}</span>${hasDraft ? `<span class="draft-dot" aria-label="${esc(tx("collie.hasDraft", "有草稿"))}"></span>` : ""}</button><form class="reply-inline${pill.multi ? " is-multiline" : ""}${savedFiles.length ? " has-files" : ""}" data-inline-box="${esc(e.id)}"${inlineOpen ? "" : " hidden"}><label for="${esc(taId)}" class="visually-hidden">${esc(tx("collie.addNote", "补充一句"))}</label><div class="ri-files"${savedFiles.length ? "" : " hidden"}>${filesHtml}</div><div class="ri-row"><div class="ri-ta-wrap" data-replicated-value="${esc(savedDraft)}"><textarea id="${esc(taId)}" class="ri-ta" data-inline-input="${esc(e.id)}" rows="1" placeholder="${esc(tx("collie.addNotePlaceholder", "补充一句…"))}" enterkeyhint="send">${esc(savedDraft)}</textarea></div><div class="ri-acts"><button type="button" class="reply-inline-attach" data-inline-attach="${esc(e.id)}" title="${esc(tx("common.attach", "添加图片或文件"))}" aria-label="${esc(tx("common.attach", "添加图片或文件"))}">${ICON_PLUS_MINI}</button><button type="submit" class="reply-inline-send" data-inline-send="${esc(e.id)}" title="${esc(tx("common.sendEnter", "发送 (Enter)"))}" aria-label="${esc(tx("common.send", "发送"))}"${canSend ? "" : " disabled"}>${ICON_SEND_UP}</button></div></div></form>${delegateHtml}${dismissHtml}</div></div></div>`;
       }
       const res = resolveDecisionInfo(e, idx, allEntries);
       if (res) {

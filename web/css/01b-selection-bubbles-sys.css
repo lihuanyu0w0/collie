@@ -344,21 +344,29 @@
   flex: 0 1 auto;
   display: inline-flex; align-items: center; justify-content: center;
   min-block-size: 32px; min-inline-size: 32px; max-inline-size: 100%; min-width: 0; height: auto;
-  margin: 0; padding: 6px 14px; border: 1px solid var(--line-2); border-radius: 18px;
+  margin: 0; padding: 6px 14px; border: 1px solid var(--line); border-radius: 18px;
   -webkit-appearance: none; appearance: none;
-  background: var(--bg); color: var(--fg-2); font-size: 13px; line-height: 1.35;
+  background: transparent; color: var(--fg-2); font-size: 13px; font-weight: 450; line-height: 1.35;
   text-align: left; white-space: normal; overflow-wrap: anywhere;
-  transition: background .14s, border-color .14s, color .14s, transform .1s, opacity .14s;
+  transition: background .14s, border-color .14s, color .14s, box-shadow .14s, transform .1s, opacity .14s;
 }
 .reply-opt-txt {
   display: block; min-width: 0; max-width: 100%;
   white-space: normal; overflow-wrap: anywhere;
 }
 .reply-opt:first-child {
-  background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500;
+  background: var(--opt-pri-bg);
+  border-color: var(--opt-pri-border);
+  color: var(--fg);
+  font-weight: 520;
+  box-shadow: var(--opt-pri-shadow);
 }
-.reply-opt:not(:first-child):hover { background: var(--bg-2); border-color: var(--fg-3); color: var(--fg); }
-.reply-opt:first-child:not(:disabled):hover { opacity: .9; }
+.reply-opt:not(:first-child):hover { background: var(--st-tint); border-color: var(--line-2); color: var(--fg); }
+.reply-opt:first-child:not(:disabled):hover {
+  background: var(--opt-pri-bg-hover);
+  border-color: var(--opt-pri-border-hover);
+  color: var(--fg);
+}
 .reply-opt:active { transform: scale(.965); }
 .reply-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reply-opt:disabled { opacity: .45; pointer-events: none; }

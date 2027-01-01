@@ -145,6 +145,21 @@
   --sem-step-active: var(--attn);
   --sem-step-active-bg: color-mix(in oklab, var(--attn) 13%, var(--bg));
   --sem-mark-bg: rgba(232, 175, 64, .19);
+  /* Frameless compare surface & paper-soft primary --opt tokens (Light) */
+  --cmp-rule: color-mix(in oklab, var(--line) 86%, transparent);
+  --cmp-rec-wash: color-mix(in oklab, var(--ok-fg) 3.6%, transparent);
+  --cmp-rec-wash-hover: color-mix(in oklab, var(--ok-fg) 6.6%, transparent);
+  --cmp-col-hover: color-mix(in oklab, var(--fg) 3.6%, transparent);
+  --cmp-col-sel: color-mix(in oklab, var(--fg) 5.2%, transparent);
+  --cmp-col-sel-bar: color-mix(in oklab, var(--fg) 72%, transparent);
+  --cmp-rec-bar: color-mix(in oklab, var(--sem-ok-dot) 46%, transparent);
+  --cmp-key-bg: color-mix(in oklab, var(--fg) 2.4%, transparent);
+  --cmp-key-border: color-mix(in oklab, var(--fg) 13%, var(--line));
+  --opt-pri-bg: color-mix(in oklab, var(--fg) 4.6%, var(--bg));
+  --opt-pri-bg-hover: color-mix(in oklab, var(--fg) 8.2%, var(--bg));
+  --opt-pri-border: color-mix(in oklab, var(--fg) 24%, var(--line-2));
+  --opt-pri-border-hover: color-mix(in oklab, var(--fg) 42%, var(--line-2));
+  --opt-pri-shadow: inset 0 1px 0 color-mix(in oklab, var(--bg) 86%, transparent), 0 1px 2px color-mix(in oklab, var(--fg) 4%, transparent);
   --term-bg: #fbfbfa;
   --term-fg: #1b1b1b;
   --code-bg: #f6f6f5;
@@ -361,6 +376,20 @@
     --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
     --shimmer-base: #7a7a75;
     --shimmer-peak: #f2f2ef;
+    --cmp-rule: color-mix(in oklab, var(--line) 90%, transparent);
+    --cmp-rec-wash: color-mix(in oklab, var(--ok-fg) 6.4%, transparent);
+    --cmp-rec-wash-hover: color-mix(in oklab, var(--ok-fg) 10.5%, transparent);
+    --cmp-col-hover: color-mix(in oklab, var(--fg) 5.5%, transparent);
+    --cmp-col-sel: color-mix(in oklab, var(--fg) 8.5%, transparent);
+    --cmp-col-sel-bar: color-mix(in oklab, var(--fg) 70%, transparent);
+    --cmp-rec-bar: color-mix(in oklab, var(--sem-ok-dot) 56%, transparent);
+    --cmp-key-bg: color-mix(in oklab, var(--fg) 4.5%, transparent);
+    --cmp-key-border: color-mix(in oklab, var(--fg) 16%, var(--line));
+    --opt-pri-bg: color-mix(in oklab, var(--fg) 8.5%, var(--bg-2));
+    --opt-pri-bg-hover: color-mix(in oklab, var(--fg) 13%, var(--bg-2));
+    --opt-pri-border: color-mix(in oklab, var(--fg) 22%, var(--line-2));
+    --opt-pri-border-hover: color-mix(in oklab, var(--fg) 38%, var(--line-2));
+    --opt-pri-shadow: inset 0 1px 0 color-mix(in oklab, var(--fg) 8%, transparent);
     color-scheme: dark;
   }
   :root:not([data-theme="light"]) .brand img, :root:not([data-theme="light"]) .brand-toggle .bt-logo, :root:not([data-theme="light"]) .blank img, :root:not([data-theme="light"]) .login-mark, :root:not([data-theme="light"]) .nav-ico img, :root:not([data-theme="light"]) .sr-brand img, :root:not([data-theme="light"]) .avatar img { filter: invert(1); }
@@ -491,6 +520,20 @@
   --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
   --shimmer-base: #7a7a75;
   --shimmer-peak: #f2f2ef;
+  --cmp-rule: color-mix(in oklab, var(--line) 90%, transparent);
+  --cmp-rec-wash: color-mix(in oklab, var(--ok-fg) 6.4%, transparent);
+  --cmp-rec-wash-hover: color-mix(in oklab, var(--ok-fg) 10.5%, transparent);
+  --cmp-col-hover: color-mix(in oklab, var(--fg) 5.5%, transparent);
+  --cmp-col-sel: color-mix(in oklab, var(--fg) 8.5%, transparent);
+  --cmp-col-sel-bar: color-mix(in oklab, var(--fg) 70%, transparent);
+  --cmp-rec-bar: color-mix(in oklab, var(--sem-ok-dot) 56%, transparent);
+  --cmp-key-bg: color-mix(in oklab, var(--fg) 4.5%, transparent);
+  --cmp-key-border: color-mix(in oklab, var(--fg) 16%, var(--line));
+  --opt-pri-bg: color-mix(in oklab, var(--fg) 8.5%, var(--bg-2));
+  --opt-pri-bg-hover: color-mix(in oklab, var(--fg) 13%, var(--bg-2));
+  --opt-pri-border: color-mix(in oklab, var(--fg) 22%, var(--line-2));
+  --opt-pri-border-hover: color-mix(in oklab, var(--fg) 38%, var(--line-2));
+  --opt-pri-shadow: inset 0 1px 0 color-mix(in oklab, var(--fg) 8%, transparent);
   color-scheme: dark;
 }
 :root[data-theme="dark"] .brand img, :root[data-theme="dark"] .brand-toggle .bt-logo, :root[data-theme="dark"] .blank img, :root[data-theme="dark"] .login-mark, :root[data-theme="dark"] .nav-ico img, :root[data-theme="dark"] .sr-brand img, :root[data-theme="dark"] .avatar img { filter: invert(1); }
