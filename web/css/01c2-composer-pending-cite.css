@@ -112,7 +112,8 @@
   }
 }
 .super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }
-.super-jump.stage-unread:hover svg { color: var(--fg); }
+.super-jump.stage-unread:not(.has-live-delta) svg { color: var(--ok); stroke-width: 2.05; }
+.super-jump.stage-unread.has-live-delta:hover svg { color: var(--fg); }
 .super-jump.stage-unread-up svg { transform: rotate(180deg); }
 .super-jump.stage-return {
   bottom: calc(100% + 12px);
@@ -203,10 +204,14 @@
   color: var(--fg);
   font-weight: 600;
 }
-.super-jump .sj-badge .sj-delta {
+.super-jump .sj-badge .sj-sep {
   color: var(--fg-3);
   font-weight: 500;
-  margin-left: 1px;
+  margin-inline: 1px;
+}
+.super-jump .sj-badge .sj-delta {
+  color: var(--ok);
+  font-weight: 600;
 }
 .super-jump.stage-return .sj-badge {
   position: static;
@@ -368,6 +373,8 @@
   .super-jump { border-color: ButtonBorder; }
   .super-jump:focus-visible { outline-color: Highlight; }
   .super-jump .sj-badge { background: transparent; color: CanvasText; border: 0; }
+  .super-jump.stage-unread:not(.has-live-delta) svg,
+  .super-jump .sj-badge .sj-delta { color: Highlight; }
 }
 .pending-wrap { position: relative; margin-bottom: 8px; min-width: 0; }
 .pending-wrap[hidden] { display: none; }

@@ -274,7 +274,7 @@
           : ["", badgeMode === 5 ? tx("collie.newPillSuffix", " 新动态") : tx("collie.unreadPillSuffix", " 未读")];
         const prefix = parts[0] || "", suffix = badgeMode === 3 ? parts.slice(1).join("{n}") : parts[1];
         const pillCount = badgeMode === 5 ? deferredCompact : compactCount;
-        const deltaText = showDelta ? `· +${deferredCompact}` : "";
+        const deltaText = showDelta ? `+${deferredCompact}` : "";
         const wantKey = `${badgeMode}:${showDelta ? 1 : 0}:${curLang()}`;
         if (typeof document?.createElement === "function" && typeof document?.createTextNode === "function" && typeof badgeEl.replaceChildren === "function") {
           let numEl = badgeEl.dataset?.badgeKey === wantKey ? badgeEl.querySelector?.(".sj-n") : null;
@@ -286,10 +286,14 @@
             const nodes = prefix ? [document.createTextNode(prefix), numEl] : [numEl];
             if (suffix) nodes.push(document.createTextNode(suffix));
             if (showDelta) {
+              const sepEl = document.createElement("span");
+              sepEl.className = "sj-sep";
+              sepEl.setAttribute("aria-hidden", "true");
+              sepEl.textContent = "·";
               deltaEl = document.createElement("span");
               deltaEl.className = "sj-delta";
               deltaEl.textContent = deltaText;
-              nodes.push(deltaEl);
+              nodes.push(sepEl, deltaEl);
             }
             badgeEl.replaceChildren(...nodes);
             if (badgeEl.dataset) badgeEl.dataset.badgeKey = wantKey;
@@ -298,8 +302,8 @@
           }
           rollCounterSlot(numEl, pillCount, unreadIncreased);
         } else {
-          const nextText = `${prefix}${pillCount}${suffix}${showDelta ? " " + deltaText : ""}`;
-          const nextHtml = `${esc(prefix)}<span class="sj-n">${pillCount}</span>${esc(suffix)}${showDelta ? `<span class="sj-delta">${deltaText}</span>` : ""}`;
+          const nextText = `${prefix}${pillCount}${suffix}${showDelta ? " · " + deltaText : ""}`;
+          const nextHtml = `${esc(prefix)}<span class="sj-n">${pillCount}</span>${esc(suffix)}${showDelta ? `<span class="sj-sep" aria-hidden="true">·</span><span class="sj-delta">${deltaText}</span>` : ""}`;
           if (badgeEl.textContent !== nextText || badgeEl.innerHTML !== nextHtml) {
             badgeEl.textContent = nextText;
             badgeEl.innerHTML = nextHtml;
@@ -331,6 +335,7 @@
     btn.classList.toggle("stage-return-up", isJumpReturn && retDir === "up");
     btn.classList.toggle("has-unread", !isJumpReturn && (unreadCount > 0 || hasDeferredNew));
     btn.classList.toggle("has-lock-new", hasDeferredNew);
+    btn.classList.toggle("has-live-delta", isPill && showDelta);
     if (btn.title !== titleText || btn.getAttribute("aria-label") !== ariaText) {
       btn.title = titleText;
       btn.setAttribute("aria-label", ariaText);
