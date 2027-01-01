@@ -706,14 +706,14 @@ func TestPendingBeyond600WindowP1PersistenceAndExpiry(t *testing.T) {
 	optStale26h, _ := sp.Reply(mainThread, "超过 24 小时的陈旧拍板卡", "", []string{"推进", "忽略"})
 	expiredOpt, _ := sp.Reply(mainThread, "超过七天的拍板卡", "", []string{"是", "否"})
 
-	// Resolve optChain via reply chain before pushing 650 entries.
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "按方案一推进", "re": optChainFollow.ID}); rec.Code != 200 {
+	// Resolve optChain via explicit resolve_opt reply chain before pushing 650 entries.
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "按方案一推进", "re": optChainFollow.ID, "resolve_opt": true}); rec.Code != 200 {
 		t.Fatalf("reply-chain resolve status = %d", rec.Code)
 	}
-	// Also create a recent (<24h) opt card directly replied to in SQLite, then intentionally
-	// force its ID into kv.pending_ids to verify loadState prunes already-replied SQLite cards!
+	// Also create a recent (<24h) opt card explicitly settled in SQLite, then intentionally
+	// force its ID into kv.pending_ids to verify loadState prunes already-settled SQLite cards!
 	optDirectReplied, _ := sp.Reply(mainThread, "已回复但残留 pending_ids 的拍板卡", "", []string{"好", "不用"})
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "已按方案处理", "re": optDirectReplied.ID}); rec.Code != 200 {
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "已按方案处理", "re": optDirectReplied.ID, "resolve_opt": true}); rec.Code != 200 {
 		t.Fatalf("direct reply resolve status = %d", rec.Code)
 	}
 

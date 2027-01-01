@@ -307,37 +307,11 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 	healDismissedEntryPicks(db, st)
 
 	// Load or bootstrap kv.pending_ids, pruning --opt entries older than
-	// pendingMaxAge (24h) or already answered by a subsequent user reply in
-	// SQLite. Tracked --check cards never expire on age.
+	// pendingMaxAge (24h) or durably settled via Dismissed / Pick (picked,
+	// custom resolve_opt, dismissed, superseded, or historical receded).
+	// Ordinary user quotes/comments (resolve_opt=false) do not close cards,
+	// and tracked --check cards never expire on age.
 	nowLoad := time.Now()
-	cutoff := nowLoad.Add(-pendingMaxAge).Unix()
-	recentByID := make(map[string]*Entry, len(st.Entries))
-	recentParentOf := make(map[string]string, len(st.Entries))
-	var recentOrder []*Entry
-	addRecent := func(e *Entry) {
-		if e == nil || e.ID == "" {
-			return
-		}
-		if _, dup := recentByID[e.ID]; dup {
-			return
-		}
-		recentByID[e.ID] = e
-		if e.Re != nil && e.Re.Entry != "" {
-			recentParentOf[e.ID] = e.Re.Entry
-		}
-		recentOrder = append(recentOrder, e)
-	}
-	loadEntryRows(db, `SELECT data, source_label, source_url, source_handoff FROM entries WHERE at >= ? ORDER BY n`, addRecent, cutoff)
-	for _, e := range st.Entries {
-		addRecent(e)
-	}
-	userRepliesByThread := map[string][]*Entry{}
-	for _, e := range recentOrder {
-		if e.Role == "user" && e.Re != nil && e.Re.Entry != "" {
-			th := normalizeThreadID(e.Thread)
-			userRepliesByThread[th] = append(userRepliesByThread[th], e)
-		}
-	}
 	isActiveUnansweredPending := func(e *Entry, keepColdCheck bool) bool {
 		if e == nil || e.ID == "" || e.Role != "collie" {
 			return false
@@ -352,26 +326,6 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		if (len(opts) > 0 || !keepColdCheck) && !e.At.IsZero() && nowLoad.Sub(e.At) > pendingMaxAge {
 			return false
 		}
-		th := normalizeThreadID(e.Thread)
-		eNum := idNum(e.ID)
-		eTopic := effectiveEntryTopicInMap(e, recentByID, st.Workers)
-		for _, u := range userRepliesByThread[th] {
-			if eNum > 0 && idNum(u.ID) > 0 && idNum(u.ID) <= eNum {
-				continue
-			}
-			reID := u.Re.Entry
-			if reID == e.ID {
-				return false
-			}
-			// Walk strictly upward from reID to its ancestors so quoting an
-			// upstream message never prunes later descendant pending items.
-			if inReplyChain(reID, e.ID, recentParentOf) {
-				uTopic := effectiveEntryTopicInMap(u, recentByID, st.Workers)
-				if !topicsConflict(eTopic, uTopic) {
-					return false
-				}
-			}
-		}
 		return true
 	}
 
@@ -384,10 +338,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 				if id == "" || seenPend[id] {
 					continue
 				}
-				e := recentByID[id]
-				if e == nil {
-					e = lookupEntry(id)
-				}
+				e := lookupEntry(id)
 				if !isActiveUnansweredPending(e, true) {
 					continue
 				}
@@ -409,14 +360,19 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		}
 	} else {
 		// One-time bootstrap for existing databases: recover active (<24h),
-		// unanswered --opt/--check entries from SQLite past the 600-entry window.
+		// unsettled --opt/--check entries from SQLite past the 600-entry window.
+		cutoff := nowLoad.Add(-pendingMaxAge).Unix()
 		seenPend := map[string]bool{}
-		for _, e := range recentOrder {
-			if seenPend[e.ID] || !isActiveUnansweredPending(e, false) {
-				continue
+		considerBoot := func(e *Entry) {
+			if e == nil || e.ID == "" || seenPend[e.ID] || !isActiveUnansweredPending(e, false) {
+				return
 			}
 			seenPend[e.ID] = true
 			st.PendingIDs = append(st.PendingIDs, e.ID)
+		}
+		loadEntryRows(db, `SELECT data, source_label, source_url, source_handoff FROM entries WHERE at >= ? ORDER BY n`, considerBoot, cutoff)
+		for _, e := range st.Entries {
+			considerBoot(e)
 		}
 		if n := len(st.PendingIDs); n > maxTrackedPending {
 			st.PendingIDs = append([]string(nil), st.PendingIDs[n-maxTrackedPending:]...)
