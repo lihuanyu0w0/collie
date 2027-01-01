@@ -287,7 +287,21 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 	cfg := f.activeCfg
 	f.mu.RUnlock()
 
-	if !f.allowSender(cfg, opOpenID) {
+	if len(cfg.ApproverOpenIDs) > 0 {
+		if !f.allowApprover(cfg, opOpenID) {
+			if f.allowSender(cfg, opOpenID) {
+				log.Printf("feishu-ws: rejected card action from non-approver allowlisted sender %s", maskIdentifier(opOpenID))
+			} else {
+				log.Printf("feishu-ws: rejected card action from non-approver sender %s", maskIdentifier(opOpenID))
+			}
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{
+					Type:    "warning",
+					Content: "仅审批人可操作此卡片，当前账号无审批权限（Approver permission required）",
+				},
+			}, nil
+		}
+	} else if !f.allowSender(cfg, opOpenID) {
 		log.Printf("feishu-ws: rejected card action from non-allowlisted sender %s", maskIdentifier(opOpenID))
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "warning", Content: "未在 Collie 安全白名单中，已拒绝操作"},
@@ -302,6 +316,9 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 	if event.Event.Context != nil {
 		openChatID = strings.TrimSpace(event.Event.Context.OpenChatID)
 		openMsgID = strings.TrimSpace(event.Event.Context.OpenMessageID)
+	}
+	if cfg.MaxConsecutiveAutoReplies > 0 && openChatID != "" && !f.requiresMention(cfg, opOpenID) {
+		f.resetGroupAutoReply(openChatID, "card action by "+maskIdentifier(opOpenID))
 	}
 
 	// Verification card ping: acknowledge immediately without touching chat:main.

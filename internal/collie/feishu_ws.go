@@ -34,6 +34,7 @@ const (
 	feishuGroupThreadPruneInterval = 100
 	feishuFeedbackThreadTTL        = 24 * time.Hour
 	feishuMaxMemoryFeedbackThread  = 500
+	feishuMaxGroupAutoReplyChats   = 512
 	feishuSenderCacheTTL           = time.Hour
 	feishuMaxSenderCache           = 256
 	feishuQuoteMaxRunes            = 1000
@@ -81,13 +82,16 @@ var (
 // AppSecret is strictly stored in SecretStore (~/.collie/secrets.json, 0600)
 // and never appears in this struct or SQLite.
 type FeishuConfig struct {
-	Region                 string   `json:"region"` // "cn" (default) | "intl"
-	AppID                  string   `json:"app_id"`
-	AllowOpenIDs           []string `json:"allow_open_ids"`
-	FeedbackChatIDs        []string `json:"feedback_chat_ids,omitempty"`
-	GroupMentionOnly       bool     `json:"group_mention_only"`
-	FeedbackThreadFollowUp bool     `json:"feedback_thread_follow_up"`
-	InstantChatSync        bool     `json:"instant_chat_sync"`
+	Region                    string   `json:"region"` // "cn" (default) | "intl"
+	AppID                     string   `json:"app_id"`
+	AllowOpenIDs              []string `json:"allow_open_ids"`
+	ApproverOpenIDs           []string `json:"approver_open_ids,omitempty"`
+	FeedbackChatIDs           []string `json:"feedback_chat_ids,omitempty"`
+	GroupMentionOnly          bool     `json:"group_mention_only"`
+	FeedbackThreadFollowUp    bool     `json:"feedback_thread_follow_up"`
+	RequireMentionOpenIDs     []string `json:"require_mention_open_ids,omitempty"`
+	MaxConsecutiveAutoReplies int      `json:"max_consecutive_auto_replies,omitempty"`
+	InstantChatSync           bool     `json:"instant_chat_sync"`
 }
 
 func defaultFeishuConfig() FeishuConfig {
@@ -140,15 +144,20 @@ func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
 	}
 	// Accept both array ([]string) and single comma/newline-separated string forms.
 	var wire struct {
-		Region                 *string         `json:"region"`
-		AppID                  *string         `json:"app_id"`
-		AllowOpenIDs           json.RawMessage `json:"allow_open_ids"`
-		AllowOpenID            string          `json:"allow_open_id"`
-		FeedbackChatIDs        json.RawMessage `json:"feedback_chat_ids"`
-		FeedbackChatID         string          `json:"feedback_chat_id"`
-		GroupMentionOnly       *bool           `json:"group_mention_only"`
-		FeedbackThreadFollowUp *bool           `json:"feedback_thread_follow_up"`
-		InstantChatSync        *bool           `json:"instant_chat_sync"`
+		Region                    *string         `json:"region"`
+		AppID                     *string         `json:"app_id"`
+		AllowOpenIDs              json.RawMessage `json:"allow_open_ids"`
+		AllowOpenID               string          `json:"allow_open_id"`
+		ApproverOpenIDs           json.RawMessage `json:"approver_open_ids"`
+		ApproverOpenID            string          `json:"approver_open_id"`
+		FeedbackChatIDs           json.RawMessage `json:"feedback_chat_ids"`
+		FeedbackChatID            string          `json:"feedback_chat_id"`
+		GroupMentionOnly          *bool           `json:"group_mention_only"`
+		FeedbackThreadFollowUp    *bool           `json:"feedback_thread_follow_up"`
+		RequireMentionOpenIDs     json.RawMessage `json:"require_mention_open_ids"`
+		RequireMentionOpenID      string          `json:"require_mention_open_id"`
+		MaxConsecutiveAutoReplies *int            `json:"max_consecutive_auto_replies"`
+		InstantChatSync           *bool           `json:"instant_chat_sync"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return cfg
@@ -164,12 +173,17 @@ func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
 		cfg.AppID = strings.TrimSpace(*wire.AppID)
 	}
 	cfg.AllowOpenIDs = parseFeishuIDList(wire.AllowOpenIDs, wire.AllowOpenID)
+	cfg.ApproverOpenIDs = parseFeishuIDList(wire.ApproverOpenIDs, wire.ApproverOpenID)
 	cfg.FeedbackChatIDs = parseFeishuIDList(wire.FeedbackChatIDs, wire.FeedbackChatID)
+	cfg.RequireMentionOpenIDs = parseFeishuIDList(wire.RequireMentionOpenIDs, wire.RequireMentionOpenID)
 	if wire.GroupMentionOnly != nil {
 		cfg.GroupMentionOnly = *wire.GroupMentionOnly
 	}
 	if wire.FeedbackThreadFollowUp != nil {
 		cfg.FeedbackThreadFollowUp = *wire.FeedbackThreadFollowUp
+	}
+	if wire.MaxConsecutiveAutoReplies != nil && *wire.MaxConsecutiveAutoReplies > 0 {
+		cfg.MaxConsecutiveAutoReplies = *wire.MaxConsecutiveAutoReplies
 	}
 	if wire.InstantChatSync != nil {
 		cfg.InstantChatSync = *wire.InstantChatSync
@@ -240,6 +254,13 @@ type feishuFeedbackMsgMeta struct {
 	senderName   string
 }
 
+type feishuGroupAutoReplyState struct {
+	consecutive     int
+	restrictedTurns int
+	tripped         bool
+	epoch           uint64
+}
+
 // FeishuFeedbackReplyOptions controls optional behavior of ReplyFeedbackGroup.
 type FeishuFeedbackReplyOptions struct {
 	NoMention  bool
@@ -280,6 +301,8 @@ type FeishuAdapter struct {
 	groupThreadPersistCount int
 	feedbackThreads         map[feishuGroupThreadKey]time.Time // active participated threads in feedback groups (bounded + TTL)
 	feedbackThreadOrder     []feishuGroupThreadKey
+	groupAutoReplies        map[string]*feishuGroupAutoReplyState // per-chat consecutive auto-reply breaker (in-memory, bounded)
+	groupAutoReplyOrder     []string
 	msgEntries              map[string]feishuInboundEntry // inbound Feishu message_id -> Collie entry & cached metadata
 	msgEntryOrder           []string
 	inFlightMsgs            map[string]chan struct{}   // inbound Feishu message_id currently being processed
@@ -302,6 +325,7 @@ func newFeishuAdapter(sp *Super, mgr *IntegrationManager) *FeishuAdapter {
 		origins:          map[string]feishuRoute{},
 		groupThreads:     map[feishuGroupThreadKey]struct{}{},
 		feedbackThreads:  map[feishuGroupThreadKey]time.Time{},
+		groupAutoReplies: map[string]*feishuGroupAutoReplyState{},
 		msgEntries:       map[string]feishuInboundEntry{},
 		inFlightMsgs:     map[string]chan struct{}{},
 		parentWaiters:    map[string][]chan struct{}{},
@@ -359,7 +383,7 @@ func (f *FeishuAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 	if len(fc.FeedbackChatIDs) > 0 {
 		feedbackSingle = strings.Join(fc.FeedbackChatIDs, ", ")
 	}
-	return map[string]any{
+	out := map[string]any{
 		"region":                    fc.Region,
 		"app_id":                    fc.AppID,
 		"allow_open_ids":            fc.AllowOpenIDs,
@@ -370,6 +394,16 @@ func (f *FeishuAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 		"feedback_thread_follow_up": fc.FeedbackThreadFollowUp,
 		"instant_chat_sync":         fc.InstantChatSync,
 	}
+	if len(fc.ApproverOpenIDs) > 0 {
+		out["approver_open_ids"] = fc.ApproverOpenIDs
+	}
+	if len(fc.RequireMentionOpenIDs) > 0 {
+		out["require_mention_open_ids"] = fc.RequireMentionOpenIDs
+	}
+	if fc.MaxConsecutiveAutoReplies > 0 {
+		out["max_consecutive_auto_replies"] = fc.MaxConsecutiveAutoReplies
+	}
+	return out
 }
 
 func (f *FeishuAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
@@ -579,6 +613,8 @@ func (f *FeishuAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		f.groupThreadOrder = nil
 		f.feedbackThreads = map[feishuGroupThreadKey]time.Time{}
 		f.feedbackThreadOrder = nil
+		f.groupAutoReplies = map[string]*feishuGroupAutoReplyState{}
+		f.groupAutoReplyOrder = nil
 		f.sentCards = map[string]string{}
 		f.sentCardOrder = nil
 		f.feedbackMsgChats = map[string]feishuFeedbackMsgMeta{}
