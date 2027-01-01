@@ -6,9 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 	larkcallback "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
@@ -85,10 +91,14 @@ func TestFeishuApproverAndLoopGuardConfigRoundtrip(t *testing.T) {
 		}
 	}
 
-	// 2) Negative max_consecutive_auto_replies clamps safely to 0 (disabled).
+	// 2) Negative max_consecutive_auto_replies is rejected by ValidateSave and fails closed at runtime.
+	if _, err := fa.ValidateSave(json.RawMessage(`{"max_consecutive_auto_replies":-3}`)); err == nil {
+		t.Fatalf("expected ValidateSave to reject negative max_consecutive_auto_replies")
+	}
 	negCfg := parseFeishuConfig(json.RawMessage(`{"max_consecutive_auto_replies":-3}`))
-	if negCfg.MaxConsecutiveAutoReplies != 0 {
-		t.Fatalf("negative max_consecutive_auto_replies = %d, want 0", negCfg.MaxConsecutiveAutoReplies)
+	if !negCfg.maxAutoRepliesConfigInvalid || negCfg.MaxConsecutiveAutoReplies != 1 {
+		t.Fatalf("negative max_consecutive_auto_replies must fail closed to 1, got (%d, invalid=%v)",
+			negCfg.MaxConsecutiveAutoReplies, negCfg.maxAutoRepliesConfigInvalid)
 	}
 
 	// 3) Array, comma/Chinese-comma/newline string, singular alias, dedup, and roundtrip.
@@ -914,6 +924,601 @@ func TestFeishuMaxConsecutiveAutoRepliesCircuitBreakerAndReset(t *testing.T) {
 		sp.mu.Unlock()
 		if got != 3 {
 			t.Fatalf("concurrent flood accepted %d entries, want exact cap 3", got)
+		}
+	})
+}
+
+// Regression for review finding #1: saving partial Feishu config (e.g., from Web UI)
+// must preserve omitted security guard fields while explicit empty values still clear them,
+// and web/js/07b-integrations.js must passthrough configured guard fields on save and clear on reset.
+func TestFeishuValidateSavePreservesOmittedSecurityFieldsAndWebPassthrough(t *testing.T) {
+	t.Parallel()
+	_, sp, fa, _, _ := setupFeishuTestHarness(t)
+	mgr := sp.integrations
+
+	// Seed full security config via IntegrationManager.Save.
+	seedRaw := json.RawMessage(`{
+		"region": "cn",
+		"app_id": "cli_preserve",
+		"allow_open_ids": ["ou_human_owner", "ou_ai_peer"],
+		"approver_open_ids": ["ou_human_owner"],
+		"feedback_chat_ids": ["oc_fb_1"],
+		"group_mention_only": true,
+		"feedback_thread_follow_up": false,
+		"require_mention_open_ids": ["ou_ai_peer"],
+		"max_consecutive_auto_replies": 3,
+		"instant_chat_sync": true
+	}`)
+	disabled := false
+	if _, err := mgr.Save(feishuKind, SaveRequest{Enabled: &disabled, Config: seedRaw}); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	// 1) Partial Web UI save touching unrelated fields (omitting all 3 security guard keys)
+	//    MUST preserve approver_open_ids, require_mention_open_ids, and max_consecutive_auto_replies.
+	partialRaw := json.RawMessage(`{
+		"region": "cn",
+		"app_id": "cli_preserve",
+		"allow_open_id": "ou_human_owner, ou_ai_peer",
+		"feedback_chat_ids": ["oc_fb_1", "oc_fb_2"],
+		"group_mention_only": false,
+		"feedback_thread_follow_up": true,
+		"instant_chat_sync": true
+	}`)
+	v, err := mgr.Save(feishuKind, SaveRequest{Enabled: &disabled, Config: partialRaw})
+	if err != nil {
+		t.Fatalf("partial Save: %v", err)
+	}
+	afterPartial := parseFeishuConfig(mgr.ConfigSnapshot(feishuKind).Config)
+	if afterPartial.GroupMentionOnly != false || !afterPartial.FeedbackThreadFollowUp || len(afterPartial.FeedbackChatIDs) != 2 {
+		t.Fatalf("unrelated partial updates did not apply: %+v", afterPartial)
+	}
+	if len(afterPartial.ApproverOpenIDs) != 1 || afterPartial.ApproverOpenIDs[0] != "ou_human_owner" {
+		t.Fatalf("partial Save wiped approver_open_ids: %+v", afterPartial.ApproverOpenIDs)
+	}
+	if len(afterPartial.RequireMentionOpenIDs) != 1 || afterPartial.RequireMentionOpenIDs[0] != "ou_ai_peer" {
+		t.Fatalf("partial Save wiped require_mention_open_ids: %+v", afterPartial.RequireMentionOpenIDs)
+	}
+	if afterPartial.MaxConsecutiveAutoReplies != 3 {
+		t.Fatalf("partial Save wiped max_consecutive_auto_replies: %d", afterPartial.MaxConsecutiveAutoReplies)
+	}
+	if gotApv, _ := v.Config["approver_open_ids"].([]string); len(gotApv) != 1 || gotApv[0] != "ou_human_owner" {
+		t.Fatalf("IntegrationView missing preserved approver_open_ids: %+v", v.Config)
+	}
+
+	// 2) Explicit clear via [], "", 0, or null MUST clear each corresponding guard field.
+	clearRaw := json.RawMessage(`{
+		"region": "cn",
+		"app_id": "cli_preserve",
+		"allow_open_ids": ["ou_human_owner"],
+		"approver_open_ids": [],
+		"require_mention_open_ids": "",
+		"max_consecutive_auto_replies": 0
+	}`)
+	if _, err := mgr.Save(feishuKind, SaveRequest{Enabled: &disabled, Config: clearRaw}); err != nil {
+		t.Fatalf("explicit clear Save: %v", err)
+	}
+	afterClear := parseFeishuConfig(mgr.ConfigSnapshot(feishuKind).Config)
+	if len(afterClear.ApproverOpenIDs) != 0 || len(afterClear.RequireMentionOpenIDs) != 0 || afterClear.MaxConsecutiveAutoReplies != 0 {
+		t.Fatalf("explicit clear failed: %+v", afterClear)
+	}
+	if fa == nil {
+		t.Fatal("nil adapter")
+	}
+
+	// 3) Web UI 07b-integrations.js passthrough & reset contract check.
+	jsPath := filepath.Join("..", "..", "web", "js", "07b-integrations.js")
+	jsBytes, err := os.ReadFile(jsPath)
+	if err != nil {
+		t.Fatalf("read 07b-integrations.js: %v", err)
+	}
+	jsSrc := string(jsBytes)
+	for _, needle := range []string{
+		"payload.approver_open_ids = d.approver_open_ids",
+		"payload.require_mention_open_ids = d.require_mention_open_ids",
+		"payload.max_consecutive_auto_replies = d.max_consecutive_auto_replies",
+		"approver_open_ids: [], feedback_chat_ids: [], group_mention_only: true, feedback_thread_follow_up: false, require_mention_open_ids: [], max_consecutive_auto_replies: 0",
+	} {
+		if !strings.Contains(jsSrc, needle) {
+			t.Fatalf("07b-integrations.js missing expected passthrough/reset contract %q", needle)
+		}
+	}
+}
+
+// Regression for review finding #2: ValidateSave rejects malformed types and invalid/uppercase
+// open_id entries; runtime parsing fails closed without wiping sibling fields or falling open.
+func TestFeishuStrictConfigValidationAndFailClosedRuntime(t *testing.T) {
+	t.Parallel()
+	_, sp, fa, _, sink := setupFeishuTestHarness(t)
+	ctx := context.Background()
+
+	invalidPayloads := []struct {
+		name string
+		raw  string
+	}{
+		{"malformed JSON", `{bad json`},
+		{"string max_consecutive_auto_replies", `{"app_id":"cli_1","max_consecutive_auto_replies":"3"}`},
+		{"float max_consecutive_auto_replies", `{"app_id":"cli_1","max_consecutive_auto_replies":2.5}`},
+		{"negative max_consecutive_auto_replies", `{"app_id":"cli_1","max_consecutive_auto_replies":-1}`},
+		{"number approver_open_ids", `{"app_id":"cli_1","approver_open_ids":123}`},
+		{"object approver_open_ids", `{"app_id":"cli_1","approver_open_ids":{"a":"ou_1"}}`},
+		{"mixed int array approver_open_ids", `{"app_id":"cli_1","approver_open_ids":["ou_1", 42]}`},
+		{"empty element in approver_open_ids array", `{"app_id":"cli_1","approver_open_ids":[""]}`},
+		{"whitespace element in approver_open_ids array", `{"app_id":"cli_1","approver_open_ids":["   "]}`},
+		{"uppercase OU_ in approver_open_ids", `{"app_id":"cli_1","approver_open_ids":["OU_owner"]}`},
+		{"mixed-case Ou_ in approver_open_ids", `{"app_id":"cli_1","approver_open_ids":["Ou_owner"]}`},
+		{"non-ou prefix in approver_open_ids", `{"app_id":"cli_1","approver_open_ids":["oc_group_1"]}`},
+		{"partial invalid in approver_open_ids", `{"app_id":"cli_1","approver_open_ids":["ou_valid","OU_bad"]}`},
+		{"string uppercase OU_ in approver_open_ids", `{"app_id":"cli_1","approver_open_ids":"OU_owner"}`},
+		{"number require_mention_open_ids", `{"app_id":"cli_1","require_mention_open_ids":99}`},
+		{"empty element in require_mention_open_ids", `{"app_id":"cli_1","require_mention_open_ids":[""]}`},
+		{"uppercase OU_ in require_mention_open_ids", `{"app_id":"cli_1","require_mention_open_ids":["OU_peer"]}`},
+		{"non-ou prefix in require_mention_open_ids", `{"app_id":"cli_1","require_mention_open_ids":["plain_user"]}`},
+	}
+	for _, tc := range invalidPayloads {
+		if _, err := fa.ValidateSave(json.RawMessage(tc.raw)); err == nil {
+			t.Fatalf("%s: expected ValidateSave error, got nil for %s", tc.name, tc.raw)
+		}
+	}
+
+	// Runtime fail-closed on corrupted persisted JSON (e.g., out-of-band DB edit):
+	// must NOT swallow errors to fail open to allow_open_ids or wipe allow_open_ids.
+	corruptRaw := json.RawMessage(`{
+		"region": "cn",
+		"app_id": "cli_corrupt",
+		"allow_open_ids": ["ou_human_owner", "ou_ai_peer"],
+		"approver_open_ids": "OU_HUMAN_OWNER",
+		"require_mention_open_ids": ["OU_AI_PEER"],
+		"max_consecutive_auto_replies": "3"
+	}`)
+	corruptCfg := parseFeishuConfig(corruptRaw)
+	if len(corruptCfg.AllowOpenIDs) != 2 {
+		t.Fatalf("malformed guard fields must NOT wipe sibling allow_open_ids: %+v", corruptCfg.AllowOpenIDs)
+	}
+	if !corruptCfg.approverConfigInvalid || !corruptCfg.requireMentionConfigInvalid || !corruptCfg.maxAutoRepliesConfigInvalid {
+		t.Fatalf("expected fail-closed flags set on corrupted config: %+v", corruptCfg)
+	}
+	if corruptCfg.MaxConsecutiveAutoReplies != 1 {
+		t.Fatalf("corrupted max_consecutive_auto_replies must fail closed to 1, got %d", corruptCfg.MaxConsecutiveAutoReplies)
+	}
+	if fa.allowApprover(corruptCfg, "ou_human_owner") || fa.allowApprover(corruptCfg, "ou_ai_peer") {
+		t.Fatalf("corrupted approver_open_ids must fail closed for all senders")
+	}
+	if !fa.requiresMention(corruptCfg, "ou_human_owner") || !fa.requiresMention(corruptCfg, "ou_ai_peer") {
+		t.Fatalf("corrupted require_mention_open_ids must fail closed (require mention for all senders)")
+	}
+	if fa.allowGroupThreadFollowUp(corruptCfg, "oc_grp_x", "ou_human_owner", "omt_1", "om_r", "om_p") {
+		t.Fatalf("corrupted require_mention_open_ids must block mention-free group follow-up")
+	}
+
+	// Card action under corrupted approver_open_ids MUST fail closed without resolving approval card.
+	scope, err := normalizeApprovalScope(approvalActionPeerSend, "peer-x", "", []string{"1"}, []string{"确认发送", "取消"})
+	if err != nil {
+		t.Fatalf("normalizeApprovalScope: %v", err)
+	}
+	apvEntry, _, err := sp.postReplyWithGrounding(mainThread, "审批测试卡", "", "", []string{"确认发送", "取消"}, false, nil, SourceMeta{}, false, "", nil, scope)
+	if err != nil {
+		t.Fatalf("postReplyWithGrounding: %v", err)
+	}
+	_ = saveIntegrationMessage(sp.db, IntegrationMessage{
+		EntryID: apvEntry.ID, Kind: feishuKind, ChatID: "oc_p2p_c", ExternalID: "om_card_" + apvEntry.ID,
+	})
+	fa.mu.Lock()
+	fa.activeCfg = corruptCfg
+	fa.mu.Unlock()
+
+	resp, err := fa.handleCardAction(ctx, makeFeishuCardClickEvent(
+		"evt_corrupt_apv", "ou_human_owner", "oc_p2p_c", "om_card_"+apvEntry.ID,
+		map[string]any{"action": "pick_opt", "entry_id": apvEntry.ID, "opt_idx": "0"}, "",
+	), sink)
+	if err != nil || resp == nil || resp.Toast == nil || resp.Toast.Type != "warning" || resp.Card != nil {
+		t.Fatalf("card action under corrupted approver_open_ids must fail closed: resp=%+v err=%v", resp, err)
+	}
+	if rec, ok := sp.approvalStatusForEntry(apvEntry.ID); !ok || rec.Status != approvalStatusPending {
+		t.Fatalf("corrupted approver_open_ids must keep approval pending: ok=%v rec=%+v", ok, rec)
+	}
+
+	// Direct in-memory struct with uppercase OU_ entry must also fail closed.
+	structInvalidCfg := FeishuConfig{
+		AllowOpenIDs:    []string{"ou_human_owner"},
+		ApproverOpenIDs: []string{"OU_human_owner"},
+	}
+	if fa.allowApprover(structInvalidCfg, "ou_human_owner") || fa.allowApprover(structInvalidCfg, "OU_human_owner") {
+		t.Fatalf("invalid uppercase ApproverOpenIDs struct must fail closed")
+	}
+
+	// Partial ValidateSave when persisted DB has corrupted approver_open_ids must refuse to silently clear it.
+	sp.integrations.mu.Lock()
+	sp.integrations.records[feishuKind] = IntegrationRecord{Kind: feishuKind, Enabled: false, Config: corruptRaw}
+	sp.integrations.mu.Unlock()
+	if _, err := fa.ValidateSave(json.RawMessage(`{"region":"cn","app_id":"cli_corrupt","allow_open_ids":["ou_human_owner"]}`)); err == nil {
+		t.Fatalf("partial ValidateSave must refuse to silently drop corrupted persisted guard config")
+	}
+}
+
+// Regression for review finding #3: when require_mention_open_ids is configured,
+// normal human group conversation (mention-free thread follow-up OR group_mention_only=false)
+// must NEVER be paused by max_consecutive_auto_replies and must NEVER consume AI quota;
+// human messages interleave-reset AI quota cleanly.
+func TestFeishuMaxConsecutiveAutoRepliesHumanNotMisblocked(t *testing.T) {
+	t.Parallel()
+	_, sp, fa, _, sink := setupFeishuTestHarness(t)
+	sp.integrations.humanBurst = 100
+	ctx := context.Background()
+
+	cfg := FeishuConfig{
+		Region:                    "cn",
+		AppID:                     "cli_test_app",
+		AllowOpenIDs:              []string{"ou_human_owner", "ou_ai_peer"},
+		GroupMentionOnly:          true,
+		RequireMentionOpenIDs:     []string{"ou_ai_peer"},
+		MaxConsecutiveAutoReplies: 2,
+		InstantChatSync:           true,
+	}
+	applyFeishuTestConfig(sp, fa, cfg)
+
+	entryCount := func() int {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return len(sp.st.Entries)
+	}
+
+	// Scenario 1: Human consecutive mention-free messages in a participated thread (5 turns > max=2).
+	// All 5 MUST pass and MUST NOT consume AI's 2-turn budget.
+	if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+		"evt_hum_seed", "om_hum_root", "oc_grp_hum", "", "om_hum_root", "omt_hum", "ou_human_owner", "@_user_1 开始讨论", true,
+	), sink); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			fmt.Sprintf("evt_hum_follow_%d", i), fmt.Sprintf("om_hum_f_%d", i), "oc_grp_hum",
+			"", "om_hum_root", "omt_hum", "ou_human_owner", fmt.Sprintf("人类免@连续发言 %d", i), false,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entryCount() != 6 {
+		t.Fatalf("human consecutive mention-free turns must never be blocked, entries=%d want=6", entryCount())
+	}
+
+	// Scenario 2: AI consecutive turns right after human's 5 turns -> full 2-turn budget intact, 3rd pauses.
+	for i := 1; i <= 3; i++ {
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			fmt.Sprintf("evt_ai_seq_%d", i), fmt.Sprintf("om_ai_seq_%d", i), "oc_grp_hum",
+			"", "om_hum_root", "omt_hum", "ou_ai_peer", fmt.Sprintf("@_user_1 AI 连续发言 %d", i), true,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entryCount() != 8 { // 6 human + 2 AI (3rd AI paused)
+		t.Fatalf("AI should get full 2-turn budget after human chatter then pause on 3rd, entries=%d want=8", entryCount())
+	}
+
+	// Scenario 3: Human interleaving (mention-free in thread) resets AI counter before & after limit.
+	if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+		"evt_hum_interleave_1", "om_hum_il_1", "oc_grp_hum", "", "om_hum_root", "omt_hum", "ou_human_owner", "人类穿插一句", false,
+	), sink); err != nil {
+		t.Fatal(err)
+	}
+	// AI gets 1 turn -> human interleaves again (resets 1 -> 0) -> AI gets 2 more turns -> 3rd pauses.
+	if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+		"evt_ai_il_1", "om_ai_il_1", "oc_grp_hum", "", "om_hum_root", "omt_hum", "ou_ai_peer", "@_user_1 AI 穿插后第 1 轮", true,
+	), sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+		"evt_hum_interleave_2", "om_hum_il_2", "oc_grp_hum", "", "om_hum_root", "omt_hum", "ou_human_owner", "人类再次穿插重置", false,
+	), sink); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 4; i++ {
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			fmt.Sprintf("evt_ai_il_%d", i), fmt.Sprintf("om_ai_il_%d", i), "oc_grp_hum",
+			"", "om_hum_root", "omt_hum", "ou_ai_peer", fmt.Sprintf("@_user_1 AI 重置后第 %d 轮", i), true,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entryCount() != 13 { // 8 + hum_il_1 + ai_il_1 + hum_il_2 + ai_il_2 + ai_il_3 (ai_il_4 paused)
+		t.Fatalf("human interleaving must reset AI counter cleanly, entries=%d want=13", entryCount())
+	}
+
+	// Scenario 4: GroupMentionOnly=false with require_mention_open_ids configured -> human consecutive
+	// messages without @ still all pass while AI still requires @ and is capped at 2.
+	cfgNoMentionOnly := cfg
+	cfgNoMentionOnly.GroupMentionOnly = false
+	applyFeishuTestConfig(sp, fa, cfgNoMentionOnly)
+	base := entryCount()
+	for i := 1; i <= 4; i++ {
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			fmt.Sprintf("evt_gmo_hum_%d", i), fmt.Sprintf("om_gmo_hum_%d", i), "oc_grp_gmo_false",
+			"", "", "", "ou_human_owner", fmt.Sprintf("自由群人类连续发言 %d", i), false,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entryCount() != base+4 {
+		t.Fatalf("GroupMentionOnly=false human turns must all pass, entries=%d want=%d", entryCount(), base+4)
+	}
+}
+
+// Regression for review finding #4:
+// - Stale WS redeliveries of old human messages (committed, standalone, or feedback) must NOT reset a tripped breaker.
+// - test_ping, already-resolved, or invalid card actions must NOT reset a tripped breaker; only valid committed card actions do.
+// - Concurrent in-flight WS redelivery of a restricted AI message must wait on beginInboundMessage and NEVER double-deduct quota.
+// - Stale rollback closure after state eviction/replacement must NOT decrement the new state (cur != st guard).
+func TestFeishuLoopGuardDedupAndInFlightOrdering(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stale WS redeliveries and non-resolving card clicks never bypass tripped breaker", func(t *testing.T) {
+		t.Parallel()
+		_, sp, fa, _, sink := setupFeishuTestHarness(t)
+		sp.integrations.humanBurst = 100
+		ctx := context.Background()
+
+		applyFeishuTestConfig(sp, fa, FeishuConfig{
+			Region:                    "cn",
+			AppID:                     "cli_test_app",
+			AllowOpenIDs:              []string{"ou_human_owner", "ou_ai_peer"},
+			FeedbackChatIDs:           []string{"oc_fb_dedup"},
+			GroupMentionOnly:          true,
+			FeedbackThreadFollowUp:    true,
+			RequireMentionOpenIDs:     []string{"ou_ai_peer"},
+			MaxConsecutiveAutoReplies: 2,
+			InstantChatSync:           true,
+		})
+
+		entryCount := func() int {
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			return len(sp.st.Entries)
+		}
+		triggerCount := func() int {
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			return len(sp.st.Triggers)
+		}
+
+		// Record an earlier committed human message and an earlier standalone human message in oc_grp_dedup.
+		oldHumanMsg := makeFeishuGroupTextMsg("evt_h_old_1", "om_h_old_1", "oc_grp_dedup", "", "om_d_root", "omt_d", "ou_human_owner", "@_user_1 历史人类消息", true)
+		if err := fa.handleMessageReceive(ctx, oldHumanMsg, sink); err != nil {
+			t.Fatal(err)
+		}
+		oldStandaloneMsg := makeFeishuGroupTextMsg("evt_h_stand_1", "om_h_stand_1", "oc_grp_dedup", "", "", "", "ou_human_owner", "历史闲聊", false)
+		if err := fa.handleMessageReceive(ctx, oldStandaloneMsg, sink); err != nil {
+			t.Fatal(err)
+		}
+
+		// Prepare one already-resolved card and one unresolved card in oc_grp_dedup.
+		resolvedCard, _ := sp.Reply(mainThread, "已处理的历史卡片", "", []string{"同意", "取消"}, false)
+		_ = saveIntegrationMessage(sp.db, IntegrationMessage{
+			EntryID: resolvedCard.ID, Kind: feishuKind, ChatID: "oc_grp_dedup", ExternalID: "om_card_done", Resolved: true,
+		})
+		sp.mu.Lock()
+		sp.st.Dismissed[resolvedCard.ID] = true
+		sp.mu.Unlock()
+
+		liveCard, _ := sp.Reply(mainThread, "待处理的群卡片", "", nil, true)
+		_ = saveIntegrationMessage(sp.db, IntegrationMessage{
+			EntryID: liveCard.ID, Kind: feishuKind, ChatID: "oc_grp_dedup", ExternalID: "om_card_live",
+		})
+
+		// Trip the breaker with 2 AI turns -> 3rd AI turn paused.
+		for i := 1; i <= 3; i++ {
+			if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+				fmt.Sprintf("evt_d_ai_%d", i), fmt.Sprintf("om_d_ai_%d", i), "oc_grp_dedup",
+				"", "om_d_root", "omt_d", "ou_ai_peer", fmt.Sprintf("@_user_1 AI turn %d", i), true,
+			), sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		trippedEntries := entryCount()
+
+		// 1) WS redelivery of old committed human message MUST NOT reset breaker.
+		if err := fa.handleMessageReceive(ctx, oldHumanMsg, sink); err != nil {
+			t.Fatal(err)
+		}
+		// 2) WS redelivery of old standalone human message MUST NOT reset breaker.
+		if err := fa.handleMessageReceive(ctx, oldStandaloneMsg, sink); err != nil {
+			t.Fatal(err)
+		}
+		// 3) Clicking test_ping card button MUST NOT reset breaker.
+		if _, err := fa.handleCardAction(ctx, makeFeishuCardClickEvent(
+			"evt_card_ping", "ou_human_owner", "oc_grp_dedup", "om_ping",
+			map[string]any{"action": "test_ping"}, "",
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+		// 4) Clicking an already-resolved card MUST NOT reset breaker.
+		if _, err := fa.handleCardAction(ctx, makeFeishuCardClickEvent(
+			"evt_card_already_done", "ou_human_owner", "oc_grp_dedup", "om_card_done",
+			map[string]any{"action": "pick_opt", "entry_id": resolvedCard.ID, "opt_idx": "0"}, "",
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+		// 5) Clicking an unknown action on liveCard MUST NOT reset breaker.
+		if _, err := fa.handleCardAction(ctx, makeFeishuCardClickEvent(
+			"evt_card_unknown_act", "ou_human_owner", "oc_grp_dedup", "om_card_live",
+			map[string]any{"action": "unknown_op", "entry_id": liveCard.ID}, "",
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+
+		// Verify breaker is STILL paused after all 5 bypass attempts!
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			"evt_d_ai_still_paused", "om_d_ai_still_paused", "oc_grp_dedup",
+			"", "om_d_root", "omt_d", "ou_ai_peer", "@_user_1 应仍处于熔断状态", true,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+		if entryCount() != trippedEntries {
+			t.Fatalf("stale redeliveries / test_ping / resolved card bypassed tripped breaker! before=%d after=%d", trippedEntries, entryCount())
+		}
+
+		// 6) Clicking a REAL unresolved card action (ack) commits -> DOES reset breaker!
+		ackResp, err := fa.handleCardAction(ctx, makeFeishuCardClickEvent(
+			"evt_card_real_ack", "ou_human_owner", "oc_grp_dedup", "om_card_live",
+			map[string]any{"action": "ack", "entry_id": liveCard.ID}, "",
+		), sink)
+		if err != nil || ackResp == nil || ackResp.Toast == nil || ackResp.Toast.Type != "success" {
+			t.Fatalf("real unresolved ack failed: resp=%+v err=%v", ackResp, err)
+		}
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			"evt_d_ai_after_real_ack", "om_d_ai_after_real_ack", "oc_grp_dedup",
+			"", "om_d_root", "omt_d", "ou_ai_peer", "@_user_1 有效卡片操作后恢复", true,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+		if entryCount() != trippedEntries+1 {
+			t.Fatalf("expected AI turn accepted after real unresolved card commit, before=%d after=%d", trippedEntries, entryCount())
+		}
+
+		// 7) Feedback group stale WS redelivery of earlier @Collie MUST NOT reset tripped feedback breaker.
+		oldFbMention := makeFeishuGroupTextMsg("evt_fb_old_at", "om_fb_old_root", "oc_fb_dedup", "", "om_fb_old_root", "omt_fbd", "ou_ext_user", "@_user_1 历史反馈 @", true)
+		if err := fa.handleMessageReceive(ctx, oldFbMention, sink); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 3; i++ {
+			if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+				fmt.Sprintf("evt_fbd_f_%d", i), fmt.Sprintf("om_fbd_f_%d", i), "oc_fb_dedup",
+				"", "om_fb_old_root", "omt_fbd", "ou_ext_user", fmt.Sprintf("反馈续聊 %d", i), false,
+			), sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fbPausedTriggers := triggerCount()
+		// Redeliver oldFbMention -> must NOT reset feedback breaker!
+		if err := fa.handleMessageReceive(ctx, oldFbMention, sink); err != nil {
+			t.Fatal(err)
+		}
+		if err := fa.handleMessageReceive(ctx, makeFeishuGroupTextMsg(
+			"evt_fbd_still_paused", "om_fbd_still_paused", "oc_fb_dedup",
+			"", "om_fb_old_root", "omt_fbd", "ou_ext_user", "重投旧 @ 不应解熔断", false,
+		), sink); err != nil {
+			t.Fatal(err)
+		}
+		if triggerCount() != fbPausedTriggers {
+			t.Fatalf("stale feedback @Collie redelivery bypassed tripped breaker! before=%d after=%d", fbPausedTriggers, triggerCount())
+		}
+	})
+
+	t.Run("concurrent in-flight WS redelivery never double-deducts quota", func(t *testing.T) {
+		t.Parallel()
+		_, sp, fa, _, sink := setupFeishuTestHarness(t)
+		sp.integrations.humanBurst = 100
+		ctx := context.Background()
+
+		// Custom fake Feishu HTTP server that holds ONLY the first chat history lookup
+		// (for om_inflight_1) behind a barrier so we deterministically test an in-flight
+		// duplicate redelivery arriving concurrently with a legitimate 2nd message (om_inflight_2).
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var histCalls atomic.Int32
+		gateSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok","tenant_access_token":"t-gate-tok","expire":7200}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/open-apis/im/v1/messages":
+				if histCalls.Add(1) == 1 {
+					close(firstEntered)
+					<-releaseFirst
+				}
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"items":[],"has_more":false}}`))
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reactions"):
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"reaction_id":"r_1"}}`))
+			default:
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{}}`))
+			}
+		}))
+		t.Cleanup(gateSrv.Close)
+
+		fa.baseURLOverride = gateSrv.URL
+		fa.httpClient = gateSrv.Client()
+		fa.mu.Lock()
+		fa.activeClient = fa.newSDKClient("cli_test_app", "sec_valid_feishu_test", "cn")
+		fa.mu.Unlock()
+
+		applyFeishuTestConfig(sp, fa, FeishuConfig{
+			Region:                    "cn",
+			AppID:                     "cli_test_app",
+			AllowOpenIDs:              []string{"ou_human_owner", "ou_ai_peer"},
+			GroupMentionOnly:          true,
+			RequireMentionOpenIDs:     []string{"ou_ai_peer"},
+			MaxConsecutiveAutoReplies: 2,
+			InstantChatSync:           true,
+		})
+
+		msg1 := makeFeishuGroupTextMsg("evt_inf_1", "om_inf_1", "oc_grp_inf", "", "om_inf_root", "omt_inf", "ou_ai_peer", "@_user_1 first AI turn", true)
+		msg2 := makeFeishuGroupTextMsg("evt_inf_2", "om_inf_2", "oc_grp_inf", "", "om_inf_root", "omt_inf", "ou_ai_peer", "@_user_1 second AI turn", true)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := fa.handleMessageReceive(ctx, msg1, sink); err != nil {
+				t.Errorf("msg1 err: %v", err)
+			}
+		}()
+
+		// Wait until msg1 holds beginInboundMessage("om_inf_1") and slot 1/2.
+		select {
+		case <-firstEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for msg1 to enter in-flight group context fetch")
+		}
+
+		// Launch concurrent WS redelivery of msg1: it MUST block on beginInboundMessage
+		// without reserving slot 2/2.
+		go func() {
+			defer wg.Done()
+			if err := fa.handleMessageReceive(ctx, msg1, sink); err != nil {
+				t.Errorf("msg1 dup err: %v", err)
+			}
+		}()
+		// Give the duplicate goroutine time to reach beginInboundMessage.
+		time.Sleep(40 * time.Millisecond)
+
+		// Now send legitimate msg2 WHILE msg1 and its duplicate are still in-flight:
+		// msg2 MUST NOT be dropped by a double-reserved quota!
+		if err := fa.handleMessageReceive(ctx, msg2, sink); err != nil {
+			t.Fatalf("msg2 err: %v", err)
+		}
+
+		close(releaseFirst)
+		wg.Wait()
+
+		sp.mu.Lock()
+		got := len(sp.st.Entries)
+		sp.mu.Unlock()
+		if got != 2 {
+			t.Fatalf("in-flight WS redelivery caused false drop or duplicate commit: got %d entries, want 2", got)
+		}
+	})
+
+	t.Run("rollback cur != st guard ignores evicted and recreated chat state", func(t *testing.T) {
+		t.Parallel()
+		fa := newFeishuAdapter(nil, nil)
+
+		ok, rollback := fa.reserveGroupAutoReply("oc_grp_evict", 2, "ou_ai_peer")
+		if !ok || rollback == nil {
+			t.Fatalf("initial reserve failed")
+		}
+		// Simulate map eviction followed by creation of a brand-new state with the same epoch=0.
+		fresh := &feishuGroupAutoReplyState{consecutive: 1, epoch: 0}
+		fa.mu.Lock()
+		fa.groupAutoReplies["oc_grp_evict"] = fresh
+		fa.mu.Unlock()
+
+		// Invoking the stale rollback MUST NOT touch the fresh state pointer.
+		rollback()
+
+		fa.mu.Lock()
+		got := fresh.consecutive
+		fa.mu.Unlock()
+		if got != 1 {
+			t.Fatalf("stale rollback mutated recreated state: consecutive=%d, want 1", got)
 		}
 	})
 }

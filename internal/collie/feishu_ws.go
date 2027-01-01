@@ -35,6 +35,7 @@ const (
 	feishuFeedbackThreadTTL        = 24 * time.Hour
 	feishuMaxMemoryFeedbackThread  = 500
 	feishuMaxGroupAutoReplyChats   = 512
+	feishuMaxSeenInboundEvents     = 2048
 	feishuSenderCacheTTL           = time.Hour
 	feishuMaxSenderCache           = 256
 	feishuQuoteMaxRunes            = 1000
@@ -92,6 +93,31 @@ type FeishuConfig struct {
 	RequireMentionOpenIDs     []string `json:"require_mention_open_ids,omitempty"`
 	MaxConsecutiveAutoReplies int      `json:"max_consecutive_auto_replies,omitempty"`
 	InstantChatSync           bool     `json:"instant_chat_sync"`
+
+	// Unexported fail-closed runtime flags set when persisted JSON contains
+	// malformed or invalid guard fields so corrupted configs never fail open.
+	approverConfigInvalid       bool
+	requireMentionConfigInvalid bool
+	maxAutoRepliesConfigInvalid bool
+}
+
+type feishuConfigPresence struct {
+	approver       bool
+	requireMention bool
+	maxAutoReplies bool
+}
+
+func isValidFeishuGuardOpenID(id string) bool {
+	return id != "" && feishuMentionOpenIDRe.MatchString(id)
+}
+
+func hasInvalidFeishuGuardOpenID(ids []string) bool {
+	for _, id := range ids {
+		if !isValidFeishuGuardOpenID(id) {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultFeishuConfig() FeishuConfig {
@@ -137,56 +163,266 @@ func parseFeishuIDList(raw json.RawMessage, extra string) []string {
 	return ids
 }
 
-func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
+func parseFeishuIDListStrict(rawMap map[string]json.RawMessage, pluralKey, singularKey string, requireOpenID bool) (ids []string, present bool, err error) {
+	rawPlural, hasPlural := rawMap[pluralKey]
+	rawSingular, hasSingular := rawMap[singularKey]
+	present = hasPlural || hasSingular
+	if !present {
+		return nil, false, nil
+	}
+	appendValidated := func(s string, rejectEmpty bool) error {
+		parts := splitFeishuIDs(s, nil)
+		if rejectEmpty && len(parts) == 0 {
+			return fmt.Errorf("invalid %s: empty open_id element", pluralKey)
+		}
+		for _, p := range parts {
+			if requireOpenID && !isValidFeishuGuardOpenID(p) {
+				return fmt.Errorf("invalid %s entry %q: must be a valid Feishu open_id starting with lowercase \"ou_\"", pluralKey, p)
+			}
+			if !slices.Contains(ids, p) {
+				ids = append(ids, p)
+			}
+		}
+		return nil
+	}
+	if hasPlural {
+		trimmed := bytes.TrimSpace(rawPlural)
+		if len(trimmed) > 0 && string(trimmed) != "null" {
+			switch trimmed[0] {
+			case '[':
+				var elems []json.RawMessage
+				if uerr := json.Unmarshal(trimmed, &elems); uerr != nil {
+					return nil, true, fmt.Errorf("invalid %s: %w", pluralKey, uerr)
+				}
+				for _, elem := range elems {
+					var s string
+					if uerr := json.Unmarshal(bytes.TrimSpace(elem), &s); uerr != nil {
+						return nil, true, fmt.Errorf("invalid %s: array elements must be strings", pluralKey)
+					}
+					if verr := appendValidated(s, requireOpenID); verr != nil {
+						return nil, true, verr
+					}
+				}
+			case '"':
+				var s string
+				if uerr := json.Unmarshal(trimmed, &s); uerr != nil {
+					return nil, true, fmt.Errorf("invalid %s: %w", pluralKey, uerr)
+				}
+				if strings.TrimSpace(s) != "" {
+					if verr := appendValidated(s, false); verr != nil {
+						return nil, true, verr
+					}
+				}
+			default:
+				return nil, true, fmt.Errorf("invalid %s: expected string array or string", pluralKey)
+			}
+		}
+	}
+	if hasSingular {
+		trimmed := bytes.TrimSpace(rawSingular)
+		if len(trimmed) > 0 && string(trimmed) != "null" {
+			if trimmed[0] != '"' {
+				return nil, true, fmt.Errorf("invalid %s: expected string", singularKey)
+			}
+			var s string
+			if uerr := json.Unmarshal(trimmed, &s); uerr != nil {
+				return nil, true, fmt.Errorf("invalid %s: %w", singularKey, uerr)
+			}
+			if strings.TrimSpace(s) != "" {
+				if verr := appendValidated(s, false); verr != nil {
+					return nil, true, verr
+				}
+			}
+		}
+	}
+	return ids, true, nil
+}
+
+func parseFeishuNonNegIntStrict(rawMap map[string]json.RawMessage, key string) (val int, present bool, err error) {
+	raw, has := rawMap[key]
+	if !has {
+		return 0, false, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return 0, true, nil
+	}
+	var n int
+	if uerr := json.Unmarshal(trimmed, &n); uerr != nil {
+		return 0, true, fmt.Errorf("invalid %s: expected non-negative integer", key)
+	}
+	if n < 0 {
+		return 0, true, fmt.Errorf("invalid %s: must be a non-negative integer", key)
+	}
+	return n, true, nil
+}
+
+func parseFeishuStringFieldStrict(rawMap map[string]json.RawMessage, key string) (val string, present bool, err error) {
+	raw, has := rawMap[key]
+	if !has {
+		return "", false, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return "", true, nil
+	}
+	var s string
+	if uerr := json.Unmarshal(trimmed, &s); uerr != nil {
+		return "", true, fmt.Errorf("invalid %s: expected string", key)
+	}
+	return s, true, nil
+}
+
+func parseFeishuBoolFieldStrict(rawMap map[string]json.RawMessage, key string) (val bool, present bool, err error) {
+	raw, has := rawMap[key]
+	if !has {
+		return false, false, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return false, false, nil
+	}
+	var b bool
+	if uerr := json.Unmarshal(trimmed, &b); uerr != nil {
+		return false, true, fmt.Errorf("invalid %s: expected boolean", key)
+	}
+	return b, true, nil
+}
+
+func parseFeishuConfigStrict(raw json.RawMessage) (FeishuConfig, feishuConfigPresence, error) {
 	cfg := defaultFeishuConfig()
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return cfg
+	var presence feishuConfigPresence
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return cfg, presence, nil
 	}
-	// Accept both array ([]string) and single comma/newline-separated string forms.
-	var wire struct {
-		Region                    *string         `json:"region"`
-		AppID                     *string         `json:"app_id"`
-		AllowOpenIDs              json.RawMessage `json:"allow_open_ids"`
-		AllowOpenID               string          `json:"allow_open_id"`
-		ApproverOpenIDs           json.RawMessage `json:"approver_open_ids"`
-		ApproverOpenID            string          `json:"approver_open_id"`
-		FeedbackChatIDs           json.RawMessage `json:"feedback_chat_ids"`
-		FeedbackChatID            string          `json:"feedback_chat_id"`
-		GroupMentionOnly          *bool           `json:"group_mention_only"`
-		FeedbackThreadFollowUp    *bool           `json:"feedback_thread_follow_up"`
-		RequireMentionOpenIDs     json.RawMessage `json:"require_mention_open_ids"`
-		RequireMentionOpenID      string          `json:"require_mention_open_id"`
-		MaxConsecutiveAutoReplies *int            `json:"max_consecutive_auto_replies"`
-		InstantChatSync           *bool           `json:"instant_chat_sync"`
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return FeishuConfig{}, presence, fmt.Errorf("invalid feishu config JSON: %w", err)
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return cfg
-	}
-	if wire.Region != nil {
-		if r := strings.ToLower(strings.TrimSpace(*wire.Region)); r == "intl" || r == "lark" {
+	if region, ok, err := parseFeishuStringFieldStrict(rawMap, "region"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if ok {
+		if r := strings.ToLower(strings.TrimSpace(region)); r == "intl" || r == "lark" {
 			cfg.Region = "intl"
 		} else {
 			cfg.Region = "cn"
 		}
 	}
-	if wire.AppID != nil {
-		cfg.AppID = strings.TrimSpace(*wire.AppID)
+	if appID, ok, err := parseFeishuStringFieldStrict(rawMap, "app_id"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if ok {
+		cfg.AppID = strings.TrimSpace(appID)
 	}
-	cfg.AllowOpenIDs = parseFeishuIDList(wire.AllowOpenIDs, wire.AllowOpenID)
-	cfg.ApproverOpenIDs = parseFeishuIDList(wire.ApproverOpenIDs, wire.ApproverOpenID)
-	cfg.FeedbackChatIDs = parseFeishuIDList(wire.FeedbackChatIDs, wire.FeedbackChatID)
-	cfg.RequireMentionOpenIDs = parseFeishuIDList(wire.RequireMentionOpenIDs, wire.RequireMentionOpenID)
-	if wire.GroupMentionOnly != nil {
-		cfg.GroupMentionOnly = *wire.GroupMentionOnly
+	allowIDs, _, err := parseFeishuIDListStrict(rawMap, "allow_open_ids", "allow_open_id", false)
+	if err != nil {
+		return FeishuConfig{}, presence, err
 	}
-	if wire.FeedbackThreadFollowUp != nil {
-		cfg.FeedbackThreadFollowUp = *wire.FeedbackThreadFollowUp
+	cfg.AllowOpenIDs = allowIDs
+
+	approverIDs, hasApprover, err := parseFeishuIDListStrict(rawMap, "approver_open_ids", "approver_open_id", true)
+	if err != nil {
+		return FeishuConfig{}, presence, err
 	}
-	if wire.MaxConsecutiveAutoReplies != nil && *wire.MaxConsecutiveAutoReplies > 0 {
-		cfg.MaxConsecutiveAutoReplies = *wire.MaxConsecutiveAutoReplies
+	presence.approver = hasApprover
+	cfg.ApproverOpenIDs = approverIDs
+
+	feedbackIDs, _, err := parseFeishuIDListStrict(rawMap, "feedback_chat_ids", "feedback_chat_id", false)
+	if err != nil {
+		return FeishuConfig{}, presence, err
 	}
-	if wire.InstantChatSync != nil {
-		cfg.InstantChatSync = *wire.InstantChatSync
+	cfg.FeedbackChatIDs = feedbackIDs
+
+	reqMentionIDs, hasReqMention, err := parseFeishuIDListStrict(rawMap, "require_mention_open_ids", "require_mention_open_id", true)
+	if err != nil {
+		return FeishuConfig{}, presence, err
+	}
+	presence.requireMention = hasReqMention
+	cfg.RequireMentionOpenIDs = reqMentionIDs
+
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "group_mention_only"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if ok {
+		cfg.GroupMentionOnly = v
+	}
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "feedback_thread_follow_up"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if ok {
+		cfg.FeedbackThreadFollowUp = v
+	}
+	if n, hasMax, err := parseFeishuNonNegIntStrict(rawMap, "max_consecutive_auto_replies"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if hasMax {
+		presence.maxAutoReplies = true
+		cfg.MaxConsecutiveAutoReplies = n
+	}
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "instant_chat_sync"); err != nil {
+		return FeishuConfig{}, presence, err
+	} else if ok {
+		cfg.InstantChatSync = v
+	}
+	return cfg, presence, nil
+}
+
+func parseFeishuConfig(raw json.RawMessage) FeishuConfig {
+	cfg := defaultFeishuConfig()
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return cfg
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		log.Printf("feishu-ws: failed to parse feishu config JSON (failing closed): %v", err)
+		cfg.approverConfigInvalid = true
+		cfg.requireMentionConfigInvalid = true
+		cfg.maxAutoRepliesConfigInvalid = true
+		return cfg
+	}
+	if region, ok, err := parseFeishuStringFieldStrict(rawMap, "region"); err == nil && ok {
+		if r := strings.ToLower(strings.TrimSpace(region)); r == "intl" || r == "lark" {
+			cfg.Region = "intl"
+		} else {
+			cfg.Region = "cn"
+		}
+	}
+	if appID, ok, err := parseFeishuStringFieldStrict(rawMap, "app_id"); err == nil && ok {
+		cfg.AppID = strings.TrimSpace(appID)
+	}
+	allowExtra, _, _ := parseFeishuStringFieldStrict(rawMap, "allow_open_id")
+	cfg.AllowOpenIDs = parseFeishuIDList(rawMap["allow_open_ids"], allowExtra)
+
+	feedbackExtra, _, _ := parseFeishuStringFieldStrict(rawMap, "feedback_chat_id")
+	cfg.FeedbackChatIDs = parseFeishuIDList(rawMap["feedback_chat_ids"], feedbackExtra)
+
+	if approverIDs, hasApprover, err := parseFeishuIDListStrict(rawMap, "approver_open_ids", "approver_open_id", true); err != nil {
+		log.Printf("feishu-ws: invalid approver_open_ids in persisted config (failing closed): %v", err)
+		cfg.approverConfigInvalid = true
+	} else if hasApprover {
+		cfg.ApproverOpenIDs = approverIDs
+	}
+
+	if reqMentionIDs, hasReqMention, err := parseFeishuIDListStrict(rawMap, "require_mention_open_ids", "require_mention_open_id", true); err != nil {
+		log.Printf("feishu-ws: invalid require_mention_open_ids in persisted config (failing closed): %v", err)
+		cfg.requireMentionConfigInvalid = true
+	} else if hasReqMention {
+		cfg.RequireMentionOpenIDs = reqMentionIDs
+	}
+
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "group_mention_only"); err == nil && ok {
+		cfg.GroupMentionOnly = v
+	}
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "feedback_thread_follow_up"); err == nil && ok {
+		cfg.FeedbackThreadFollowUp = v
+	}
+	if n, hasMax, err := parseFeishuNonNegIntStrict(rawMap, "max_consecutive_auto_replies"); err != nil {
+		log.Printf("feishu-ws: invalid max_consecutive_auto_replies in persisted config (failing closed to 1): %v", err)
+		cfg.maxAutoRepliesConfigInvalid = true
+		cfg.MaxConsecutiveAutoReplies = 1
+	} else if hasMax {
+		cfg.MaxConsecutiveAutoReplies = n
+	}
+	if v, ok, err := parseFeishuBoolFieldStrict(rawMap, "instant_chat_sync"); err == nil && ok {
+		cfg.InstantChatSync = v
 	}
 	return cfg
 }
@@ -255,10 +491,9 @@ type feishuFeedbackMsgMeta struct {
 }
 
 type feishuGroupAutoReplyState struct {
-	consecutive     int
-	restrictedTurns int
-	tripped         bool
-	epoch           uint64
+	consecutive int
+	tripped     bool
+	epoch       uint64
 }
 
 // FeishuFeedbackReplyOptions controls optional behavior of ReplyFeedbackGroup.
@@ -303,6 +538,8 @@ type FeishuAdapter struct {
 	feedbackThreadOrder     []feishuGroupThreadKey
 	groupAutoReplies        map[string]*feishuGroupAutoReplyState // per-chat consecutive auto-reply breaker (in-memory, bounded)
 	groupAutoReplyOrder     []string
+	seenInboundEvents       map[string]struct{} // bounded in-memory dedup for processed inbound event/message IDs (prevents stale WS redelivery resets/double-reserves)
+	seenInboundEventOrder   []string
 	msgEntries              map[string]feishuInboundEntry // inbound Feishu message_id -> Collie entry & cached metadata
 	msgEntryOrder           []string
 	inFlightMsgs            map[string]chan struct{}   // inbound Feishu message_id currently being processed
@@ -325,8 +562,9 @@ func newFeishuAdapter(sp *Super, mgr *IntegrationManager) *FeishuAdapter {
 		origins:          map[string]feishuRoute{},
 		groupThreads:     map[feishuGroupThreadKey]struct{}{},
 		feedbackThreads:  map[feishuGroupThreadKey]time.Time{},
-		groupAutoReplies: map[string]*feishuGroupAutoReplyState{},
-		msgEntries:       map[string]feishuInboundEntry{},
+		groupAutoReplies:  map[string]*feishuGroupAutoReplyState{},
+		seenInboundEvents: map[string]struct{}{},
+		msgEntries:        map[string]feishuInboundEntry{},
 		inFlightMsgs:     map[string]chan struct{}{},
 		parentWaiters:    map[string][]chan struct{}{},
 		sentCards:        map[string]string{},
@@ -407,7 +645,34 @@ func (f *FeishuAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 }
 
 func (f *FeishuAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
-	fc := parseFeishuConfig(raw)
+	fc, presence, err := parseFeishuConfigStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	if f != nil && f.mgr != nil {
+		// Preserve omitted advanced security guard fields when saving partial
+		// payloads (e.g., from Web UI); explicit empty values ([], "", 0, null)
+		// still clear the corresponding field.
+		prev := parseFeishuConfig(f.mgr.ConfigSnapshot(feishuKind).Config)
+		if !presence.approver {
+			if prev.approverConfigInvalid {
+				return nil, errors.New("existing approver_open_ids config is invalid; specify approver_open_ids explicitly to update or clear")
+			}
+			fc.ApproverOpenIDs = prev.ApproverOpenIDs
+		}
+		if !presence.requireMention {
+			if prev.requireMentionConfigInvalid {
+				return nil, errors.New("existing require_mention_open_ids config is invalid; specify require_mention_open_ids explicitly to update or clear")
+			}
+			fc.RequireMentionOpenIDs = prev.RequireMentionOpenIDs
+		}
+		if !presence.maxAutoReplies {
+			if prev.maxAutoRepliesConfigInvalid {
+				return nil, errors.New("existing max_consecutive_auto_replies config is invalid; specify max_consecutive_auto_replies explicitly to update or clear")
+			}
+			fc.MaxConsecutiveAutoReplies = prev.MaxConsecutiveAutoReplies
+		}
+	}
 	b, err := json.Marshal(fc)
 	if err != nil {
 		return nil, err
@@ -615,6 +880,8 @@ func (f *FeishuAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		f.feedbackThreadOrder = nil
 		f.groupAutoReplies = map[string]*feishuGroupAutoReplyState{}
 		f.groupAutoReplyOrder = nil
+		f.seenInboundEvents = map[string]struct{}{}
+		f.seenInboundEventOrder = nil
 		f.sentCards = map[string]string{}
 		f.sentCardOrder = nil
 		f.feedbackMsgChats = map[string]feishuFeedbackMsgMeta{}
