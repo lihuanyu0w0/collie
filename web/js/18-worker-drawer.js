@@ -257,6 +257,17 @@
       : (done >= total ? tx("worker.todoAllDone", "全部步骤已完成") : (items[0]?.title || ""));
     return { items, done, total, displayStep, activeTitle };
   }
+  function extractAgentStateTodo(agent) {
+    const td = agent?.todo;
+    const total = Number(td?.total) || 0;
+    if (total <= 0) return null;
+    const done = Math.max(0, Math.min(total, Number(td?.done) || 0));
+    const rawStep = Number(td?.step) || 0;
+    const displayStep = rawStep > 0 ? Math.min(total, rawStep) : done;
+    const activeTitle = String(td?.current || "").trim()
+      || (done >= total ? tx("worker.todoAllDone", "全部步骤已完成") : "");
+    return { items: [], done, total, displayStep, activeTitle };
+  }
   function extractWorkerTodos(msgs, fallbackPlan = null) {
     if (Array.isArray(msgs) && msgs.length) {
       for (let i = msgs.length - 1; i >= 0; i--) {
@@ -264,7 +275,8 @@
         if (parsed) return parsed;
       }
     }
-    return fallbackPlan ? parseWorkerTodoMsg(fallbackPlan) : null;
+    return (fallbackPlan ? parseWorkerTodoMsg(fallbackPlan) : null)
+      || extractAgentStateTodo(resolveWorkerContext?.()?.liveAgent || null);
   }
   function wdDrawerMachineLabel(mach, machines = __S.state.machines || []) {
     const ms = Array.isArray(machines) ? machines : [];
@@ -313,7 +325,7 @@
   }
   function renderWdPeekNote() {
     if (!wdPeekNoteEl) return;
-    const hasTodos = !!(wdTodosState?.items?.length);
+    const hasTodos = !!(wdTodosState?.items?.length || wdTodosState?.total > 0);
     if (!hasTodos) setWdTodoOpen(false);
     wdPeekNoteEl.hidden = hasTodos;
     if (wdTodoTriggerEl) wdTodoTriggerEl.hidden = !hasTodos;
@@ -394,7 +406,7 @@
     }
   }
   function syncWorkerTodoUI(todos) {
-    wdTodosState = todos && todos.items?.length ? todos : null;
+    wdTodosState = todos && (todos.items?.length || todos.total > 0) ? todos : null;
     if (!wdTodosState) {
       setWdTodoOpen(false);
       wdTodoListSig = "";
@@ -403,6 +415,11 @@
       return;
     }
     const { items, total, displayStep, activeTitle } = wdTodosState;
+    if (!items.length) {
+      setWdTodoOpen(false);
+      wdTodoListSig = "";
+      if (wdTodoListEl && wdTodoListEl.innerHTML) wdTodoListEl.innerHTML = "";
+    }
     const countLabel = tx("worker.todoSteps", "{done}/{total} 步", { done: displayStep, total });
     if (wdTodoCountEl) setText(wdTodoCountEl, countLabel);
     if (wdTodoCurEl) setText(wdTodoCurEl, activeTitle);
@@ -413,7 +430,7 @@
     }
     const isLive = !!__S.wdPaneId && !!find(__S.wdPaneId);
     const sig = (isLive ? "1|" : "0|") + items.map((it) => `${it.status}:${it.title}`).join("\n");
-    if (wdTodoListEl && sig !== wdTodoListSig) {
+    if (wdTodoListEl && items.length && sig !== wdTodoListSig) {
       wdTodoListSig = sig;
       wdTodoListEl.innerHTML = items.map((it) => {
         let ico = `<span class="wd-todo-dot" aria-hidden="true"></span>`;

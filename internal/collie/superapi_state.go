@@ -126,6 +126,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 			slimEndedWorkerView(cp, now)
 			endedWorkers = append(endedWorkers, cp)
 		} else {
+			cp.LastActiveAt = sp.workerLastActiveLocked(w)
 			if !opts.allWorkers {
 				slimActiveWorkerView(cp)
 			}
