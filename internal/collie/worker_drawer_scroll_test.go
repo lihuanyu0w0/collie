@@ -785,11 +785,13 @@ function makeTurnMsgs(start, count) {
   wd.dispatch("scroll");
   assert.equal(wd._scrollPin, null, "scrolling up cancels active bottom pin immediately");
   assert.equal(wd._trackedAtBottom, false, "scrolling up sets _trackedAtBottom = false");
-  const pinnedUpST = wd.scrollTop;
+  const pinnedUpAnchor = T.getThreadTurnNodes(wd)[0];
+  const pinnedUpAnchorTop = pinnedUpAnchor.getBoundingClientRect().top;
   T.getThreadTurnNodes(wd)[0].children[0]._boxHeight += 150;
   T.getThreadTurnNodes(wd)[0].children[0]._footprint += 150;
   advanceTimers(1200);
-  assert.equal(wd.scrollTop, pinnedUpST, "after user scroll-up, bottom pin never pulls user back down");
+  assert.equal(pinnedUpAnchor.getBoundingClientRect().top, pinnedUpAnchorTop, "after user scroll-up, reading viewport stays anchored even if earlier turns backfill");
+  assert.ok((wd.scrollHeight - wd.scrollTop - wd.clientHeight) >= 150, "after user scroll-up, bottom pin never pulls user back down");
 
   // 4e) Explicit restoreScrollTop (file round-trip) respects saved top instead of bottom pin
   T.closeWorkerDrawer({ immediate: true });

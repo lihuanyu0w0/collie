@@ -807,6 +807,13 @@ for (const desktop of [true, false]) {
   H.T.openWorkerDrawer({ worker: "wk-long", immediate: !desktop });
   const th = H.getEl("#wd-thread");
   const es = H.openedES[H.openedES.length - 1];
+  if (desktop) {
+    // Frame-0 desktop glide defers tail mount and viewport fill to post-paint rAF + macrotask.
+    H.flushRAF(1);
+    H.advance(0);
+    H.flushRAF(1);
+    H.advance(0);
+  }
   assert.equal(th._chunking, true, label + ": long worker opens in chunked tail window");
   const tailTurns0 = H.T.getThreadTurnNodes(th);
   // wdDesktopTailGroups()=2 + wdStep=2 viewport fill mounts 6 turns for clientHeight=760/620 (6*140=840 > clientHeight+24).
@@ -864,6 +871,8 @@ for (const desktop of [true, false]) {
   H.T.threadCache.set("p:w4:p1", cachedMsgs);
 
   H.T.openWorkerDrawer({ worker: "wk-slide", immediate: true });
+  H.flushRAF(1);
+  H.advance(300);
   const th = H.getEl("#wd-thread");
   const es = H.openedES[H.openedES.length - 1];
   const oldNodes = H.T.getThreadTurnNodes(th);

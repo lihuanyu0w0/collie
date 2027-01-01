@@ -586,6 +586,7 @@ window.__collieRegisterWorker = function(__H) {
   }
   function renderWdEndedFallback(w, emptyErrMsg = "") {
     if (!wdThreadEl) return;
+    cancelWdOpenMount();
     const rep = String(w?.last_report || "").trim();
     const errTxt = String(w?.last_error || "").trim();
     const rawTask = String(w?.task || "").trim();
@@ -1157,6 +1158,7 @@ window.__collieRegisterWorker = function(__H) {
   function resetWdChatStateOnly(opts = null) {
     if (!wdThreadEl) return;
     clearStartupFallback(wdThreadEl);
+    cancelWdOpenMount();
     cancelWdPrewarm();
     if (!opts?.preserveBriefPref) {
       cancelBriefAutoCollapse(wdThreadEl);
@@ -2253,6 +2255,7 @@ window.__collieRegisterWorker = function(__H) {
   }
   function mountWdThread(msgs, emptyMsg, opts = {}) {
     if (!wdThreadEl) return;
+    cancelWdOpenMount();
     const { cacheKey = "", rawSig = "", isAlive = null, allowReveal = false, switchFade = false, noBirthPace = false } = opts;
     const mobile = !isDesktopDrawerViewport();
     const alive = () => !isAlive || isAlive();
@@ -2331,7 +2334,6 @@ window.__collieRegisterWorker = function(__H) {
       return;
     }
     if (!mobile && wdDrawer?._openingFrame0 && typeof requestAnimationFrame === "function") {
-      cancelWdOpenMount();
       if (!wdThreadEl._sig && !wdThreadEl.querySelector?.(".turn") && !wdThreadEl.querySelector?.(".thread-skel")) {
         wdThreadEl.innerHTML = SKELETON;
       }

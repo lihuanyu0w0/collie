@@ -548,6 +548,19 @@ const wdSrc = fs.readFileSync("js/18-worker-drawer.js", "utf8");
   const msgs = Array.from({ length: 10 }, (_, i) => ({ id: "m" + i }));
   sandbox.mountWdThread(msgs, "empty", { cacheKey: "k1", rawSig: "s1" });
   assert.equal(drawCalls.length, 0, "Frame 0 deferred mount waits for post-paint");
+  // If a newer live mount arrives before Frame 1 runs, it cancels the pending Frame-0 mount so stale cache never overwrites it.
+  wdDrawer._openingFrame0 = false;
+  sandbox.mountWdThread(msgs, "empty", { cacheKey: "k1-live", rawSig: "s-live" });
+  assert.equal(drawCalls.length, 1, "live mount renders immediately once _openingFrame0 is false");
+  assert.equal(cancelled.raf, 1, "live mount cancels pending Frame-0 rAF");
+  assert.equal(wdDrawer._openMountRAF, 0, "pending Frame-0 rAF handle cleared");
+  rafQ.length = 0;
+  timerQ.length = 0;
+  drawCalls.length = 0;
+  wdDrawer._onDesktopGlideSettled = null;
+  wdDrawer._openingFrame0 = true;
+  sandbox.mountWdThread(msgs, "empty", { cacheKey: "k1", rawSig: "s1" });
+  assert.equal(drawCalls.length, 0, "Frame 0 deferred mount waits for post-paint (second open)");
   sandbox.__S._drawerGlideState = null; // glide finished early!
   rafQ.shift()();
   timerQ.shift()();

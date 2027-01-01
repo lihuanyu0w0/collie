@@ -686,6 +686,8 @@ const BRIEF_WRAPPED = BRIEF_BODY + '\n\nLocal collaboration notes for worker "wk
     H.T.wdHistoryEarlier.delete("p:w3:p1");
     H.T.openWorkerDrawer({ worker: "wk-b", immediate: true });
     H.T.openWorkerDrawer({ worker: "wk-a", immediate: true });
+    H.flushRAF(1);
+    H.advance(300);
     const esA3 = H.openedES[H.openedES.length - 1];
     assert.equal(H.T.findEarlierRow(th), null, "mounted without .earlier-row when earlier cache was 0");
     th.scrollTop = 180;
