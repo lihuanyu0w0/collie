@@ -2503,7 +2503,13 @@
       updateSuperJump(placed.fitsAtBottom ? { dist: 0 } : (dist !== undefined ? { dist } : undefined));
       return;
     }
-    const deferOneUnread = computeUnreadInfo(allEntries, readCursorId).count > 0;
+    const unreadNow = computeUnreadInfo(allEntries, readCursorId);
+    const deferOneUnread = unreadNow.count > 0;
+    if (shouldDockUnread(unreadNow) && !forceBottom) {
+      pendingUnreadAnchorOnVisible = false;
+      updateSuperJump();
+      return;
+    }
     ScrollController.clearRestore();
     ScrollController.setBottomStick(true);
     beginInitialAnchor("bottom");

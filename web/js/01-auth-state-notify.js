@@ -3542,7 +3542,7 @@
       if (!sid) return;
       if (ap) {
         const sc = $("#super-thread")?.parentElement;
-        const ok = !sc || sc.clientHeight <= 0 || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX || (at && isCollieInVisibleTailReadZone(sc));
+        const ok = !!sc && sc.clientHeight > 0 && ((sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX || (at && isCollieInVisibleTailReadZone(sc)));
         if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !ok) return;
         applyPendingReadCursor(sid, true, stl);
         updateSuperJump(); renderSide();

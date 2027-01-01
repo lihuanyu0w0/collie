@@ -7628,7 +7628,7 @@
       if (!sid) return;
       if (ap) {
         const sc = $("#super-thread")?.parentElement;
-        const ok = !sc || sc.clientHeight <= 0 || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX || (at && isCollieInVisibleTailReadZone(sc));
+        const ok = !!sc && sc.clientHeight > 0 && ((sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX || (at && isCollieInVisibleTailReadZone(sc)));
         if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !ok) return;
         applyPendingReadCursor(sid, true, stl);
         updateSuperJump(); renderSide();
@@ -10747,7 +10747,7 @@
     return applyCollieAnchorWithMeta(sc, snap, preRead).placed;
   }
   function isCollieNearBottom(sc = viewScroller("collie")) {
-    if (!sc || sc.clientHeight <= 0) return true;
+    if (!sc || sc.clientHeight <= 0) return false;
     return (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX;
   }
   function findLastVisibleCollieRow(box) {
@@ -11584,10 +11584,9 @@
       }
       endCollieUserScroll(true);
       clearScrollReadTimer();
+      cancelPendingChatRead();
       ScrollController.resetOnRouteLeave();
-      skippedUnreadReturn = null;
       jumpReturnOrigin = null;
-      preservedUpdateUnreadMarkerId = "";
       pendingUnreadAnchorOnVisible = false;
       pendingResumeAnchor = false;
       pendingOpen = false;
@@ -11793,14 +11792,23 @@
         } else if (!preferUnreadAnchor) {
           unreadAnchorApplied = true;
           renderSuper({ force: needRebuild, restore: saved });
+        } else if (prevView !== null && unreadNow.count > 0 && saved && !saved.atBottom && !(savedCursorN > 0 && curCursorN > savedCursorN)) {
+          unreadAnchorApplied = true;
+          renderSuper({ force: needRebuild, restore: saved });
         } else {
-          scrollByRoute.delete("collie");
-          if (typeof navCur === "number") scrollByIdx.delete(navCur);
+          const isRouteReturnWithUnread = prevView !== null && unreadNow.count > 0;
+          if (!isRouteReturnWithUnread) {
+            scrollByRoute.delete("collie");
+            if (typeof navCur === "number") scrollByIdx.delete(navCur);
+            skippedUnreadReturn = null;
+          }
           ScrollController.clearRestore();
-          skippedUnreadReturn = null;
           jumpReturnOrigin = null;
           unreadAnchorApplied = false;
-          sessionUnreadMarkerId = preservedUpdateUnreadMarkerId || "";
+          const curMarkerN = entryIdNum(sessionUnreadMarkerId);
+          sessionUnreadMarkerId = preservedUpdateUnreadMarkerId
+            || (isRouteReturnWithUnread && curMarkerN > 0 && curMarkerN > curCursorN ? sessionUnreadMarkerId : "")
+            || "";
           renderSuper({ force: needRebuild, unreadAnchor: true });
         }
       }
@@ -32328,7 +32336,13 @@
       updateSuperJump(placed.fitsAtBottom ? { dist: 0 } : (dist !== undefined ? { dist } : undefined));
       return;
     }
-    const deferOneUnread = computeUnreadInfo(allEntries, readCursorId).count > 0;
+    const unreadNow = computeUnreadInfo(allEntries, readCursorId);
+    const deferOneUnread = unreadNow.count > 0;
+    if (shouldDockUnread(unreadNow) && !forceBottom) {
+      pendingUnreadAnchorOnVisible = false;
+      updateSuperJump();
+      return;
+    }
     ScrollController.clearRestore();
     ScrollController.setBottomStick(true);
     beginInitialAnchor("bottom");
