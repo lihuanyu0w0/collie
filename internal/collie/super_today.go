@@ -2,6 +2,7 @@ package collie
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -156,11 +157,34 @@ func (s *Server) superToday(w http.ResponseWriter, r *http.Request) {
 		targetStr = rawDate
 	}
 
-	view := s.buildTodayView(r.Context(), now, todayStart, targetStart, targetStr)
-	writeJSONETag(w, r, view)
+	revBefore := s.computeTodayStateRev(now, todayStart, targetStart, targetStr)
+	if body, etag, ok := s.lookupTodayCache(targetStr, revBefore, now); ok {
+		writePrecheckedJSONETag(w, r, body, etag)
+		return
+	}
+
+	view, validUntil, readErr := s.buildTodayViewWithExpiry(r.Context(), now, todayStart, targetStart, targetStr)
+	b, err := json.Marshal(view)
+	if err != nil {
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
+	etag := jsonContentETag(b)
+	if readErr == nil && r.Context().Err() == nil {
+		revAfter := s.computeTodayStateRev(now, todayStart, targetStart, targetStr)
+		if revAfter == revBefore {
+			s.storeTodayCache(targetStr, revAfter, b, etag, now, validUntil)
+		}
+	}
+	writePrecheckedJSONETag(w, r, b, etag)
 }
 
 func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart time.Time, dateStr string) todayView {
+	view, _, _ := s.buildTodayViewWithExpiry(ctx, now, todayStart, dayStart, dateStr)
+	return view
+}
+
+func (s *Server) buildTodayViewWithExpiry(ctx context.Context, now, todayStart, dayStart time.Time, dateStr string) (todayView, time.Time, error) {
 	sp := s.sup
 	loc := dayStart.Location()
 	dayEnd := dayStart.AddDate(0, 0, 1)
@@ -170,6 +194,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	if dayStart.Before(todayStart) {
 		nextDate = dayEnd.Format("2006-01-02")
 	}
+	validUntil := todayStart.AddDate(0, 0, 1)
 
 	sp.mu.Lock()
 	if sp.st == nil {
@@ -183,7 +208,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			Done:            []todayTopicItem{},
 			RemainingTimers: []todayTimerItem{},
 			Quiet:           []todayQuietItem{},
-		}
+		}, validUntil, nil
 	}
 	st, cached := sp.snapshotMessagesLocked()
 	closedTopics := normalizeClosedTopics(sp.st.ClosedTopics)
@@ -254,9 +279,26 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	rdb := sp.readDB()
 	sp.mu.Unlock()
 
-	bs := collectTodayBuckets(ctx, now, dayStart, dayEnd, loc, isToday, st, cached, rdb, closedTopics, topicMeta, workers)
+	bs, readErr := collectTodayBuckets(ctx, now, dayStart, dayEnd, loc, isToday, st, cached, rdb, closedTopics, topicMeta, workers)
 	recent, done, quietFromEvents, totalArtifacts := buildTodayTopicSections(s, bs, now, dayStart, dayEnd, loc, isToday, closedTopics, topicMeta, readFloor, hasReadState, readCursors, activeRouterErr)
 	remainingTimers, quiet, stats := buildTodayScheduleAndQuiet(now, dayStart, dayEnd, dateStr, loc, isToday, timers, allTimers, builtinTimers, bs.knownRootByTopic, quietFromEvents, recent, done, totalArtifacts, len(bs.pendingItems), bs.activeWorkerCount)
+
+	if isToday {
+		validUntil = minExpiryTime(validUntil, dayEnd, now)
+		for _, tm := range remainingTimers {
+			validUntil = minExpiryTime(validUntil, tm.NextRun, now)
+		}
+		for _, p := range bs.pendingItems {
+			if !p.At.IsZero() {
+				validUntil = minExpiryTime(validUntil, p.At.Add(pendingMaxAge), now)
+			}
+		}
+		for _, it := range recent {
+			if it.Unread && !it.LatestAt.IsZero() {
+				validUntil = minExpiryTime(validUntil, it.LatestAt.Add(topicReadCursorMaxAge), now)
+			}
+		}
+	}
 
 	return todayView{
 		Date:            dateStr,
@@ -268,5 +310,5 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		RemainingTimers: remainingTimers,
 		Quiet:           quiet,
 		Stats:           stats,
-	}
+	}, validUntil, readErr
 }

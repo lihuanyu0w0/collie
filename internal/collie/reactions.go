@@ -578,7 +578,7 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 
 	if db == nil && writeFn == nil {
 		cp.feishuOriginChain = slices.Clone(target.feishuOriginChain)
-		sp.dirty = true
+		sp.markDirtyLocked()
 		if memIdx >= 0 {
 			sp.st.Entries[memIdx] = &cp
 		}

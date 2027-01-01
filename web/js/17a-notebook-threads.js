@@ -2389,6 +2389,10 @@
     const box = focusId && view === "collie" ? $("#super-thread") : null;
     if (!box?.parentElement) return false;
     const id = typeof CSS?.escape === "function" ? CSS.escape(focusId) : focusId;
+    const parked = box.querySelector(`.is-layout-parked[data-id="${id}"]`);
+    if (parked?._collieDeferredItem && typeof unparkSuperRowBatch === "function") {
+      unparkSuperRowBatch(box.parentElement, [parked]);
+    }
     const target = box.querySelector(`.msg[data-id="${id}"], .event[data-id="${id}"]`);
     if (!target) return false;
     const sc = box.parentElement;
@@ -2399,6 +2403,7 @@
       markProgrammaticScroll(240);
       row.scrollIntoView({ block: "center", behavior: "auto" });
       ScrollController.rememberReadingPosition(sc);
+      if (typeof unparkNearViewportRows === "function") unparkNearViewportRows(sc);
     }
     target.classList?.add?.("flash", "is-flash-soft");
     flashEntry = { id: focusId, until: Date.now() + 1400, soft: true, sourceId: "" };
@@ -2426,7 +2431,7 @@
     const cur = () => seq === tdOpenSeq && activeThreadRoot === rootId && !pendingTopicSwitch;
     tdLoadingRoot = true;
     if (typeof _tdLoadLock !== "undefined") { _tdLoadLock.rootSeq = seq; _tdLoadLock.rootTriedKey = triedKey; }
-    if (view === "collie") { flushParkedSuperRows(true); renderSuper({ noEnterAnim: true }); }
+    if (view === "collie") { flushParkedSuperRows({ skipScrollAdjust: true, discardDeferred: true }); renderSuper({ noEnterAnim: true }); }
     (async () => {
       try {
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
@@ -2613,9 +2618,9 @@
     const deferMenu = !opts.immediate;
     if (typeof wireMobTopicEdgeSwipe === "function") wireMobTopicEdgeSwipe();
     if (view === "collie") {
-      flushParkedSuperRows(true);
+      flushParkedSuperRows({ skipScrollAdjust: true, discardDeferred: true });
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
-      else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
+      else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu, focusTargetId: focusMsgId }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       const box = $("#super-thread");
       if (slideDir) playTfAnim(box, slideDir, { immediate: !!opts.immediate });
@@ -2782,7 +2787,7 @@
     syncNbActiveCls("");
     const deferMenu = !opts.immediate;
     if (opts.rerender !== false && view === "collie") {
-      flushParkedSuperRows(true);
+      flushParkedSuperRows({ skipScrollAdjust: true, discardDeferred: true });
       if (opts.skipRestoreMain) {
         renderSuper({ force: true, noEnterAnim: true, deferMenu });
       } else {

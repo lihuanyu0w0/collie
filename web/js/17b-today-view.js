@@ -17,6 +17,8 @@
   var _todayBoundaryTimer = 0;
   var _todayIdleWarmTimer = 0;
   var _todayIdleWarmIdle = 0;
+  var _todayIdleWarmRAF = 0;
+  var _todayBootWarmDeferred = false;
   var _todayTransTimer = 0;
   var _todayLastSig = "";
   var _todayRenderedSig = "";
@@ -1828,6 +1830,11 @@
   }
 
   function clearTodayIdleWarm() {
+    _todayBootWarmDeferred = false;
+    if (_todayIdleWarmRAF && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_todayIdleWarmRAF); } catch {}
+      _todayIdleWarmRAF = 0;
+    }
     if (_todayIdleWarmTimer) { clearTimeout(_todayIdleWarmTimer); _todayIdleWarmTimer = 0; }
     if (_todayIdleWarmIdle && typeof cancelIdleCallback === "function") {
       try { cancelIdleCallback(_todayIdleWarmIdle); } catch {}
@@ -2710,7 +2717,7 @@
   }
 
   function scheduleTodayIdleWarm() {
-    if (!todayPaneEl || _todayIdleWarmIdle || _todayIdleWarmTimer) return;
+    if (!todayPaneEl || _todayIdleWarmIdle || _todayIdleWarmTimer || _todayIdleWarmRAF) return;
     if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
     const run = () => {
       clearTodayIdleWarm();
@@ -2718,26 +2725,53 @@
       _todayMobFetchedAt = Date.now();
       loadTodayView("", { silent: true });
     };
-    if (typeof requestIdleCallback === "function") {
-      _todayIdleWarmIdle = requestIdleCallback(run, { timeout: 1500 });
+    const armIdle = () => {
+      if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+      if (_todayIdleWarmIdle || _todayIdleWarmTimer) return;
+      if (typeof requestIdleCallback === "function") {
+        _todayIdleWarmIdle = requestIdleCallback(run, { timeout: 2500 });
+      } else {
+        _todayIdleWarmTimer = setTimeout(run, 400);
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      let ran1 = false;
+      const id1 = requestAnimationFrame(() => {
+        ran1 = true;
+        _todayIdleWarmRAF = 0;
+        if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+        let ran2 = false;
+        const id2 = requestAnimationFrame(() => {
+          ran2 = true;
+          _todayIdleWarmRAF = 0;
+          armIdle();
+        });
+        if (!ran2) _todayIdleWarmRAF = id2;
+      });
+      if (!ran1) _todayIdleWarmRAF = id1;
     } else {
-      _todayIdleWarmTimer = setTimeout(run, 300);
+      armIdle();
     }
+  }
+
+  function flushDeferredTodayWarmAfterBoot() {
+    if (!_todayBootWarmDeferred) return;
+    _todayBootWarmDeferred = false;
+    if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden || _todayMobFetchedAt) return;
+    scheduleTodayIdleWarm();
   }
 
   function scheduleTodayRefresh(sig = "") {
     syncTodayMobBar();
     const sigChanged = !!sig && sig !== _todayLastSig;
     if (sig) _todayLastSig = sig;
-    const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
     const wantLiveToday = todayViewActive && isServerTodayYMD(todayViewDate);
     const staleWarm = !_todayMobFetchedAt || (Date.now() - _todayMobFetchedAt > 30000);
     const wantWarm = !todayViewActive && (sigChanged || staleWarm);
     if (!wantLiveToday && !wantWarm) return;
     if (wantWarm && !_todayMobFetchedAt) {
-      if (isNarrow) {
-        _todayMobFetchedAt = Date.now();
-        loadTodayView("", { silent: true });
+      if (typeof bootInFlight !== "undefined" && bootInFlight) {
+        _todayBootWarmDeferred = true;
       } else {
         scheduleTodayIdleWarm();
       }
@@ -2750,12 +2784,7 @@
       if (todayViewActive && isServerTodayYMD(todayViewDate)) {
         loadTodayView("", { silent: true });
       } else if (!todayViewActive) {
-        const curNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
-        if (curNarrow) {
-          loadTodayView("", { silent: true });
-        } else {
-          scheduleTodayIdleWarm();
-        }
+        scheduleTodayIdleWarm();
       }
     }, 900);
   }

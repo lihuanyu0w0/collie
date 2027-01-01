@@ -515,7 +515,7 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 	htmlBody := recIdx.Body.String()
 	for _, want := range []string{
 		`href="/app.css?v=` + buildHash + `"`,
-		`href="/icon.svg?v=` + buildHash + `"`,
+		`src="/icon.svg?v=` + buildHash + `"`,
 		`src="/app.js?v=` + buildHash + `"`,
 		`src="/i18n.js?v=` + buildHash + `"`,
 	} {

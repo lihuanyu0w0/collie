@@ -2380,6 +2380,18 @@
     const wasBackfilling = !!el._backfilling;
     const prevChunkState = wasChunking ? el._chunkState : null;
     const cancelChunking = () => {
+      if (el._chunkIdleId && typeof cancelIdleCallback === "function") {
+        try { cancelIdleCallback(el._chunkIdleId); } catch {}
+        el._chunkIdleId = 0;
+      }
+      if (el._tailHydrateRAF && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(el._tailHydrateRAF);
+        el._tailHydrateRAF = 0;
+      }
+      if (el._tailHydrateTimer) {
+        clearTimeout(el._tailHydrateTimer);
+        el._tailHydrateTimer = 0;
+      }
       clearTimeout(el._chunkTimer);
       el._chunkTimer = 0;
       el._chunking = false;
@@ -2661,6 +2673,7 @@
       const cs = {
         curStart: tailStart,
         backfillStarted: false,
+        incrementalHydrated: false,
         groups,
         msgs,
         blocks,
@@ -2676,6 +2689,10 @@
         finishAll: null,
       };
       const finishAll = (opts = null) => {
+        if (el._chunkIdleId && typeof cancelIdleCallback === "function") {
+          try { cancelIdleCallback(el._chunkIdleId); } catch {}
+          el._chunkIdleId = 0;
+        }
         el._chunking = false;
         el._backfilling = false;
         el._startBackfill = null;
@@ -2699,8 +2716,13 @@
         }
         if (cs.cacheKey) el._renderedCacheKey = cs.cacheKey;
         if (cs.rawSig) el._rawMsgsSig = cs.rawSig;
-        syncExpandedPrompts(el);
-        hydrateRichContent(el);
+        if (!cs.incrementalHydrated) {
+          syncExpandedPrompts(el);
+          hydrateRichContent(el);
+        } else {
+          syncExpandedPrompts(el);
+          reconcileThreadScrollPinFor(el);
+        }
         scheduleAutoLoadEarlier(el);
       };
       cs.finishAll = finishAll;
@@ -2737,27 +2759,82 @@
       };
       el._fillViewportTail = fillViewportTail;
       if (!skipSyncScroll) {
-        syncExpandedPrompts(el);
-        hydrateRichContent(el, { skipScrollPin: true });
-        const didFill = fillViewportTail();
-        if (didFill && el._chunking) {
+        if (drawOpts?.deferRichHydrate && typeof requestAnimationFrame === "function") {
+          el._tailRichHydrated = false;
+          stick(el, true);
+          const runHydrate = () => {
+            el._tailHydrateRAF = 0;
+            el._tailHydrateTimer = 0;
+            if (drawOpts?.isAlive && !drawOpts.isAlive()) return;
+            if (!el.isConnected) return;
+            syncExpandedPrompts(el);
+            hydrateRichContent(el, { skipScrollPin: true });
+            el._tailRichHydrated = true;
+            cs.incrementalHydrated = true;
+            const didFill = fillViewportTail();
+            if (didFill && el._chunking) {
+              syncExpandedPrompts(el);
+              hydrateRichContent(el, { skipScrollPin: true });
+            }
+            if (el._trackedAtBottom !== false && !el._restore) stick(el, true);
+          };
+          let ranHydrate = false;
+          const hId = requestAnimationFrame(() => {
+            ranHydrate = true;
+            el._tailHydrateRAF = 0;
+            if (typeof setTimeout === "function") {
+              el._tailHydrateTimer = setTimeout(runHydrate, 0);
+            } else {
+              runHydrate();
+            }
+          });
+          if (!ranHydrate) el._tailHydrateRAF = hId;
+        } else {
           syncExpandedPrompts(el);
           hydrateRichContent(el, { skipScrollPin: true });
+          el._tailRichHydrated = true;
+          cs.incrementalHydrated = true;
+          const didFill = fillViewportTail();
+          if (didFill && el._chunking) {
+            syncExpandedPrompts(el);
+            hydrateRichContent(el, { skipScrollPin: true });
+          }
+          stick(el, true);
         }
-        stick(el, true);
       }
       if (shouldReveal) triggerWdContentReveal(el, { fromSkel: hadSkel, skelOpacity });
       recordThreadStreamMeta(el, groups);
       if (!el._chunking) return;
-      const prependNext = () => {
+      const scheduleNextPrepend = (delayMs) => {
+        if (el.id === "wd-thread" && typeof requestIdleCallback === "function") {
+          if (delayMs > 30) {
+            el._chunkTimer = setTimeout(() => {
+              el._chunkTimer = 0;
+              if (el._chunkState !== cs || (drawOpts?.isAlive && !drawOpts.isAlive())) return;
+              el._chunkIdleId = requestIdleCallback(prependNext, { timeout: 240 });
+            }, delayMs);
+          } else {
+            el._chunkIdleId = requestIdleCallback(prependNext, { timeout: 240 });
+          }
+        } else {
+          el._chunkTimer = setTimeout(prependNext, delayMs);
+        }
+      };
+      const prependNext = (deadline) => {
         el._chunkTimer = 0;
+        el._chunkIdleId = 0;
         if (el._chunkState !== cs || (drawOpts?.isAlive && !drawOpts.isAlive())) { cancelChunking(); return; }
         if (el._wdTouchActive) {
-          el._chunkTimer = setTimeout(prependNext, 120);
+          el._chunkTimer = setTimeout(() => scheduleNextPrepend(16), 120);
+          return;
+        }
+        if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 8) {
+          scheduleNextPrepend(16);
           return;
         }
         el._backfilling = true;
-        const nextStart = Math.max(0, cs.curStart - wdStep);
+        const stepCount = el.id === "wd-thread" ? 1 : wdStep;
+        const nextStart = Math.max(0, cs.curStart - stepCount);
         for (let gi = nextStart; gi < cs.curStart; gi++) {
           const rendered = renderTurnBlockWithFlags(cs.groups[gi], cs.msgs, el, cs.renderOpts);
           cs.blocks[gi] = rendered.html;
@@ -2775,6 +2852,7 @@
         const prevOA = scEl?.style ? scEl.style.overflowAnchor : "";
         if (scEl?.style) scEl.style.overflowAnchor = "none";
         let prependedNodes = null;
+        const prevChildCount = el.children?.length || 0;
         if (nearTop) {
           prependedNodes = parseHtmlNodes(chunkHtml);
           if (prependedNodes && typeof el.insertBefore === "function") {
@@ -2787,6 +2865,15 @@
           }
         } else {
           el.insertAdjacentHTML("afterbegin", chunkHtml);
+        }
+        const addedNodes = prependedNodes || (() => {
+          const addedCount = Math.max(0, (el.children?.length || 0) - prevChildCount);
+          const arr = [];
+          for (let i = 0; i < addedCount; i++) if (el.children[i]) arr.push(el.children[i]);
+          return arr;
+        })();
+        if (cs.incrementalHydrated && addedNodes.length) {
+          hydrateRichNodes(el, addedNodes);
         }
         let syncedEarlierAtomically = false;
         if (nextStart <= 0) {
@@ -2823,7 +2910,7 @@
         }
         cs.curStart = nextStart;
         if (cs.curStart > 0) {
-          el._chunkTimer = setTimeout(prependNext, el.id === "wd-thread" ? 20 : 32);
+          scheduleNextPrepend(el.id === "wd-thread" ? 20 : 32);
         } else {
           finishAll({ skipEarlierRowSync: syncedEarlierAtomically });
         }
@@ -2833,13 +2920,13 @@
         cs.backfillStarted = true;
         if (drawOpts?.isAlive && !drawOpts.isAlive()) { cancelChunking(); return; }
         el._backfilling = true;
-        el._chunkTimer = setTimeout(prependNext, 16);
+        scheduleNextPrepend(16);
       };
       el._startBackfill = startBackfill;
       if (!drawOpts?.deferBackfill) {
         cs.backfillStarted = true;
         el._backfilling = true;
-        el._chunkTimer = setTimeout(prependNext, shouldReveal ? (el._revealBackfillDelay || 280) : 32);
+        scheduleNextPrepend(shouldReveal ? (el._revealBackfillDelay || 280) : 32);
       }
       return;
     }

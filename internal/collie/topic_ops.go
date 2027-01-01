@@ -187,6 +187,10 @@ func (req *topicOrganizeRequest) validate() error {
 }
 
 func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.sup == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "super unavailable"})
+		return
+	}
 	q := r.URL.Query()
 	limit := defaultTopicLimit
 	if q.Has("limit") {
@@ -198,8 +202,35 @@ func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if live := strings.TrimSpace(strings.ToLower(q.Get("live"))); live == "1" || live == "true" {
-		res := s.sup.listLiveTopics(r.Context(), limit)
-		writeJSONETag(w, r, res)
+		slot := topicsHTTPCacheSlot{live: true, limit: limit}
+		now := s.sup.now()
+		tasksSig := memoryTasksDirSig(s.sup.memDir())
+		revBefore := s.computeTopicsListRev(true, limit, tasksSig)
+		if body, etag, ok := s.lookupTopicsCache(slot, revBefore, now); ok {
+			writePrecheckedJSONETag(w, r, body, etag)
+			return
+		}
+		res, validUntil, readErr := s.sup.listLiveTopicsWithExpiry(r.Context(), limit, now)
+		b, err := json.Marshal(res)
+		if err != nil {
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		etag := jsonContentETag(b)
+		if readErr == nil && r.Context().Err() == nil {
+			tasksSigAfter := memoryTasksDirSig(s.sup.memDir())
+			revAfter := s.computeTopicsListRev(true, limit, tasksSigAfter)
+			if revAfter == revBefore {
+				s.storeTopicsCache(slot, revAfter, b, etag, now, validUntil)
+			}
+		}
+		writePrecheckedJSONETag(w, r, b, etag)
+		return
+	}
+	slot := topicsHTTPCacheSlot{live: false, limit: limit}
+	revBefore := s.computeTopicsListRev(false, limit, "")
+	if body, etag, ok := s.lookupTopicsCache(slot, revBefore, time.Time{}); ok {
+		writePrecheckedJSONETag(w, r, body, etag)
 		return
 	}
 	topics, err := s.sup.listTopics(r.Context(), limit)
@@ -208,7 +239,20 @@ func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list topics"})
 		return
 	}
-	writeJSONETag(w, r, topicListResult{Topics: topics})
+	res := topicListResult{Topics: topics}
+	b, err := json.Marshal(res)
+	if err != nil {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	etag := jsonContentETag(b)
+	if r.Context().Err() == nil {
+		revAfter := s.computeTopicsListRev(false, limit, "")
+		if revAfter == revBefore {
+			s.storeTopicsCache(slot, revAfter, b, etag, time.Time{}, time.Time{})
+		}
+	}
+	writePrecheckedJSONETag(w, r, b, etag)
 }
 
 var (
@@ -1642,6 +1686,7 @@ func (sp *Super) publishTopicChangesLocked(to string, p topicChanges, revision i
 		}
 	}
 	sp.st.ChatRevision = revision
+	sp.topicGen++
 	sp.lastChatDelete = nil
 	sp.broadcastSSELocked()
 }
@@ -1852,6 +1897,7 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 			if metaNeedsChange {
 				sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 			}
+			sp.topicGen++
 			sp.changedLocked()
 			sp.mu.Unlock()
 			return topicCloseResult{OK: true, Topic: display, Closed: false, Summary: outSum, Changed: wasClosed || metaNeedsChange}, nil
@@ -1868,6 +1914,7 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 			if metaNeedsChange {
 				sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 			}
+			sp.topicGen++
 			sp.dirtyGen++
 			sp.broadcastSSELocked()
 		})
@@ -1944,6 +1991,7 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 		sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
 		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 		sp.st.TopicReadCursors = pruneTopicReadCursorsMap(sp.st.TopicReadCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, 0)
+		sp.topicGen++
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Summary: outSum, Changed: changed}, nil
@@ -1958,6 +2006,7 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 		sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
 		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 		sp.st.TopicReadCursors = pruneTopicReadCursorsMap(sp.st.TopicReadCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, 0)
+		sp.topicGen++
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})
@@ -2021,6 +2070,7 @@ func (sp *Super) UpdateTopicSummary(ctx context.Context, topic, summary string) 
 	}
 	if sp.db == nil {
 		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+		sp.topicGen++
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return topicUpdateResult{OK: true, Topic: display, Summary: sumClean, UpdatedAt: upd, Changed: true}, nil
@@ -2031,6 +2081,7 @@ func (sp *Super) UpdateTopicSummary(ctx context.Context, topic, summary string) 
 		snap.TopicMeta = applyMeta(snap.TopicMeta)
 	}, func() {
 		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+		sp.topicGen++
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})
@@ -2044,8 +2095,13 @@ func (sp *Super) UpdateTopicSummary(ctx context.Context, topic, summary string) 
 // via topicsCache and the read-only WAL pool (zero SQLite queries on cache hit).
 // Shared by `collie topic ls --live` and `stale_follow`.
 func (sp *Super) recallSnapshot(ctx context.Context, now time.Time) ([]SuperTopicView, []PendingItem, []topicTaskRef, map[string]bool) {
+	all, pending7d, taskRefs, matchedTasks, _ := sp.recallSnapshotWithErr(ctx, now)
+	return all, pending7d, taskRefs, matchedTasks
+}
+
+func (sp *Super) recallSnapshotWithErr(ctx context.Context, now time.Time) ([]SuperTopicView, []PendingItem, []topicTaskRef, map[string]bool, error) {
 	if sp == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -2059,7 +2115,7 @@ func (sp *Super) recallSnapshot(ctx context.Context, now time.Time) ([]SuperTopi
 	sp.mu.Lock()
 	if sp.st == nil {
 		sp.mu.Unlock()
-		return nil, nil, taskRefs, nil
+		return nil, nil, taskRefs, nil, nil
 	}
 	messageState, cachedEntries := sp.snapshotMessagesLocked()
 	topicsRevision := sp.topicRevisionLocked()
@@ -2072,7 +2128,7 @@ func (sp *Super) recallSnapshot(ctx context.Context, now time.Time) ([]SuperTopi
 	sp.mu.Unlock()
 
 	h := indexHistory(messageState, cachedEntries)
-	groups, pending7d := sp.topicGroupsAndPending7d(ctx, messageState, topicsRevision, h, now, taskRefs, tasksSig)
+	groups, pending7d, readErr := sp.topicGroupsAndPending7dErr(ctx, messageState, topicsRevision, h, now, taskRefs, tasksSig)
 	if len(pending7d) > 0 && len(messageState.Dismissed) > 0 {
 		pending7d = slices.DeleteFunc(slices.Clone(pending7d), func(p PendingItem) bool {
 			return messageState.Dismissed[p.ID]
@@ -2089,7 +2145,7 @@ func (sp *Super) recallSnapshot(ctx context.Context, now time.Time) ([]SuperTopi
 			matchedTasks[p.TaskID] = true
 		}
 	}
-	return all, pending7d, taskRefs, matchedTasks
+	return all, pending7d, taskRefs, matchedTasks, readErr
 }
 
 const topicLiveCooldownWindow = 72 * time.Hour
@@ -2137,8 +2193,29 @@ func liveTopicSignalsAndRank(g SuperTopicView, now time.Time) ([]string, int) {
 }
 
 func (sp *Super) listLiveTopics(ctx context.Context, limit int) topicLiveResult {
-	now := sp.now()
-	all, _, taskRefs, matchedTasks := sp.recallSnapshot(ctx, now)
+	res, _, _ := sp.listLiveTopicsWithExpiry(ctx, limit, sp.now())
+	return res
+}
+
+func (sp *Super) listLiveTopicsWithExpiry(ctx context.Context, limit int, now time.Time) (topicLiveResult, time.Time, error) {
+	if now.IsZero() {
+		now = sp.now()
+	}
+	all, pending7d, taskRefs, matchedTasks, readErr := sp.recallSnapshotWithErr(ctx, now)
+	var validUntil time.Time
+	for _, g := range all {
+		if !g.LatestAt.IsZero() {
+			validUntil = minExpiryTime(validUntil, g.LatestAt.Add(superTopicsWindow), now)
+			validUntil = minExpiryTime(validUntil, g.LatestAt.Add(topicLiveCooldownWindow), now)
+			validUntil = minExpiryTime(validUntil, g.LatestAt.Add(topicReadCursorMaxAge), now)
+			validUntil = minExpiryTime(validUntil, g.LatestAt.Add(superTopicsRecallWindow), now)
+		}
+	}
+	for _, p := range pending7d {
+		if !p.At.IsZero() {
+			validUntil = minExpiryTime(validUntil, p.At.Add(topicPendingMaxAge), now)
+		}
+	}
 	type rankedItem struct {
 		item liveTopicItem
 		rank int
@@ -2215,5 +2292,5 @@ func (sp *Super) listLiveTopics(ctx context.Context, limit int) topicLiveResult 
 		}
 		unlinked = append(unlinked, tItem)
 	}
-	return topicLiveResult{Live: live, UnlinkedTasks: unlinked}
+	return topicLiveResult{Live: live, UnlinkedTasks: unlinked}, validUntil, readErr
 }

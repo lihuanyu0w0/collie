@@ -685,8 +685,58 @@
     rowEl._enterTimer = setTimeout(cleanup, fallbackMs);
     return true;
   }
+  function stampSuperRowMeta(el, it) {
+    el._collieKey = it.key;
+    el._collieSig = it.sig;
+    if (it.msgSig !== undefined) el._collieMsgSig = it.msgSig;
+    if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
+    if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
+    if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
+    if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
+    if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
+    if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
+    if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
+    if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
+    if (it.inPlaceHtml !== undefined) el._collieInPlaceHtml = it.inPlaceHtml;
+    if (it.cmtSig !== undefined) el._collieCmtSig = it.cmtSig;
+    if (it.entryId !== undefined) el._collieEntryId = it.entryId;
+    el._collieHasSuggest = !!(it.role === "collie" && typeof it.entry?.suggest === "string" && it.entry.suggest.trim());
+  }
+  function canDeferSuperItem(it) {
+    if (!it || typeof it.render !== "function") return false;
+    if (it.role !== "collie" && it.role !== "user" && it.role !== "event") return false;
+    if (!it.key || String(it.key).startsWith("__")) return false;
+    if (it.role === "collie" && typeof it.entry?.suggest === "string" && it.entry.suggest.trim()) return false;
+    if (typeof flashEntry !== "undefined" && flashEntry?.until > Date.now() && flashEntry.id && (it.entryId === flashEntry.id || it.key === flashEntry.id)) return false;
+    return true;
+  }
+  function createDeferredSuperRow(it, estH) {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+    const el = document.createElement("div");
+    const roleCls = it.role === "collie" ? "say" : it.role === "user" ? "mine" : "event";
+    el.className = roleCls + " is-layout-parked";
+    if (it.entryId && el.dataset) el.dataset.id = it.entryId;
+    if (el.style) el.style.containIntrinsicBlockSize = (typeof estH === "function" ? estH(it) : 160) + "px";
+    el._collieDeferredItem = it;
+    el._collieRichHydrated = false;
+    return el;
+  }
+  function materializeDeferredSuperRow(box, el) {
+    const it = el?._collieDeferredItem;
+    if (!it) return el;
+    el._collieDeferredItem = null;
+    const realEl = parseSuperNode(it.render());
+    if (!realEl) return el;
+    stampSuperRowMeta(realEl, it);
+    realEl._collieRichHydrated = false;
+    if (box?._collieNodes instanceof Map && it.key) box._collieNodes.set(it.key, realEl);
+    if (el.parentNode && typeof el.parentNode.replaceChild === "function") el.parentNode.replaceChild(realEl, el);
+    return realEl;
+  }
   function patchSuperThread(box, items, opts = {}) {
     const t0 = performance.now();
+    const deferRange = opts?.deferOffscreenRange || null;
+    const shouldDeferIdx = (idx, it) => !!(deferRange && (idx < deferRange.k0 || idx > deferRange.k1) && canDeferSuperItem(it));
     const beforeLayout = typeof opts?.onBeforeLayoutMutate === "function" ? opts.onBeforeLayoutMutate : null;
     let layoutNotified = false;
     const noteLayoutMutate = () => {
@@ -715,34 +765,24 @@
       }
       const frag = document.createDocumentFragment();
       const stampInit = (el, it) => {
-        el._collieKey = it.key;
-        el._collieSig = it.sig;
-        if (it.msgSig !== undefined) el._collieMsgSig = it.msgSig;
-        if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
-        if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
-        if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
-        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
-        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
-        if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
-        if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
-        if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
-        if (it.inPlaceHtml !== undefined) el._collieInPlaceHtml = it.inPlaceHtml;
-        if (it.cmtSig !== undefined) el._collieCmtSig = it.cmtSig;
-        if (it.entryId !== undefined) el._collieEntryId = it.entryId;
+        stampSuperRowMeta(el, it);
         markSuperAnimatedKey(it.key);
         if (it.entryId) markSuperAnimatedKey(it.entryId);
         nodeMap.set(it.key, el);
         frag.appendChild(el);
       };
       let parsed = null;
-      if (items.length > 16) {
+      if (!deferRange && items.length > 16) {
         _superPatchTpl.innerHTML = items.map((it) => it.render()).join("");
         const kids = [..._superPatchTpl.content.children];
         if (kids.length === items.length) parsed = kids;
         else _superPatchTpl.innerHTML = "";
       }
       for (let i = 0; i < items.length; i++) {
-        const it = items[i], el = parsed ? parsed[i] : parseSuperNode(it.render());
+        const it = items[i];
+        const el = shouldDeferIdx(i, it)
+          ? createDeferredSuperRow(it, deferRange.estH)
+          : (parsed ? parsed[i] : parseSuperNode(it.render()));
         if (el) stampInit(el, it);
       }
       disposeHtmlCardsIn(box);
@@ -785,14 +825,31 @@
       }
     }
 
-    for (const [k, el] of nodeMap) {
-      if (!nextKeys.has(k)) {
-        noteLayoutMutate();
-        disposeHtmlCardsIn(el);
-        if (el.parentNode === box) box.removeChild(el);
-        nodeMap.delete(k);
-        removed++;
-        layoutChanged = true;
+    let hasOverlap = false;
+    if (nodeMap.size > 8) {
+      for (const k of nodeMap.keys()) {
+        if (nextKeys.has(k)) { hasOverlap = true; break; }
+      }
+    } else {
+      hasOverlap = true;
+    }
+    if (!hasOverlap && nodeMap.size > 0) {
+      noteLayoutMutate();
+      disposeHtmlCardsIn(box);
+      removed = nodeMap.size;
+      nodeMap.clear();
+      while (box.firstChild) box.removeChild(box.firstChild);
+      layoutChanged = true;
+    } else {
+      for (const [k, el] of nodeMap) {
+        if (!nextKeys.has(k)) {
+          noteLayoutMutate();
+          disposeHtmlCardsIn(el);
+          if (el.parentNode === box) box.removeChild(el);
+          nodeMap.delete(k);
+          removed++;
+          layoutChanged = true;
+        }
       }
     }
 
@@ -808,20 +865,7 @@
       const isTailAppend = !cursor || cursor._collieKey === "__needs__" || cursor._collieKey === "__mobile_nudge__" || cursor._collieKey === "__morning_nudge__";
       const frag = document.createDocumentFragment();
       const recordNode = (el, it) => {
-        el._collieKey = it.key;
-        el._collieSig = it.sig;
-        if (it.msgSig !== undefined) el._collieMsgSig = it.msgSig;
-        if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
-        if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
-        if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
-        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
-        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
-        if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
-        if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
-        if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
-        if (it.inPlaceHtml !== undefined) el._collieInPlaceHtml = it.inPlaceHtml;
-        if (it.cmtSig !== undefined) el._collieCmtSig = it.cmtSig;
-        if (it.entryId !== undefined) el._collieEntryId = it.entryId;
+        stampSuperRowMeta(el, it);
         nodeMap.set(it.key, el);
         frag.appendChild(el);
         added++;
@@ -838,21 +882,24 @@
         markSuperAnimatedKey(it.key);
         if (it.entryId) markSuperAnimatedKey(it.entryId);
       };
-      if (pendingNew.length > 8) {
-        _superPatchTpl.innerHTML = pendingNew.map((it) => it.render()).join("");
+      if (!deferRange && pendingNew.length > 8) {
+        _superPatchTpl.innerHTML = pendingNew.map((p) => p.it.render()).join("");
         const parsed = [..._superPatchTpl.content.children];
         if (parsed.length === pendingNew.length) {
-          for (let j = 0; j < pendingNew.length; j++) recordNode(parsed[j], pendingNew[j]);
+          for (let j = 0; j < pendingNew.length; j++) recordNode(parsed[j], pendingNew[j].it);
         } else {
           _superPatchTpl.innerHTML = "";
           for (let j = 0; j < pendingNew.length; j++) {
-            const it = pendingNew[j], el = parseSuperNode(it.render());
+            const it = pendingNew[j].it, el = parseSuperNode(it.render());
             if (el) recordNode(el, it);
           }
         }
       } else {
         for (let j = 0; j < pendingNew.length; j++) {
-          const it = pendingNew[j], el = parseSuperNode(it.render());
+          const { idx: itemIdx, it } = pendingNew[j];
+          const el = shouldDeferIdx(itemIdx, it)
+            ? createDeferredSuperRow(it, deferRange.estH)
+            : parseSuperNode(it.render());
           if (el) recordNode(el, it);
         }
       }
@@ -868,10 +915,43 @@
       let el = nodeMap.get(it.key);
       if (!el) {
         if (!pendingNew) pendingNew = [];
-        pendingNew.push(it);
+        pendingNew.push({ idx: i, it });
         continue;
       }
       flushFrag();
+      let wasMaterialized = false;
+      if (el._collieDeferredItem) {
+        if (el.classList?.contains?.("is-layout-parked") && shouldDeferIdx(i, it)) {
+          if (el._collieSig !== it.sig) {
+            el._collieDeferredItem = it;
+            stampSuperRowMeta(el, it);
+            updated++;
+          } else {
+            reused++;
+          }
+          if (el === cursor) cursor = el.nextElementSibling;
+          else {
+            noteLayoutMutate();
+            layoutChanged = true;
+            if (cursor) box.insertBefore(el, cursor);
+            else box.appendChild(el);
+            moved++;
+          }
+          continue;
+        }
+        const wasCursor = el === cursor;
+        noteLayoutMutate();
+        el._collieDeferredItem = it;
+        el = materializeDeferredSuperRow(box, el);
+        if (wasCursor) cursor = el;
+        if (el) {
+          el.classList?.remove?.("is-layout-parked");
+          if (el.style) el.style.containIntrinsicBlockSize = "";
+          updated++;
+          layoutChanged = true;
+          wasMaterialized = true;
+        }
+      }
       if (el._collieSig !== it.sig) {
         let promoted = null;
         if (it.key === "__needs__") {
@@ -915,20 +995,7 @@
           layoutChanged = true;
           const fresh = parseSuperNode(it.render());
           if (fresh) {
-            fresh._collieKey = it.key;
-            fresh._collieSig = it.sig;
-            if (it.msgSig !== undefined) fresh._collieMsgSig = it.msgSig;
-            if (it.quoteSig !== undefined) fresh._collieQuoteSig = it.quoteSig;
-            if (it.workersSig !== undefined) fresh._collieWorkersSig = it.workersSig;
-            if (it.attachedWorkers !== undefined) fresh._collieWorkersCount = it.attachedWorkers.length;
-            if (it.reportWorkersSig !== undefined) fresh._collieReportWorkersSig = it.reportWorkersSig;
-            if (it.reportWorkers !== undefined) fresh._collieReportWorkersCount = it.reportWorkers.length;
-            if (it.optsHtml !== undefined) fresh._collieOptsHtml = it.optsHtml;
-            if (it.optsSig !== undefined) fresh._collieOptsSig = it.optsSig;
-            if (it.groundingMetaSig !== undefined) fresh._collieGroundingMetaSig = it.groundingMetaSig;
-            if (it.inPlaceHtml !== undefined) fresh._collieInPlaceHtml = it.inPlaceHtml;
-            if (it.cmtSig !== undefined) fresh._collieCmtSig = it.cmtSig;
-            if (it.entryId !== undefined) fresh._collieEntryId = it.entryId;
+            stampSuperRowMeta(fresh, it);
             carryRichVisualState(el, fresh);
             disposeHtmlCardsIn(el);
             const wasCursor = el === cursor;
@@ -939,7 +1006,7 @@
             updated++;
           }
         }
-      } else {
+      } else if (!wasMaterialized) {
         reused++;
       }
       if (el === cursor) {

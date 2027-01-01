@@ -751,6 +751,7 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	if applyOnSuccess != nil {
 		applyOnSuccess()
 	}
+	sp.flushGen++
 	if sp.dirtyGen == gen &&
 		len(sp.st.offWindowEntries) == 0 &&
 		len(sp.st.pendingApprovalWrites) == 0 &&

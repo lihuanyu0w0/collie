@@ -686,6 +686,11 @@ func (sp *Super) topicGroups(ctx context.Context, st *State, revision topicRevis
 // (dirtyGen, chatRevision, entryCount, and when backed by SQLite, tasks/pins/
 // closed signatures), it performs zero SQLite queries.
 func (sp *Super) topicGroupsAndPending7d(ctx context.Context, st *State, revision topicRevision, h historySnapshot, now time.Time, tasks []topicTaskRef, tasksSig string) ([]SuperTopicView, []PendingItem) {
+	groups, pending, _ := sp.topicGroupsAndPending7dErr(ctx, st, revision, h, now, tasks, tasksSig)
+	return groups, pending
+}
+
+func (sp *Super) topicGroupsAndPending7dErr(ctx context.Context, st *State, revision topicRevision, h historySnapshot, now time.Time, tasks []topicTaskRef, tasksSig string) ([]SuperTopicView, []PendingItem, error) {
 	rdb := sp.readDB()
 	key := topicWindowCacheKey{revision: revision}
 	if rdb != nil {
@@ -697,7 +702,7 @@ func (sp *Super) topicGroupsAndPending7d(ctx context.Context, st *State, revisio
 	defer sp.topicsMu.Unlock()
 	cache := &sp.topicsCache
 	if cache.builds != 0 && cache.key == key {
-		return cache.groups, filterPendingByMaxAge(cache.pending7d, now, topicPendingMaxAge)
+		return cache.groups, filterPendingByMaxAge(cache.pending7d, now, topicPendingMaxAge), nil
 	}
 	entries, err := sp.topicWindowEntries(ctx, st, h, now, tasks)
 	groups := buildTopicGroups(entries, st.Workers)
@@ -713,5 +718,5 @@ func (sp *Super) topicGroupsAndPending7d(ctx context.Context, st *State, revisio
 		cache.groups, cache.pending7d = groups, pendingAll
 		cache.builds++
 	}
-	return groups, filterPendingByMaxAge(pendingAll, now, topicPendingMaxAge)
+	return groups, filterPendingByMaxAge(pendingAll, now, topicPendingMaxAge), err
 }

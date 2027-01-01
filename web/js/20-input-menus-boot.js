@@ -304,6 +304,16 @@
     const extBootP = earlyExtBootP || loadExternal();
     clearInterval(extTimer);
     const histBootP = loadHistory();
+    if (typeof flushDeferredTodayWarmAfterBoot === "function") {
+      const todayWaiters = [extBootP, histBootP, typeof settingsWarmPromise !== "undefined" ? settingsWarmPromise : null].filter(Boolean);
+      Promise.race([
+        todayWaiters.length ? Promise.allSettled(todayWaiters) : Promise.resolve(),
+        new Promise((r) => setTimeout(r, 1200)),
+      ]).then(() => {
+        if (loginSeq !== seqBeforeFetch) return;
+        flushDeferredTodayWarmAfterBoot();
+      });
+    }
     Promise.allSettled([extBootP, histBootP]).then(() => {
       if (loginSeq !== seqBeforeFetch) return;
       const settleRecentH = () => {

@@ -437,10 +437,10 @@ func (sp *Super) reconcileWorkerSteadyStateLocked(w *Worker, a liveAgent, now ti
 	}
 	if (a.Status == "idle" || a.Status == "done") && w.IdleSince == nil {
 		sp.setWorkerIdleSinceLocked(w, &now)
-		sp.dirty = true
+		sp.markDirtyLocked()
 	} else if (a.Status == "working" || a.Status == "blocked" || a.Status == "starting") && w.IdleSince != nil {
 		sp.setWorkerIdleSinceLocked(w, nil)
-		sp.dirty = true
+		sp.markDirtyLocked()
 	}
 	if a.Status == "blocked" {
 		sp.planBlockedWorkerLocked(w, plan, now)
