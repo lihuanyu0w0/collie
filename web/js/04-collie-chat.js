@@ -1,11 +1,30 @@
   const CHATTER = /\s(完成了一轮|等你确认|已停止|已退出|回来了（herdr 恢复了它的窗格）)$/;
-  const WORKER_ERR_CHATTER = /\s(?:出错了(?:（已自动重试\s*\d+\s*次）)?[：:]|的\s+\S+\s+没有跑起来（或已退出），任务没发出去)/;
   const WORKER_SLEEP_CHATTER = /^已自动休眠\s+\S+/;
   const WORKER_REPORT_EVENT = /\s(?:回报[：:]|reported:)/i;
   const INTERNAL_MAINT_EVENT = /^(?:Collie\s+(?:睡一会儿|醒了|的上下文|换了一个新会话|卡住了\s+\d+\s+分钟|新模型配置已保存)|Hub\s+重启后已自动清理上次未完成的整理记忆工作区|Collie\s+(?:switched to a new session|is handing over|is dreaming|woke up|context))/i;
+  const SYSTEM_EVENT_REFS = new Set([
+    "you", "你", "user", "system", "hub", "watchdog", "collie", "collie-dream",
+    "assistant", "router", "feishu", "lark", "telegram", "wechat",
+    "github", "gitlab", "webhook", "timer", "定时", "cron", "mem-guard",
+  ]);
+  const WORKER_EVENT_REF_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
   const isPeerEventRef = (ref) => {
-    const r = String(ref || "");
-    return r.startsWith("peer:") || r.startsWith("peer-req:") || r.startsWith("peer-bc:");
+    const r = String(ref || "").trim();
+    return r.startsWith("peer:") || r.startsWith("peer-req:") || r.startsWith("peer-bc:") || r.startsWith("peers:");
+  };
+  const isWorkerEventRef = (ref) => {
+    const r = String(ref || "").trim();
+    if (!r || r === ROUTER || isPeerEventRef(r) || r.includes(":") || r.includes("/")) return false;
+    const low = r.toLowerCase();
+    if (low.startsWith("collie-next-") || SYSTEM_EVENT_REFS.has(low)) return false;
+    return WORKER_EVENT_REF_RE.test(r);
+  };
+  const isWorkerErrorEvent = (e) => {
+    if (!e || e.role !== "event" || e.tone !== "error") return false;
+    const ref = String(e.ref || "").trim();
+    if (ref === ROUTER || isPeerEventRef(ref)) return false;
+    if (String(e.worker_id || "").trim()) return true;
+    return isWorkerEventRef(ref);
   };
   // Lightweight inline original-body disclosure state for main-chat inbound peer
   // gray bars (.event.is-peer-chat); fetches on demand via GET /api/super/peers/{id}/messages.
@@ -138,8 +157,7 @@
   }
   const workerChatter = (e) => e.ref && e.ref !== ROUTER && !isPeerEventRef(e.ref) && (
     ((e.tone === "done" || e.tone === "info" || e.tone === "blocked") && CHATTER.test(e.text)) ||
-    (e.tone === "info" && WORKER_SLEEP_CHATTER.test(e.text)) ||
-    (e.tone === "error" && WORKER_ERR_CHATTER.test(e.text))
+    (e.tone === "info" && WORKER_SLEEP_CHATTER.test(e.text))
   );
   const workerReportEvent = (e) => !!(
     e && e.role === "event" && e.ref && e.ref !== ROUTER && !isPeerEventRef(e.ref) &&
@@ -169,7 +187,7 @@
     if (e.id && isPendingChatDelete(e.id)) return true;
     if (e.role === "user" && e.in_place && e.re?.entry) return true;
     if (e.ref === ROUTER && e.tone === "info" && e.role !== "user" && e.role !== "collie") return true;
-    if (e.role === "event" && (workerChatter(e) || workerReportEvent(e) || internalMaintEvent(e))) return true;
+    if (e.role === "event" && (workerChatter(e) || isWorkerErrorEvent(e) || workerReportEvent(e) || internalMaintEvent(e))) return true;
     return false;
   };
   const isSubstantiveUnread = (e) => {

@@ -602,11 +602,16 @@ func peerThreadKeyGo(raw string) string {
 }
 
 func isIgnoredThreadWorkerName(name string) bool {
-	if name == "" || name == routerName || strings.HasPrefix(name, "h:") || strings.HasPrefix(name, "peer:") || strings.HasPrefix(name, "peer-req:") {
+	if name == "" || name == routerName || isHubSystemName(name) ||
+		strings.HasPrefix(name, "h:") || strings.HasPrefix(name, "peer:") ||
+		strings.HasPrefix(name, "peer-req:") || strings.HasPrefix(name, "peer-bc:") ||
+		strings.HasPrefix(name, "peers:") {
 		return true
 	}
 	switch strings.ToLower(name) {
-	case "you", "你", "user", "system", "watchdog", "collie", "assistant", "router", "feishu", "lark", "github", "gitlab", "webhook", "timer", "定时", "cron", memGuardRef:
+	case "you", "你", "user", "system", "hub", "watchdog", "collie", "assistant", "router",
+		"feishu", "lark", "telegram", "wechat", "github", "gitlab", "webhook",
+		"timer", "定时", "cron", memGuardRef:
 		return true
 	}
 	return false

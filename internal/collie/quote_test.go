@@ -162,10 +162,11 @@ func TestLegacyWorkerReportTriggerAndOtherWorkerQuotes(t *testing.T) {
 		t.Fatalf("t14 quote = %+v, want error summary anchored to prior visible row (not hidden e14 or later e15)", q14)
 	}
 
-	// 5. Start failure trigger uses clean start-failure message and links to e15.
+	// 5. Start failure trigger uses clean start-failure message and never targets
+	// hidden worker error row e15 (anchors cleanly to the worker's prior visible row e10).
 	q15 := sp.quoteLocked("t15")
-	if q15 == nil || q15.Entry != "e15" || q15.Text != "启动失败：directory not found" {
-		t.Fatalf("t15 quote = %+v, want Entry=e15 start-failure summary", q15)
+	if q15 == nil || q15.Entry != "e10" || q15.Text != "启动失败：directory not found" {
+		t.Fatalf("t15 quote = %+v, want Entry=e10 start-failure summary (not hidden worker error e15)", q15)
 	}
 
 	// 6. Watchdog trigger never projects raw control-plane text into display quotes (allowlist contract).

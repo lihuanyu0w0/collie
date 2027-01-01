@@ -707,7 +707,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
     mkEntry(9, "collie", "third unread collie reply"),
     mkEntry(10, "collie", "fourth unread collie reply"),
     mkEntry(11, "collie", "fifth unread collie reply"),
-    mkEntry(12, "event", "w1 启动失败", { tone: "error", ref: "w1" }),
+    mkEntry(12, "event", "Collie 出错了：upstream timeout", { tone: "error", ref: "collie" }),
   ];
   T.setSup({ router: { status: "idle" }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e4" });
   const info = T.computeUnreadInfo();

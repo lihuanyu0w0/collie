@@ -837,14 +837,22 @@ func TestWorkerErrorMainChatSuppressionAndLegacyFilter(t *testing.T) {
 	}
 	sp.mu.Unlock()
 
-	// Legacy persisted worker error entries must be hidden from main chat & search,
-	// while router/system error entries remain visible.
+	// Structured main-chat error boundary: ALL single-worker tone="error" events
+	// (modern with WorkerID and legacy DB rows without WorkerID, regardless of text)
+	// must be hidden from main chat & search, while Router/Hub/system, Forge CI,
+	// and Peer error alerts MUST stay visible (0 false positives).
 	hiddenCases := []*Entry{
 		{ID: "e1", Role: "event", Thread: mainThread, Ref: "wk-1", Tone: "error", Text: `wk-1 出错了：└ {"status":"error"}`},
 		{ID: "e2", Role: "event", Thread: mainThread, Ref: "wk-1", Tone: "error", Text: "wk-1 出错了（已自动重试 2 次）：API Error: 502 Bad Gateway"},
 		{ID: "e3", Role: "event", Thread: mainThread, Ref: "wk-1", Tone: "error", Text: "wk-1 的 codex 没有跑起来（或已退出），任务没发出去：Error: missing"},
+		{ID: "e3b", Role: "event", Thread: mainThread, Ref: "wk-stuck", Tone: "error", Text: "Worker wk-stuck 终端连续投递超时（可能已卡死），已暂停向该终端继续发送消息以免拼串；可以检查终端或重启该 Worker"},
+		{ID: "e3c", Role: "event", Thread: mainThread, Ref: "wk-stuck", WorkerID: "w_42", Tone: "error", Text: "Worker wk-stuck encountered an arbitrary future transport failure"},
+		{ID: "e3d", Role: "event", Thread: mainThread, Ref: "audit_2", Tone: "error", Text: "Any English or custom worker error message"},
 	}
 	for _, e := range hiddenCases {
+		if !isWorkerErrorEvent(e) {
+			t.Fatalf("isWorkerErrorEvent(%+v) = false, want true", e)
+		}
 		if isVisibleTimelineEvent(e) {
 			t.Fatalf("isVisibleTimelineEvent(%q) = true, want false", e.Text)
 		}
@@ -853,15 +861,45 @@ func TestWorkerErrorMainChatSuppressionAndLegacyFilter(t *testing.T) {
 		}
 	}
 	visibleCases := []*Entry{
+		// Router / Hub / System
 		{ID: "e4", Role: "event", Thread: mainThread, Ref: routerName, Tone: "error", Text: "Collie 出错了：API Error: 401 Unauthorized"},
+		{ID: "e4b", Role: "event", Thread: mainThread, Ref: routerName, Tone: "error", Text: "Collie 终端连续投递超时（可能已卡死），已暂停继续向该终端发送消息以免拼串"},
+		{ID: "e4c", Role: "event", Thread: mainThread, Ref: "collie-next-1735700000", Tone: "error", Text: "Router handover engine failed"},
+		{ID: "e4d", Role: "event", Thread: mainThread, Ref: dreamName, Tone: "error", Text: "Dream maintenance failed"},
 		{ID: "e5", Role: "event", Thread: mainThread, Ref: "", Tone: "error", Text: "这次整理记忆没有完成，Collie 先醒过来了"},
+		{ID: "e5b", Role: "event", Thread: mainThread, Ref: memGuardRef, Tone: "error", Text: "主机内存告急：可用内存低于安全阈值"},
+		{ID: "e5c", Role: "event", Thread: mainThread, Ref: "h:hist_9", Tone: "error", Text: "Session history warning"},
+		// External CI / Forge (gitforge.go:1132 Ref=it.URL)
+		{ID: "e6", Role: "event", Thread: mainThread, Ref: "https://github.com/org/repo/actions/runs/98765", Tone: "error", Text: "[GitHub · CI] org/repo: build failed https://github.com/org/repo/actions/runs/98765"},
+		{ID: "e6b", Role: "event", Thread: mainThread, Ref: "https://gitlab.example.com/group/app/-/pipelines/42", Tone: "error", Text: "[GitLab · CI] group/app: pipeline failed"},
+		{ID: "e6c", Role: "event", Thread: mainThread, Ref: "github:org/repo#12", Tone: "error", Text: "[GitHub · CI] org/repo#12 failed"},
+		// Peer alerts
+		{ID: "e7", Role: "event", Thread: mainThread, Ref: "peer:p_alice", Tone: "error", Text: "Alice 连接鉴权失败"},
+		{ID: "e7b", Role: "event", Thread: mainThread, Ref: "peer:p_alice:topic_1", Tone: "error", Text: "Alice 协查投递失败"},
+		{ID: "e7c", Role: "event", Thread: mainThread, Ref: "peer-req:req_1", Tone: "error", Text: "好狗友申请异常"},
+		{ID: "e7d", Role: "event", Thread: mainThread, Ref: "peer-bc:bc_1", Tone: "error", Text: "狗友圈广播失败"},
+		{ID: "e7e", Role: "event", Thread: mainThread, Ref: "peers:migrate", Tone: "error", Text: "换址同步部分失败"},
+		// Non-error worker timeline rows remain visible
+		{ID: "e8", Role: "event", Thread: mainThread, Ref: "wk-1", WorkerID: "w_1", Tone: "spawn", Text: "派出 wk-1（codex）：检查单测"},
 	}
 	for _, e := range visibleCases {
+		if isWorkerErrorEvent(e) {
+			t.Fatalf("isWorkerErrorEvent(%+v) = true, want false", e)
+		}
 		if !isVisibleTimelineEvent(e) {
-			t.Fatalf("isVisibleTimelineEvent(%q) = false, want true", e.Text)
+			t.Fatalf("isVisibleTimelineEvent(%+v) = false, want true", e)
 		}
 		if isHiddenMainEntry(e) {
-			t.Fatalf("isHiddenMainEntry(%q) = true, want false", e.Text)
+			t.Fatalf("isHiddenMainEntry(%+v) = true, want false", e)
+		}
+	}
+	for _, nonWorkerRef := range []string{
+		"", routerName, dreamName, "collie-next-1", memGuardRef, "h:1",
+		"https://github.com/org/repo/actions/runs/1", "github:org/repo#1",
+		"peer:p1", "peer-req:r1", "peer-bc:b1", "peers:migrate",
+	} {
+		if isWorkerEntryRef(nonWorkerRef) {
+			t.Fatalf("isWorkerEntryRef(%q) = true, want false", nonWorkerRef)
 		}
 	}
 }
@@ -1670,27 +1708,54 @@ assert.equal(resolver({ status: "error", ended: false }, { status: "working" }),
 assert.equal(resolver({ status: "done", ended: false }, { status: "done" }), "done");
 assert.equal(resolver({ status: "error", ended: true }, null), "error");
 
-// 4. Main-chat de-noising: legacy worker error cards are hidden from chat:main and
-//    excluded from unread counts, while Collie/system errors stay visible.
+// 4. Main-chat de-noising: structured worker error boundary replaces WORKER_ERR_CHATTER.
+//    Single-worker tone="error" events (modern with worker_id and legacy DB rows) are hidden
+//    and excluded from unread counts, while Router/Hub/system, Forge CI, and Peer alerts stay visible.
+assert.equal(appSrc.includes("WORKER_ERR_CHATTER"), false, "fragile WORKER_ERR_CHATTER regex blacklist must be removed from web/app.js");
 const chatterMatch = appSrc.match(/const CHATTER =[\s\S]*?const isSubstantiveUnread = \(e\) => \{[\s\S]*?\n  \};/);
 assert.ok(chatterMatch, "CHATTER / isHiddenSuperEntry / isSubstantiveUnread block found");
-const mainFilters = vm.runInNewContext("(function(){\nconst ROUTER = 'collie';\n" + chatterMatch[0] + "\nreturn { workerChatter, isHiddenSuperEntry, isSubstantiveUnread };\n})()");
-const legacyWorkerErrs = [
+const mainFilters = vm.runInNewContext("(function(){\nconst ROUTER = 'collie';\n" + chatterMatch[0] + "\nreturn { workerChatter, isWorkerEventRef, isWorkerErrorEvent, isHiddenSuperEntry, isSubstantiveUnread };\n})()");
+const workerErrEvs = [
   { id: "e101", role: "event", ref: "wk-1", tone: "error", text: 'wk-1 出错了： └ {"status":"error","data":null}' },
   { id: "e102", role: "event", ref: "wk-1", tone: "error", text: "wk-1 出错了（已自动重试 2 次）：API Error: 502 Bad Gateway" },
   { id: "e103", role: "event", ref: "wk-1", tone: "error", text: "wk-1 的 codex 没有跑起来（或已退出），任务没发出去：Error: missing" },
+  { id: "e103b", role: "event", ref: "wk-stuck", tone: "error", text: "Worker wk-stuck 终端连续投递超时（可能已卡死），已暂停向该终端继续发送消息以免拼串；可以检查终端或重启该 Worker" },
+  { id: "e103c", role: "event", ref: "wk-stuck", worker_id: "w_42", tone: "error", text: "Any future or English worker error text" },
 ];
-for (const ev of legacyWorkerErrs) {
+for (const ev of workerErrEvs) {
+  assert.equal(mainFilters.isWorkerErrorEvent(ev), true, "must classify as single-worker error: " + ev.id);
   assert.equal(mainFilters.isHiddenSuperEntry(ev), true, "must hide worker error card: " + ev.text);
   assert.equal(mainFilters.isSubstantiveUnread(ev), false, "hidden worker error card must not bump unread: " + ev.text);
 }
 for (const ev of [
+  // Router / Hub / System
   { id: "e104", role: "event", ref: "collie", tone: "error", text: "Collie 出错了：API Error: 401 Unauthorized" },
+  { id: "e104b", role: "event", ref: "collie", tone: "error", text: "Collie 终端连续投递超时（可能已卡死）" },
+  { id: "e104c", role: "event", ref: "collie-next-1735700000", tone: "error", text: "Router handover failed" },
+  { id: "e104d", role: "event", ref: "collie-dream", tone: "error", text: "Dream failed" },
   { id: "e105", role: "event", ref: "", tone: "error", text: "这次整理记忆没有完成，Collie 先醒过来了" },
+  { id: "e105b", role: "event", ref: "mem-guard", tone: "error", text: "主机内存告急" },
+  { id: "e105c", role: "event", ref: "h:hist_9", tone: "error", text: "History error" },
+  // Forge / CI
+  { id: "e106", role: "event", ref: "https://github.com/org/repo/actions/runs/98765", tone: "error", text: "[GitHub · CI] org/repo: build failed" },
+  { id: "e106b", role: "event", ref: "https://gitlab.example.com/group/app/-/pipelines/42", tone: "error", text: "[GitLab · CI] group/app: pipeline failed" },
+  { id: "e106c", role: "event", ref: "github:org/repo#12", tone: "error", text: "[GitHub · CI] org/repo#12 failed" },
+  // Peer
+  { id: "e107", role: "event", ref: "peer:p_alice", tone: "error", text: "Alice 连接鉴权失败" },
+  { id: "e107b", role: "event", ref: "peer:p_alice:topic_1", tone: "error", text: "Alice 协查投递失败" },
+  { id: "e107c", role: "event", ref: "peer-req:req_1", tone: "error", text: "好狗友申请异常" },
+  { id: "e107d", role: "event", ref: "peer-bc:bc_1", tone: "error", text: "狗友圈广播失败" },
+  { id: "e107e", role: "event", ref: "peers:migrate", tone: "error", text: "换址同步部分失败" },
 ]) {
-  assert.equal(mainFilters.isHiddenSuperEntry(ev), false, "must keep router/system error visible: " + ev.text);
-  assert.equal(mainFilters.isSubstantiveUnread(ev), true, "router/system error remains substantive unread: " + ev.text);
+  assert.equal(mainFilters.isWorkerErrorEvent(ev), false, "must NOT misclassify non-worker error: " + ev.id);
+  assert.equal(mainFilters.isHiddenSuperEntry(ev), false, "must keep non-worker error visible: " + ev.id);
+  assert.equal(mainFilters.isSubstantiveUnread(ev), true, "non-worker error remains substantive unread: " + ev.id);
 }
+assert.equal(
+  mainFilters.isHiddenSuperEntry({ id: "e108", role: "event", ref: "wk-1", worker_id: "w_1", tone: "spawn", text: "派出 wk-1（codex）：检查单测" }),
+  false,
+  "worker spawn dispatch bar stays visible"
+);
 
 // 5. Worker drawer & detail header status dot halo clipping protection + monochrome top banner
 for (const [name, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {

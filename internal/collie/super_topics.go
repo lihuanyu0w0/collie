@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -193,11 +194,20 @@ func (sp *Super) effectiveEntryTopicDisplay(e *Entry) string {
 	return sp.effectiveEntryTopicDisplayLocked(e)
 }
 
+var workerEventRefRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
 func isWorkerEntryRef(ref string) bool {
-	return ref != "" && ref != routerName && ref != memGuardRef &&
-		!strings.HasPrefix(ref, "h:") &&
-		!strings.HasPrefix(ref, "peer:") &&
-		!strings.HasPrefix(ref, "peer-req:")
+	r := strings.TrimSpace(ref)
+	if r == "" || r == routerName || r == memGuardRef || isHubSystemName(r) {
+		return false
+	}
+	if strings.ContainsAny(r, ":/") || isPeerEventRef(r) {
+		return false
+	}
+	if isIgnoredThreadWorkerName(r) {
+		return false
+	}
+	return workerEventRefRe.MatchString(r)
 }
 
 func (sp *Super) readableWorkerLabelLocked(name string) string {

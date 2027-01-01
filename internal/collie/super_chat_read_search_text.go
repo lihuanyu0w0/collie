@@ -529,8 +529,7 @@ func isHiddenMainEntry(e *Entry) bool {
 		e.Tone == "info" && workerSleepChatterRe.MatchString(e.Text) {
 		return true
 	}
-	if e.Role == "event" && e.Ref != "" && e.Ref != routerName && !isPeerEventRef(e.Ref) &&
-		e.Tone == "error" && workerErrorChatterRe.MatchString(e.Text) {
+	if isWorkerErrorEvent(e) {
 		return true
 	}
 	if e.Role == "event" && e.Ref != "" && e.Ref != routerName && !isPeerEventRef(e.Ref) &&

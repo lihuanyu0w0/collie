@@ -345,6 +345,20 @@ func (sp *Super) transitionWorkerAPIErrorLocked(w *Worker, message string, retry
 	return true
 }
 
+func (sp *Super) transitionWorkerDeliveryCircuitLocked(w *Worker, message string) bool {
+	if !sp.workerAcceptsLiveEventLocked(w) {
+		return false
+	}
+	next := *w
+	next.IdleSince, next.LastError, next.RetryCount = nil, message, 0
+	if !sp.commitWorkerTransitionLocked(w, next, workerStatusError, workerTransitionDeliveryCircuit) {
+		return false
+	}
+	delete(sp.workerPendingAck, w.Name)
+	delete(sp.workerPromptAt, w.Name)
+	return true
+}
+
 func (sp *Super) recordWorkerRetrySentLocked(w *Worker, directHash string, now time.Time) {
 	name := w.Name
 	sp.workerRetrySentAt[name], sp.workerTurnAt[name] = now, now
