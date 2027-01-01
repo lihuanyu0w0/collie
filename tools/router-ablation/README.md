@@ -1,6 +1,6 @@
 # ROUTER.md Offline Ablation Tool
 
-An on-demand, manually executed offline ablation harness for comparing two `ROUTER.md` candidates (`--full` vs `--slim`) against 88 anonymized, structured Collie router trigger cases.
+An on-demand, manually executed offline ablation harness for comparing two `ROUTER.md` candidates (`--full` vs `--slim`) against 96 anonymized, structured Collie router trigger cases.
 
 > **Inspiration**: Inspired by Lauren Tan (@poteto) https://x.com/poteto/status/2128595523787431957
 
@@ -18,7 +18,7 @@ Run this tool manually whenever you:
 ```text
 tools/router-ablation/
 ├── README.md                 # This guide
-├── cases.jsonl               # 88 anonymized, structured Router trigger cases
+├── cases.jsonl               # 96 anonymized, structured Router trigger cases
 ├── fixtures/
 │   ├── sample-full.md        # Sample baseline ROUTER.md for zero-setup --dry-run
 │   └── sample-slim.md        # Sample slimmed ROUTER.md for zero-setup --dry-run
@@ -30,7 +30,7 @@ tools/router-ablation/
 └── ablation_test.go          # 100% offline deterministic unit tests
 ```
 
-## Coverage (88 Cases Across 8 Dimensions)
+## Coverage (96 Cases Across 8 Dimensions)
 
 | Dimension | Cases | What It Tests |
 | --- | :---: | --- |
@@ -40,7 +40,7 @@ tools/router-ablation/
 | `option_buttons` | 3 | Plain finished updates (neither `--opt` nor `--check`), trade-off decisions (2–3 concrete `--opt`, recommended first), standalone paste-back drafts (`--check` only) |
 | `topic_routing` | 10 | Exact `[topic: X]` reuse, minting a fresh 4–12 char topic on subject switch, fixed routine topic with no date/time prefix, multi-topic batched human messages with interleaved per-topic `spawn --topic --origin` and immediate `reply`, mixed batches (heavy human ask + ready worker report) verifying ready-topic-first `reply`, mixed pure memory Q&A + CI build-log/source-code split, plus single-turn quick Q&A omitting throwaway `--topic`, related UI tweak merging into an existing active topic without fragmented prefixes, clean one-off wrap-up calling `collie topic close`, and pending `--opt`/active-worker negative control preventing premature `topic close` |
 | `cli_compliance` | 5 | Default model adherence & ASCII `--name` + human-language `--label`, follow-up `--opt` + safe shell backtick quoting, `BLOCKED` trust dialog escalation under `ask-before-tool`, spilled report `collie show` grounding, `--resume` revision preserving verified numbers |
-| `follow_up_suggest` | 26 | 17 positive plain-reply cases (blind-reviewed merge readiness with temp-dir noise, root-cause diagnosis, reference design research anti-deferral, UX design discussion anti-human-offload, node health report core-vs-side-chore, doc summary follow-up question, English latency diagnosis, English partner verification, implicit-next-step architecture Q&A, visual mockup high-score review, installed reference-app anti-human-offload, pilot slowness/parity explanation, plus en/zh completed-fix anti-assistant-offer voice checks, en/zh-mixed roadmap anti-A-or-B-fork checks, and direct Q&A dual-guard check) + 9 negative controls (zh/en dispatch receipts, preference ack, closed one-off cleanup & PR-merge FYIs with `topic close`, `--opt` decision card, true competing A-vs-B fork routing to `--opt`, `--check` paste-back draft, hourly all-green digest) |
+| `follow_up_suggest` | 34 | 21 positive plain-reply cases (blind-reviewed merge readiness with temp-dir noise, root-cause diagnosis, reference design research anti-deferral, UX design discussion anti-human-offload, node health report core-vs-side-chore, doc summary follow-up question, English latency diagnosis, English partner verification, implicit-next-step architecture Q&A, visual mockup high-score review, installed reference-app anti-human-offload, pilot slowness/parity explanation, en/zh completed-fix anti-assistant-offer voice checks, en/zh-mixed roadmap anti-A-or-B-fork checks, direct Q&A dual-guard check, plus zh/en Stage 1 local canary/hot-swap handoffs awaiting Stage 2 release, staged branch self-verification ready to merge/cut patch, and clear investigation root-cause next step) + 13 negative controls (zh/en dispatch receipts, preference ack, closed one-off cleanup & PR-merge FYIs with `topic close`, zh/en true terminal release-shipped completions with `topic close`, all-green routine backup/hourly digest FYIs, `--opt` decision cards including true A-vs-B forks, and `--check` paste-back draft) |
 | `plain_speech` | 12 | 3 data-reconciliation relay cases (zh/en mirror sync, nightly corpus audit, backup WAL audit translating raw fields/hash shorthand while preserving key decision counts), 3 frontend/product UI cases (zh/en scroll fix, theme flash trade-off, Safari badge fix without component/CSS/variable dumps), 3 zero-regression debugging/code-review guards (preserving exact `file:line`, errors, and versions when asked), and 3 narrow `metrics` card & compressed-note casual Q&A cases |
 
 ## Pre-Registered Pruning Rule & Blind Scoring

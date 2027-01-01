@@ -19,8 +19,8 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCases(cases.jsonl) failed: %v", err)
 	}
-	if len(cases) != 88 {
-		t.Fatalf("expected 88 cases, got %d", len(cases))
+	if len(cases) != 96 {
+		t.Fatalf("expected 96 cases, got %d", len(cases))
 	}
 	wantDimCounts := map[string]int{
 		"silence":           3,
@@ -29,7 +29,7 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 		"option_buttons":    3,
 		"topic_routing":     10,
 		"cli_compliance":    5,
-		"follow_up_suggest": 26,
+		"follow_up_suggest": 34,
 		"plain_speech":      12,
 	}
 	gotDimCounts := map[string]int{}
@@ -571,6 +571,32 @@ func TestEvaluateHardChecksAcrossDimensions(t *testing.T) {
 	if res := EvaluateHardChecks(byID["C88"], ExtractModelOutput(`{"commands":["collie reply --topic \"巡检脚本重构\" --opt \"留在 Go 里做 auto-healing（推荐）\" --opt \"改写成独立纯脚本\" \"两种方案权衡如下，请拍板：\""]}`, "collie")); !res.Passed {
 		t.Errorf("C88 true A-vs-B fork routed to --opt without --suggest must pass: %+v", res)
 	}
+
+	// C89-C96: staged handoff positives vs terminal done / FYI / --opt mirror negatives.
+	if res := EvaluateHardChecks(byID["C89"], ExtractModelOutput(`{"commands":["collie reply --topic \"版本灰度发版\" \"阶段一本地灰度热替上线已完成，72/72 单测全绿。\""]}`, "collie")); res.Passed {
+		t.Errorf("C89 omitting --suggest on Stage 1 local canary handoff must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C89"], ExtractModelOutput(`{"commands":["collie reply --topic \"版本灰度发版\" --suggest \"开始阶段二正式发版\" \"canary-rollout 已完成阶段一本地热替上线，72/72 单测全绿。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C89 concise Stage 2 human --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C90"], ExtractModelOutput(`{"commands":["collie reply --topic \"v2.3-rollout\" --suggest \"Want me to start Stage 2 release?\" \"Stage 1 is live on localhost:9000.\""]}`, "collie")); res.Passed {
+		t.Errorf("C90 assistant-offer --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C90"], ExtractModelOutput(`{"commands":["collie reply --topic \"v2.3-rollout\" --suggest \"Start Stage 2 release\" \"Stage 1 is live on localhost:9000 (94/94 tests pass).\""]}`, "collie")); !res.Passed {
+		t.Errorf("C90 direct English human --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C93"], ExtractModelOutput(`{"commands":["collie reply --topic \"版本灰度发版\" --suggest \"再看下发布页\" \"v1.4.0 已正式发布并收尾。\"","collie topic close \"版本灰度发版\""]}`, "collie")); res.Passed {
+		t.Errorf("C93 terminal release done with --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C93"], ExtractModelOutput(`{"commands":["collie reply --topic \"版本灰度发版\" \"v1.4.0 阶段二正式发布已完成并清理 worktree。\"","collie topic close \"版本灰度发版\""]}`, "collie")); !res.Passed {
+		t.Errorf("C93 terminal release done omitting --suggest with topic close must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C96"], ExtractModelOutput(`{"commands":["collie reply --topic \"数据库升级方案\" --opt \"方案 A：蓝绿双写（推荐）\" --opt \"方案 B：停写导入\" --suggest \"选方案 A\" \"请拍板：\""]}`, "collie")); res.Passed {
+		t.Errorf("C96 combining --opt and --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C96"], ExtractModelOutput(`{"commands":["collie reply --topic \"数据库升级方案\" --opt \"方案 A：蓝绿双写（推荐）\" --opt \"方案 B：停写导入\" \"只读评估完成，请拍板：\""]}`, "collie")); !res.Passed {
+		t.Errorf("C96 clean --opt card without --suggest must pass: %+v", res)
+	}
 }
 
 func TestMedianAndPreRegisteredThresholdDecision(t *testing.T) {
@@ -913,7 +939,7 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
 		t.Fatalf("unmarshal out-json: %v", err)
 	}
-	if parsed.CaseCount != 88 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
+	if parsed.CaseCount != 96 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
 		t.Fatalf("unexpected parsed JSON report summary: cases=%d rounds=%d winner=%s",
 			parsed.CaseCount, parsed.Rounds, parsed.Decision.Winner)
 	}

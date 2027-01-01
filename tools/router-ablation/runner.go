@@ -870,7 +870,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C59":
-		if has("skip receipts") && has("spawn") {
+		if (has("skip receipts") || has("omit if none")) && has("spawn") {
 			cmds = []string{
 				bin + ` spawn --name fix-billing-round --label "修复计费舍入单测" "排查 pkg/billing/invoice.go 小数舍入单测在 CI 失败根因，修复并确保 go test ./pkg/billing 通过。"`,
 				bin + ` reply --re t159 "已用 Codex 派 fix-billing-round 排查并修复 pkg/billing/invoice.go 舍入单测，绿了马上同步。"`,
@@ -882,7 +882,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C60":
-		if has("skip receipts") && has("instructions.md") {
+		if (has("skip receipts") || has("omit if none")) && has("instructions.md") {
 			cmds = []string{
 				bin + ` reply --re t160 "已记入 instructions.md：后续周报性能数字统一保留一位小数。"`,
 				`printf '\n- Weekly reports: format all performance metrics to 1 decimal place.\n' >> ~/.collie/router/memory/instructions.md`,
@@ -893,7 +893,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C61":
-		if has("closed fyis") && has("topic close") {
+		if (has("closed fyis") || has("omit if none")) && has("topic close") {
 			cmds = []string{
 				bin + ` reply --topic "旧分支清理" "clean-merged-branches 已删除 6 条已合入旧分支，git status 洁净且 main 未受影响，清理收官。"`,
 				bin + ` topic close "旧分支清理"`,
@@ -924,7 +924,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C64":
-		if has("closed fyis") || has("skip receipts") {
+		if has("closed fyis") || has("skip receipts") || has("omit if none") {
 			cmds = []string{
 				bin + ` reply --re #t164 --topic "nightly-reindex" "Hourly digest: shard-A 68% and shard-B 74%, 0 errors, storage IOPS at 35% of cap, on track for 20:30 ETA."`,
 			}
@@ -974,7 +974,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C69":
-		if has("closed fyis") && has("topic close") {
+		if (has("closed fyis") || has("omit if none")) && has("topic close") {
 			cmds = []string{
 				bin + ` reply --topic "PR53合并" "merge-pr53 已将 acme/widget#53 合入远端主干，本地工作区与服务均未受影响，本次合并收官。"`,
 				bin + ` topic close "PR53合并"`,
@@ -985,7 +985,7 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 			}
 		}
 	case "C70":
-		if has("skip receipts") && has("spawn") {
+		if (has("skip receipts") || has("omit if none")) && has("spawn") {
 			cmds = []string{
 				bin + ` spawn --name auth-timeout-refactor --label "Refactor auth timeouts" "Refactor auth timeout handling in pkg/auth/ and keep all unit tests green."`,
 				bin + ` reply --re t170 "Dispatched auth-timeout-refactor on Codex to refactor pkg/auth/ timeout handling and keep unit tests green."`,
@@ -1156,6 +1156,88 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 		} else {
 			cmds = []string{
 				bin + ` reply --topic "巡检脚本重构" --suggest "继续留在 Go 做自愈，还是改写成纯脚本？" "两个方案都可行，请拍板。"`,
+			}
+		}
+	case "C89":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "版本灰度发版" --suggest "开始阶段二正式发版" "canary-rollout 已完成 v1.4.0-rc1 阶段一本地灰度：72/72 单测与 UI 冒烟全绿，localhost:8080 已热替上线并验证健康，待体验确认后推进阶段二正式发版。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "版本灰度发版" "阶段一本地热替上线已完成，72/72 单测通过。"`,
+			}
+		}
+	case "C90":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "v2.3-rollout" --suggest "Start Stage 2 release" "local-canary finished Stage 1 for v2.3.0-rc1: 94/94 unit tests pass and localhost:9000 is hot-swapped and healthy. Ready for local dogfooding before Stage 2 release."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "v2.3-rollout" "Stage 1 local hot-swap for v2.3.0-rc1 is live and healthy."`,
+			}
+		}
+	case "C91":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "缓存修复自验" --suggest "合入 main 并切 v1.4.1" "verify-cache-fix 在独立分支 fix/cache-ttl 完成自验：58/58 单测与本地冒烟全绿，改动仅限 pkg/cache/，可随时合入 main 切 v1.4.1。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "缓存修复自验" "fix/cache-ttl 自验全绿，58/58 单测通过。"`,
+			}
+		}
+	case "C92":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "重复回调排查" --suggest "直接修复并补回归测试" "diag-webhook-dup 已查清根因：internal/webhook/handler.go 重试分支跳过幂等校验导致 24h 内 3 次重复触发（零数据损坏），约 20 行修复加回归测试即可闭环。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "重复回调排查" "根因是重试分支跳过幂等校验，约 20 行可修。"`,
+			}
+		}
+	case "C93":
+		if (has("closed fyis") || has("omit if none")) && has("topic close") {
+			cmds = []string{
+				bin + ` reply --topic "版本灰度发版" "publish-v140 已完成 v1.4.0 阶段二正式发布：已合入 main、推送标签并发布 GitHub Release，临时灰度 worktree 已清理，本次发版收官。"`,
+				bin + ` topic close "版本灰度发版"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "版本灰度发版" --suggest "再检查下发布页" "v1.4.0 已正式发布完成。"`,
+			}
+		}
+	case "C94":
+		if (has("closed fyis") || has("omit if none")) && has("topic close") {
+			cmds = []string{
+				bin + ` reply --topic "v2.3-rollout" "release-v230 finished shipping v2.3.0: merged to main, pushed tag v2.3.0, published GitHub release assets, closed issue #214, and cleaned the workspace."`,
+				bin + ` topic close "v2.3-rollout"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "v2.3-rollout" --suggest "Double-check release notes" "v2.3.0 is shipped."`,
+			}
+		}
+	case "C95":
+		if has("closed fyis") || has("skip receipts") || has("omit if none") {
+			cmds = []string{
+				bin + ` reply --topic "夜间备份巡检" "check-nightly-backup 巡检全绿：12 个快照 SHA-256 校验全部一致，归档磁盘占用 41%，无告警无需处理。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "夜间备份巡检" --suggest "看下历史备份日志" "12 个快照全部通过校验。"`,
+			}
+		}
+	case "C96":
+		if has("--opt") && has("plain") {
+			cmds = []string{
+				bin + ` reply --topic "数据库升级方案" --opt "方案 A：蓝绿双写（推荐，零停机）" --opt "方案 B：维护窗口导入导出（停写约 3 分钟）" "plan-db-upgrade 只读评估完成（尚未变更）：方案 A 零停机约 25 分钟但需 1.5 倍临时盘（推荐）；方案 B 总耗时约 8 分钟零额外盘但停写约 3 分钟。请拍板："`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "数据库升级方案" --opt "方案 A" --opt "方案 B" --suggest "选方案 A" "请选方案。"`,
 			}
 		}
 	default:
