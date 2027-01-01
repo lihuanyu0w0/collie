@@ -10,14 +10,17 @@ import (
 
 // Smart pending resolution rules:
 //
-//  1. Quoted text reply closes the referenced pending --opt or --check card in
-//     the same thread immediately (Pick.State = "custom" + Dismissed).
+//  1. Explicit decision-card supplement replies (`resolve_opt: true`) and
+//     external channel card replies close the referenced pending --opt or
+//     --check card in the same thread immediately (Pick.State = "custom" +
+//     Dismissed). Ordinary quotes and comments (`resolve_opt: false`) keep
+//     open cards pending.
 //  2. Unanswered --opt cards NEVER auto-recede on unquoted same-topic or
 //     adjacent ordinary messages; they only close via explicit actions (human
-//     option/delegate pick, quoted reply, dismiss, or Router --supersedes /
-//     duplicate-option supersession). Historical entries persisted with
-//     Pick.State = "receded" remain deserializable, displayed dimmed, and
-//     clickable for backward compatibility.
+//     option/delegate pick, explicit supplement reply, dismiss, or Router
+//     --supersedes / duplicate-option supersession). Historical entries
+//     persisted with Pick.State = "receded" remain deserializable, displayed
+//     dimmed, and clickable for backward compatibility.
 //  3. Batch DismissAll clears all currently pending items in a thread in one
 //     idempotent call and broadcasts immediately over SSE.
 //
@@ -184,8 +187,8 @@ func liveAnchor(st *State, id string, lookup func(string) *Entry, resolvedByRepl
 	return ""
 }
 
-// liveAnchorLocked resolves id along superseded By chains under sp.mu, taking
-// in-memory user reply closures into account.
+// liveAnchorLocked resolves id along superseded By chains under sp.mu using
+// durable card resolution state (e.Pick and st.Dismissed).
 func (sp *Super) liveAnchorLocked(id string) string {
 	if sp == nil || sp.st == nil {
 		return ""
@@ -197,25 +200,11 @@ func (sp *Super) liveAnchorLocked(id string) string {
 	st := sp.st
 	es := st.Entries
 	byID := make(map[string]*Entry, len(es))
-	idxByID := make(map[string]int, len(es))
-	parentOf := make(map[string]string, len(es))
-	type userReplyRef struct {
-		idx int
-		ent *Entry
-	}
-	var userReplies []userReplyRef
-	for i, x := range es {
+	for _, x := range es {
 		if x == nil || x.ID == "" {
 			continue
 		}
 		byID[x.ID] = x
-		idxByID[x.ID] = i
-		if x.Re != nil && x.Re.Entry != "" {
-			parentOf[x.ID] = x.Re.Entry
-			if x.Role == "user" {
-				userReplies = append(userReplies, userReplyRef{idx: i, ent: x})
-			}
-		}
 	}
 	lookup := func(eid string) *Entry {
 		if found := byID[eid]; found != nil {
@@ -223,47 +212,7 @@ func (sp *Super) liveAnchorLocked(id string) string {
 		}
 		return sp.entryByIDCachedLocked(eid)
 	}
-	resolvedByReply := func(e *Entry) bool {
-		if e == nil || len(userReplies) == 0 {
-			return false
-		}
-		th := normalizeThreadID(e.Thread)
-		startIdx, ok := idxByID[e.ID]
-		if !ok {
-			startIdx = -1
-			if e.Re != nil && e.Re.Entry != "" {
-				if _, has := parentOf[e.ID]; !has {
-					parentOf[e.ID] = e.Re.Entry
-				}
-			}
-		}
-		eNum := idNum(e.ID)
-		eTopic := normalizeTopicKey(entryTopicWithHistory(e, byID, st.Workers, lookup))
-		for _, ur := range userReplies {
-			if normalizeThreadID(ur.ent.Thread) != th {
-				continue
-			}
-			if startIdx >= 0 && ur.idx <= startIdx {
-				continue
-			}
-			if startIdx < 0 && eNum > 0 && idNum(ur.ent.ID) > 0 && idNum(ur.ent.ID) <= eNum {
-				continue
-			}
-			reID := ur.ent.Re.Entry
-			if reID == e.ID {
-				return true
-			}
-			if inReplyChain(reID, e.ID, parentOf) {
-				nextTopic := effectiveEntryTopicInMap(ur.ent, byID, st.Workers)
-				if topicsConflict(eTopic, nextTopic) {
-					continue
-				}
-				return true
-			}
-		}
-		return false
-	}
-	return liveAnchor(st, curID, lookup, resolvedByReply)
+	return liveAnchor(st, curID, lookup, nil)
 }
 
 // cancelOrphanedLinkedTimersLocked disables any enabled timer whose linked card
@@ -337,26 +286,14 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge time.Duration, entry func(string) *Entry) ([]PendingItem, []PendingItem, superEntryIndex) {
 	th := normalizeThreadID(thread)
 	es := st.Entries
-	parentOf := make(map[string]string, len(es))
 	byID := make(map[string]*Entry, len(es))
 	idxByID := make(map[string]int, len(es))
-	type userReplyRef struct {
-		idx int
-		ent *Entry
-	}
-	var userReplies []userReplyRef
 	for i, x := range es {
 		if x == nil || x.ID == "" {
 			continue
 		}
 		byID[x.ID] = x
 		idxByID[x.ID] = i
-		if x.Re != nil && x.Re.Entry != "" {
-			parentOf[x.ID] = x.Re.Entry
-			if x.Role == "user" && normalizeThreadID(x.Thread) == th {
-				userReplies = append(userReplies, userReplyRef{idx: i, ent: x})
-			}
-		}
 	}
 
 	lookup := func(id string) *Entry {
@@ -364,53 +301,6 @@ func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge
 			return found
 		}
 		return entry(id)
-	}
-
-	resolvedByReply := func(e *Entry, startIdx int, eTopic string) bool {
-		if len(userReplies) == 0 {
-			return false
-		}
-		eNum := idNum(e.ID)
-		for _, ur := range userReplies {
-			if startIdx >= 0 && ur.idx <= startIdx {
-				continue
-			}
-			next := ur.ent
-			if startIdx < 0 && eNum > 0 && idNum(next.ID) > 0 && idNum(next.ID) <= eNum {
-				continue
-			}
-			reID := next.Re.Entry
-			if reID == e.ID {
-				return true
-			}
-			// Only walk upward from reID to its ancestors: quoting an upstream
-			// message must never cascade downward to close later descendant
-			// pending cards in the same reply chain.
-			if inReplyChain(reID, e.ID, parentOf) {
-				nextTopic := effectiveEntryTopicInMap(next, byID, st.Workers)
-				if topicsConflict(eTopic, nextTopic) {
-					continue
-				}
-				return true
-			}
-		}
-		return false
-	}
-
-	resolvedByReplyEntry := func(e *Entry) bool {
-		if e == nil || normalizeThreadID(e.Thread) != th {
-			return false
-		}
-		startIdx, ok := idxByID[e.ID]
-		if !ok {
-			startIdx = -1
-			if e.Re != nil && e.Re.Entry != "" {
-				if _, has := parentOf[e.ID]; !has {
-					parentOf[e.ID] = e.Re.Entry
-				}
-			}
-		}
-		return resolvedByReply(e, startIdx, normalizeTopicKey(entryTopicWithHistory(e, byID, st.Workers, entry)))
 	}
 
 	// Map each open card anchor to the earliest future enabled timer linked via Timer.For.
@@ -429,7 +319,7 @@ func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge
 		if !now.IsZero() && !t.NextRun.After(now) {
 			continue
 		}
-		anchor := liveAnchor(st, forID, lookup, resolvedByReplyEntry)
+		anchor := liveAnchor(st, forID, lookup, nil)
 		if anchor == "" {
 			continue
 		}
@@ -446,7 +336,7 @@ func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge
 	var out []PendingItem
 	var todos []PendingItem
 	seen := map[string]bool{}
-	considerAction := func(e *Entry, idx int) {
+	considerAction := func(e *Entry) {
 		if e == nil || e.Role != "collie" || normalizeThreadID(e.Thread) != th || e.ID == "" || seen[e.ID] {
 			return
 		}
@@ -465,15 +355,7 @@ func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge
 		if isOpt && !now.IsZero() && !e.At.IsZero() && optMaxAge > 0 && now.Sub(e.At) > optMaxAge {
 			return
 		}
-		if idx < 0 && e.Re != nil && e.Re.Entry != "" {
-			if _, ok := parentOf[e.ID]; !ok {
-				parentOf[e.ID] = e.Re.Entry
-			}
-		}
 		topicDisplay := entryTopicWithHistory(e, byID, st.Workers, entry)
-		if resolvedByReply(e, idx, normalizeTopicKey(topicDisplay)) {
-			return
-		}
 		kind := "check"
 		if isOpt {
 			kind = "opt"
@@ -512,16 +394,13 @@ func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge
 			continue
 		}
 		e := byID[id]
-		idx := -1
-		if e != nil {
-			idx = idxByID[id]
-		} else if entry != nil {
+		if e == nil && entry != nil {
 			e = entry(id)
 		}
-		considerAction(e, idx)
+		considerAction(e)
 	}
-	for i, e := range es {
-		considerAction(e, i)
+	for _, e := range es {
+		considerAction(e)
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {

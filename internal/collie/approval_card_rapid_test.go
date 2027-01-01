@@ -911,9 +911,10 @@ func (sm *approvalCardSM) HumanQuotedTextReply(rt *rapid.T) {
 	note := fmt.Sprintf("先按我的备注处理 #%d", sm.steps)
 
 	code, raw := sm.doJSON(rt, http.MethodPost, "/api/super/say", map[string]any{
-		"re":   card.id,
-		"pick": false,
-		"text": note,
+		"re":          card.id,
+		"pick":        false,
+		"resolve_opt": true,
+		"text":        note,
 	})
 	if code != http.StatusOK {
 		rt.Fatalf("POST /api/super/say quoted (%s): HTTP %d %s", card.id, code, raw)
@@ -1690,11 +1691,12 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		})
 		tok := assertTokenStatus(t, sp, db, cardID, approvalStatusPending)
 
-		// Step 2: Human closes card via quoted plain-text reply (pick: false).
+		// Step 2: Human closes card via explicit supplement reply (pick: false, resolve_opt: true).
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"re":   cardID,
-			"pick": false,
-			"text": "Hold off, revise the numbers first",
+			"re":          cardID,
+			"pick":        false,
+			"resolve_opt": true,
+			"text":        "Hold off, revise the numbers first",
 		}); code != http.StatusOK {
 			t.Fatalf("quoted reply: HTTP %d %s", code, raw)
 		}
@@ -1767,9 +1769,10 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		sp.mu.Unlock()
 		assertTokenStatus(t, sp, db, recededID, approvalStatusPending)
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"re":   recededID,
-			"pick": false,
-			"text": "Do not send, cancel via text",
+			"re":          recededID,
+			"pick":        false,
+			"resolve_opt": true,
+			"text":        "Do not send, cancel via text",
 		}); code != http.StatusOK {
 			t.Fatalf("quote historical receded card: HTTP %d %s", code, raw)
 		}
@@ -1798,9 +1801,10 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 
 		namedReplyText := "Hold release note until tomorrow"
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"re":   namedNoteID,
-			"pick": false,
-			"text": namedReplyText,
+			"re":          namedNoteID,
+			"pick":        false,
+			"resolve_opt": true,
+			"text":        namedReplyText,
 		}); code != http.StatusOK {
 			t.Fatalf("reply quoting namedNoteID: HTTP %d %s", code, raw)
 		}
@@ -1857,12 +1861,13 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		midTok := assertTokenStatus(t, sp, db, midID, approvalStatusPending)
 		assertTokenStatus(t, sp, db, otherTopicID, approvalStatusPending)
 
-		// Human replies quoting noteID -> closes both ancestor approval cards & revokes both tokens.
+		// Human replies quoting noteID with resolve_opt -> closes both ancestor approval cards & revokes both tokens.
 		replyText := "Wait until tomorrow, do not send yet"
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"re":   noteID,
-			"pick": false,
-			"text": replyText,
+			"re":          noteID,
+			"pick":        false,
+			"resolve_opt": true,
+			"text":        replyText,
 		}); code != http.StatusOK {
 			t.Fatalf("reply quoting noteID: HTTP %d %s", code, raw)
 		}
@@ -1927,9 +1932,10 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 
 		// Conflicting-topic reply along conflictNoteID must NOT close otherTopicID or revoke its token.
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"re":    conflictNoteID,
-			"topic": "release-note",
-			"text":  "release-note only comment",
+			"re":          conflictNoteID,
+			"topic":       "release-note",
+			"resolve_opt": true,
+			"text":        "release-note only comment",
 		}); code != http.StatusOK {
 			t.Fatalf("conflicting-topic reply: HTTP %d %s", code, raw)
 		}

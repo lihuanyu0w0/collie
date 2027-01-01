@@ -53,6 +53,7 @@ func TestSuperSayInPlacePersistenceAndHybridThread(t *testing.T) {
 		"text":          "先合入主分支，顺便把快捷键说明写进变更记录",
 		"re":            optID,
 		"in_place":      true,
+		"resolve_opt":   true,
 		"client_msg_id": "inplace-cmsg-1",
 	})
 	if recInPlace.Code != 200 {

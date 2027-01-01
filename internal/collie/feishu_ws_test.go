@@ -790,7 +790,7 @@ func TestFeishuFullBidirectionalLoopAndReverseSync(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	s.superRoutes(mux)
-	sayBody, _ := json.Marshal(map[string]any{"text": "合入", "re": optEntry2.ID})
+	sayBody, _ := json.Marshal(map[string]any{"text": "合入", "re": optEntry2.ID, "resolve_opt": true})
 	req := httptest.NewRequest(http.MethodPost, "/api/super/say", bytes.NewReader(sayBody))
 	req.Header.Set("Authorization", "Bearer tok-feishu-test")
 	w := httptest.NewRecorder()

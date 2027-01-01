@@ -17,14 +17,25 @@ func TestSmartPendingRule1QuotedReplySettlesOptAndCheck(t *testing.T) {
 	t.Parallel()
 	sp, db, call := newPendingTestEnv(t)
 
-	// 1) Quoted reply via `re` settles a pending --opt card immediately.
+	// 1) Ordinary quote (resolve_opt omitted/false) keeps --opt open; explicit supplement (resolve_opt: true) settles it immediately.
 	opt1, _ := sp.Reply(mainThread, "要不要现在合入 PR？", "", []string{"立即合入", "稍后再说"})
+	if recOrd := call("POST", "/api/super/say", map[string]any{
+		"text":        "先确认一下单测有没有全绿",
+		"re":          opt1.ID,
+		"resolve_opt": false,
+	}); recOrd.Code != 200 {
+		t.Fatalf("ordinary quote status = %d: %s", recOrd.Code, recOrd.Body.String())
+	}
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{opt1.ID}) {
+		t.Fatalf("pending after ordinary quote to --opt = %v, want [%s]", got, opt1.ID)
+	}
 	ch, unsub := sp.subscribe()
 	defer unsub()
 
 	rec := call("POST", "/api/super/say", map[string]any{
-		"text": "等 CI 跑完再合",
-		"re":   opt1.ID,
+		"text":        "等 CI 跑完再合",
+		"re":          opt1.ID,
+		"resolve_opt": true,
 	})
 	if rec.Code != 200 {
 		t.Fatalf("say with re status = %d: %s", rec.Code, rec.Body.String())
@@ -54,8 +65,9 @@ func TestSmartPendingRule1QuotedReplySettlesOptAndCheck(t *testing.T) {
 		t.Fatalf("pending before reply_to --check = %v, want [%s]", got, chk1.ID)
 	}
 	recChk := call("POST", "/api/super/say", map[string]any{
-		"text":     "刚在控制台续好了",
-		"reply_to": chk1.ID,
+		"text":        "刚在控制台续好了",
+		"reply_to":    chk1.ID,
+		"resolve_opt": true,
 	})
 	if recChk.Code != 200 {
 		t.Fatalf("say with reply_to status = %d: %s", recChk.Code, recChk.Body.String())
@@ -105,7 +117,7 @@ func TestSmartPendingQuoteUpstreamDoesNotClearDescendantPending(t *testing.T) {
 
 	sayRe := func(text, reID string) string {
 		t.Helper()
-		payload := map[string]any{"text": text}
+		payload := map[string]any{"text": text, "resolve_opt": true}
 		if reID != "" {
 			payload["re"] = reID
 		}
@@ -352,8 +364,9 @@ func TestSmartPendingUnquotedMessagesNeverAutoRecedeAndHistoricalRecededCompat(t
 	sp.mu.Unlock()
 
 	if rec := call("POST", "/api/super/say", map[string]any{
-		"text": "还是先切灰度吧",
-		"re":   recQuoteCard.ID,
+		"text":        "还是先切灰度吧",
+		"re":          recQuoteCard.ID,
+		"resolve_opt": true,
 	}); rec.Code != 200 {
 		t.Fatalf("late quote on historical receded card status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1156,6 +1169,7 @@ func TestSmartPendingSameTopicOptionIterationSupersedesOldOpt(t *testing.T) {
 		uExtQuote := sayPost(t, call, map[string]any{
 			"text":           "把按钮再精简成两个",
 			"re":             newV2.ID,
+			"resolve_opt":    true,
 			"source_label":   "飞书 · 产品群",
 			"source_channel": "feishu",
 		})
@@ -1677,8 +1691,9 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 	// (Rule 1 preserved) and allows re-picking an original option into "picked".
 	opt1, _ := sp.Reply(mainThread, "要不要切到方案 A？", "", []string{"方案 A", "方案 B"})
 	recQuote := call("POST", "/api/super/say", map[string]any{
-		"text": "等一下，先问个细节",
-		"re":   opt1.ID,
+		"text":        "等一下，先问个细节",
+		"re":          opt1.ID,
+		"resolve_opt": true,
 	})
 	if recQuote.Code != http.StatusOK {
 		t.Fatalf("quote reply status = %d: %s", recQuote.Code, recQuote.Body.String())
@@ -1789,7 +1804,7 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 		t.Fatalf("decode approval card resp: %v body=%s", err, recReplyApp.Body.String())
 	}
 	appCardID := appResp.Entry
-	if r := call("POST", "/api/super/say", map[string]any{"text": "先别发，改一句话", "re": appCardID}); r.Code != http.StatusOK {
+	if r := call("POST", "/api/super/say", map[string]any{"text": "先别发，改一句话", "re": appCardID, "resolve_opt": true}); r.Code != http.StatusOK {
 		t.Fatalf("quote reply on approval card = %d: %s", r.Code, r.Body.String())
 	}
 	recApp := call("POST", "/api/super/say", map[string]any{"text": "确认发送", "re": appCardID, "pick": true})

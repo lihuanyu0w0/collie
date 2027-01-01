@@ -128,7 +128,7 @@ func TestDreamSkillCardResolution(t *testing.T) {
 				if action == "dismissed" {
 					sp.Dismiss(card.ID)
 				} else {
-					body := map[string]any{"re": card.ID, "text": "Skip", "pick": action == "picked"}
+					body := map[string]any{"re": card.ID, "text": "Skip", "pick": action == "picked", "resolve_opt": action == "custom"}
 					if rec := call(http.MethodPost, "/api/super/say", body); rec.Code != http.StatusOK {
 						t.Fatalf("decision: %d %s", rec.Code, rec.Body.String())
 					}

@@ -248,6 +248,8 @@ func TestSuperSaySelectionQuoteExcerpt(t *testing.T) {
 		"", nil, true, nil, SourceMeta{}, false, "文档核查",
 	)
 
+	// Selection quote excerpt replies are ordinary quotes (resolve_opt defaults to false):
+	// they preserve quote_text/excerpt and topic WITHOUT closing pending --opt/--check cards.
 	code, rOpt := postSay(map[string]any{
 		"text":          "按 5% 先小流灰度观察一小时",
 		"re":            optCard.ID,
@@ -275,16 +277,23 @@ func TestSuperSaySelectionQuoteExcerpt(t *testing.T) {
 	pend := sp.pendingLocked(optCard.At)
 	sp.mu.Unlock()
 
-	if optAfter.Pick == nil || optAfter.Pick.State != "custom" {
-		t.Fatalf("--opt card not settled on excerpt reply: %+v", optAfter.Pick)
+	if optAfter.Pick != nil {
+		t.Fatalf("--opt card must stay open on ordinary selection excerpt quote, got Pick=%+v", optAfter.Pick)
 	}
-	if checkAfter.Pick == nil || checkAfter.Pick.State != "custom" {
-		t.Fatalf("--check card not settled on excerpt reply: %+v", checkAfter.Pick)
+	if checkAfter.Pick != nil {
+		t.Fatalf("--check card must stay open on ordinary selection excerpt quote, got Pick=%+v", checkAfter.Pick)
 	}
+	foundOpt, foundCheck := false, false
 	for _, p := range pend {
-		if p.ID == optCard.ID || p.ID == checkCard.ID {
-			t.Fatalf("card %s still pending after excerpt reply", p.ID)
+		if p.ID == optCard.ID {
+			foundOpt = true
 		}
+		if p.ID == checkCard.ID {
+			foundCheck = true
+		}
+	}
+	if !foundOpt || !foundCheck {
+		t.Fatalf("cards must remain pending after ordinary excerpt quote: foundOpt=%v foundCheck=%v pend=%+v", foundOpt, foundCheck, pend)
 	}
 	if optReply == nil || optReply.Re == nil || !optReply.Re.Excerpt || optReply.Re.Text != "先灰度 10%" || optReply.Topic != "发布审批" {
 		t.Fatalf("optReply = %+v", optReply)

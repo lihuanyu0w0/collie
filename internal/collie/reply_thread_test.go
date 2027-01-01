@@ -122,7 +122,7 @@ func TestSuperSayQuoteUserAndCollieEntries(t *testing.T) {
 	}
 	sp.mu.Unlock()
 
-	code, rFocus := postSay(map[string]any{"text": "先看下差异再合并", "re": eProactive.ID, "client_msg_id": "m-focus-1"})
+	code, rFocus := postSay(map[string]any{"text": "先看下差异再合并", "re": eProactive.ID, "resolve_opt": true, "client_msg_id": "m-focus-1"})
 	if code != 200 {
 		t.Fatalf("focus say status=%d body=%+v", code, rFocus)
 	}

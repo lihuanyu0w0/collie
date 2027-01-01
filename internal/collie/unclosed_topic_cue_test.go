@@ -198,10 +198,11 @@ func TestCrossTopicSmartPendingNeverFalselyDismisses(t *testing.T) {
 			t.Fatalf("cross-topic indirect reply must NOT resolve Topic A pending, got %+v", pendCross)
 		}
 
-		// Explicit direct quote of eOptA DOES resolve eOptA even with different topic, leaving eChkA open.
+		// Explicit direct supplement of eOptA DOES resolve eOptA even with different topic, leaving eChkA open.
 		uDirect := sp.addEntryReLocked("user", mainThread, "这个选方案二", "", "", &Quote{Entry: eOptA.ID, Who: "Collie", Text: eOptA.Text})
 		uDirect.Topic = "主题乙"
 		uDirect.At = now.Add(-1 * time.Minute)
+		sp.resolveQuotedPendingLocked(eOptA, mainThread, uDirect.Text, uDirect.At, false)
 		pendAfterDirect := sp.pendingLocked(now)
 		sp.mu.Unlock()
 

@@ -646,10 +646,15 @@ assert.ok(H, "test harness must attach");
   await renamePromise;
 
   // 7) Non-deletion chat_revision bump preserves drawer & syncs replyTo; real deletion still closes drawer
-  H.setSup({ chat_revision: 5, entries: baseEntries, topics: [
+  const rev5Entries = [
+    { id: "e1", role: "user", thread: "chat:main", topic: "Release", text: "Old release notes", at: "2026-12-16T10:00:00Z" },
+    { id: "e10", role: "user", thread: "chat:main", topic: "Old Topic", text: "Pagination bug", at: "2026-12-16T11:00:00Z" },
+    { id: "e11", role: "collie", thread: "chat:main", topic: "Old Topic", text: "Investigating", re: { entry: "e10" }, at: "2026-12-16T11:01:00Z" },
+  ];
+  H.setSup({ chat_revision: 5, entries: rev5Entries, topics: [
     { root_id: "e10", latest_id: "e11", latest_role: "collie", latest_at: "2026-12-16T11:01:00Z", topic: "Old Topic", title: "Old Topic", total_count: 2, entry_ids: ["e10", "e11"] },
   ], threads: [] });
-  H.setReplyTo(baseEntries[1]);
+  H.setReplyTo(rev5Entries[1]);
   H.openDrawer("e10");
   H.reconcile({
     chat_revision: 6,

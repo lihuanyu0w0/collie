@@ -201,7 +201,7 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return true;
     if (!pendingSays.length) return false;
-    return pendingSays.some((m) => userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
+    return pendingSays.some((m) => !!m?._resolveOpt && userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
   }
   function activePending() {
     const list = sup.pending || [];

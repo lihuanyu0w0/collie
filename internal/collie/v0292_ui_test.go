@@ -147,8 +147,9 @@ func TestSuperSayPickSilentReceiptAndQuote(t *testing.T) {
 	_ = json.Unmarshal(rec2Card.Body.Bytes(), &out2)
 	opt2 := out2.Entry
 	rec2 := call("POST", "/api/super/say", map[string]any{
-		"text": "先建草稿 PR，顺便补上压测 CSV",
-		"re":   opt2,
+		"text":        "先建草稿 PR，顺便补上压测 CSV",
+		"re":          opt2,
+		"resolve_opt": true,
 	})
 	if rec2.Code != 200 {
 		t.Fatalf("custom quote status=%d body=%s", rec2.Code, rec2.Body.String())

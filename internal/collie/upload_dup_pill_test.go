@@ -309,9 +309,10 @@ func TestSuperSayInPlacePreservesAttachmentPathContract(t *testing.T) {
 
 	combined := "这是为啥\n\n附件：\n/tmp/collie-test/uploads/sample.png"
 	rec := call("POST", "/api/super/say", map[string]any{
-		"text":     combined,
-		"re":       outOpt.Entry,
-		"in_place": true,
+		"text":        combined,
+		"re":          outOpt.Entry,
+		"in_place":    true,
+		"resolve_opt": true,
 	})
 	if rec.Code != 200 {
 		t.Fatalf("POST /api/super/say status=%d body=%s", rec.Code, rec.Body.String())
