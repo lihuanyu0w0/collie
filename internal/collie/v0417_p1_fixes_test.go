@@ -159,7 +159,7 @@ func TestV0417P1FrontendColdQuotaSidebarLoadAllAndP2QuoteSpacing(t *testing.T) {
 	root := filepath.Join("..", "..")
 
 	// Static CSS check for P1-2 (frameless load-all row; v0.5.0 retired .td-text drawer quotes into main chat)
-	for _, rel := range []string{"web/css/03-responsive-views-pickers.css", "docs/demo/app.css"} {
+	for _, rel := range []string{"web/css/03b-routines-timers-working.css", "docs/demo/app.css"} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)

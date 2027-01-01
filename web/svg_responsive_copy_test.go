@@ -11,9 +11,9 @@ import (
 func TestSvgResponsiveLightboxAndCopyContracts(t *testing.T) {
 	t.Parallel()
 
-	css06Bytes, err := rawFS.ReadFile("css/06-rich-rendering-motion.css")
+	css06Bytes, err := rawFS.ReadFile("css/06d-gfm-tables-callouts-visuals.css")
 	if err != nil {
-		t.Fatalf("read css/06-rich-rendering-motion.css: %v", err)
+		t.Fatalf("read css/06d-gfm-tables-callouts-visuals.css: %v", err)
 	}
 	css06 := string(css06Bytes)
 	for _, want := range []string{
@@ -23,13 +23,13 @@ func TestSvgResponsiveLightboxAndCopyContracts(t *testing.T) {
 		".rv-ico[data-copied] .ic-ok { display: block; }",
 	} {
 		if !strings.Contains(css06, want) {
-			t.Errorf("css/06-rich-rendering-motion.css missing %q", want)
+			t.Errorf("css/06d-gfm-tables-callouts-visuals.css missing %q", want)
 		}
 	}
 
-	css02Bytes, err := rawFS.ReadFile("css/02-drawers-files-lightbox.css")
+	css02Bytes, err := rawFS.ReadFile("css/02c-lightbox-compare-bars.css")
 	if err != nil {
-		t.Fatalf("read css/02-drawers-files-lightbox.css: %v", err)
+		t.Fatalf("read css/02c-lightbox-compare-bars.css: %v", err)
 	}
 	css02 := string(css02Bytes)
 	for _, want := range []string{
@@ -43,7 +43,7 @@ func TestSvgResponsiveLightboxAndCopyContracts(t *testing.T) {
 		".lb-btn[data-copied] .ic-ok { display: block; }",
 	} {
 		if !strings.Contains(css02, want) {
-			t.Errorf("css/02-drawers-files-lightbox.css missing %q", want)
+			t.Errorf("css/02c-lightbox-compare-bars.css missing %q", want)
 		}
 	}
 
