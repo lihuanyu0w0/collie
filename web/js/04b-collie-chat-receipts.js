@@ -2122,9 +2122,15 @@
     const multi = lines.length > 1 || maxUnits * 13 > 230;
     return { width: INLINE_PILL_FIXED_W, multi };
   }
+  function isCompareOptExcluded(e, allEntries = null) {
+    if (!e || e.role !== "collie" || !e.id) return true;
+    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return true;
+    if (e.tone === "quota-switch" || e.tone === "peer-note") return true;
+    if (hasExternalApprovalContext(e, allEntries)) return true;
+    return false;
+  }
   function resolveCompareOptState(e, idx, allEntries, pendIds = null) {
-    if (!e || e.role !== "collie" || !e.id) return null;
-    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return null;
+    if (isCompareOptExcluded(e, allEntries)) return null;
     const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
     if (!optList.length) return null;
     const meta = typeof countComparePlansMetaInText === "function"
@@ -2172,7 +2178,7 @@
         const filesSig = savedFiles.length
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
-        const cmpPlans = isSwitchCard ? 0 : countComparePlansInText(e.text);
+        const cmpPlans = isCompareOptExcluded(e, allEntries) ? 0 : countComparePlansInText(e.text);
         const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
         return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}:${isCompareBound ? 1 : 0}` : ""}`;
       }
@@ -2230,7 +2236,7 @@
         const dismissHtml = showDismiss
           ? `<button type="button" class="reply-more-btn reply-dismiss-btn" data-dismiss="${esc(e.id)}"${inlineOpen ? " hidden" : ""} title="${esc(tx("collie.markHandled", "标为已处理"))}" aria-label="${esc(tx("collie.markHandled", "标为已处理"))}">${esc(tx("collie.receiptDismissedVal", "暂不处理"))}</button>`
           : "";
-        const cmpPlans = countComparePlansInText(e.text);
+        const cmpPlans = isCompareOptExcluded(e, allEntries) ? 0 : countComparePlansInText(e.text);
         const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
         const visibleOpts = isCompareBound ? optList.slice(cmpPlans) : optList;
         const optsHtml = visibleOpts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}"><span class="reply-opt-txt">${esc(o)}</span></button>`).join("");

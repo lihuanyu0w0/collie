@@ -77,6 +77,7 @@ func TestV055CompareOptAndTopbarSubtraction(t *testing.T) {
 			".md-compare.is-interactive:not(.is-settled) .md-cmp-col.is-clickable .md-cmp-key {",
 			".md-cmp-col.is-selected .md-cmp-sel-check {",
 			".decision-wrap.is-compare-bound",
+			".decision-wrap.is-compare-bound .reply-opts-aux .reply-more-btn[data-toggle-inline] {\n  margin-inline-start: auto;\n}",
 			"@container md-compare (max-width: 520px)",
 			".reply-opt:first-child {\n  background: var(--opt-pri-bg);\n  border-color: var(--opt-pri-border);\n  color: var(--fg);",
 			"#collie-head-btn .chp-dot-slot:has(> .dot.sm.online),",
@@ -95,6 +96,7 @@ func TestV055CompareOptAndTopbarSubtraction(t *testing.T) {
 			".cmp-opt-badge {",
 			".tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }",
 			".tc-pin-dot.is-running { background: var(--sem-ok-dot); }",
+			".decision-wrap.is-compare-bound .reply-opts-aux .reply-more-btn {\n  min-block-size: 26px;\n  padding: 0 8px;\n  border-color: transparent;\n  font-size: 12px;\n  margin-inline-start: auto;\n}",
 		} {
 			if strings.Contains(src, banned) {
 				t.Fatalf("%s must not retain replaced legacy rule %q", label, banned)
@@ -259,47 +261,141 @@ function extractFn(src, name) {
 
   const fitSrc = [
     extractFn(appSrc, "_clearTopbarFitHides"),
+    extractFn(appSrc, "_evalCssLenExpr"),
+    extractFn(appSrc, "_resolveTopbarCssMaxW"),
     extractFn(appSrc, "fitTopbarTopics"),
-    "({ fitTopbarTopics })",
+    "({ _evalCssLenExpr, _resolveTopbarCssMaxW, fitTopbarTopics })",
   ].join("\n");
+  let stoppedAnims = 0;
+  const fakeAnimMap = new Map();
+  let curMaxWidthExpr = cssMaxW + "px";
   const ctx = {
     tsbEl, tcTrackEl, tcAnchorsEl, tcMainSep, tcRecentSep,
     tsbRenameState: null, _tcDrag: null,
+    _tcItemAnims: fakeAnimMap,
+    _stopTcItemAnims: () => { stoppedAnims++; fakeAnimMap.clear(); },
     narrow: () => false,
     _syncTcTrackFade: () => {},
-    getComputedStyle: () => ({ position: "absolute", maxWidth: cssMaxW + "px" }),
+    getComputedStyle: () => ({ position: "absolute", maxWidth: curMaxWidthExpr }),
   };
-  const { fitTopbarTopics } = vm.runInNewContext(fitSrc, ctx);
+  const { _evalCssLenExpr, _resolveTopbarCssMaxW, fitTopbarTopics } = vm.runInNewContext(fitSrc, ctx);
 
-  // Case 1: Notes open at 1440px (avail ~388px) -> keeps 2 full topics (p1, p2), hides p3 & p4 (zero truncation, zero +N)
-  fitTopbarTopics();
+  // Case 1: Notes open at 1440px with realistic Chromium min(...) maxWidth string (parseFloat -> NaN!)
+  curMaxWidthExpr = "min(100%, 780px, 384px)";
+  assert.equal(_evalCssLenExpr(curMaxWidthExpr, 1140), 384, "_evalCssLenExpr resolves nested min(...) px/pct values");
+  assert.equal(_resolveTopbarCssMaxW(tsbEl, 1140, { position: "relative", maxWidth: curMaxWidthExpr }), 384, "_resolveTopbarCssMaxW handles min(...) without NaN");
+  // Simulate live FLIP transform active from previous pin -> must cancel before measuring
+  fakeAnimMap.set(p1, { cancel() {} });
+  const r1 = fitTopbarTopics();
+  assert.equal(stoppedAnims, 1, "fitTopbarTopics must cancel active _tcItemAnims before reading layout");
   assert.deepEqual([p1.hidden, p2.hidden, p3.hidden, p4.hidden], [false, false, true, true], "Notes open fits exactly 2 complete topics");
   assert.equal(p3.dataset.tcFitHide, "1");
   assert.equal(tcMainSep.hidden, false);
+  assert.equal(r1.changed, true);
 
   // Case 2: Notes closed at 1440px (avail ~708px) -> dynamically expands to all 4 full topics
-  cssMaxW = 708;
+  curMaxWidthExpr = "min(100%, 724px, 708px)";
   tsbEl.getBoundingClientRect = () => ({ left: headW / 2 - 280, right: headW / 2 + 280, width: 560 });
   fitTopbarTopics();
   assert.deepEqual([p1.hidden, p2.hidden, p3.hidden, p4.hidden], [false, false, false, false], "Notes closed expands to show all 4 full topics");
   assert.equal(p3.dataset.tcFitHide, undefined);
 
-  // Case 3: Notes open again AND user selects 4th topic -> keeps selected p4 + p1 (prefix), hides p2 & p3
-  cssMaxW = 388;
+  // Case 3: Notes open again AND user selects previously-hidden 4th topic -> keeps selected p4 + p1 (prefix), hides p2 & p3, reports revealed=[p4]
+  curMaxWidthExpr = "min(100%, 780px, 384px)";
   tsbEl.getBoundingClientRect = () => ({ left: headW / 2 - 140 - 180, right: headW / 2 - 140 + 180, width: 360 });
   p4.classList.add("is-selected");
-  fitTopbarTopics();
+  const r3 = fitTopbarTopics(new Set([p3, p4]));
   assert.deepEqual([p1.hidden, p2.hidden, p3.hidden, p4.hidden], [false, true, true, false], "selected 4th topic is prioritized alongside fitting prefix p1");
+  assert.equal(r3.changed, true);
+  assert.deepEqual([...r3.revealed], [p4], "fitTopbarTopics reports newly revealed selected pin");
 
-  // Case 4: Very tight space where 0 unselected pins fit -> hides all pins and hides #tc-main-sep
+  // Case 4: Overlong single selected topic under min(100%, 780px, 384px) where symW=438px > 384px -> must clamp to 384px budget, not 438px!
+  const pLong = makeMockEl("tc-seg-item tc-pin-item is-selected", 320);
   p4.classList.remove("is-selected");
-  cssMaxW = 190;
+  tcTrackEl.children = [p1, pLong, tcRecentSep];
+  tsbEl.getBoundingClientRect = () => ({ left: headW / 2 - 140 - 192, right: headW / 2 - 140 + 192, width: 384 });
+  fitTopbarTopics();
+  assert.equal(pLong.classList.contains("is-fit-single"), true, "overlong selected pin activates is-fit-single clamp against resolved 384px maxWidth");
+  const singleMaxVal = parseInt(tsbEl.style._map.get("--tc-fit-single-max") || "0", 10);
+  assert.ok(singleMaxVal > 0 && singleMaxVal <= 260, "singleMax must honor 384px resolved max-width (got " + singleMaxVal + "px)");
+
+  // Case 5: tcRecentSep (9px) strictly budgeted inside real-DOM scrollWidth overflow guard
+  const pPerm = makeMockEl("tc-seg-item tc-pin-item", 112);
+  const pRec = makeMockEl("tc-seg-item tc-pin-item is-temp is-recent", 122);
+  tcTrackEl.children = [pPerm, tcRecentSep, pRec];
+  Object.defineProperty(tcTrackEl, "clientWidth", { configurable: true, get: () => 240 });
+  Object.defineProperty(tcTrackEl, "scrollWidth", {
+    configurable: true,
+    get: () => {
+      let sum = 0;
+      if (!pPerm.hidden) sum += 112;
+      if (!tcRecentSep.hidden) sum += 9;
+      if (!pRec.hidden) sum += 122;
+      return sum;
+    },
+  });
+  curMaxWidthExpr = "min(100%, 780px, 600px)";
+  fitTopbarTopics();
+  assert.equal(pPerm.hidden, false, "permanent pin stays visible");
+  assert.equal(pRec.hidden, true, "recent pin drops when adding 9px tcRecentSep pushes scrollWidth (243) > clientWidth (240)");
+  assert.equal(tcRecentSep.hidden, true, "tcRecentSep hides cleanly after dropping recent pin");
+  assert.ok(tcTrackEl.scrollWidth <= tcTrackEl.clientWidth, "final scrollWidth (" + tcTrackEl.scrollWidth + ") <= clientWidth (" + tcTrackEl.clientWidth + ")");
+
+  // Case 6: Very tight space where 0 unselected pins fit -> hides all pins and hides #tc-main-sep
+  delete tcTrackEl.clientWidth;
+  delete tcTrackEl.scrollWidth;
+  tcTrackEl.children = [p1, p2, p3, p4, tcRecentSep];
+  curMaxWidthExpr = "190px";
   fitTopbarTopics();
   assert.deepEqual([p1.hidden, p2.hidden, p3.hidden, p4.hidden], [true, true, true, true], "tight width hides all pins cleanly");
   assert.equal(tcMainSep.hidden, true, "separator hides when 0 pins fit");
 }
 
-// ── C. Top-left #collie-head-btn routine green dot removal contract ──
+// ── C. External approval / peer-note / quota-switch compare exclusion guards ──
+{
+  const guardSrc = [
+    cmpSrc,
+    extractFn(appSrc, "hasExplicitExternalApproval"),
+    extractFn(appSrc, "hasExternalApprovalContext"),
+    extractFn(appSrc, "isCompareOptExcluded"),
+    extractFn(appSrc, "resolveCompareOptState"),
+    "({ isCompareOptExcluded, resolveCompareOptState })",
+  ].join("\n");
+  const G = vm.runInNewContext(guardSrc, {
+    entryPendingNow: () => true,
+    dismissedLocal: new Set(),
+    pickedReplyOpts: new Set(),
+    resolveDecisionInfo: () => null,
+  });
+  const cmpMd = "请确认：\n\n` + "```compare" + `\n| | 方案 A | 方案 B |\n| --- | --- | --- |\n| 风险 | 低 | 中 |\n` + "```" + `\n";
+  const baseEntry = { id: "e10", role: "collie", text: cmpMd, options: ["方案 A", "方案 B"] };
+  assert.equal(G.isCompareOptExcluded(baseEntry, [baseEntry]), false, "normal compare --opt entry is eligible");
+  assert.equal(G.resolveCompareOptState(baseEntry, 0, [baseEntry])?.mode, "active", "normal compare --opt resolves active");
+
+  const peerNoteEntry = { ...baseEntry, id: "e11", tone: "peer-note" };
+  assert.equal(G.isCompareOptExcluded(peerNoteEntry, [peerNoteEntry]), true, "peer-note must be excluded from compare binding");
+  assert.equal(G.resolveCompareOptState(peerNoteEntry, 0, [peerNoteEntry]), null, "peer-note must return null compareOpt");
+
+  const quotaSwitchEntry = { ...baseEntry, id: "e12", tone: "quota-switch" };
+  assert.equal(G.isCompareOptExcluded(quotaSwitchEntry, [quotaSwitchEntry]), true, "quota-switch must be excluded from compare binding");
+  assert.equal(G.resolveCompareOptState(quotaSwitchEntry, 0, [quotaSwitchEntry]), null, "quota-switch must return null compareOpt");
+
+  const directApprovalEntry = { ...baseEntry, id: "e13", approval_action: "forge_comment", approval_target: "PR#42" };
+  assert.equal(G.isCompareOptExcluded(directApprovalEntry, [directApprovalEntry]), true, "direct external approval entry must be excluded");
+  assert.equal(G.resolveCompareOptState(directApprovalEntry, 0, [directApprovalEntry]), null, "direct external approval must return null compareOpt");
+
+  const refApprovalEntry = { ...baseEntry, id: "e14", re: { entry: "e13" } };
+  assert.equal(G.isCompareOptExcluded(refApprovalEntry, [directApprovalEntry, refApprovalEntry]), true, "inherited external approval via e.re.entry must be excluded");
+  assert.equal(G.resolveCompareOptState(refApprovalEntry, 1, [directApprovalEntry, refApprovalEntry]), null, "inherited external approval must return null compareOpt");
+}
+
+// ── D. Static order & routine green dot contracts ──
+const syncBody = extractFn(appSrc, "syncTopbarPinnedDom");
+const fitIdx = syncBody.indexOf("fitTopbarTopics(preFitHidden)");
+const flipIdx = syncBody.indexOf("if (canFlip && (domMutated || anySepChanged || fitChanged))");
+const glideIdx = syncBody.indexOf("_tcGlideThumb(");
+assert.ok(fitIdx > 0 && flipIdx > fitIdx && glideIdx > fitIdx, "fitTopbarTopics must run BEFORE FLIP and _tcGlideThumb in syncTopbarPinnedDom");
+assert.ok(appSrc.includes("const cmpPlans = isCompareOptExcluded(e, allEntries) ? 0 : countComparePlansInText(e.text);"), "replyOptsSig/Markup must use isCompareOptExcluded guard");
 assert.ok(appSrc.includes('if (dotSlot) dotSlot.hidden = dotCls === "online" || dotCls === "running";'), "renderCollieHead hides .chp-dot-slot for routine online/running green dots");
 assert.ok(appSrc.includes('hasDot = st === "attn"'), "topbar topic pins render status dot ONLY for attn state");
 assert.ok(appSrc.includes('ev.target.closest(".md-cmp-hit[data-opt]")'), "handleQuickOptionClick handles direct compare column button clicks");

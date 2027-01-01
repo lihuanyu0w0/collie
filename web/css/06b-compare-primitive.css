@@ -386,7 +386,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   min-block-size: 26px;
 }
@@ -404,6 +404,8 @@
   padding: 0 8px;
   border-color: transparent;
   font-size: 12px;
+}
+.decision-wrap.is-compare-bound .reply-opts-aux .reply-more-btn[data-toggle-inline] {
   margin-inline-start: auto;
 }
 .decision-wrap.is-compare-bound .reply-opts-aux .reply-more-btn:hover,

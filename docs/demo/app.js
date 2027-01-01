@@ -20673,9 +20673,15 @@
     const multi = lines.length > 1 || maxUnits * 13 > 230;
     return { width: INLINE_PILL_FIXED_W, multi };
   }
+  function isCompareOptExcluded(e, allEntries = null) {
+    if (!e || e.role !== "collie" || !e.id) return true;
+    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return true;
+    if (e.tone === "quota-switch" || e.tone === "peer-note") return true;
+    if (hasExternalApprovalContext(e, allEntries)) return true;
+    return false;
+  }
   function resolveCompareOptState(e, idx, allEntries, pendIds = null) {
-    if (!e || e.role !== "collie" || !e.id) return null;
-    if (Array.isArray(e.switch_options) && e.switch_options.length > 0) return null;
+    if (isCompareOptExcluded(e, allEntries)) return null;
     const optList = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
     if (!optList.length) return null;
     const meta = typeof countComparePlansMetaInText === "function"
@@ -20723,7 +20729,7 @@
         const filesSig = savedFiles.length
           ? savedFiles.map((f) => `${f.id || ""}:${f.uploading ? 1 : 0}:${f.pct || 0}:${f.err || ""}:${f.thumb ? 1 : 0}`).join(",")
           : "";
-        const cmpPlans = isSwitchCard ? 0 : countComparePlansInText(e.text);
+        const cmpPlans = isCompareOptExcluded(e, allEntries) ? 0 : countComparePlansInText(e.text);
         const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
         return `dec|${curLang()}|${e.id}|sw:${isSwitchCard ? 1 : 0}|del:${showDelegate ? 1 : 0}:${showDelegate ? delegateDecisionLabel() : ""}|dis:${showDismiss ? 1 : 0}|${optList.join("\x1e")}|${isPending ? 1 : 0}|${isReceded ? 1 : 0}|${isMobileTarget ? 1 : 0}|${inlineOpen ? 1 : 0}|${hasDraft ? 1 : 0}|${filesSig}${cmpPlans ? `|cmp:${cmpPlans}:${isCompareBound ? 1 : 0}` : ""}`;
       }
@@ -20781,7 +20787,7 @@
         const dismissHtml = showDismiss
           ? `<button type="button" class="reply-more-btn reply-dismiss-btn" data-dismiss="${esc(e.id)}"${inlineOpen ? " hidden" : ""} title="${esc(tx("collie.markHandled", "标为已处理"))}" aria-label="${esc(tx("collie.markHandled", "标为已处理"))}">${esc(tx("collie.receiptDismissedVal", "暂不处理"))}</button>`
           : "";
-        const cmpPlans = countComparePlansInText(e.text);
+        const cmpPlans = isCompareOptExcluded(e, allEntries) ? 0 : countComparePlansInText(e.text);
         const isCompareBound = cmpPlans >= 2 && optList.length >= cmpPlans;
         const visibleOpts = isCompareBound ? optList.slice(cmpPlans) : optList;
         const optsHtml = visibleOpts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}"><span class="reply-opt-txt">${esc(o)}</span></button>`).join("");
@@ -64158,8 +64164,10 @@
     const recentIdx = items.findIndex((it) => it && it.isRecent);
     const showRecentSep = recentIdx >= 0 && items.some((it) => it && !it.isTemp);
     const existing = new Map();
+    const preFitHidden = new Set();
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
+        if (ch.dataset?.tcFitHide === "1") preFitHidden.add(ch);
         const k = ch.dataset?.tcKey || "";
         if (k && !existing.has(k)) existing.set(k, ch);
         else ch.remove?.();
@@ -64283,14 +64291,19 @@
         activeRecentSep.hidden = true;
       }
     }
+    const fitRes = (!skipReads && !renaming && !draggingActive && trackVisible)
+      ? fitTopbarTopics(preFitHidden)
+      : { changed: false, revealed: [] };
+    const fitChanged = !!fitRes?.changed;
+    const sepChangedAfter = !!tcMainSep && !!tcMainSep.hidden !== prevSepHidden;
     const recentSepChanged = !!activeRecentSep && (!!activeRecentSep.hidden !== prevRecentSepHidden);
-    const anySepChanged = sepChanged || recentSepChanged;
+    const anySepChanged = sepChangedAfter || recentSepChanged;
     const scrollTarget = renaming && tsbRenameForm?.parentNode === tcTrackEl ? tsbRenameForm : nextSel;
-    if (!skipReads && !renaming && scrollTarget && (domMutated || anySepChanged || overBefore || prevSel !== nextSel) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
+    if (!skipReads && !renaming && scrollTarget && !scrollTarget.hidden && (domMutated || anySepChanged || fitChanged || overBefore || prevSel !== nextSel) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
       try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
       catch { try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
     }
-    if (canFlip && (domMutated || anySepChanged)) {
+    if (canFlip && (domMutated || anySepChanged || fitChanged)) {
       _stopTcThumbGlide();
       _stopTcItemAnims();
       const overAfter = (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
@@ -64302,7 +64315,11 @@
         const dx = bLeft - r.left;
         if (Math.abs(dx) >= 1 && Math.abs(dx) <= 600) moves.push([el, dx]);
       }
-      const newPins = entered.filter((el) => el?.isConnected !== false);
+      const newPinSet = new Set(entered.filter((el) => el?.isConnected !== false && !el.hidden));
+      for (const el of (fitRes?.revealed || [])) {
+        if (el?.isConnected !== false && !el.hidden) newPinSet.add(el);
+      }
+      const newPins = [...newPinSet];
       if (moves.length || newPins.length) {
         if (!overBefore && !overAfter) tcTrackEl.classList?.add?.("is-flipping");
         const tok = ++_tcFlipToken, started = [], easing = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -64331,15 +64348,14 @@
           tcTrackEl.classList?.remove?.("is-flipping");
         }
       }
-    } else if (!renaming && !opts?.skipGlide && trackVisible && !domMutated && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false) {
+    } else if (!renaming && !opts?.skipGlide && trackVisible && !domMutated && !fitChanged && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false && !prevSel.hidden && !nextSel.hidden) {
       if (_tcItemAnims.size) _stopTcItemAnims();
       _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel, preG && nextSel._tcW > 0 ? nextSel._tcL : -1, preG && nextSel._tcW > 0 ? nextSel._tcW : -1);
-    } else if (!trackVisible || renaming) {
+    } else if (!trackVisible || renaming || fitChanged) {
       _stopTcThumbGlide();
       if (!trackVisible) _stopTcItemAnims();
     }
-    if (!skipReads && !renaming && !draggingActive && trackVisible) fitTopbarTopics();
-    if (!skipReads && (domMutated || anySepChanged || !preG)) _syncTcTrackFade();
+    if (!skipReads && (domMutated || anySepChanged || fitChanged || !preG)) _syncTcTrackFade();
   }
   let _tcFitRAF = 0;
   let _tcFitSettleTimer = 0;
@@ -64355,31 +64371,82 @@
     }
     tsbEl?.style?.removeProperty?.("--tc-fit-single-max");
   }
-  function fitTopbarTopics() {
-    if (!tsbEl || tsbEl.hidden || !tcTrackEl || tcTrackEl.hidden) return;
-    if (tsbRenameState || _tcDrag?.started) return;
+  function _evalCssLenExpr(raw, containerW) {
+    const s = String(raw || "").trim();
+    if (!s || s === "none" || s === "auto") return NaN;
+    const pxM = s.match(/^(-?\d+(?:\.\d+)?)px$/i);
+    if (pxM) return parseFloat(pxM[1]);
+    const pctM = s.match(/^(-?\d+(?:\.\d+)?)%$/);
+    if (pctM) return containerW > 0 ? (parseFloat(pctM[1]) / 100) * containerW : NaN;
+    const fnM = s.match(/^(min|max|clamp)\(([\s\S]+)\)$/i);
+    if (!fnM) return NaN;
+    const fn = fnM[1].toLowerCase();
+    const inner = fnM[2];
+    const parts = [];
+    let depth = 0, cur = "";
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur.trim()); cur = ""; }
+      else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    const vals = parts.map((p) => _evalCssLenExpr(p, containerW));
+    if (!vals.length || vals.some((v) => !Number.isFinite(v))) return NaN;
+    if (fn === "min") return Math.min(...vals);
+    if (fn === "max") return Math.max(...vals);
+    if (fn === "clamp" && vals.length === 3) return Math.min(vals[2], Math.max(vals[0], vals[1]));
+    return NaN;
+  }
+  function _resolveTopbarCssMaxW(el, headW, cs) {
+    const raw = cs?.maxWidth || "";
+    const parsed = _evalCssLenExpr(raw, headW);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    if (raw && raw !== "none" && cs?.position === "absolute" && el?.style && typeof el.getBoundingClientRect === "function") {
+      const prevW = el.style.width;
+      try {
+        el.style.width = "100000px";
+        const probed = el.getBoundingClientRect().width || 0;
+        el.style.width = prevW;
+        if (probed > 0 && probed < 50000) return Math.floor(probed);
+      } catch {
+        try { el.style.width = prevW; } catch {}
+      }
+    }
+    return NaN;
+  }
+  function fitTopbarTopics(preFitHidden = null) {
+    const noChange = { changed: false, revealed: [] };
+    if (!tsbEl || tsbEl.hidden || !tcTrackEl || tcTrackEl.hidden) return noChange;
+    if (tsbRenameState || _tcDrag?.started) return noChange;
     const pins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item") && c.dataset?.tcRenaming !== "1");
     if (!pins.length) {
       if (tcMainSep) tcMainSep.hidden = true;
-      if (tcRecentSep) tcRecentSep.hidden = true;
-      return;
+      if (typeof tcRecentSep !== "undefined" && tcRecentSep) tcRecentSep.hidden = true;
+      return noChange;
     }
     if (typeof narrow === "function" && narrow()) {
       _clearTopbarFitHides(pins);
-      return;
+      return noChange;
     }
     const dHead = tsbEl.closest?.(".d-head");
     const headR = dHead?.getBoundingClientRect?.();
     if (!headR || !(headR.width >= 540)) {
       _clearTopbarFitHides(pins);
-      return;
+      return noChange;
     }
+    const wasHidden = (preFitHidden && typeof preFitHidden.has === "function")
+      ? preFitHidden
+      : new Set(pins.filter((b) => b.hidden || b.dataset?.tcFitHide === "1"));
+    // Cancel any live FLIP translate3d transforms before measuring widths/scrollWidth so animations never inflate overflow.
+    if (_tcItemAnims.size) _stopTcItemAnims();
     _clearTopbarFitHides(pins);
     if (tcMainSep) tcMainSep.hidden = false;
     const pinWidths = new Map();
     for (let i = 0; i < pins.length; i++) {
       const w = pins[i].getBoundingClientRect?.()?.width || 0;
-      if (!(w > 0)) return;
+      if (!(w > 0)) return noChange;
       pinWidths.set(pins[i], Math.ceil(w));
     }
     const leftEl = dHead.querySelector?.("#collie-head-btn") || dHead.querySelector?.(".chp-title");
@@ -64390,7 +64457,6 @@
     const leftBound = (leftR && leftR.width > 0 ? leftR.right : headR.left + 20) + air;
     const rightBound = (rightR && rightR.width > 0 ? rightR.left : headR.right - 20) - air;
     const cs = typeof getComputedStyle === "function" ? getComputedStyle(tsbEl) : null;
-    const cssMaxW = cs ? parseFloat(cs.maxWidth) : NaN;
     let availW = Math.floor(Math.max(0, rightBound - leftBound));
     if (cs?.position === "absolute") {
       const tsbR = tsbEl.getBoundingClientRect?.();
@@ -64400,8 +64466,9 @@
         if (symW > 0) availW = Math.min(availW, symW);
       }
     }
-    if (Number.isFinite(cssMaxW) && cssMaxW > 0) availW = Math.min(availW, Math.floor(cssMaxW));
-    if (!(availW > 0)) return;
+    const resolvedMaxW = _resolveTopbarCssMaxW(tsbEl, headR.width, cs);
+    if (Number.isFinite(resolvedMaxW) && resolvedMaxW > 0) availW = Math.min(availW, resolvedMaxW);
+    if (!(availW > 0)) return noChange;
     const gap = 3;
     const sepW = 9;
     let anchorsW = 12;
@@ -64422,19 +64489,23 @@
       kept.add(selectedPin);
       used += selW;
       if (used > availW) {
-        const singleMax = Math.max(96, availW - anchorsW - sepW - gap);
+        const singleMax = Math.max(72, availW - anchorsW - sepW - gap);
         selectedPin.classList?.add?.("is-fit-single");
         tsbEl.style?.setProperty?.("--tc-fit-single-max", `${singleMax}px`);
       }
     }
     if (used <= availW) {
+      const selIsRecent = !!(selectedPin && selectedPin.classList?.contains?.("is-recent"));
+      let recSepReserved = false;
       for (let i = 0; i < permPins.length; i++) {
         const btn = permPins[i];
         if (kept.has(btn)) continue;
-        const w = (pinWidths.get(btn) || 0) + gap;
+        const extraSep = selIsRecent && !recSepReserved ? sepW : 0;
+        const w = (pinWidths.get(btn) || 0) + gap + extraSep;
         if (used + w <= availW) {
           kept.add(btn);
           used += w;
+          if (extraSep) recSepReserved = true;
         } else {
           break;
         }
@@ -64457,6 +64528,17 @@
       if (hide) btn.dataset.tcFitHide = "1";
       else delete btn.dataset.tcFitHide;
     }
+    const syncFitSeps = () => {
+      if (tcMainSep) tcMainSep.hidden = kept.size === 0;
+      if (typeof tcRecentSep !== "undefined" && tcRecentSep) {
+        const keptArr = [...kept];
+        const showRecSep = keptArr.some((b) => b.classList?.contains?.("is-recent"))
+          && keptArr.some((b) => !b.classList?.contains?.("is-temp"));
+        tcRecentSep.hidden = !showRecSep;
+      }
+    };
+    // Apply separator visibility BEFORE overflow guard so #tc-recent-sep's 9px width is strictly budgeted.
+    syncFitSeps();
     // Exact real-DOM guard: never leave a partially clipped pin inside #tc-track
     while (tcTrackEl.clientWidth > 0 && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) {
       const drop = [...kept].reverse().find((b) => b !== selectedPin);
@@ -64464,15 +64546,32 @@
       kept.delete(drop);
       drop.hidden = true;
       drop.dataset.tcFitHide = "1";
+      syncFitSeps();
     }
-    if (tcMainSep) tcMainSep.hidden = kept.size === 0;
-    if (typeof tcRecentSep !== "undefined" && tcRecentSep) {
-      const keptArr = [...kept];
-      const showRecSep = keptArr.some((b) => b.classList?.contains?.("is-recent"))
-        && keptArr.some((b) => !b.classList?.contains?.("is-temp"));
-      tcRecentSep.hidden = !showRecSep;
+    // Single overlong selected topic guard: tighten --tc-fit-single-max against exact remaining track excess
+    if (selectedPin && tcTrackEl.clientWidth > 0 && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) {
+      const excess = Math.ceil(tcTrackEl.scrollWidth - tcTrackEl.clientWidth);
+      const curW = Math.floor(selectedPin.getBoundingClientRect?.()?.width || 0);
+      if (curW > 0) {
+        const tightMax = Math.max(72, curW - excess - 2);
+        selectedPin.classList?.add?.("is-fit-single");
+        tsbEl.style?.setProperty?.("--tc-fit-single-max", `${tightMax}px`);
+      }
+    }
+    syncFitSeps();
+    let changed = false;
+    const revealed = [];
+    for (let i = 0; i < pins.length; i++) {
+      const btn = pins[i];
+      const wasH = wasHidden.has(btn);
+      const nowH = !!btn.hidden;
+      if (wasH !== nowH) {
+        changed = true;
+        if (wasH && !nowH) revealed.push(btn);
+      }
     }
     _syncTcTrackFade();
+    return { changed, revealed };
   }
   function scheduleFitTopbarTopics(withSettle = false) {
     if (typeof requestAnimationFrame === "function") {
