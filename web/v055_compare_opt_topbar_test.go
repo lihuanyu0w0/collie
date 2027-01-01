@@ -14,7 +14,8 @@ import (
 //     honest i18n pick hint (no fake 1-3 shortcut claim), direct column click
 //     submits pick & settles cleanly to non-clickable selected state, and 390px
 //     stacked responsive container query.
-//  2. Standalone pure --opt visual de-weighting via paper-soft --opt-pri-* tokens.
+//  2. Standalone pure --opt retains v0.5.4 solid accent primary button styling
+//     (with unused --opt-pri-* tokens removed).
 //  3. Topbar subtraction: routine green dots removed from #collie-head-btn and
 //     running topics (preserving amber attn micro-dot), zero truncation on
 //     desktop .tc-pin-item, and real-time width-based fitTopbarTopics().
@@ -66,9 +67,6 @@ func TestV055CompareOptAndTopbarSubtraction(t *testing.T) {
 			"--cmp-col-sel:",
 			"--cmp-key-bg:",
 			"--cmp-key-border:",
-			"--opt-pri-bg:",
-			"--opt-pri-border:",
-			"--opt-pri-shadow:",
 			"grid-template-columns: fit-content(112px) repeat(var(--cmp-cols, 2), minmax(0, 1fr));",
 			".md-cmp-col {\n  position: relative;\n  border-top: 1px solid var(--line);",
 			".md-cmp-eyebrow {",
@@ -79,7 +77,10 @@ func TestV055CompareOptAndTopbarSubtraction(t *testing.T) {
 			".decision-wrap.is-compare-bound",
 			".decision-wrap.is-compare-bound .reply-opts-aux .reply-more-btn[data-toggle-inline] {\n  margin-inline-start: auto;\n}",
 			"@container md-compare (max-width: 520px)",
-			".reply-opt:first-child {\n  background: var(--opt-pri-bg);\n  border-color: var(--opt-pri-border);\n  color: var(--fg);",
+			".reply-opt:first-child {\n  background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500;\n}",
+			"background: var(--bg); color: var(--fg-2); font-size: 13px; line-height: 1.35;",
+			".reply-opt:not(:first-child):hover { background: var(--bg-2); border-color: var(--fg-3); color: var(--fg); }",
+			".reply-opt:first-child:not(:disabled):hover { opacity: .9; }",
 			"#collie-head-btn .chp-dot-slot:has(> .dot.sm.online),",
 			"#collie-head-btn .chp-dot-slot:has(> .dot.sm.running) { display: none; }",
 			".tc-pin-item { flex: none; min-width: 0; max-width: none; }",
@@ -92,7 +93,9 @@ func TestV055CompareOptAndTopbarSubtraction(t *testing.T) {
 			}
 		}
 		for _, banned := range []string{
-			".reply-opt:first-child {\n  background: var(--accent); border-color: var(--accent); color: var(--on-accent);",
+			"--opt-pri-bg:",
+			"--opt-pri-border:",
+			"--opt-pri-shadow:",
 			".cmp-opt-badge {",
 			".tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }",
 			".tc-pin-dot.is-running { background: var(--sem-ok-dot); }",
