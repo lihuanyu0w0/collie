@@ -612,8 +612,12 @@ func (sp *Super) circuitProbeDelayLocked(probeCount int, base time.Duration) tim
 	return base << shift
 }
 
-// openPaneDeliveryCircuitLocked transitions a pane into open-circuit state and
-// emits a deduplicated user/router-facing notice for both router and workers.
+// openPaneDeliveryCircuitLocked transitions a pane into open-circuit state.
+// Router circuit breaks emit a deduplicated error notice in the human main chat
+// (human intervention required). Single-worker circuit breaks never inject a
+// red error card into main chat: they record LastError / error status on the
+// worker (for the worker drawer & terminal inspection) and notify the router
+// via workerTriggerError so the router can self-heal or stop-loss.
 // Caller holds sp.mu.
 func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePromptBackoff, screen string, stuckPaste bool, reason string, now time.Time) {
 	wasOpen := st.circuitOpen
@@ -661,27 +665,19 @@ func (sp *Super) openPaneDeliveryCircuitLocked(target, paneID string, st *panePr
 		return
 	}
 	w := sp.st.Workers[target]
-	thread := mainThread
-	if w != nil && w.Thread != "" {
-		thread = w.Thread
+	if w == nil || w.Ended || w.Stopped {
+		return
 	}
-	if w != nil && !w.Ended && !w.Stopped {
-		body := fmt.Sprintf("worker %s terminal timed out on prompt delivery (%d consecutive timeouts, pane %s); paused further prompt injection to avoid composer corruption — inspect, restart, or switch engine.", target, st.consecutiveTimeouts, paneID)
-		sp.ingestWorkerTriggerLocked(w, workerTriggerError, body, "终端连续投递超时，已暂停投递")
+	if w.PaneID != "" && paneID != "" && w.PaneID != paneID {
+		return
 	}
-	text := fmt.Sprintf("Worker %s 终端连续投递超时（可能已卡死），已暂停向该终端继续发送消息以免拼串；可以检查终端或重启该 Worker", target)
-	dup := false
-	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
-		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == target && e.Tone == "error" && e.Text == text && now.Sub(e.At) < deliveryCircuitNotifyDedupWindow {
-			dup = true
-			break
-		}
+	errMsg := "终端连续投递超时，已暂停投递"
+	if detail := clip(oneLine(st.lastErr), 160); detail != "" {
+		errMsg = clip(errMsg+"："+detail, 200)
 	}
-	if !dup {
-		sp.addEntryLocked("event", thread, text, target, "error")
-	} else {
-		sp.changedLocked()
-	}
+	sp.transitionWorkerDeliveryCircuitLocked(w, errMsg)
+	body := fmt.Sprintf("worker %s terminal timed out on prompt delivery (%d consecutive timeouts, pane %s); paused further prompt injection to avoid composer corruption — inspect, restart, or switch engine.", target, st.consecutiveTimeouts, paneID)
+	sp.ingestWorkerTriggerLocked(w, workerTriggerError, body, "终端连续投递超时，已暂停投递")
 }
 
 func (sp *Super) recordPaneDeliverySuccess(paneID string) {

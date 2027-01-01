@@ -1080,44 +1080,123 @@ func TestDeliveryCircuitCleanIdleBgRecoveryAndWorkerAlertP02(t *testing.T) {
 		}
 	})
 
-	t.Run("worker circuit-open emits deduplicated worker trigger and thread error event", func(t *testing.T) {
+	t.Run("worker circuit-open updates worker LastError and triggers router without polluting main chat", func(t *testing.T) {
 		_, sp := newHandoverTestSuper(t)
+		db, err := openDB(filepath.Join(sp.dir, "herd.db"))
+		if err != nil {
+			t.Fatalf("openDB: %v", err)
+		}
+		defer db.Close()
+		sp.db = db
 		now := time.Date(2027, 1, 1, 4, 10, 0, 0, time.UTC)
 		sp.nowFn = func() time.Time { return now }
 		sp.deliveryCircuitThreshold = 3
-		sp.st.Workers["wk-stuck"] = &Worker{
-			Name:   "wk-stuck",
-			Kind:   "agy",
-			Thread: "chat:main",
-			PaneID: "w9:p1",
-			Status: workerStatusIdle,
+		w := &Worker{
+			ID:        "w_stuck_1",
+			Name:      "wk-stuck",
+			Kind:      "agy",
+			Thread:    "chat:main",
+			PaneID:    "w9:p1",
+			Status:    workerStatusIdle,
+			CreatedAt: now.Add(-5 * time.Minute),
 		}
+		sp.st.Workers["wk-stuck"] = w
+
+		// 1) Live worker circuit-open: 0 main-chat error cards, 1 deduplicated router trigger,
+		//    worker transitions to error with LastError populated for the worker drawer.
 		sp.mu.Lock()
 		st := &panePromptBackoff{paneID: "w9:p1", consecutiveTimeouts: 3}
 		sp.paneDeliveryBackoff = map[string]*panePromptBackoff{"w9:p1": st}
 		sp.openPaneDeliveryCircuitLocked("wk-stuck", "w9:p1", st, ">\n? for shortcuts", false, "i/o timeout", now)
-		// Second open within dedup window must NOT spam duplicate entries.
+		// Second open within dedup window must NOT spam duplicate triggers.
 		sp.openPaneDeliveryCircuitLocked("wk-stuck", "w9:p1", st, ">\n? for shortcuts", false, "i/o timeout", now.Add(time.Minute))
 
 		workerErrEvents := 0
 		for _, e := range sp.st.Entries {
-			if e.Role == "event" && e.Ref == "wk-stuck" && e.Tone == "error" && strings.Contains(e.Text, "连续投递超时") {
+			if e.Role == "event" && e.Ref == "wk-stuck" && e.Tone == "error" {
 				workerErrEvents++
 			}
 		}
 		workerErrTrigs := 0
 		for _, tr := range sp.st.Triggers {
-			if tr.Source == "worker" && tr.From == "wk-stuck" && strings.Contains(tr.Text, "timed out on prompt delivery") {
+			if tr.Source == "worker" && tr.From == "wk-stuck" && tr.Meta[triggerMetaKind] == workerTriggerError &&
+				strings.Contains(tr.Text, "timed out on prompt delivery") {
 				workerErrTrigs++
 			}
 		}
+		gotStatus, gotLastErr := w.Status, w.LastError
 		sp.mu.Unlock()
 
-		if workerErrEvents != 1 {
-			t.Fatalf("expected 1 deduplicated worker circuit-open event entry, got %d", workerErrEvents)
+		if workerErrEvents != 0 {
+			t.Fatalf("worker circuit-open must NOT write tone=error entry into main chat, got %d", workerErrEvents)
 		}
 		if workerErrTrigs != 1 {
 			t.Fatalf("expected 1 deduplicated worker error trigger for router, got %d", workerErrTrigs)
+		}
+		if gotStatus != workerStatusError {
+			t.Fatalf("worker status = %q, want %q", gotStatus, workerStatusError)
+		}
+		if !strings.Contains(gotLastErr, "投递超时") || !strings.Contains(gotLastErr, "i/o timeout") {
+			t.Fatalf("worker LastError = %q, want delivery timeout reason + detail", gotLastErr)
+		}
+
+		// 2) LastError persists across stop transition and SQLite flush/reload.
+		sp.mu.Lock()
+		stop := sp.beginWorkerStopLocked(w, now.Add(2*time.Minute))
+		if stop == nil {
+			sp.mu.Unlock()
+			t.Fatal("beginWorkerStopLocked returned nil")
+		}
+		if !sp.completeWorkerStopLocked(stop, w.Session, nil, now.Add(2*time.Minute+time.Second)) {
+			sp.mu.Unlock()
+			t.Fatal("completeWorkerStopLocked returned false")
+		}
+		delete(sp.workerStops, w.Name)
+		sp.changedLocked()
+		sp.mu.Unlock()
+		sp.flush()
+
+		reloaded, err := loadState(sp.db, sp.dir)
+		if err != nil {
+			t.Fatalf("loadState after stop: %v", err)
+		}
+		rw := reloaded.Workers["wk-stuck"]
+		if rw == nil || !rw.Stopped || !rw.Ended {
+			t.Fatalf("reloaded stopped worker = %+v", rw)
+		}
+		if rw.LastError != gotLastErr {
+			t.Fatalf("reloaded stopped worker LastError = %q, want %q", rw.LastError, gotLastErr)
+		}
+
+		// 3) Stopped/ended worker circuit-open emits neither main-chat entry nor router trigger.
+		sp.mu.Lock()
+		stStopped := &panePromptBackoff{paneID: "w9:p1", consecutiveTimeouts: 3}
+		sp.openPaneDeliveryCircuitLocked("wk-stuck", "w9:p1", stStopped, ">\n? for shortcuts", false, "late timeout", now.Add(30*time.Minute))
+		afterTrigs := 0
+		for _, tr := range sp.st.Triggers {
+			if tr.Source == "worker" && tr.From == "wk-stuck" {
+				afterTrigs++
+			}
+		}
+		sp.mu.Unlock()
+		if afterTrigs != 1 {
+			t.Fatalf("stopped worker must not emit new error trigger, got total=%d", afterTrigs)
+		}
+
+		// 4) Router circuit-open STILL writes a deduplicated tone=error entry into main chat.
+		sp.mu.Lock()
+		rSt := &panePromptBackoff{paneID: "w0:p0", consecutiveTimeouts: 3}
+		sp.openPaneDeliveryCircuitLocked(routerName, "w0:p0", rSt, ">\n? for shortcuts", false, "i/o timeout", now)
+		sp.openPaneDeliveryCircuitLocked(routerName, "w0:p0", rSt, ">\n? for shortcuts", false, "i/o timeout", now.Add(time.Minute))
+		routerErrEvents := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "event" && e.Ref == routerName && e.Tone == "error" && strings.Contains(e.Text, "连续投递超时") {
+				routerErrEvents++
+			}
+		}
+		sp.mu.Unlock()
+		if routerErrEvents != 1 {
+			t.Fatalf("router circuit-open must keep 1 deduplicated main-chat error entry, got %d", routerErrEvents)
 		}
 	})
 }

@@ -52,6 +52,7 @@ const (
 	workerTransitionWorkerReport         = "worker_report"
 	workerTransitionAPIErrorRetry        = "api_error_retry"
 	workerTransitionAPIErrorFailed       = "api_error_failed"
+	workerTransitionDeliveryCircuit      = "delivery_circuit_open"
 	workerTransitionCLIAuthWall          = "cli_auth_wall"
 	workerTransitionHardQuota            = "hard_quota_exhausted"
 	workerTransitionStopRequested        = "stop_requested"

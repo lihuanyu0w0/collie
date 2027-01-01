@@ -18,14 +18,29 @@ func (q *Quote) line() string {
 	return q.Who + "：" + clip(t, 60)
 }
 
-// workerChatterRe, workerSleepChatterRe, and workerErrorChatterRe mirror
-// web/app.js CHATTER / WORKER_SLEEP_CHATTER / WORKER_ERR_CHATTER so quotes
-// never target an event row that the main chat timeline intentionally hides.
+// workerChatterRe and workerSleepChatterRe mirror web/js/04-collie-chat.js
+// CHATTER / WORKER_SLEEP_CHATTER so quotes never target an event row that the
+// main chat timeline intentionally hides.
 var workerChatterRe = regexp.MustCompile(`\s(完成了一轮|等你确认|已停止|已退出|回来了（herdr 恢复了它的窗格）)$`)
 
 var workerSleepChatterRe = regexp.MustCompile(`^已自动休眠\s+\S+`)
 
-var workerErrorChatterRe = regexp.MustCompile(`\s(?:出错了(?:（已自动重试\s*\d+\s*次）)?[：:]|的\s+\S+\s+没有跑起来（或已退出），任务没发出去)`)
+// isWorkerErrorEvent reports whether e is a timeline error event owned by a
+// single background worker (as opposed to Router/Hub/system, external Forge/CI,
+// or Peer alerts). Mirrors web/js/04-collie-chat.js isWorkerErrorEvent.
+func isWorkerErrorEvent(e *Entry) bool {
+	if e == nil || e.Role != "event" || e.Tone != "error" {
+		return false
+	}
+	ref := strings.TrimSpace(e.Ref)
+	if ref == routerName || isPeerEventRef(ref) || strings.HasPrefix(ref, "peer-bc:") || strings.HasPrefix(ref, "peers:") {
+		return false
+	}
+	if strings.TrimSpace(e.WorkerID) != "" {
+		return true
+	}
+	return isWorkerEntryRef(ref)
+}
 
 func isVisibleTimelineEvent(e *Entry) bool {
 	if e == nil || e.ID == "" || e.Role != "event" {
@@ -40,7 +55,7 @@ func isVisibleTimelineEvent(e *Entry) bool {
 	if e.Ref != "" && e.Ref != routerName && e.Tone == "info" && workerSleepChatterRe.MatchString(e.Text) {
 		return false
 	}
-	if e.Ref != "" && e.Ref != routerName && e.Tone == "error" && workerErrorChatterRe.MatchString(e.Text) {
+	if isWorkerErrorEvent(e) {
 		return false
 	}
 	if e.Ref != "" && e.Ref != routerName && !isPeerEventRef(e.Ref) &&
