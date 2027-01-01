@@ -324,6 +324,9 @@ function makeOptBtn(entryId, optText) {
       chat_revision: 1,
       router: { status: "idle", alive: true },
       entries: baseEntries.map((e) => ({ ...e })),
+      topics: [
+        { root_id: "e1", latest_id: "e4", total_count: 2, entry_ids: ["e1", "e4"], topic: "缓存优化", title: "缓存优化" },
+      ],
       workers: [],
       pending: [
         { id: "e2", summary: "PR #142", options: ["直接合入", "先补测试"] },

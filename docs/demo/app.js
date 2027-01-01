@@ -64749,7 +64749,7 @@
   }
   function ensureTopicSliceLoaded(rootId, focusMsgId, anchorId, seq, opts = {}, knownInfo = null) {
     const th = resolveThread(knownInfo || computeReplyThreads(allKnownEntries()), rootId, anchorId || rootId);
-    const stubMismatch = !!(th?.localOnly && ((/^e\d+$/.test(rootId) && th.rootId !== rootId) || (_topicFilterFallbackTopic && !th.topic)));
+    const stubMismatch = !!(th?.localOnly && ((/^e\d+$/.test(rootId) && th.rootId !== rootId && !th.list?.some((m) => m?.id === rootId)) || (_topicFilterFallbackTopic && !th.topic)));
     if ((!stubMismatch && !hasTopicSliceMissing(th, focusMsgId)) || opts._loaded || tdLoadingRoot || pendingTopicSwitch) return false;
     const fetchKey = [focusMsgId, anchorId, rootId].find((x) => /^e\d+$/.test(x || "")) || "", triedKey = `${rootId}|${fetchKey || _topicFilterFallbackTopic}`;
     if ((!fetchKey && !_topicFilterFallbackTopic) || (!opts.forceFetch && tdRootFetchTried.has(triedKey))) return false;
@@ -65039,7 +65039,7 @@
     const fetchKey = [focusMsgId, savedAnchorId, effAnchor, canonRoot, rootId].find((x) => /^e\d+$/.test(x || "")) || "";
     const targetCheckId = focusMsgId || savedAnchorId;
     const needFocusFetch = !!(targetCheckId && /^e\d+$/.test(targetCheckId) && !info.byId?.has(targetCheckId) && !opts._loaded && (sup.earlier || !resolved));
-    const needLocalStubFetch = !!(resolved?.localOnly && ((/^e\d+$/.test(rootId) && resolved.rootId !== rootId) || (effFallback && !resolved.topic)));
+    const needLocalStubFetch = !!(resolved?.localOnly && ((/^e\d+$/.test(rootId) && resolved.rootId !== rootId && !resolved.list?.some((m) => m?.id === rootId)) || (effFallback && !resolved.topic)));
     const needColdFetch = !opts._loaded && !hydratedFromLRU && !!(fetchKey || effFallback) && (!!opts.forceFetch || needFocusFetch || needLocalStubFetch || hasTopicSliceMissing(resolved, targetCheckId));
 
     // Atomic cold/partial switch: keep activeThreadRoot and current screen untouched until slice arrives.

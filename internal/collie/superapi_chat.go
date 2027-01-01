@@ -18,29 +18,29 @@ type superSayRequest struct {
 	Kind            string              `json:"kind"`
 	Model           string              `json:"model"`
 	Effort          string              `json:"effort"`
-	Re              string              `json:"re"`                   // a message of Collie's this answers
-	ReplyTo         string              `json:"reply_to"`             // optional alias for re
-	QuoteText       string              `json:"quote_text"`           // optional user-selected excerpt from the quoted entry
-	Quote           *ExternalQuoteInput `json:"quote,omitempty"`      // optional structured external quote (used when re/reply_to is empty)
-	Topic           string              `json:"topic"`                // optional explicit topic to preserve on the new user entry/trigger
+	Re              string              `json:"re"`                    // a message of Collie's this answers
+	ReplyTo         string              `json:"reply_to"`              // optional alias for re
+	QuoteText       string              `json:"quote_text"`            // optional user-selected excerpt from the quoted entry
+	Quote           *ExternalQuoteInput `json:"quote,omitempty"`       // optional structured external quote (used when re/reply_to is empty)
+	Topic           string              `json:"topic"`                 // optional explicit topic to preserve on the new user entry/trigger
 	Pick            bool                `json:"pick"`                  // true when tapping a --opt button: collapse card in-place without a user bubble
 	ResolveOpt      bool                `json:"resolve_opt,omitempty"` // true only when explicitly settling a quoted --opt/--check card (e.g. card supplement input)
 	InPlace         bool                `json:"in_place"`              // true when replying to an earlier message while scrolled up: settle under target & thread without a main-bottom bubble
-	ClientMsgID     string              `json:"client_msg_id"`        // optional client idempotency token
-	SourceLabel     string              `json:"source_label"`         // optional external origin badge label (e.g. "Bridge · #ops")
-	SourceURL       string              `json:"source_url"`           // optional http(s):// or native app scheme:// link to the original external message
-	SourceHandoff   bool                `json:"source_handoff"`       // optional hint that source_url hands off to an external app so stub tabs auto-close
-	SourceContext   string              `json:"source_context"`       // optional hidden external context delivered to Router before the message (never shown in UI bubble)
-	SourceChannel   string              `json:"source_channel"`       // optional external channel identifier (e.g. "feishu")
-	SourceChatID    string              `json:"source_chat_id"`       // optional external chat/group ID for outbound topic anchoring
-	SourceChatType  string              `json:"source_chat_type"`     // optional chat type ("p2p" | "group")
-	SourceMessageID string              `json:"source_message_id"`    // optional external message ID to anchor replies to
-	SourceRootID    string              `json:"source_root_id"`       // optional external thread root message ID
-	SourceThreadID  string              `json:"source_thread_id"`     // optional external thread/topic ID
-	SourceOpenID    string              `json:"source_open_id"`       // optional sender open_id for outbound mention targeting
-	ReplyTarget     *FeishuOriginInput  `json:"reply_target"`         // optional structured reply-target anchor (alias for source_* anchor fields)
-	SessionID       string              `json:"session_id,omitempty"` // optional expected session binding for card confirmation picks
-	Thread          string              `json:"thread,omitempty"`     // optional expected thread binding for card confirmation picks
+	ClientMsgID     string              `json:"client_msg_id"`         // optional client idempotency token
+	SourceLabel     string              `json:"source_label"`          // optional external origin badge label (e.g. "Bridge · #ops")
+	SourceURL       string              `json:"source_url"`            // optional http(s):// or native app scheme:// link to the original external message
+	SourceHandoff   bool                `json:"source_handoff"`        // optional hint that source_url hands off to an external app so stub tabs auto-close
+	SourceContext   string              `json:"source_context"`        // optional hidden external context delivered to Router before the message (never shown in UI bubble)
+	SourceChannel   string              `json:"source_channel"`        // optional external channel identifier (e.g. "feishu")
+	SourceChatID    string              `json:"source_chat_id"`        // optional external chat/group ID for outbound topic anchoring
+	SourceChatType  string              `json:"source_chat_type"`      // optional chat type ("p2p" | "group")
+	SourceMessageID string              `json:"source_message_id"`     // optional external message ID to anchor replies to
+	SourceRootID    string              `json:"source_root_id"`        // optional external thread root message ID
+	SourceThreadID  string              `json:"source_thread_id"`      // optional external thread/topic ID
+	SourceOpenID    string              `json:"source_open_id"`        // optional sender open_id for outbound mention targeting
+	ReplyTarget     *FeishuOriginInput  `json:"reply_target"`          // optional structured reply-target anchor (alias for source_* anchor fields)
+	SessionID       string              `json:"session_id,omitempty"`  // optional expected session binding for card confirmation picks
+	Thread          string              `json:"thread,omitempty"`      // optional expected thread binding for card confirmation picks
 }
 
 func extractFeishuOriginInput(body superSayRequest) FeishuOriginInput {

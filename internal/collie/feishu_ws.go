@@ -557,19 +557,19 @@ type FeishuAdapter struct {
 
 func newFeishuAdapter(sp *Super, mgr *IntegrationManager) *FeishuAdapter {
 	fa := &FeishuAdapter{
-		sp:               sp,
-		mgr:              mgr,
-		origins:          map[string]feishuRoute{},
-		groupThreads:     map[feishuGroupThreadKey]struct{}{},
-		feedbackThreads:  map[feishuGroupThreadKey]time.Time{},
+		sp:                sp,
+		mgr:               mgr,
+		origins:           map[string]feishuRoute{},
+		groupThreads:      map[feishuGroupThreadKey]struct{}{},
+		feedbackThreads:   map[feishuGroupThreadKey]time.Time{},
 		groupAutoReplies:  map[string]*feishuGroupAutoReplyState{},
 		seenInboundEvents: map[string]struct{}{},
 		msgEntries:        map[string]feishuInboundEntry{},
-		inFlightMsgs:     map[string]chan struct{}{},
-		parentWaiters:    map[string][]chan struct{}{},
-		sentCards:        map[string]string{},
-		feedbackMsgChats: map[string]feishuFeedbackMsgMeta{},
-		senderNames:      map[string]feishuSenderCache{},
+		inFlightMsgs:      map[string]chan struct{}{},
+		parentWaiters:     map[string][]chan struct{}{},
+		sentCards:         map[string]string{},
+		feedbackMsgChats:  map[string]feishuFeedbackMsgMeta{},
+		senderNames:       map[string]feishuSenderCache{},
 	}
 	fa.rehydrateOrigins("")
 	return fa
