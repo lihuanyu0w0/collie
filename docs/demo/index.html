@@ -1309,7 +1309,20 @@
       </div>
       <div class="lb-meta" id="lb-meta"></div>
     </div>
+    <div class="lb-mode-seg" id="lb-mode-seg" role="group" data-i18n-aria="lb.modeAria" aria-label="预览模式" hidden>
+      <button type="button" class="lb-mode-btn is-on" data-lb-mode="single" aria-pressed="true" data-i18n="lb.modeSingle">单图</button>
+      <button type="button" class="lb-mode-btn" data-lb-mode="slider" aria-pressed="false" data-i18n="lb.modeSlider">滑块</button>
+      <button type="button" class="lb-mode-btn" data-lb-mode="side" aria-pressed="false" data-i18n="lb.modeSide">并排</button>
+    </div>
+    <div class="lb-diff-pick" id="lb-diff-pick" hidden>
+      <select class="lb-pick-sel" id="lb-pick-left" data-native data-i18n-aria="lb.pickLeftAria" aria-label="选择左侧图片"></select>
+      <span class="lb-pick-sep" aria-hidden="true">/</span>
+      <select class="lb-pick-sel" id="lb-pick-right" data-native data-i18n-aria="lb.pickRightAria" aria-label="选择右侧图片"></select>
+    </div>
     <div class="lb-actions">
+      <button type="button" class="lb-btn lb-diff-swap" id="lb-diff-swap" data-i18n-aria="lb.swapAria" data-i18n-title="lb.swapTitle" aria-label="交换左右图" title="交换左右图" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4"/></svg>
+      </button>
       <button type="button" class="lb-btn lb-zoom-btn" id="lb-zoom" data-i18n-aria="lb.zoomIn" data-i18n-title="lb.zoomIn" aria-label="放大查看细节" title="放大查看细节" aria-pressed="false" disabled>
         <svg class="ic-zoom-in" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2M11 8.5v5M8.5 11h5"/></svg>
         <svg class="ic-zoom-out" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2M8.5 11h5"/></svg>
@@ -1334,6 +1347,27 @@
     <div class="lb-status" id="lb-status" hidden></div>
     <img class="lb-img" id="lb-img" alt="" draggable="false" hidden>
     <div class="lb-svg" id="lb-svg" hidden></div>
+    <div class="lb-diff-slider" id="lb-diff-slider" style="--pos:50%" hidden>
+      <div class="lb-diff-layer is-right"><img class="lb-diff-img" id="lb-diff-right-img" alt="" draggable="false"></div>
+      <div class="lb-diff-layer is-left"><img class="lb-diff-img" id="lb-diff-left-img" alt="" draggable="false"></div>
+      <span class="lb-diff-tag is-left" id="lb-diff-tag-left"><span class="lb-diff-tag-key">A</span><span class="lb-diff-tag-name" id="lb-diff-label-left"></span></span>
+      <span class="lb-diff-tag is-right" id="lb-diff-tag-right"><span class="lb-diff-tag-key">B</span><span class="lb-diff-tag-name" id="lb-diff-label-right"></span></span>
+      <div class="lb-diff-divider" aria-hidden="true"></div>
+      <button type="button" class="lb-diff-handle" id="lb-diff-handle" role="slider" data-i18n-aria="lb.handleAria" aria-label="对比滑块手柄，左右方向键或拖动切换前后视图" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50%">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>
+      </button>
+    </div>
+    <div class="lb-diff-side" id="lb-diff-side" hidden>
+      <figure class="lb-diff-pane">
+        <img class="lb-diff-img" id="lb-side-left-img" alt="" draggable="false">
+        <figcaption class="lb-diff-tag is-left"><span class="lb-diff-tag-key">A</span><span class="lb-diff-tag-name" id="lb-side-label-left"></span></figcaption>
+      </figure>
+      <figure class="lb-diff-pane">
+        <img class="lb-diff-img" id="lb-side-right-img" alt="" draggable="false">
+        <figcaption class="lb-diff-tag is-right"><span class="lb-diff-tag-key">B</span><span class="lb-diff-tag-name" id="lb-side-label-right"></span></figcaption>
+      </figure>
+    </div>
+    <div class="visually-hidden" id="lb-live" aria-live="polite"></div>
   </div>
   <button type="button" class="lb-nav prev" id="lb-prev" data-i18n-aria="lb.prevAria" data-i18n-title="lb.prevTitle" aria-label="上一张图片" title="上一张 (←)" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>

@@ -35,6 +35,8 @@
   }
   function openLightbox(items, index = 0) { return runLazyViewerAction("openLightbox", [items, index], { guarded: true, channel: "lightbox" }); }
   function openLightboxFromTrigger(triggerEl, fallbackItem) { return runLazyViewerAction("openLightboxFromTrigger", [triggerEl, fallbackItem], { guarded: true, channel: "lightbox" }); }
+  function openLightboxCompare(items, leftIdx = 0, rightIdx = 1, mode = "slider") { return runLazyViewerAction("openLightboxCompare", [items, leftIdx, rightIdx, mode], { guarded: true, channel: "lightbox" }); }
+  function openLightboxCompareFromTrigger(triggerEl) { return runLazyViewerAction("openLightboxCompareFromTrigger", [triggerEl], { guarded: true, channel: "lightbox" }); }
   function closeLightbox() {
     cancelPendingLazyLightboxOpen();
     const apiObj = mountAppViewerIfRegistered();
@@ -85,6 +87,13 @@
   // nodes or ancestors during bubbling cannot swallow thumbnail clicks.
   document.addEventListener("click", (e) => {
     if (typeof e.button === "number" && e.button !== 0) return;
+    const cmp = e.target?.closest?.(".gal-compare-btn[data-gal-compare]");
+    if (cmp) {
+      e.preventDefault();
+      e.stopPropagation();
+      openLightboxCompareFromTrigger(cmp);
+      return;
+    }
     const t = e.target?.closest?.(".thumb[data-img]");
     if (t) {
       e.preventDefault();

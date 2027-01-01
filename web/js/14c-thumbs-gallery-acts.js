@@ -80,10 +80,17 @@
   function galLayoutSig(rows, aspects) {
     return rows.map((r) => `${r.indices.map((i) => `${i}:${Number(aspects[i].ar.toFixed(3))}${aspects[i].clamped ? "c" : ""}${aspects[i].known ? "" : "p"}`).join(",")}@${r.capH}`).join("|");
   }
+  const ICON_COMPARE = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 3v18"/></svg>`;
+  function galleryCompareBtnHtml() {
+    const lbl = esc(tx("lb.compare", "对比"));
+    const aria = esc(tx("lb.compareAria", "对比这组图片"));
+    return `<button type="button" class="gal-compare-btn" data-gal-compare="1" title="${aria}" aria-label="${aria}">${ICON_COMPARE}<span>${lbl}</span></button>`;
+  }
   function buildJustifiedRowsHtml(items, renderTileFn, kind = "file", rowTag = "div") {
     const aspects = items.map((it) => galleryItemAspect(it?.path || it?.url || ""));
     const W = estimateGalleryWidth(kind), rows = layoutJustifiedRows(aspects, W);
-    const html = rows.map((r) => `<${rowTag} class="gal-row" style="${galRowStyleText(r)}">${r.indices.map((i) => renderTileFn(items[i], i, aspects[i])).join("")}</${rowTag}>`).join("");
+    const cmpBtn = items.length >= 2 ? galleryCompareBtnHtml() : "";
+    const html = rows.map((r, ri) => `<${rowTag} class="gal-row" style="${galRowStyleText(r)}">${r.indices.map((i) => renderTileFn(items[i], i, aspects[i])).join("")}${ri === 0 ? cmpBtn : ""}</${rowTag}>`).join("");
     return { html, layoutSig: galLayoutSig(rows, aspects), width: Math.round(W) };
   }
   function galleryHostAndTiles(gal) {
@@ -120,6 +127,7 @@
       rows.forEach((r, idx) => setRow(oldRows[idx], r));
     } else if (typeof document !== "undefined" && typeof document.createElement === "function") {
       const firstHidden = !isMine ? (host.querySelector?.(".gal-hidden-item") || null) : null;
+      const cmpBtn = host.querySelector?.(".gal-compare-btn") || null;
       const nextRows = rows.map((r) => {
         const el = document.createElement(isMine ? "span" : "div");
         el.className = "gal-row";
@@ -127,6 +135,7 @@
         for (const i of r.indices) el.appendChild(tiles[i]);
         return el;
       });
+      if (cmpBtn && nextRows[0]) nextRows[0].appendChild(cmpBtn);
       for (const old of oldRows) old.remove?.();
       for (const el of nextRows) {
         if (firstHidden && firstHidden.parentElement === host) host.insertBefore(el, firstHidden);
@@ -300,12 +309,18 @@
     let loadedCount = 0;
     for (const v of thumbs.values()) if (v) loadedCount++;
     if (loadedCount <= max) return;
-    const lbOpenSrc = (lightbox?.open && $("#lb-img")?.getAttribute?.("src")) || "";
+    const lbOpenSrcs = new Set();
+    if (lightbox?.open) {
+      for (const id of ["#lb-img", "#lb-diff-left-img", "#lb-diff-right-img"]) {
+        const s = $(id)?.getAttribute?.("src");
+        if (s) lbOpenSrcs.add(s);
+      }
+    }
     const candidates = [];
     const candidatePaths = new Set();
     for (const [p, url] of thumbs.entries()) {
       if (!url) continue;
-      if (lbOpenSrc && lbOpenSrc === url) continue;
+      if (lbOpenSrcs.has(url)) continue;
       if (lbTabProtected.has(url)) continue;
       candidates.push([p, url]);
       candidatePaths.add(p);
