@@ -130,7 +130,7 @@
     if (__S.wdLastLivePaneId) markPaneSeen(__S.wdLastLivePaneId);
     __S.wdLastLiveTitle = "";
     if (wdGoneEl && !wdGoneEl.hidden) wdGoneEl.hidden = true;
-    syncWorkerTodoUI(null);
+    syncWorkerTodoUI(extractAgentStateTodo(initCtx.liveAgent || initCtx.livePane));
     wdComposerEl?._clearFiles?.();
     if (wdInputEl) wdInputEl.value = "";
     wdSummaryEl?.classList?.remove("is-expanded");

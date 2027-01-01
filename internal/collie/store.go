@@ -108,6 +108,7 @@ type Worker struct {
 	AskSilenced       bool      `json:"ask_silenced,omitempty"`
 	BlockedKind       string    `json:"blocked_kind,omitempty"` // "" (human) | "router" | "quota"
 	ErrorKind         string    `json:"error_kind,omitempty"`   // "" | "quota" | "rate_limit" | "overloaded" | "refusal" | "stream_cut"
+	LastActiveAt      time.Time `json:"last_active_at,omitzero"`
 	ReportAt          time.Time `json:"report_at,omitempty"`
 	ReportDoneAt      time.Time `json:"report_done_at,omitempty"`
 	Ended             bool      `json:"ended,omitempty"`
