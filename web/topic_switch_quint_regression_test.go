@@ -38,7 +38,13 @@ function extractOptFn(src, sig) {
   return src.includes(sig) ? extractFn(src, sig) : "";
 }
 
-const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
+const nbSrc = [
+  "js/17a-notebook-threads.js",
+  "js/17d-topic-switch-state-popovers.js",
+  "js/17e-topbar-pinned-stage-ui.js",
+  "js/17f-topic-paging-navigation.js",
+  "js/17g-topic-pin-rename-wiring.js",
+].map((f) => fs.readFileSync(f, "utf8")).join("\n");
 const lbSrc = fs.readFileSync("js/14c-thumbs-gallery-acts.js", "utf8");
 const thSrc = fs.readFileSync("js/04c-collie-chat-threads.js", "utf8");
 const chSrc = fs.readFileSync("js/04-collie-chat.js", "utf8");

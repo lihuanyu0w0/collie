@@ -484,7 +484,7 @@ function extractFn(src, sig) {
 }
 
 // Runtime test 1c: R1 blind-review P1 worker drawer backfill freeze + close restore/cancel checks
-const wdSrc = fs.readFileSync("js/18-worker-drawer.js", "utf8");
+const wdSrc = fs.readFileSync("js/18d-worker-drawer-history-stream.js", "utf8") + "\n" + fs.readFileSync("js/18e-worker-drawer-lifecycle.js", "utf8");
 {
   const drawCalls = [];
   const rafQ = [];
@@ -580,7 +580,7 @@ const wdSrc = fs.readFileSync("js/18-worker-drawer.js", "utf8");
   assert.ok(wdSrc.includes("cancelIdleCallback(wdThreadEl._chunkIdleId)"), "closeWorkerDrawer cancels _chunkIdleId");
   assert.ok(wdSrc.includes("cancelAnimationFrame(wdThreadEl._tailHydrateRAF)"), "closeWorkerDrawer cancels _tailHydrateRAF");
   assert.ok(wdSrc.includes("clearTimeout(wdThreadEl._tailHydrateTimer)"), "closeWorkerDrawer cancels _tailHydrateTimer");
-  const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
+  const nbSrc = fs.readFileSync("js/17f-topic-paging-navigation.js", "utf8");
   assert.ok(nbSrc.includes("focusTargetId: focusMsgId"), "commitTopicFilter forwards focusTargetId on explicit jump");
   assert.ok(nbSrc.includes("unparkNearViewportRows(sc)"), "focusEntryInTopicStage unparks surrounding viewport rows immediately after scrollIntoView");
 }

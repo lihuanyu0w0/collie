@@ -10,10 +10,15 @@ import (
 func TestDrawerMachineMultiNode(t *testing.T) {
 	t.Parallel()
 
-	workerJSBytes, err := os.ReadFile(filepath.Join("js", "18-worker-drawer.js"))
+	workerBaseBytes, err := os.ReadFile(filepath.Join("js", "18-worker-drawer.js"))
 	if err != nil {
 		t.Fatalf("read 18-worker-drawer.js: %v", err)
 	}
+	workerMetaBytes, err := os.ReadFile(filepath.Join("js", "18c-worker-drawer-screen-meta.js"))
+	if err != nil {
+		t.Fatalf("read 18c-worker-drawer-screen-meta.js: %v", err)
+	}
+	workerJSBytes := append(append([]byte(nil), workerBaseBytes...), workerMetaBytes...)
 	workerJS := string(workerJSBytes)
 	if !strings.Contains(workerJS, "wdLastStatusCtx = { status, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };") {
 		t.Fatalf("syncWorkerDrawerMeta must pass machineLabel and supW in wdLastStatusCtx")
