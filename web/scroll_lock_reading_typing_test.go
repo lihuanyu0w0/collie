@@ -930,7 +930,7 @@ async function runSuite(label, appSrc) {
     assert.equal(form8After2.getBoundingClientRect().top, inlineTopBefore, label + " [A2]: inline box top STILL 0px moved after Collie arrival");
     assert.equal(E.superJump.hidden, false, label + " [A2]: .super-jump stays visible");
     assert.equal(E.superJump.classList.contains("has-lock-new"), true, label + " [A2]: .has-lock-new stays active");
-    assert.equal(E.superJumpBadge.textContent, "1 未读", label + " [A2]: switches cleanly to unread pill count once Collie msg arrives");
+    assert.equal(E.superJumpBadge.textContent, "2 新动态", label + " [A2]: stays in Scenario D pure-new pill (2 新动态) when historical unread is 0");
 
     // Clicking .super-jump jumps to bottom and clears .has-lock-new
     E.clickOn(E.superJump);

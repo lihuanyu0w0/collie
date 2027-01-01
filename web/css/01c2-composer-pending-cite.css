@@ -203,6 +203,11 @@
   color: var(--fg);
   font-weight: 600;
 }
+.super-jump .sj-badge .sj-delta {
+  color: var(--fg-3);
+  font-weight: 500;
+  margin-left: 1px;
+}
 .super-jump.stage-return .sj-badge {
   position: static;
   min-width: 0;

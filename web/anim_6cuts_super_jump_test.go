@@ -91,13 +91,17 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.equal(css.includes(".super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }"), true, label + ": .super-jump.stage-unread svg uses neutral token");
   assert.equal(css.includes("top: -5px;\n  left: 21px;"), false, label + ": no hanging top-right badge offset");
   assert.equal(css.includes(".super-jump .sj-badge { background: Highlight;"), false, label + ": forced-colors does not re-add solid badge fill");
+  const sjDeltaMatch = css.match(/\.super-jump \.sj-badge \.sj-delta\s*\{[\s\S]*?\n\}/);
+  assert.ok(sjDeltaMatch, label + ": defines .super-jump .sj-badge .sj-delta");
+  assert.equal(sjDeltaMatch[0].includes("color: var(--fg-3);"), true, label + ": .sj-delta uses muted --fg-3 color");
 }
 
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
   assert.ok(js.includes("if (_parkedSuperRows.length && !opts.fromNotebook) flushParkedSuperRows();"), label + ": Cut 3 preserves parked rows across notebook sidebar collapse");
   assert.ok(js.includes("if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition && !thPopList?._nbAnims) scheduleNotebookScrollEdge();"), label + ": Cut 5 silences npScrollRO during notebook transitions");
   assert.ok(js.includes("function syncSuperJumpWorkingClearance("), label + ": Cut 7 syncs #super-working.is-jump-clear");
-  assert.ok(js.includes("const isPill = isUnreadReturn || isStage1 || isDeferredPill || isLatestUnreadPill;"), label + ": Cut 7 unifies badgeMode=1 into inline pill");
+  assert.ok(js.includes("const isPill = isUnreadReturn || isStage1 || isDeferredOnly || isLatestUnreadPill;"), label + ": Cut 7 unifies badgeMode=1 into inline pill");
+  assert.ok(js.includes("const hasLiveDelta = hasDeferredNew && unreadCount > deferredCount && !!compactCount && !!deferredCompact;"), label + ": Cut 7 computes Scenario C delta without double counting");
   assert.ok(js.includes("if (badgeMode === 1 || badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {"), label + ": Cut 7 renders badgeMode=1 via unified .sj-n inline slot");
   const resizeBlock = js.slice(js.indexOf("const applyResizeFrame = (e) => {"), js.indexOf("_drawerGlideCleanup = (snap) => {"));
   assert.ok(resizeBlock.length > 0 && !resizeBlock.includes("drawerScroller.scrollHeight"), label + ": Cut 4 removes per-frame drawerScroller.scrollHeight forced reflow");
@@ -436,6 +440,9 @@ const expose = [
   "    setView: (v) => { view = v; },",
   "    setSup: (s) => { sup = normSup(s); },",
   "    setUnreadAnchorApplied: (v) => { unreadAnchorApplied = !!v; },",
+  "    setReadCursorId: (id) => { readCursorId = id; },",
+  "    setCollieDeferredNewCount: (n) => { collieDeferredNewCount = n; },",
+  "    getCollieDeferredNewCount: () => collieDeferredNewCount,",
   "    setSideCollapsed: (c, o) => setSideCollapsed(c, o),",
   "    setSidePanePref: (p) => { sidePanePref = p; },",
   "    syncNotebookVisibility: (o) => syncNotebookVisibility(o),",
@@ -554,7 +561,86 @@ T.setSup({
   assert.equal(superWorking.classList.contains("is-jump-clear"), false, "Cut 7: #super-working clears .is-jump-clear when #super-jump hides");
 }
 
-console.log("ALL_ANIM_6CUTS_SUPER_JUMP_OK");
+// ── Test G: .super-jump Scenarios A / B / C / D (zero mental math, no double counting, jump semantics) ──
+{
+  // Enable real child lookup for .sj-n / .sj-delta inside #super-jump-badge
+  superJumpBadge.querySelector = (sel) => {
+    if (sel === ".sj-n" || sel === ".sj-delta") {
+      const cls = sel.slice(1);
+      return superJumpBadge.children.find((c) => c.classList?.contains?.(cls)) || null;
+    }
+    return null;
+  };
+  const badgeText = () => superJumpBadge.children.map((c) => c.nodeType === 3 ? c.textContent : (c.children?.length ? c.children.map((g) => g.textContent).join("") : c.textContent)).join("");
+
+  superWorking.hidden = true;
+  // Scenario A: scrolled up, 0 unread, 0 deferred -> minimal circular button (badge hidden)
+  T.setReadCursorId("e36");
+  T.setCollieDeferredNewCount(0);
+  scroller.scrollTop = 1000;
+  T.ScrollController.setBottomStick(false);
+  T.updateSuperJump();
+  assert.equal(superJump.hidden, false, "Scenario A: visible when scrolled up");
+  assert.equal(superJump.classList.contains("stage-unread"), false, "Scenario A: stays circular (not pill)");
+  assert.equal(superJumpBadge.hidden, true, "Scenario A: badge hidden");
+
+  // Scenario B: 10 historical unreads (e27..e36), 0 deferred -> "10 未读"
+  T.setReadCursorId("e26");
+  T.setCollieDeferredNewCount(0);
+  scroller.scrollTop = 1000;
+  T.updateSuperJump();
+  assert.equal(superJump.dataset.stage, "unread-start", "Scenario B: stage is unread-start");
+  assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario B: uses pill style");
+  assert.equal(superJumpBadge.hidden, false, "Scenario B: badge visible");
+  assert.equal(badgeText(), "10 未读", "Scenario B: renders '10 未读'");
+  assert.equal(superJumpBadge.querySelector(".sj-delta"), null, "Scenario B: no .sj-delta when deferred is 0");
+
+  // Scenario C: 13 total unreads (e24..e36, already includes 3 newly arrived), liveNew=3 -> "13 未读 · +3"
+  T.setReadCursorId("e23");
+  T.setCollieDeferredNewCount(3);
+  scroller.scrollTop = 1000;
+  T.updateSuperJump();
+  assert.equal(superJump.dataset.stage, "unread-start", "Scenario C: stays on unread-start (not hijacked to latest)");
+  assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario C: uses neutral pill");
+  assert.equal(superJumpBadge.querySelector(".sj-n").textContent, "13", "Scenario C: totalUnread is 13 (NOT double-counted as 16)");
+  assert.equal(superJumpBadge.querySelector(".sj-delta").textContent, "· +3", "Scenario C: .sj-delta renders '· +3'");
+  assert.equal(badgeText(), "13 未读· +3", "Scenario C: inline pill text contains 13 未读 and · +3");
+
+  // Click in Scenario C -> jumps to FIRST unread (e24), NOT bottom!
+  const maxTopBefore = scroller.scrollHeight - scroller.clientHeight;
+  superJump.dispatchEvent({ type: "click" });
+  drainMotion(900);
+  assert.ok(scroller.scrollTop < maxTopBefore - 200, "Scenario C click: jumps to first unread, NOT bottom (scrollTop=" + scroller.scrollTop + ", maxTop=" + maxTopBefore + ")");
+  assert.equal(T.getCollieDeferredNewCount(), 0, "Scenario C click: clears deferred counter after ack");
+
+  // Scenario D: no historical unread, only 3 newly arrived (e34..e36, liveNew=3, totalUnread === liveNew) -> "3 新动态"
+  // Reset sticky/hiding state cleanly as if user arrived at bottom before scrolling away again
+  T.setReadCursorId("e36");
+  T.ScrollController.setBottomStick(true);
+  scroller.scrollTop = scroller.scrollHeight;
+  T.updateSuperJump({ dist: 0 });
+  T.ScrollController.setBottomStick(false);
+  T.setReadCursorId("e33");
+  T.setCollieDeferredNewCount(3);
+  scroller.scrollTop = 1000;
+  T.updateSuperJump();
+  assert.equal(superJump.dataset.stage, "latest", "Scenario D: stage is latest (falls out of unread-start)");
+  assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario D: uses pill style");
+  assert.equal(superJumpBadge.querySelector(".sj-delta"), null, "Scenario D: no .sj-delta when totalUnread <= liveNew");
+  assert.equal(badgeText(), "3 新动态", "Scenario D: renders pure new pill '3 新动态'");
+
+  // Click in Scenario D -> jumps directly to bottom!
+  superJump.dispatchEvent({ type: "click" });
+  Promise.resolve().then(async () => {
+    for (let i = 0; i < 6; i++) {
+      await Promise.resolve();
+      drainMotion(300);
+    }
+    const maxTopAfterD = scroller.scrollHeight - scroller.clientHeight;
+    assert.ok(maxTopAfterD - scroller.scrollTop <= 4, "Scenario D click: jumps directly to bottom (dist=" + (maxTopAfterD - scroller.scrollTop) + ")");
+    console.log("ALL_ANIM_6CUTS_SUPER_JUMP_OK");
+  });
+}
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)

@@ -566,6 +566,7 @@
     });
     $("#super-jump")?.addEventListener("click", async () => {
       if (!sc) return;
+      const wasLatestDeferred = !anchorWin && collieDeferredNewCount > 0 && $("#super-jump")?.dataset?.stage === "latest";
       clearCollieDeferredNew();
       clearCollieInlineFocusHold();
       if (isMainInlineFocused()) {
@@ -744,7 +745,7 @@
 
       const box = $("#super-thread");
       const target = computeUnreadJumpTarget(sc, box);
-      if (target?.isStage1) {
+      if (!wasLatestDeferred && target?.isStage1) {
         ScrollController.releaseBottomStick();
         superJumpHiding = true;
         updateSuperJump();

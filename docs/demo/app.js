@@ -22271,19 +22271,22 @@
       if (target && (!target.fitsAtBottom || unreadBelowFold)) threshold = AT_BOTTOM_PX;
     }
     const show = isUnreadReturn || isJumpReturn || hasDeferredNew || (view === "collie" && !pendingOpen && !superJumpHiding && (!!anchorWin || dist > threshold));
-    const stage = isUnreadReturn ? "unread-return" : isJumpReturn ? "jump-return" : (show && !anchorWin && target?.isStage1 ? "unread-start" : "latest");
-    const isStage1 = stage === "unread-start";
-    const isDeferredPill = hasDeferredNew && !isUnreadReturn && !isJumpReturn && !isStage1;
     const compactCount = unreadCount > 99 ? "99+" : unreadCount > 0 ? String(unreadCount) : "";
     const deferredCompact = deferredCount > 99 ? "99+" : deferredCount > 0 ? String(deferredCount) : "";
-    const isLatestUnreadPill = show && !isUnreadReturn && !isJumpReturn && !isStage1 && !isDeferredPill
-      && unreadCount > 0 && (!!anchorWin || unreadBelowFold) && !!compactCount;
-    const isPill = isUnreadReturn || isStage1 || isDeferredPill || isLatestUnreadPill;
+    const hasLiveDelta = hasDeferredNew && unreadCount > deferredCount && !!compactCount && !!deferredCompact;
+    const isDeferredOnly = hasDeferredNew && !isUnreadReturn && !isJumpReturn && !hasLiveDelta;
+    const stage = isUnreadReturn ? "unread-return"
+      : isJumpReturn ? "jump-return"
+      : (show && !anchorWin && !isDeferredOnly && target?.isStage1 ? "unread-start" : "latest");
+    const isStage1 = stage === "unread-start";
+    const isLatestUnreadPill = show && !isUnreadReturn && !isJumpReturn && !isStage1 && !isDeferredOnly
+      && unreadCount > 0 && (!!anchorWin || unreadBelowFold || hasLiveDelta) && !!compactCount;
+    const isPill = isUnreadReturn || isStage1 || isDeferredOnly || isLatestUnreadPill;
     const badgeMode = isUnreadReturn && compactCount ? 3
       : isJumpReturn ? 4
       : isStage1 && compactCount ? 2
-      : isDeferredPill && unreadCount > 0 && compactCount ? 2
-      : isDeferredPill && deferredCompact ? 5
+      : hasLiveDelta ? 2
+      : isDeferredOnly && deferredCompact ? 5
       : isLatestUnreadPill ? 1 : 0;
     const visibleNow = !btn.hidden && !btn.hasAttribute?.("data-closing");
     const unreadRet = isUnreadReturn ? resolveSkippedUnreadTarget(sc, skippedUnreadReturn, uInfo) : null;
@@ -22293,8 +22296,8 @@
       : unreadRet.wantTop > sc.scrollTop + 1 ? "down"
       : unreadRet.wantTop < sc.scrollTop - 1 ? "up"
       : (elPosDir(sc, unreadRet.el) || "up");
-    const notifyCount = isDeferredPill && unreadCount <= 0 ? deferredCount : unreadCount;
-    const uiKey = `${show ? 1 : 0}|${stage}|${badgeMode}|${unreadCount}|${hasDeferredNew ? deferredCount : 0}|${anchorWin ? 1 : 0}|${retDir}|${curLang()}`;
+    const notifyCount = isDeferredOnly ? deferredCount : unreadCount;
+    const uiKey = `${show ? 1 : 0}|${stage}|${badgeMode}|${unreadCount}|${hasDeferredNew ? deferredCount : 0}|${hasLiveDelta ? 1 : 0}|${anchorWin ? 1 : 0}|${retDir}|${curLang()}`;
     if (uiKey === _lastJumpUiKey && visibleNow === show) {
       syncSuperJumpWorkingClearance(btn, sc, { dist });
       return;
@@ -22304,15 +22307,22 @@
     _prevJumpShow = show;
     _prevJumpUnread = show ? notifyCount : 0;
     btn.dataset.stage = stage;
+    const showDelta = hasLiveDelta && (badgeMode === 2 || badgeMode === 3);
     const ariaText = isUnreadReturn
-      ? tx("collie.jumpBackUnread", "回到未读（{n} 条）", { n: unreadCount })
+      ? (showDelta
+        ? `${tx("collie.jumpBackUnread", "回到未读（{n} 条）", { n: unreadCount })} · +${deferredCount}`
+        : tx("collie.jumpBackUnread", "回到未读（{n} 条）", { n: unreadCount }))
       : isJumpReturn
         ? tx("collie.jumpReturnOrigin", "回到刚才位置")
         : isStage1
-          ? tx("collie.jumpUnreadStart", "跳到未读开头，{n} 条未读", { n: unreadCount })
-          : unreadCount > 0
-            ? tx("collie.jumpLatestUnread", "跳到最新，余 {n} 条未读", { n: unreadCount })
-            : isDeferredPill
+          ? (showDelta
+            ? `${tx("collie.jumpUnreadStart", "跳到未读开头，{n} 条未读", { n: unreadCount })} · +${deferredCount}`
+            : tx("collie.jumpUnreadStart", "跳到未读开头，{n} 条未读", { n: unreadCount }))
+          : unreadCount > 0 && !isDeferredOnly
+            ? (showDelta
+              ? `${tx("collie.jumpLatestUnread", "跳到最新，余 {n} 条未读", { n: unreadCount })} · +${deferredCount}`
+              : tx("collie.jumpLatestUnread", "跳到最新，余 {n} 条未读", { n: unreadCount }))
+            : isDeferredOnly
               ? tx("collie.jumpNewActivity", "跳到最新，有 {n} 条新动态", { n: deferredCount })
               : tx("collie.jumpLatest", "跳到最新");
     const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip") : ariaText;
@@ -22324,22 +22334,32 @@
           : ["", badgeMode === 5 ? tx("collie.newPillSuffix", " 新动态") : tx("collie.unreadPillSuffix", " 未读")];
         const prefix = parts[0] || "", suffix = badgeMode === 3 ? parts.slice(1).join("{n}") : parts[1];
         const pillCount = badgeMode === 5 ? deferredCompact : compactCount;
-        const wantKey = `${badgeMode}:${curLang()}`;
+        const deltaText = showDelta ? `· +${deferredCompact}` : "";
+        const wantKey = `${badgeMode}:${showDelta ? 1 : 0}:${curLang()}`;
         if (typeof document?.createElement === "function" && typeof document?.createTextNode === "function" && typeof badgeEl.replaceChildren === "function") {
           let numEl = badgeEl.dataset?.badgeKey === wantKey ? badgeEl.querySelector?.(".sj-n") : null;
-          if (!numEl) {
+          let deltaEl = showDelta && badgeEl.dataset?.badgeKey === wantKey ? badgeEl.querySelector?.(".sj-delta") : null;
+          if (!numEl || (showDelta && !deltaEl)) {
             rollCounterSlot(badgeEl, "", false);
             numEl = document.createElement("span");
             numEl.className = "sj-n";
             const nodes = prefix ? [document.createTextNode(prefix), numEl] : [numEl];
             if (suffix) nodes.push(document.createTextNode(suffix));
+            if (showDelta) {
+              deltaEl = document.createElement("span");
+              deltaEl.className = "sj-delta";
+              deltaEl.textContent = deltaText;
+              nodes.push(deltaEl);
+            }
             badgeEl.replaceChildren(...nodes);
             if (badgeEl.dataset) badgeEl.dataset.badgeKey = wantKey;
+          } else if (showDelta && deltaEl && deltaEl.textContent !== deltaText) {
+            deltaEl.textContent = deltaText;
           }
           rollCounterSlot(numEl, pillCount, unreadIncreased);
         } else {
-          const nextText = `${prefix}${pillCount}${suffix}`;
-          const nextHtml = `${esc(prefix)}<span class="sj-n">${pillCount}</span>${esc(suffix)}`;
+          const nextText = `${prefix}${pillCount}${suffix}${showDelta ? " " + deltaText : ""}`;
+          const nextHtml = `${esc(prefix)}<span class="sj-n">${pillCount}</span>${esc(suffix)}${showDelta ? `<span class="sj-delta">${deltaText}</span>` : ""}`;
           if (badgeEl.textContent !== nextText || badgeEl.innerHTML !== nextHtml) {
             badgeEl.textContent = nextText;
             badgeEl.innerHTML = nextHtml;
@@ -33420,6 +33440,7 @@
     });
     $("#super-jump")?.addEventListener("click", async () => {
       if (!sc) return;
+      const wasLatestDeferred = !anchorWin && collieDeferredNewCount > 0 && $("#super-jump")?.dataset?.stage === "latest";
       clearCollieDeferredNew();
       clearCollieInlineFocusHold();
       if (isMainInlineFocused()) {
@@ -33598,7 +33619,7 @@
 
       const box = $("#super-thread");
       const target = computeUnreadJumpTarget(sc, box);
-      if (target?.isStage1) {
+      if (!wasLatestDeferred && target?.isStage1) {
         ScrollController.releaseBottomStick();
         superJumpHiding = true;
         updateSuperJump();
