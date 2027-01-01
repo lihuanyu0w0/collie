@@ -845,6 +845,7 @@
   }
   const narrowScreen = matchMedia("(max-width: 760px)");
   narrowScreen.addEventListener?.("change", () => {
+    if (typeof refreshViewportSnap === "function") refreshViewportSnap();
     if (view !== "collie") return;
     const sc = viewScroller("collie");
     const nearBot = isCollieNearBottom(sc);
@@ -899,6 +900,10 @@
       if (wasComposerFocused) {
         focusInlineDecisionInput(id, { inDrawer: false });
       }
+    } else {
+      const keepSnap = !nearBot ? captureColliePos(sc) : null;
+      if (keepSnap) keepSnap.atBottom = false;
+      renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
     }
   });
   function fitTerm() {

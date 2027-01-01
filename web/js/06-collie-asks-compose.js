@@ -1724,12 +1724,15 @@
         || scope?.querySelector?.(`.re-btn[data-re="${CSS.escape(id)}"]`))?.focus?.({ preventScroll: true });
     }
   }
-  // The latest bottom-most visible row sits right above the main composer: an
-  // extra in-place input there would stack two inputs, so it keeps the
-  // composer quote flow instead.
+  // The latest bottom-most visible row in the current view sits right above the
+  // main composer: selection quotes there keep the bottom composer quote flow
+  // instead of stacking a second input directly above it.
   function isBottomMostFeedEntry(id) {
     if (!id) return false;
-    const list = liveChatEntries();
+    const list = activeThreadRoot
+      ? (Array.isArray(_lastRenderedSuperEntries) ? _lastRenderedSuperEntries : [])
+      : chatEntries();
+    if (!activeThreadRoot && anchorWin?.hasNewer) return false;
     const adjacent = computeAdjacentInPlaceKeys(list);
     for (let i = list.length - 1; i >= 0; i--) {
       const x = list[i];
@@ -1746,15 +1749,16 @@
     if (!btn?.closest?.("#super-thread")) return false;
     if (btn.closest?.(".msg.assistant")?.querySelector?.(":scope > .decision-wrap")) return false;
     if (openInlineDecisionId === e.id) return true;
-    // A stale row whose entry already slid out of the rendered window cannot
-    // host an input after the next render: keep the composer quote flow.
-    if (!chatEntries().some((x) => x?.id === e.id)) return false;
-    return !isBottomMostFeedEntry(e.id);
+    // A stale row whose entry already slid out of the active view cannot host
+    // an input after the next render: keep the composer quote flow.
+    const activeList = activeThreadRoot ? (_lastRenderedSuperEntries || allKnownEntries()) : chatEntries();
+    return activeList.some((x) => x?.id === e.id);
   }
   function canOpenInlineQuoteComment(e) {
     if (narrow()) return false;
     if (!e?.id || (e.role !== "collie" && e.role !== "user")) return false;
-    if (!chatEntries().some((x) => x?.id === e.id)) return false;
+    const activeList = activeThreadRoot ? (_lastRenderedSuperEntries || allKnownEntries()) : chatEntries();
+    if (!activeList.some((x) => x?.id === e.id)) return false;
     return !isBottomMostFeedEntry(e.id);
   }
   function openInlineQuoteComment(entry, excerpt, opts = {}) {

@@ -409,6 +409,7 @@
   function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFilterKey = "" }) {
     return [
       curLang(),
+      narrow() ? 1 : 0,
       isEmptyChat ? "E" : "L",
       topicFilterKey,
       entriesFingerprint(allEntries),
@@ -1692,13 +1693,13 @@
     const hasGroundingInActs = hasGrounding && !groundingInMeta;
     const groundingMetaSig = groundingInMeta ? groundingSig : "";
     const msgSig = `c|${curLang()}|${e.id || ""}|${at}|${srcSig}|${artifactsSig}|${e.text || ""}`;
+    const cmtNarrow = narrow();
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtAllowed = !!e.id && (!isPendingDec || !!cmtQuote);
-    const cmtOpen = cmtAllowed && !narrow() && openInlineDecisionId === e.id;
+    const cmtOpen = cmtAllowed && !cmtNarrow && openInlineDecisionId === e.id;
     const cmtHasDraft = cmtAllowed && !cmtOpen && !!(getInlineDraft(e.id).trim() || getInlineFiles(e.id).length);
     const cmt = cmtAllowed ? { open: cmtOpen, hasDraft: cmtHasDraft } : null;
-    const cmtBottomMost = cmtAllowed && !cmtOpen && typeof isBottomMostFeedEntry === "function" && isBottomMostFeedEntry(e.id);
-    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtBottomMost ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
+    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtNarrow ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
     const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|rw:${reportWorkersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, (topicCont || topicPill || hideTopicTitle) ? { topicCont, topicPill, hideTopicTitle } : null);

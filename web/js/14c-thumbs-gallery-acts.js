@@ -1093,11 +1093,9 @@
   const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   // Clean integer-grid bent reply arrow line icon for quote-reply actions (↩ style).
   const ICON_REPLY = `<svg class="ic-reply" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
-  const canUseCommentIcon = (id, cmt, isMine = false) => {
+  const canUseCommentIcon = (_id, cmt, isMine = false) => {
     if (isMine || !cmt) return false;
     if (typeof narrow === "function" && narrow()) return false;
-    if (cmt.open) return true;
-    if (typeof isBottomMostFeedEntry === "function" && id && isBottomMostFeedEntry(id)) return false;
     return true;
   };
   const commentActBtn = (id, cmt = null, isMine = false) => {
