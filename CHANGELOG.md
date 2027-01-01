@@ -19,11 +19,11 @@ All notable changes to Collie are documented in this file. Each release includes
 - **Unified Top-Right Notebook, Orthogonal `topic`/`re`/`resolve_opt` & UI Polish (`web/*`, `internal/collie/{superapi_chat.go,db_state_load.go,smart_pending.go,store.go,superapi_state.go}`, `docs/demo/`)**:
   - Unified Notebook across desktop and mid-width viewports into a floating frosted top-right dropdown card (removing legacy drawer/chevron chrome) and centered ultrawide Notebook/content geometry.
   - Decoupled ordinary quote-replies from `--opt`/`--check` pending card settlement (`POST /api/super/say` explicit `resolve_opt`), preserved plain-quoted cold pending cards across SQLite reloads past the 600-entry window, and kept unreplied `--suggest` pills intact when plain same-topic replies follow.
-  - Refined `.super-jump` unread + live-new delta pill in neutral Liquid Glass with single-point `--ok` accent, preserved unread state and scoped external arrival diffs across view switches, aligned Today untagged bucket roots/topics with `buildTopicGroups` and converged client read cursors so single-turn and cross-branch Today items reliably clear unread on click, unified desktop/mobile/pending Collie action icons to the comment bubble, upgraded topbar drag reorder to an inset bar with live GPU sibling parting, preserved flex-column layout across popover/sheet exit transitions, exposed `Worker.last_active_at` and live `AgentView.todo` in the worker drawer (canceling stale Frame-0 mounts), showed live worker state on `report_workers` chips, stripped inline status badges in single-line previews, and surfaced built-in IM channels in Preferences plus one-click Feishu sidebar AppLink copy in Settings.
+  - Refined `.super-jump` unread + live-new delta pill in neutral Liquid Glass with single-point `--ok` accent, preserved unread state and scoped external arrival diffs across view switches, aligned Today untagged bucket roots/topics with `buildTopicGroups` and converged client read cursors so single-turn and cross-branch Today items reliably clear unread on click, unified desktop/mobile/pending Collie action icons to the comment bubble, upgraded topbar drag reorder to an inset bar with live GPU sibling parting, preserved flex-column layout across popover/sheet exit transitions, fixed bitmap avatar frame seams in messages and sidebar (PR `#82` by `@lanthree`), fixed collapsed subscription quota sheet body on iPhone Safari (PR `#83` by `@lanthree`), exposed `Worker.last_active_at` and live `AgentView.todo` in the worker drawer (canceling stale Frame-0 mounts), showed live worker state on `report_workers` chips, stripped inline status badges in single-line previews, and surfaced built-in IM channels in Preferences plus one-click Feishu sidebar AppLink copy in Settings.
 - **SQLite Lock Decoupling, Revision HTTP Cache & Engine Harness Resilience (`internal/collie/*`, `web/js/*`)**:
   - Decoupled `seenPanes`, `PeerManager.touchPeerLastOK`, `MarkChatReadWithOptions`, `ReactEntry`, and off-window entry/approval writes from `Super.mu` via coalesced async writers with shutdown draining, routed hot read-only queries to the WAL `roDB` pool, and guarded concurrent in-place `ReactEntry` merges.
   - Added revision-keyed JSON + strong `ETag` (`304 Not Modified`) HTTP caching for `/api/super/today` and `/api/super/topics` (`?live=1`), visible-window topic-switch mounting with idle materialization and parked worker drawer turns, deferred cold-boot Today prefetch past first paint, and inline favicon data URI.
-  - Prevented timeout/deadline time-budget phrases from falsely triggering billing/quota 402 exhaustion; clamped thinking effort to target model/plugin capabilities across cold fallbacks and manual switches with empty-probe guards; extended watchdog quiet thresholds (`2.5x`, `30m -> 60m`) for `xhigh`/`max` reasoning and ACP workers and relaxed `--oneshot` warm grace to `5m` under normal memory; isolated reused ACP `tool_call_id` reentry across turns and added `serial_turn` hints on queued ACP sends; caught unprefixed sensitive-content refusal banners; and hardened slow-init TUI readiness gates, swallowed-Enter ACK self-healing, split delivery circuit breakers, and transactional cold-fallback router switches.
+  - Prevented timeout/deadline time-budget phrases from falsely triggering billing/quota 402 exhaustion; clamped thinking effort to target model/plugin capabilities across cold fallbacks and manual switches with empty-probe guards; guarded active Antigravity queued follow-up screens against false `done` settlement and premature GC hibernation (PR `#80` by `@DzAvril`); extended watchdog quiet thresholds (`2.5x`, `30m -> 60m`) for `xhigh`/`max` reasoning and ACP workers and relaxed `--oneshot` warm grace to `5m` under normal memory; isolated reused ACP `tool_call_id` reentry across turns and added `serial_turn` hints on queued ACP sends; caught unprefixed sensitive-content refusal banners; and hardened slow-init TUI readiness gates, swallowed-Enter ACK self-healing, split delivery circuit breakers, and transactional cold-fallback router switches.
 - **Full-Stack Modularization & Visual Documentation Refresh (`internal/collie/*`, `web/{css,js,bundle.go}`, `docs/`, `README*.md`)**:
   - Split remaining large backend files (`cli.go`, `db.go`, `quota.go`, `memory.go`, `dream.go`, `server.go`, `worker_error.go`, `acp_bridge.go`, `peer_circles.go`) into cohesive `<900`-line domain files, and split the top 4 CSS stylesheets (17 modules) and top 5 JS files (25 modules) with verified 0-byte-diff assembled bundles.
   - Refreshed the project site (`docs/index.html`), inline bilingual architecture SVGs, `docs/llms.txt`, bilingual READMEs, Liquid Glass screenshots, and `docs/demo/` with default Collie branding and monochrome icon.
@@ -47,13 +47,19 @@ All notable changes to Collie are documented in this file. Each release includes
   - Serves revision-keyed strong `ETag` headers and fast `304 Not Modified` responses on matching `If-None-Match` headers (including multi-line headers and `?live=1`).
 - **Breaking changes**: None.
 
+### Community Contributors
+
+Thanks to everyone who contributed PRs to `v0.5.5`:
+- `@DzAvril` — PR `#80`
+- `@lanthree` — PR `#82`, `#83`
+
 ### 中文更新说明
 
 - **统一外发 DLP 安全总线、云中继策略开关与飞书审批/双 AI 防环护栏**：在所有内置 IM 回复/卡片更新、GitForge 评论、Webhook 与好狗友外发路径统一接入高置信敏感凭据外发拦截（DLP）并支持明文脱敏审计；彻底关闭 Telegram/微信跨通道裸数字盲批，建立发出留痕同步防竞态校验与 `--approval-action` 仅卡片触发约束；飞书默认启用 6 位一次性配对码并新增独立复制交互，支持 `COLLIE_LOCAL_ONLY=1` 与 `COLLIE_DISABLED_INTEGRATIONS` 策略收口及云中继中性提示；飞书新增可选审批人隔离（`approver_open_ids`）与双 AI 连续自动回复熔断（`require_mention_open_ids` / `max_consecutive_auto_replies`）。
 - **无框 `compare` 方案对照卡片（联动 `--opt`）与原生双图对比灯箱**：新增 ```` ```compare ```` 围栏语法渲染 2–3 套方案对照卡并与 `--opt` 拍板按钮编号联动（兼容飞书降级卡片与搜索摘要清理）；多图画廊与全屏灯箱新增原生「单图 / 滑块 / 并排」双图对比模式，修复灯箱全视口居中无裁切，并补齐响应式内联 SVG 与 2x PNG 复制。
-- **顶栏浮层小本本、正交引用/拍板语义与交互细节打磨**：统一桌面与中等宽度视口小本本为右上磨砂浮层并修复超宽屏居中；将普通引用评论与 `--opt`/`--check` 拍板结单解耦（`resolve_opt`），保障冷窗口待拍板卡片跨 SQLite 重启不丢失；统一 `.super-jump` 未读与实时新增药丸、全端评论气泡图标、顶栏拖拽插入线与弹窗退场防塌陷，补齐子任务抽屉 `last_active_at` 与实时 todo 复用及飞书侧边栏一键复制 AppLink。
+- **顶栏浮层小本本、正交引用/拍板语义与交互细节打磨**：统一桌面与中等宽度视口小本本为右上磨砂浮层并修复超宽屏居中；将普通引用评论与 `--opt`/`--check` 拍板结单解耦（`resolve_opt`），保障冷窗口待拍板卡片跨 SQLite 重启不丢失；统一 `.super-jump` 未读与实时新增药丸、全端评论气泡图标、顶栏拖拽插入线与弹窗退场防塌陷，修复消息与侧边栏位图头像边框接缝（PR `#82`）及 iPhone Safari 订阅配额弹窗内容折叠问题（PR `#83`），补齐子任务抽屉 `last_active_at` 与实时 todo 复用及飞书侧边栏一键复制 AppLink。
 - **「今日」视图未读消解修复**：对齐无标签条目的会话根 ID/话题归属并收敛前端本地已读游标刷新，修复「今日」视图下部分单轮或跨分支条目点击后未读状态不消除的问题。
-- **SQLite 锁解耦、修订版 HTTP 缓存与引擎调度韧性**：将高频状态/已读/好狗友写盘与 `Super.mu` 解耦并隔离只读热点至 WAL `roDB` 池；为 `/api/super/today` 与 `/api/super/topics` 增加修订版 ETag `304` 缓存，话题切换改为首屏可见窗口挂载+空闲渐进补全并延后冷启动今日预热；消除 `time budget` 超时误判配额耗尽，按目标模型/插件能力收敛冷切换思考强度，调优长思考/ACP 看门狗静默阈值与 `--oneshot` 5 分钟保活，加固慢启动 TUI 就绪护栏、吞回车自愈与投递熔断机制。
+- **SQLite 锁解耦、修订版 HTTP 缓存与引擎调度韧性**：将高频状态/已读/好狗友写盘与 `Super.mu` 解耦并隔离只读热点至 WAL `roDB` 池；为 `/api/super/today` 与 `/api/super/topics` 增加修订版 ETag `304` 缓存，话题切换改为首屏可见窗口挂载+空闲渐进补全并延后冷启动今日预热；消除 `time budget` 超时误判配额耗尽，按目标模型/插件能力收敛冷切换思考强度，防止 Antigravity 排队追问态被误判为已完成或提前休眠（PR `#80`），调优长思考/ACP 看门狗静默阈值与 `--oneshot` 5 分钟保活，加固慢启动 TUI 就绪护栏、吞回车自愈与投递熔断机制。
 - **前后端全栈模块化拆分与官网/文档焕新**：将后端剩余核心大文件（CLI/DB/配额/记忆/做梦/服务/错误/ACP/群发）与前端前 4 个 CSS / 前 5 个 JS 大文件全部拆分为内聚子模块（前端打包 0 字节差异），并同步焕新官网、双语架构 SVG、双语 README 与静态 Demo。
 
 ---
@@ -95,6 +101,12 @@ All notable changes to Collie are documented in this file. Each release includes
   - Adds `collie backup [--out PATH] [--include-secrets] [--dir DIR] [--json]` and `collie restore <archive> [--dry-run] [--force] [--adopt] [--socket PATH] [--dir DIR] [--json]`.
   - `POST /api/super/peers/migrate` and `collie peer migrate` accept optional `dry_run: bool` (`--dry-run`), returning preview fields `dry_run`, `would_push`, `would_queue_outbox` and per-peer statuses `"would_push"` / `"would_queue_outbox"` without sending network requests.
 - **Breaking changes**: None.
+
+### Community Contributors
+
+Thanks to everyone who contributed PRs to `v0.5.5`:
+- `@DzAvril` — PR `#80`
+- `@lanthree` — PR `#82`, `#83`
 
 ### 中文更新说明
 
