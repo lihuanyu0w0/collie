@@ -399,12 +399,18 @@ const bt4 = bt.repeat(4);
 func TestCompareReplyHelpAndPlainTextDegradation(t *testing.T) {
 	t.Parallel()
 
-	// 1. collie reply --help documents concise compare syntax without bloating router system prompt
+	// 1. collie reply --help holds full compare syntax; routerDoc keeps only a minimal inline skeleton
 	if !strings.Contains(replyUsageText, "compare (") {
 		t.Fatalf("replyUsageText must document compare syntax concisely:\n%s", replyUsageText)
 	}
-	if strings.Contains(routerDoc, "compare (") {
-		t.Fatalf("router system prompt must NOT be bloated with compare syntax")
+	const wantCompareSkeleton = "`compare` (`Dim|A*[::Sub]|B`, 2-3 `--opt` trade-offs)"
+	if !strings.Contains(routerDoc, wantCompareSkeleton) {
+		t.Fatalf("router system prompt must include minimal compare skeleton %q", wantCompareSkeleton)
+	}
+	for _, verbose := range []string{"Plan1*[::Sub]|Plan2[|Plan3]", "Dim|Val[::Note]", "links 1-3 --opt"} {
+		if strings.Contains(routerDoc, verbose) {
+			t.Fatalf("router system prompt must keep full compare reference %q in reply --help", verbose)
+		}
 	}
 
 	// 2. Feishu card sanitizer degrades ```compare cleanly into structured bullets

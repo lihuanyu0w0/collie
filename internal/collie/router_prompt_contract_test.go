@@ -11,12 +11,12 @@ import (
 	"testing"
 )
 
-// routerPromptMaxBytes is the hard total size ceiling (5.5 KiB) for default
-// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.6875 KiB) bounds the
+// routerPromptMaxBytes is the hard total size ceiling (5.5625 KiB) for default
+// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.75 KiB) bounds the
 // realistic long-path/long-model configuration with full worker defaults.
 const (
-	routerPromptMaxBytes     = 5632
-	routerPromptLongMaxBytes = 5824
+	routerPromptMaxBytes     = 5696
+	routerPromptLongMaxBytes = 5888
 )
 
 // routerPromptMaxSymPerKB enforces clear natural prose over dense telegraph
@@ -57,7 +57,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	inlineCodeRe := regexp.MustCompile("`[^`\n]+`")
 	quotedArgRe := regexp.MustCompile(`"[^"\n]+"`)
 
-	// 1. Default short-bin rendering: <= 5,632 B, < 15 sym/KB, zero `->`, zero nested parens.
+	// 1. Default short-bin rendering: <= 5,696 B, < 15 sym/KB, zero `->`, zero nested parens.
 	sp, _, _ := newPendingTestEnv(t)
 	sp.bin = "collie"
 	if err := sp.writeRouterFiles(); err != nil {
@@ -157,7 +157,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	}
 
 	// 2. Realistic long binary path + long model name + full defaults + AskPermissions + ReplyChars:
-	//    must ALSO stay strictly <= 5,824 B (5.6875 KiB) and < 15 sym/KB.
+	//    must ALSO stay strictly <= 5,888 B (5.75 KiB) and < 15 sym/KB.
 	sp.bin = "/data00/home/developer/.local/bin/collie"
 	sp.mu.Lock()
 	sp.st.Settings.AskPermissions = true
@@ -249,6 +249,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"one clear plain fact per metrics cell, using prose when fuller wording helps",
 		"short `[!ok|warn|danger|info:label]` tags",
 		"`steps` (`[x]/[~]/[!]/[ ] Title|Note`)",
+		"`compare` (`Dim|A*[::Sub]|B`, 2-3 `--opt` trade-offs)",
 		"`--file PATH`",
 		"`reply --help`",
 		// Memory layout & conservative archive contract
