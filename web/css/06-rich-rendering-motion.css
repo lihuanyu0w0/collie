@@ -3402,6 +3402,11 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
   stroke-linecap: round; stroke-linejoin: round;
 }
 .rv-ico svg[hidden] { display: none; }
+.rv-ico .ic-ok { display: none; stroke-width: 2.1; }
+.rv-ico[data-copied],
+.rv-ico[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); }
+.rv-ico[data-copied] .ic-copy { display: none; }
+.rv-ico[data-copied] .ic-ok { display: block; }
 
 @property --rv-fade-l {
   syntax: "<length>";
@@ -3569,6 +3574,7 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
   overflow-x: hidden;
 }
 .rv-svg-stage { contain: layout style; }
+.rv-svg .rv-svg-stage { overflow-x: hidden; }
 .rv-card.is-scrollable .rv-svg-stage { text-align: left; }
 .rv-svg-stage svg :is(circle, ellipse, rect, polygon, path, g),
 .lb-svg svg :is(circle, ellipse, rect, polygon, path, g) {
@@ -3588,8 +3594,7 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
   outline: 2px solid color-mix(in srgb, var(--fg) 28%, transparent);
   outline-offset: 2px;
 }
-.rv-mermaid-stage svg,
-.rv-svg-stage svg {
+.rv-mermaid-stage svg {
   display: block;
   width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-vb-w, 100%));
   max-width: none;
@@ -3599,19 +3604,24 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
   stroke-linecap: initial; stroke-linejoin: initial;
 }
 .rv-svg-stage svg {
-  width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-max-w, 100%));
+  display: block;
+  width: min(100%, var(--rv-max-w, 100%));
+  max-width: 100%;
+  height: auto;
   max-height: min(68dvh, 560px);
+  margin: 0 auto;
+  fill: initial; stroke: initial; stroke-width: initial;
+  stroke-linecap: initial; stroke-linejoin: initial;
 }
-.rv-card.is-scrollable .rv-mermaid-stage svg,
-.rv-card.is-scrollable .rv-svg-stage svg {
+.rv-card.is-scrollable .rv-mermaid-stage svg {
   margin: 0;
 }
 :root[data-theme="dark"] .rv-svg-stage.is-light-canvas {
-  background: #f4f4f2; color: #111111; padding: 12px 14px;
+  background: #f4f4f2; color: #111111; padding: 12px 14px; border-radius: 10px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .rv-svg-stage.is-light-canvas {
-    background: #f4f4f2; color: #111111; padding: 12px 14px;
+    background: #f4f4f2; color: #111111; padding: 12px 14px; border-radius: 10px;
   }
 }
 .rv-mermaid-skeleton, .rv-html-skeleton {

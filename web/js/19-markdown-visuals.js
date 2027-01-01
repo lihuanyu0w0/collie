@@ -775,6 +775,7 @@
   const RV_MERMAID_SCRIPT = "vendor/mermaid/mermaid.min.js";
   const ICON_RV_CODE = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
   const ICON_RV_VISUAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg>';
+  const ICON_RV_COPY_IMG = '<svg class="ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>';
   const ICON_RV_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>';
   const ICON_RV_DRAWER = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>';
   const ICON_RV_NEWWIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-9 9M17 13v4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4"/></svg>';
@@ -1058,12 +1059,16 @@
     }
     if (fenceTag === "mermaid" && raw.trim()) {
       const hash = richVisualHash("mermaid:" + raw);
-      return `<div class="rv-card rv-mermaid is-pending" data-rv-kind="mermaid" data-rv-hash="${hash}" data-rv-mode="diagram"><div class="rv-float-acts" role="toolbar" aria-label="${esc(tx("rv.mermaidOpsAria", "Mermaid 图表操作"))}"><button type="button" class="rv-ico" data-rv-toggle="source" aria-pressed="false" title="${esc(tx("rv.viewSource", "查看源码"))}" aria-label="${esc(tx("rv.mermaidSourceAria", "查看 Mermaid 源码"))}">${ICON_RV_CODE}</button><button type="button" class="rv-ico" data-rv-expand="mermaid" title="${esc(tx("rv.expandFull", "全屏放大"))}" aria-label="${esc(tx("rv.mermaidExpandAria", "全屏放大查看图表"))}" hidden>${ICON_RV_EXPAND}</button></div><div class="rv-stage rv-mermaid-stage" role="img" aria-label="${esc(tx("rv.mermaidChart", "Mermaid 图表"))}"><div class="rv-mermaid-skeleton" aria-hidden="true"><span>${esc(tx("rv.mermaidLoading", "渲染图表中…"))}</span></div></div><span class="rv-scroll-cue" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span><pre class="rv-source" hidden><code data-lang="mermaid">${esc(raw)}</code></pre></div>`;
+      const copyImgTitle = esc(tx("rv.copyImage", "复制图片"));
+      const copyImgAria = esc(tx("rv.copyImageAria", "复制为 PNG 图片"));
+      return `<div class="rv-card rv-mermaid is-pending" data-rv-kind="mermaid" data-rv-hash="${hash}" data-rv-mode="diagram"><div class="rv-float-acts" role="toolbar" aria-label="${esc(tx("rv.mermaidOpsAria", "Mermaid 图表操作"))}"><button type="button" class="rv-ico" data-rv-copy-img="mermaid" title="${copyImgTitle}" aria-label="${copyImgAria}" hidden>${ICON_RV_COPY_IMG}</button><button type="button" class="rv-ico" data-rv-toggle="source" aria-pressed="false" title="${esc(tx("rv.viewSource", "查看源码"))}" aria-label="${esc(tx("rv.mermaidSourceAria", "查看 Mermaid 源码"))}">${ICON_RV_CODE}</button><button type="button" class="rv-ico" data-rv-expand="mermaid" title="${esc(tx("rv.expandFull", "全屏放大"))}" aria-label="${esc(tx("rv.mermaidExpandAria", "全屏放大查看图表"))}" hidden>${ICON_RV_EXPAND}</button></div><div class="rv-stage rv-mermaid-stage" role="img" aria-label="${esc(tx("rv.mermaidChart", "Mermaid 图表"))}"><div class="rv-mermaid-skeleton" aria-hidden="true"><span>${esc(tx("rv.mermaidLoading", "渲染图表中…"))}</span></div></div><span class="rv-scroll-cue" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span><pre class="rv-source" hidden><code data-lang="mermaid">${esc(raw)}</code></pre></div>`;
     }
     if (fenceTag === "svg" && raw.trim()) {
       const hash = richVisualHash("svg:" + raw);
       const pauseLbl = esc(tx("rv.pauseMotion", "暂停动效"));
-      return `<div class="rv-card rv-svg is-pending" data-rv-kind="svg" data-rv-hash="${hash}" data-rv-mode="diagram"><div class="rv-float-acts" role="toolbar" aria-label="${esc(tx("rv.svgOpsAria", "SVG 图表操作"))}"><button type="button" class="rv-ico" data-rv-anim-toggle title="${pauseLbl}" aria-label="${pauseLbl}" hidden>${ICON_RV_PAUSE}${ICON_RV_PLAY}</button><button type="button" class="rv-ico" data-rv-toggle="source" aria-pressed="false" title="${esc(tx("rv.viewSource", "查看源码"))}" aria-label="${esc(tx("rv.svgSourceAria", "查看 SVG 源码"))}">${ICON_RV_CODE}</button><button type="button" class="rv-ico" data-rv-expand="svg" title="${esc(tx("rv.expandFull", "全屏放大"))}" aria-label="${esc(tx("rv.svgExpandAria", "全屏放大查看 SVG"))}" hidden>${ICON_RV_EXPAND}</button></div><div class="rv-stage rv-svg-stage" role="img" aria-label="${esc(tx("rv.svgChart", "SVG 图表"))}"><div class="rv-mermaid-skeleton" aria-hidden="true"><span>${esc(tx("rv.svgLoading", "渲染 SVG 中…"))}</span></div></div><span class="rv-scroll-cue" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span><pre class="rv-source" hidden><code data-lang="html">${highlightCode(raw, "html")}</code></pre></div>`;
+      const copyImgTitle = esc(tx("rv.copyImage", "复制图片"));
+      const copyImgAria = esc(tx("rv.copyImageAria", "复制为 PNG 图片"));
+      return `<div class="rv-card rv-svg is-pending" data-rv-kind="svg" data-rv-hash="${hash}" data-rv-mode="diagram"><div class="rv-float-acts" role="toolbar" aria-label="${esc(tx("rv.svgOpsAria", "SVG 图表操作"))}"><button type="button" class="rv-ico" data-rv-anim-toggle title="${pauseLbl}" aria-label="${pauseLbl}" hidden>${ICON_RV_PAUSE}${ICON_RV_PLAY}</button><button type="button" class="rv-ico" data-rv-copy-img="svg" title="${copyImgTitle}" aria-label="${copyImgAria}" hidden>${ICON_RV_COPY_IMG}</button><button type="button" class="rv-ico" data-rv-toggle="source" aria-pressed="false" title="${esc(tx("rv.viewSource", "查看源码"))}" aria-label="${esc(tx("rv.svgSourceAria", "查看 SVG 源码"))}">${ICON_RV_CODE}</button><button type="button" class="rv-ico" data-rv-expand="svg" title="${esc(tx("rv.expandFull", "全屏放大"))}" aria-label="${esc(tx("rv.svgExpandAria", "全屏放大查看 SVG"))}" hidden>${ICON_RV_EXPAND}</button></div><div class="rv-stage rv-svg-stage" role="img" aria-label="${esc(tx("rv.svgChart", "SVG 图表"))}"><div class="rv-mermaid-skeleton" aria-hidden="true"><span>${esc(tx("rv.svgLoading", "渲染 SVG 中…"))}</span></div></div><span class="rv-scroll-cue" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span><pre class="rv-source" hidden><code data-lang="html">${highlightCode(raw, "html")}</code></pre></div>`;
     }
     const htmlCard = parseHtmlCardInfo(info);
     if (htmlCard && raw.trim()) {
@@ -1532,6 +1537,282 @@
       return `<svg${attrs} style="${varsStyle}">`;
     });
   }
+  function resolveSvgExportSize(svgEl) {
+    let minX = 0, minY = 0, vbW = 0, vbH = 0, hasVb = false;
+    const vbAttr = String(svgEl?.getAttribute?.("viewBox") || "").trim();
+    if (vbAttr) {
+      const vb = vbAttr.split(/[\s,]+/).map(Number);
+      if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0) {
+        minX = vb[0]; minY = vb[1]; vbW = vb[2]; vbH = vb[3];
+        hasVb = true;
+      }
+    }
+    if (!vbW || !vbH) {
+      const dw = parseFloat(svgEl?.dataset?.rvNatW || svgEl?.getAttribute?.("width") || "");
+      const dh = parseFloat(svgEl?.dataset?.rvVbH || svgEl?.getAttribute?.("height") || "");
+      if (!vbW && Number.isFinite(dw) && dw > 0) vbW = dw;
+      if (!vbH && Number.isFinite(dh) && dh > 0) vbH = dh;
+    }
+    if ((!vbW || !vbH) && typeof svgEl?.getBoundingClientRect === "function") {
+      try {
+        const r = svgEl.getBoundingClientRect();
+        if (!vbW && r && r.width > 0) vbW = r.width;
+        if (!vbH && r && r.height > 0) vbH = r.height;
+      } catch {}
+    }
+    const width = vbW > 0 ? Math.ceil(vbW) : 0;
+    const height = vbH > 0 ? Math.ceil(vbH) : 0;
+    const viewBox = hasVb ? `${minX} ${minY} ${vbW} ${vbH}` : (width > 0 && height > 0 ? `0 0 ${width} ${height}` : "");
+    return { width, height, viewBox };
+  }
+  function isNonSecureClipboardContext() {
+    if (typeof window !== "undefined" && window.isSecureContext === false) return true;
+    if (typeof window !== "undefined" && window.isSecureContext === true) return false;
+    if (typeof location !== "undefined" && location.protocol === "http:") {
+      const host = String(location.hostname || "").toLowerCase();
+      if (host && host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]") return true;
+    }
+    return false;
+  }
+  function svgPngFilename(rawName) {
+    const baseName = String(rawName || "diagram").split(/[?#]/)[0].split("/").pop() || "diagram";
+    const stem = baseName.replace(/\.(?:svg|png|jpe?g|webp|gif|avif)$/i, "") || "diagram";
+    return stem + ".png";
+  }
+  function resolveSvgRasterBg(lightCanvas) {
+    const isDark = currentVisualTheme() === "dark";
+    if (lightCanvas) return "#ffffff";
+    try {
+      if (typeof getComputedStyle === "function" && document?.documentElement) {
+        const v = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+        if (v) return v;
+      }
+    } catch {}
+    return isDark ? "#111113" : "#ffffff";
+  }
+  function buildRasterizableSvgXml(svgEl, opts = {}) {
+    if (!svgEl) return "";
+    const clone = typeof svgEl.cloneNode === "function" ? svgEl.cloneNode(true) : null;
+    if (!clone) return "";
+    const dims = resolveSvgExportSize(svgEl);
+    const width = opts.width > 0 ? Math.round(opts.width) : (dims.width || 640);
+    const height = opts.height > 0 ? Math.round(opts.height) : (dims.height || 360);
+    const viewBox = opts.viewBox || dims.viewBox || `0 0 ${width} ${height}`;
+    clone.setAttribute?.("xmlns", SVG_NS);
+    if (viewBox) clone.setAttribute?.("viewBox", viewBox);
+    clone.setAttribute?.("width", String(width));
+    clone.setAttribute?.("height", String(height));
+    if (clone.style) {
+      for (const prop of ["width", "max-width", "height", "max-height", "margin", "transform", "display", "--rv-vb-w", "--rv-min-w", "--rv-max-w"]) {
+        clone.style.removeProperty?.(prop);
+      }
+      clone.style.width = "";
+      clone.style.maxWidth = "";
+      clone.style.height = "";
+      clone.style.maxHeight = "";
+      clone.style.margin = "";
+      clone.style.transform = "";
+      clone.style.display = "";
+    }
+    const isDark = currentVisualTheme() === "dark";
+    const rootInk = opts.lightCanvas ? "#111111" : (isDark ? "#ededeb" : "#111111");
+    let rawXml = "";
+    try {
+      if (typeof XMLSerializer === "function") rawXml = new XMLSerializer().serializeToString(clone);
+    } catch {}
+    if (!rawXml) rawXml = String(clone.outerHTML || "");
+    if (!rawXml) return "";
+    if (!/<svg\b[^>]*\bxmlns\s*=/i.test(rawXml)) {
+      rawXml = rawXml.replace(/<svg\b/i, `<svg xmlns="${SVG_NS}"`);
+    }
+    if (/\bxlink:/i.test(rawXml) && !/<svg\b[^>]*\bxmlns:xlink\s*=/i.test(rawXml)) {
+      rawXml = rawXml.replace(/<svg\b/i, `<svg xmlns:xlink="${XLINK_NS}"`);
+    }
+    let cs = null;
+    try {
+      if (typeof getComputedStyle === "function" && document?.documentElement) {
+        cs = getComputedStyle(document.documentElement);
+      }
+    } catch {}
+    const decls = [
+      `color:${rootInk}`,
+      `font-family:${COLLIE_FONT_SANS.replace(/"/g, "'")}`,
+    ];
+    if (/--collie-/i.test(rawXml)) {
+      for (const [k, lightDef, darkDef] of COLLIE_EXPORT_VARS) {
+        const live = cs?.getPropertyValue?.(k)?.trim() || "";
+        const val = (live || (isDark ? darkDef : lightDef)).replace(/"/g, "'");
+        decls.push(`${k}:${val}`);
+      }
+    }
+    if (/--(?:bg|fg|line)(?:-|\))/i.test(rawXml)) {
+      for (const [k, lightDef, darkDef] of [
+        ["--bg", "#ffffff", "#111113"],
+        ["--bg-2", "#f7f7f6", "#151518"],
+        ["--fg", "#111111", "#ededeb"],
+        ["--fg-2", "#55554f", "#a8a8a3"],
+        ["--fg-3", "#8e8e88", "#858580"],
+        ["--line", "#e9e9e6", "#26262b"],
+        ["--line-2", "#dcdcd8", "#34343b"],
+      ]) {
+        const live = cs?.getPropertyValue?.(k)?.trim() || "";
+        const val = (live || (isDark ? darkDef : lightDef)).replace(/"/g, "'");
+        decls.push(`${k}:${val}`);
+      }
+    }
+    const baseStyle = decls.join(";");
+    return rawXml.replace(/<svg\b([^>]*)>/i, (_, attrs) => {
+      if (/\bstyle\s*=\s*"([^"]*)"/i.test(attrs)) {
+        return `<svg${attrs.replace(/\bstyle\s*=\s*"([^"]*)"/i, (__, existing) => `style="${baseStyle};${existing}"`)}>`;
+      }
+      if (/\bstyle\s*=\s*'([^']*)'/i.test(attrs)) {
+        return `<svg${attrs.replace(/\bstyle\s*=\s*'([^']*)'/i, (__, existing) => `style="${baseStyle};${existing.replace(/"/g, "'")}"`)}>`;
+      }
+      return `<svg${attrs} style="${baseStyle}">`;
+    });
+  }
+  function loadRasterImage(src) {
+    return new Promise((resolve, reject) => {
+      if (typeof Image !== "function") { reject(new Error("Image unavailable")); return; }
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("image load failed"));
+      img.src = src;
+    });
+  }
+  function canvasToPngBlobAsync(canvas) {
+    return new Promise((resolve, reject) => {
+      if (!canvas || typeof canvas.toBlob !== "function") { reject(new Error("canvas.toBlob unavailable")); return; }
+      try {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("canvas PNG export failed"));
+        }, "image/png");
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+  async function rasterizeSvgToPngBlob(svgEl, opts = {}) {
+    if (!svgEl || typeof document?.createElement !== "function") {
+      throw new Error("SVG rasterize unavailable");
+    }
+    const dims = resolveSvgExportSize(svgEl);
+    const baseW = dims.width > 0 ? dims.width : 640;
+    const baseH = dims.height > 0 ? dims.height : 360;
+    const maxDim = 8192, maxPixels = 16777216;
+    let scale = Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 2;
+    if (baseW * scale > maxDim) scale = maxDim / baseW;
+    if (baseH * scale > maxDim) scale = Math.min(scale, maxDim / baseH);
+    if (baseW * baseH * scale * scale > maxPixels) {
+      scale = Math.min(scale, Math.sqrt(maxPixels / (baseW * baseH)));
+    }
+    scale = Math.max(0.5, scale);
+    const pxW = Math.max(1, Math.round(baseW * scale));
+    const pxH = Math.max(1, Math.round(baseH * scale));
+    const svgXml = buildRasterizableSvgXml(svgEl, {
+      width: pxW,
+      height: pxH,
+      viewBox: dims.viewBox || `0 0 ${baseW} ${baseH}`,
+      lightCanvas: !!opts.lightCanvas,
+    });
+    if (!svgXml) throw new Error("empty SVG XML");
+
+    let img = null;
+    const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml);
+    try {
+      img = await loadRasterImage(dataUrl);
+    } catch {
+      let blobUrl = "";
+      try {
+        blobUrl = URL.createObjectURL(new Blob([svgXml], { type: "image/svg+xml;charset=utf-8" }));
+        img = await loadRasterImage(blobUrl);
+      } finally {
+        if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch {} }
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = pxW;
+    canvas.height = pxH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas 2d unavailable");
+    ctx.fillStyle = opts.bgColor || resolveSvgRasterBg(!!opts.lightCanvas);
+    ctx.fillRect(0, 0, pxW, pxH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, pxW, pxH);
+    const blob = await canvasToPngBlobAsync(canvas);
+    return { blob, width: pxW, height: pxH, scale };
+  }
+  function deliverPngBlobWithFallback(renderPromise, opts = {}) {
+    const btn = opts.button || null;
+    const fileName = svgPngFilename(opts.filename || "diagram.png");
+    const blobPromise = renderPromise.then((res) => {
+      if (!res?.blob) throw new Error("png blob empty");
+      return res.blob;
+    });
+    const canWrite = !isNonSecureClipboardContext()
+      && typeof navigator !== "undefined"
+      && !!navigator.clipboard
+      && typeof navigator.clipboard.write === "function"
+      && typeof ClipboardItem !== "undefined";
+
+    const fallbackDownload = () => renderPromise.then((res) => {
+      if (!res?.blob) throw new Error("png blob empty");
+      triggerBlobDownload(res.blob, fileName);
+      if (btn) flashCopyButtonOk(btn, 1800);
+      toast(tx("rv.imgDownloaded", "已下载 PNG"));
+      return { ok: true, mode: "download", width: res.width, height: res.height };
+    }).catch(() => {
+      toast(tx("rv.imgCopyFailed", "导出图片失败，请重试"), "attn");
+      return { ok: false, mode: "error" };
+    });
+
+    if (canWrite) {
+      try {
+        const item = new ClipboardItem({ "image/png": blobPromise });
+        const writeRes = navigator.clipboard.write([item]);
+        return Promise.resolve(writeRes).then(
+          () => renderPromise.then((res) => {
+            if (btn) flashCopyButtonOk(btn, 1800);
+            toast(tx("rv.imgCopied", "已复制高清图片"));
+            return { ok: true, mode: "clipboard", width: res.width, height: res.height };
+          }),
+          () => fallbackDownload()
+        );
+      } catch {
+        return fallbackDownload();
+      }
+    }
+    return fallbackDownload();
+  }
+  function copySvgElementAsPng(svgEl, opts = {}) {
+    if (!svgEl) return Promise.resolve({ ok: false, mode: "error" });
+    const renderPromise = rasterizeSvgToPngBlob(svgEl, {
+      lightCanvas: !!opts.lightCanvas,
+      scale: opts.scale,
+      bgColor: opts.bgColor,
+    });
+    return deliverPngBlobWithFallback(renderPromise, opts);
+  }
+  function copyImageElementAsPng(imgEl, opts = {}) {
+    if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) {
+      return Promise.resolve({ ok: false, mode: "error" });
+    }
+    const renderPromise = (async () => {
+      const w = imgEl.naturalWidth, h = imgEl.naturalHeight;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas 2d unavailable");
+      ctx.drawImage(imgEl, 0, 0, w, h);
+      const blob = await canvasToPngBlobAsync(canvas);
+      return { blob, width: w, height: h, scale: 1 };
+    })();
+    return deliverPngBlobWithFallback(renderPromise, opts);
+  }
   function svgNeedsLightCanvas(svgEl) {
     const raw = svgEl?.outerHTML || "";
     if (!raw) return false;
@@ -1718,34 +1999,6 @@
     root.removeAttribute("height");
     return { node: root, lightCanvas: svgNeedsLightCanvas(root), animated: state.hasMotion, hasSmil: state.hasSmil, scopeId };
   }
-  function extractSvgMinFontSize(svgEl) {
-    if (!svgEl || typeof svgEl.querySelectorAll !== "function") return 0;
-    const textEls = svgEl.querySelectorAll("text, tspan");
-    if (!textEls?.length) return 0;
-    let minFs = Infinity;
-    let hasText = false;
-    for (const el of textEls) {
-      if (!(el.textContent || "").trim()) continue;
-      hasText = true;
-      let cur = el;
-      let found = 0;
-      while (cur && cur.nodeType === 1) {
-        const attrFs = parseFloat(cur.getAttribute?.("font-size") || "");
-        if (Number.isFinite(attrFs) && attrFs > 0) { found = attrFs; break; }
-        const st = String(cur.getAttribute?.("style") || "");
-        const m = st.match(/font-size\s*:\s*([0-9.]+)/i);
-        if (m) {
-          const parsed = parseFloat(m[1]);
-          if (Number.isFinite(parsed) && parsed > 0) { found = parsed; break; }
-        }
-        if (cur === svgEl) break;
-        cur = cur.parentElement || cur.parentNode;
-      }
-      if (found >= 6 && found < minFs) minFs = found;
-    }
-    if (!hasText) return 0;
-    return Number.isFinite(minFs) ? minFs : 14;
-  }
   function computeResponsiveSvgMetrics(svgEl, kind) {
     let vbW = 0, vbH = 0;
     const vb = (svgEl?.getAttribute?.("viewBox") || "").trim().split(/[\s,]+/).map(Number);
@@ -1757,17 +2010,13 @@
       const aw = parseFloat(svgEl?.getAttribute?.("width") || "");
       if (Number.isFinite(aw) && aw > 0) vbW = aw;
     }
-    if (!vbW) return { natW: 0, minW: 0, vbH: 0 };
-    const natW = Math.ceil(vbW);
-    let minScale = 0;
-    if (kind === "mermaid") {
-      minScale = 0.93;
-    } else {
-      const minFs = extractSvgMinFontSize(svgEl);
-      if (minFs > 0) {
-        minScale = Math.min(1, Math.max(0.65, 10.5 / minFs));
-      }
+    if (!vbH) {
+      const ah = parseFloat(svgEl?.getAttribute?.("height") || "");
+      if (Number.isFinite(ah) && ah > 0) vbH = ah;
     }
+    if (!vbW) return { natW: 0, minW: 0, vbH: Math.ceil(vbH) };
+    const natW = Math.ceil(vbW);
+    const minScale = kind === "mermaid" ? 0.93 : 0;
     const minW = minScale > 0 ? Math.min(natW, Math.ceil(vbW * minScale)) : 0;
     return { natW, minW, vbH: Math.ceil(vbH) };
   }
@@ -1777,32 +2026,37 @@
     svgEl.removeAttribute?.("height");
     svgEl.removeAttribute?.("width");
     const maxW = (kind === "svg" && natW > 0 && vbH > 0)
-      ? Math.max(minW, Math.ceil((560 * natW) / vbH))
+      ? Math.ceil((560 * natW) / vbH)
       : 0;
     if (svgEl.dataset) {
       if (natW > 0) svgEl.dataset.rvNatW = String(natW);
       else delete svgEl.dataset.rvNatW;
+      if (vbH > 0) svgEl.dataset.rvVbH = String(vbH);
+      else delete svgEl.dataset.rvVbH;
       if (minW > 0) svgEl.dataset.rvMinW = String(minW);
       else delete svgEl.dataset.rvMinW;
       if (maxW > 0) svgEl.dataset.rvMaxW = String(maxW);
       else delete svgEl.dataset.rvMaxW;
     }
     if (svgEl.style) {
-      if (natW > 0) {
-        svgEl.style.setProperty?.("--rv-vb-w", natW + "px");
-        svgEl.style.setProperty?.("--rv-min-w", minW + "px");
-        if (kind === "svg") {
-          if (maxW > 0) {
-            svgEl.style.setProperty?.("--rv-max-w", maxW + "px");
-            svgEl.style.width = minW > 0 ? `clamp(${minW}px, 100%, ${maxW}px)` : `min(100%, ${maxW}px)`;
-          } else {
-            svgEl.style.removeProperty?.("--rv-max-w");
-            svgEl.style.width = minW > 0 ? `max(${minW}px, 100%)` : "100%";
-          }
+      if (kind === "svg") {
+        svgEl.style.removeProperty?.("--rv-min-w");
+        if (natW > 0) svgEl.style.setProperty?.("--rv-vb-w", natW + "px");
+        else svgEl.style.removeProperty?.("--rv-vb-w");
+        if (maxW > 0) {
+          svgEl.style.setProperty?.("--rv-max-w", maxW + "px");
+          svgEl.style.width = `min(100%, ${maxW}px)`;
         } else {
           svgEl.style.removeProperty?.("--rv-max-w");
-          svgEl.style.width = minW > 0 ? `clamp(${minW}px, 100%, ${natW}px)` : `min(100%, ${natW}px)`;
+          svgEl.style.width = "100%";
         }
+        svgEl.style.maxWidth = "100%";
+        svgEl.style.display = "block";
+      } else if (natW > 0) {
+        svgEl.style.setProperty?.("--rv-vb-w", natW + "px");
+        svgEl.style.setProperty?.("--rv-min-w", minW + "px");
+        svgEl.style.removeProperty?.("--rv-max-w");
+        svgEl.style.width = minW > 0 ? `clamp(${minW}px, 100%, ${natW}px)` : `min(100%, ${natW}px)`;
         svgEl.style.maxWidth = "none";
       } else {
         svgEl.style.removeProperty?.("--rv-max-w");
@@ -2105,6 +2359,8 @@
       armRichDiagramReveal(card, stage, opts);
       const animBtn = card.querySelector?.("[data-rv-anim-toggle]");
       if (animBtn) animBtn.hidden = !animated;
+      const copyBtn = card.querySelector?.('[data-rv-copy-img="svg"]');
+      if (copyBtn) copyBtn.hidden = card.dataset.rvMode === "source";
       const expandBtn = card.querySelector?.('[data-rv-expand="svg"]');
       if (expandBtn) expandBtn.hidden = false;
       const acts = card.querySelector?.(".rv-float-acts, .rv-bar");
@@ -2406,6 +2662,8 @@
       card.classList.remove("is-pending", "is-fallback");
       card.classList.add("is-ready");
       armRichDiagramReveal(card, stage, opts);
+      const copyBtn = card.querySelector?.('[data-rv-copy-img="mermaid"]');
+      if (copyBtn) copyBtn.hidden = card.dataset.rvMode === "source";
       const expandBtn = card.querySelector?.('[data-rv-expand="mermaid"]');
       if (expandBtn) expandBtn.hidden = false;
       const acts = card.querySelector?.(".rv-float-acts, .rv-bar");
@@ -3084,6 +3342,8 @@
       const srcEl = card.querySelector?.(".rv-source");
       if (stage) stage.hidden = showSource;
       if (srcEl) srcEl.hidden = !showSource;
+      const copyImgBtn = card.querySelector?.("[data-rv-copy-img]");
+      if (copyImgBtn && card.classList?.contains("is-ready")) copyImgBtn.hidden = showSource;
       if (!showSource && isDiagram) syncRichStageScroll(card);
       if (!showSource && (kind === "html-file" || kind === "html-code")) {
         const f = stage?.querySelector?.("iframe");
@@ -3456,6 +3716,21 @@
         const nextMode = card.dataset.rvMode === "source" ? "visual" : "source";
         setRichCardMode(card, nextMode);
         if (nextMode !== "source") activateRichCard(card);
+      }
+      return;
+    }
+    const copyImgBtn = ev.target?.closest?.('[data-rv-copy-img="svg"], [data-rv-copy-img="mermaid"]');
+    if (copyImgBtn) {
+      const card = copyImgBtn.closest(".rv-svg, .rv-mermaid");
+      const isSvgCard = card?.dataset?.rvKind === "svg";
+      const svgEl = card?.querySelector?.(isSvgCard ? ".rv-svg-stage svg" : ".rv-mermaid-stage svg");
+      if (svgEl) {
+        ev.preventDefault();
+        copySvgElementAsPng(svgEl, {
+          button: copyImgBtn,
+          lightCanvas: isSvgCard && card.dataset.rvLightCanvas === "1",
+          filename: isSvgCard ? "diagram.png" : "mermaid-diagram.png",
+        });
       }
       return;
     }

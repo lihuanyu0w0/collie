@@ -1373,7 +1373,7 @@
   // ───────────────────────────── fullscreen image lightbox
   const lbStage = $("#lb-stage"), lbImg = $("#lb-img"), lbSvg = $("#lb-svg");
   const lbName = $("#lb-name"), lbCount = $("#lb-count"), lbMeta = $("#lb-meta"), lbStatus = $("#lb-status");
-  const lbZoomBtn = $("#lb-zoom"), lbZoomPct = $("#lb-zoom-pct"), lbOpenLink = $("#lb-open"), lbDlLink = $("#lb-dl");
+  const lbZoomBtn = $("#lb-zoom"), lbZoomPct = $("#lb-zoom-pct"), lbCopyBtn = $("#lb-copy"), lbOpenLink = $("#lb-open"), lbDlLink = $("#lb-dl");
   const lbPrevBtn = $("#lb-prev"), lbNextBtn = $("#lb-next"), lbCloseBtn = $("#lb-close");
   let lbItems = [], lbIdx = 0, lbShown = false, lbSeq = 0, lbCurMeta = null;
   let lbScale = 1, lbX = 0, lbY = 0, lbSavedScroll = null;
@@ -1402,7 +1402,7 @@
       const multi = (__S.state.machines || []).length > 1;
       if (multi || lbCurMeta.machine) parts.push(machineName(lbCurMeta.machine));
       if (lbCurMeta.isSvg) parts.push("SVG");
-      else if (lbCurMeta.width > 0 && lbCurMeta.height > 0) parts.push(`${lbCurMeta.width} × ${lbCurMeta.height}`);
+      if (lbCurMeta.width > 0 && lbCurMeta.height > 0) parts.push(`${lbCurMeta.width} × ${lbCurMeta.height}`);
       if (lbCurMeta.size > 0) parts.push(fmtSize(lbCurMeta.size));
     }
     lbMeta.textContent = parts.join(" · ");
@@ -1411,6 +1411,11 @@
     if (lbZoomBtn) {
       if (!ready && document.activeElement === lbZoomBtn) lbCloseBtn?.focus({ preventScroll: true });
       lbZoomBtn.disabled = !ready;
+    }
+    if (lbCopyBtn) {
+      if (!ready && document.activeElement === lbCopyBtn) lbCloseBtn?.focus({ preventScroll: true });
+      lbCopyBtn.disabled = !ready;
+      if (!ready) lbCopyBtn.removeAttribute("data-copied");
     }
     for (const a of [lbOpenLink, lbDlLink]) {
       if (!a) continue;
@@ -1661,6 +1666,8 @@
     setLbReady(false);
     if (lbSvg) {
       lbSvg.hidden = true;
+      lbSvg.classList.remove("is-light-canvas", "has-ar", "is-scrollable");
+      lbSvg.style.removeProperty("--lb-svg-ar");
       lbSvg.innerHTML = "";
       lbSvg.style.transform = "";
     }
@@ -1683,30 +1690,35 @@
         lbSvg.innerHTML = item.svgHtml;
       }
       const mountedSvg = lbSvg.querySelector?.("svg");
+      let svgW = 0, svgH = 0;
       if (mountedSvg) {
-        const natW = parseFloat(mountedSvg.dataset?.rvNatW || "0");
-        const minW = parseFloat(mountedSvg.dataset?.rvMinW || "0");
-        const maxW = parseFloat(mountedSvg.dataset?.rvMaxW || "0");
+        const dims = typeof resolveSvgExportSize === "function" ? resolveSvgExportSize(mountedSvg) : { width: 0, height: 0 };
+        svgW = dims.width || 0;
+        svgH = dims.height || 0;
         mountedSvg.removeAttribute("height");
         mountedSvg.removeAttribute("width");
         if (mountedSvg.style) {
-          if (natW > 0) {
-            const capW = Math.max(Math.ceil(maxW > 0 ? maxW : natW), Math.ceil(minW));
-            mountedSvg.style.setProperty?.("--rv-vb-w", capW + "px");
-            mountedSvg.style.setProperty?.("--rv-min-w", (minW > 0 ? Math.ceil(minW) : 0) + "px");
-            mountedSvg.style.width = minW > 0 ? `clamp(${Math.ceil(minW)}px, 100%, ${capW}px)` : `min(100%, ${capW}px)`;
-            mountedSvg.style.maxWidth = "none";
-          } else {
-            mountedSvg.style.width = "100%";
-            mountedSvg.style.maxWidth = "100%";
-          }
-          mountedSvg.style.height = "auto";
+          mountedSvg.style.removeProperty?.("--rv-vb-w");
+          mountedSvg.style.removeProperty?.("--rv-min-w");
+          mountedSvg.style.removeProperty?.("--rv-max-w");
+          mountedSvg.style.width = "";
+          mountedSvg.style.maxWidth = "";
+          mountedSvg.style.height = "";
+          mountedSvg.style.maxHeight = "";
+          mountedSvg.style.display = "";
         }
       }
+      if (svgW > 0 && svgH > 0) {
+        lbSvg.style.setProperty("--lb-svg-ar", (svgW / svgH).toFixed(6));
+        lbSvg.classList.add("has-ar");
+      } else {
+        lbSvg.style.removeProperty("--lb-svg-ar");
+        lbSvg.classList.remove("has-ar");
+      }
+      lbSvg.classList.remove("is-scrollable");
       lbSvg.hidden = false;
-      lbSvg.classList.toggle("is-scrollable", (lbSvg.scrollWidth || 0) - (lbSvg.clientWidth || 0) > 2);
       const svgRaw = item.svgHtml || (item.svgNode ? item.svgNode.outerHTML : "");
-      lbCurMeta = { isSvg: true, width: 0, height: 0, size: svgRaw.length };
+      lbCurMeta = { isSvg: true, width: svgW, height: svgH, size: svgRaw.length };
       updateLbMeta();
       const svgFile = serializeSvgForExport(svgRaw);
       let blobUrl = "";
@@ -1916,7 +1928,14 @@
       lightbox.returnValue = "";
       lightbox.removeAttribute("data-closing");
       lightbox.classList.remove("is-zoomed", "is-dragging", "no-anim");
-      if (lbSvg) { lbSvg.hidden = true; lbSvg.classList.remove("is-light-canvas"); lbSvg.innerHTML = ""; lbSvg.style.transform = ""; }
+      if (lbSvg) {
+        lbSvg.hidden = true;
+        lbSvg.classList.remove("is-light-canvas", "has-ar", "is-scrollable");
+        lbSvg.style.removeProperty("--lb-svg-ar");
+        lbSvg.innerHTML = "";
+        lbSvg.style.transform = "";
+      }
+      if (lbCopyBtn) lbCopyBtn.removeAttribute("data-copied");
       lbShown = false;
       lbSeq++;
       releaseLbTempUrl();
@@ -1939,6 +1958,28 @@
     });
     lbCloseBtn?.addEventListener("click", () => closeLightbox());
     lbZoomBtn?.addEventListener("click", () => toggleLbZoom());
+    lbCopyBtn?.addEventListener("click", () => {
+      if (lbCopyBtn.disabled) return;
+      const curItem = lbItems[lbIdx] || {};
+      if (lbSvg && !lbSvg.hidden) {
+        const svgEl = lbSvg.querySelector?.("svg");
+        if (svgEl) {
+          copySvgElementAsPng(svgEl, {
+            button: lbCopyBtn,
+            lightCanvas: lbSvg.classList.contains("is-light-canvas"),
+            filename: curItem.dlName || "diagram.png",
+          });
+        }
+        return;
+      }
+      if (lbImg && !lbImg.hidden) {
+        const imgName = curItem.dlName || cleanImgName(curItem.path || curItem.url, "image.png");
+        copyImageElementAsPng(lbImg, {
+          button: lbCopyBtn,
+          filename: imgName,
+        });
+      }
+    });
     lbOpenLink?.addEventListener("click", (ev) => {
       if (lbOpenLink.getAttribute("aria-disabled") === "true") { ev.preventDefault(); return; }
       if (__S.lbTempUrl && lbOpenLink.href === __S.lbTempUrl) lbTabProtected.add(__S.lbTempUrl);

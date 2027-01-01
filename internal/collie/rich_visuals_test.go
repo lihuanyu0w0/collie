@@ -94,9 +94,9 @@ assert.ok(cssSrc.includes(".rv-mermaid.is-fallback") && cssSrc.includes(".rv-svg
 assert.ok(cssSrc.includes(".lb-svg") && cssSrc.includes(".rv-svg-stage.is-light-canvas"), "CSS must style lightbox SVG stage and dark-mode light canvas fallback");
 assert.ok(cssSrc.includes("--rv-html-max, 460px") && cssSrc.includes("--rv-html-max: 380px"), "CSS must clamp desktop/mobile HTML card heights");
 assert.ok(cssSrc.includes(".say { display: grid; grid-template-columns: var(--say-av, 26px) minmax(0, 1fr); gap: var(--say-gap, 12px); align-items: start; }") && cssSrc.includes("#v-collie {\n    --say-av: 22px;\n    --say-gap: 10px;\n  }"), "mobile main chat must keep Collie avatar inline beside first line on a compact 22px + 10px rail without stacking avatar above prose");
-assert.ok(cssSrc.includes(".rv-mermaid-stage svg,\n.rv-svg-stage svg {\n  display: block;\n  width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-vb-w, 100%));\n  max-width: none;"), "Mermaid/SVG stages must enforce readable clamp() vector sizing without crushing wide diagrams");
+assert.ok(cssSrc.includes(".rv-mermaid-stage svg {\n  display: block;\n  width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-vb-w, 100%));\n  max-width: none;"), "Mermaid stage must enforce readable clamp() vector sizing without crushing wide diagrams");
 assert.ok(cssSrc.includes(".rv-svg-stage { contain: layout style; }") && cssSrc.includes(".rv-card.is-scrollable .rv-svg-stage { text-align: left; }") && !/^\.rv-svg-stage\s*\{[^}]*text-align:\s*left/m.test(cssSrc) && !cssSrc.includes(".rv-svg-stage svg,\n.rv-card.is-scrollable .rv-mermaid-stage svg"), "non-scrollable .rv-svg-stage must stay centered via margin:0 auto and only left-align when .is-scrollable");
-assert.ok(cssSrc.includes(".rv-svg-stage svg {\n  width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-max-w, 100%));\n  max-height: min(68dvh, 560px);\n}") && demoCssSrc.includes(".rv-svg-stage svg {\n  width: clamp(var(--rv-min-w, 0px), 100%, var(--rv-max-w, 100%));\n  max-height: min(68dvh, 560px);\n}"), "inline SVG stages must scale fluidly beyond viewBox width with portrait height cap and stay synced in docs/demo/app.css");
+assert.ok(cssSrc.includes(".rv-svg-stage svg {\n  display: block;\n  width: min(100%, var(--rv-max-w, 100%));\n  max-width: 100%;\n  height: auto;\n  max-height: min(68dvh, 560px);") && demoCssSrc.includes(".rv-svg-stage svg {\n  display: block;\n  width: min(100%, var(--rv-max-w, 100%));\n  max-width: 100%;\n  height: auto;\n  max-height: min(68dvh, 560px);"), "inline SVG stages must fit 100% container width responsively with portrait height cap and stay synced in docs/demo/app.css");
 assert.ok(cssSrc.includes("@property --rv-fade-l") && cssSrc.includes("@property --rv-fade-r") && cssSrc.includes("animation-timeline: scroll(self inline);") && cssSrc.includes(".rv-scroll-cue {") && cssSrc.includes(".rv-svg.can-scroll-r:not([data-rv-mode=\"source\"]) > .rv-scroll-cue") && demoCssSrc.includes(".rv-scroll-cue {"), "wide Mermaid/SVG stages must expose progressive scroll-driven edge fades plus subtle right scroll cue synced to docs/demo");
 assert.ok(appSrc.includes('<span class="rv-scroll-cue" aria-hidden="true">'), "Mermaid and SVG card templates must include non-interactive .rv-scroll-cue");
 assert.ok(cssSrc.includes(".md-table-card, .md-math-block,\n    .rv-card,"), "entry blur animation must skip .md-table-card and .rv-card to keep crisp edges");
@@ -681,10 +681,15 @@ async function testMermaidLifecycle() {
     assert.equal(wideMmd.dataset.rvMinW, String(mMetrics.minW));
     assert.ok(wideMmd.style.width.startsWith("clamp(") && wideMmd.style.maxWidth === "none", "wide Mermaid uses clamp(minW, 100%, natW) without max-width:100% crush");
 
-    const textSvgRes = R.sanitizeSvgElement('<svg viewBox="0 0 420 92"><text x="0" y="16" font-size="11" fill="currentColor">v0.5.0</text></svg>');
+    const textSvgRes = R.sanitizeSvgElement('<svg viewBox="0 0 980 606"><text x="0" y="16" font-size="11" fill="currentColor">v0.5.0</text></svg>');
     const sMetrics = R.computeResponsiveSvgMetrics(textSvgRes.node, "svg");
-    assert.equal(sMetrics.natW, 420);
-    assert.ok(sMetrics.minW >= 395 && sMetrics.minW <= 420, "11px text SVG keeps >=10.5px readable width floor: " + sMetrics.minW);
+    assert.equal(sMetrics.natW, 980);
+    assert.equal(sMetrics.vbH, 606);
+    assert.equal(sMetrics.minW, 0, "inline SVG must fit container width cleanly without forcing horizontal overflow");
+    R.applyResponsiveSvgSizing(textSvgRes.node, "svg");
+    assert.equal(textSvgRes.node.style.maxWidth, "100%", "inline SVG caps maxWidth at 100%");
+    assert.equal(textSvgRes.node.style.display, "block", "inline SVG sets display:block");
+    assert.equal(textSvgRes.node.style.height, "auto", "inline SVG keeps height:auto");
 
     const iconSvgRes = R.sanitizeSvgElement('<svg viewBox="0 0 500 120"><rect width="500" height="120" fill="currentColor"/></svg>');
     const iMetrics = R.computeResponsiveSvgMetrics(iconSvgRes.node, "svg");
