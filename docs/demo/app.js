@@ -30262,6 +30262,7 @@
   function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr = null, topicFilterKey = "" }) {
     return [
       curLang(),
+      narrow() ? 1 : 0,
       isEmptyChat ? "E" : "L",
       topicFilterKey,
       entriesFingerprint(allEntries),
@@ -31545,13 +31546,13 @@
     const hasGroundingInActs = hasGrounding && !groundingInMeta;
     const groundingMetaSig = groundingInMeta ? groundingSig : "";
     const msgSig = `c|${curLang()}|${e.id || ""}|${at}|${srcSig}|${artifactsSig}|${e.text || ""}`;
+    const cmtNarrow = narrow();
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtAllowed = !!e.id && (!isPendingDec || !!cmtQuote);
-    const cmtOpen = cmtAllowed && !narrow() && openInlineDecisionId === e.id;
+    const cmtOpen = cmtAllowed && !cmtNarrow && openInlineDecisionId === e.id;
     const cmtHasDraft = cmtAllowed && !cmtOpen && !!(getInlineDraft(e.id).trim() || getInlineFiles(e.id).length);
     const cmt = cmtAllowed ? { open: cmtOpen, hasDraft: cmtHasDraft } : null;
-    const cmtBottomMost = cmtAllowed && !cmtOpen && typeof isBottomMostFeedEntry === "function" && isBottomMostFeedEntry(e.id);
-    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtBottomMost ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
+    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtNarrow ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
     const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|rw:${reportWorkersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, (topicCont || topicPill || hideTopicTitle) ? { topicCont, topicPill, hideTopicTitle } : null);
@@ -35400,12 +35401,15 @@
         || scope?.querySelector?.(`.re-btn[data-re="${CSS.escape(id)}"]`))?.focus?.({ preventScroll: true });
     }
   }
-  // The latest bottom-most visible row sits right above the main composer: an
-  // extra in-place input there would stack two inputs, so it keeps the
-  // composer quote flow instead.
+  // The latest bottom-most visible row in the current view sits right above the
+  // main composer: selection quotes there keep the bottom composer quote flow
+  // instead of stacking a second input directly above it.
   function isBottomMostFeedEntry(id) {
     if (!id) return false;
-    const list = liveChatEntries();
+    const list = activeThreadRoot
+      ? (Array.isArray(_lastRenderedSuperEntries) ? _lastRenderedSuperEntries : [])
+      : chatEntries();
+    if (!activeThreadRoot && anchorWin?.hasNewer) return false;
     const adjacent = computeAdjacentInPlaceKeys(list);
     for (let i = list.length - 1; i >= 0; i--) {
       const x = list[i];
@@ -35422,15 +35426,16 @@
     if (!btn?.closest?.("#super-thread")) return false;
     if (btn.closest?.(".msg.assistant")?.querySelector?.(":scope > .decision-wrap")) return false;
     if (openInlineDecisionId === e.id) return true;
-    // A stale row whose entry already slid out of the rendered window cannot
-    // host an input after the next render: keep the composer quote flow.
-    if (!chatEntries().some((x) => x?.id === e.id)) return false;
-    return !isBottomMostFeedEntry(e.id);
+    // A stale row whose entry already slid out of the active view cannot host
+    // an input after the next render: keep the composer quote flow.
+    const activeList = activeThreadRoot ? (_lastRenderedSuperEntries || allKnownEntries()) : chatEntries();
+    return activeList.some((x) => x?.id === e.id);
   }
   function canOpenInlineQuoteComment(e) {
     if (narrow()) return false;
     if (!e?.id || (e.role !== "collie" && e.role !== "user")) return false;
-    if (!chatEntries().some((x) => x?.id === e.id)) return false;
+    const activeList = activeThreadRoot ? (_lastRenderedSuperEntries || allKnownEntries()) : chatEntries();
+    if (!activeList.some((x) => x?.id === e.id)) return false;
     return !isBottomMostFeedEntry(e.id);
   }
   function openInlineQuoteComment(entry, excerpt, opts = {}) {
@@ -43004,6 +43009,7 @@
   }
   const narrowScreen = matchMedia("(max-width: 760px)");
   narrowScreen.addEventListener?.("change", () => {
+    if (typeof refreshViewportSnap === "function") refreshViewportSnap();
     if (view !== "collie") return;
     const sc = viewScroller("collie");
     const nearBot = isCollieNearBottom(sc);
@@ -43058,6 +43064,10 @@
       if (wasComposerFocused) {
         focusInlineDecisionInput(id, { inDrawer: false });
       }
+    } else {
+      const keepSnap = !nearBot ? captureColliePos(sc) : null;
+      if (keepSnap) keepSnap.atBottom = false;
+      renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
     }
   });
   function fitTerm() {
@@ -53801,11 +53811,9 @@
   const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   // Clean integer-grid bent reply arrow line icon for quote-reply actions (↩ style).
   const ICON_REPLY = `<svg class="ic-reply" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
-  const canUseCommentIcon = (id, cmt, isMine = false) => {
+  const canUseCommentIcon = (_id, cmt, isMine = false) => {
     if (isMine || !cmt) return false;
     if (typeof narrow === "function" && narrow()) return false;
-    if (cmt.open) return true;
-    if (typeof isBottomMostFeedEntry === "function" && id && isBottomMostFeedEntry(id)) return false;
     return true;
   };
   const commentActBtn = (id, cmt = null, isMine = false) => {

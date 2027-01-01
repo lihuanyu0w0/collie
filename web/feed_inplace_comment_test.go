@@ -8,9 +8,10 @@ import (
 
 // TestFeedInPlaceCommentPrimitive covers the in-place comment experience on
 // ordinary Collie cards: the 1px bubble icon, the borderless input that unfolds
-// below the action bar (paste-image send, anchor lock, Esc draft dot), the
-// bottom-most composer fallback, multi-round folding inside one 1px rail, the
-// adjacent-comment de-duplication, and zero regression for decision cards.
+// below the action bar (paste-image send, anchor lock, Esc draft dot), desktop
+// bottom-most bubble consistency, topic-view isolation from unrelated global
+// arrivals, mobile <=760px reply-arrow fallback, multi-round folding inside one
+// 1px rail, adjacent-comment de-duplication, and zero regression for decision cards.
 func TestFeedInPlaceCommentPrimitive(t *testing.T) {
 	t.Parallel()
 
@@ -43,6 +44,8 @@ function createEnv(opts = {}) {
   let rafQueue = [];
   const docListeners = new Map();
   const winListeners = new Map();
+  const narrowListeners = [];
+  let curWidth = opts.innerWidth || 1440;
   const viewportHeight = opts.viewportHeight || 520;
   const baseRowH = opts.baseRowH || 110;
   const replyExtraH = opts.replyExtraH || 28;
@@ -412,6 +415,7 @@ function createEnv(opts = {}) {
     if (!e.parentElement) body.appendChild(e);
   }
   getEl("#re-draft").appendChild(makeEl("", "BUTTON"));
+  getEl("#re-draft").hidden = true;
   getEl("#thread-drawer").hidden = true;
   getEl("#file-view").hidden = true;
   getEl("#worker-drawer").hidden = true;
@@ -456,7 +460,8 @@ function createEnv(opts = {}) {
 
   const ctx = {
     window: null, self: null, globalThis: null, document,
-    innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, scrollTo() {},
+    get innerWidth() { return curWidth; },
+    innerHeight: 900, devicePixelRatio: 1, scrollTo() {},
     navigator: { userAgent: "Mozilla/5.0", language: "zh-CN", languages: ["zh-CN"] },
     location: { hash: "#/collie", origin: "http://127.0.0.1:7799", pathname: "/", search: "", hostname: "127.0.0.1", reload() {} },
     history: { replaceState() {}, pushState() {} },
@@ -472,7 +477,17 @@ function createEnv(opts = {}) {
     MutationObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
     EventSource: Object.assign(function() { this.readyState = 1; this.addEventListener = () => {}; this.close = () => {}; }, { OPEN: 1, CLOSED: 2 }),
-    matchMedia: (q) => ({ matches: q === "(prefers-reduced-motion: reduce)" ? true : false, addEventListener() {} }),
+    matchMedia: (q) => ({
+      get matches() {
+        if (q.includes("max-width: 760px")) return curWidth <= 760;
+        if (q === "(prefers-reduced-motion: reduce)") return true;
+        return false;
+      },
+      addEventListener(type, fn) {
+        if (q.includes("max-width: 760px") && type === "change") narrowListeners.push(fn);
+      },
+      removeEventListener() {},
+    }),
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     requestAnimationFrame(fn) { const id = rafSeq++; rafQueue.push({ id, fn }); return id; },
     cancelAnimationFrame(id) { rafQueue = rafQueue.filter((r) => r.id !== id); },
@@ -507,6 +522,8 @@ function createEnv(opts = {}) {
     "    applyLiveSuper: (s, o) => applyLiveSuper(s, o),",
     "    renderSuper: (o) => renderSuper(o),",
     "    openThreadDrawer: (rootId, focusId) => openThreadDrawer(rootId, focusId),",
+    "    closeThreadDrawer: () => closeThreadDrawer(),",
+    "    activeThreadRoot: () => activeThreadRoot || '',",
     "    commitChatRead: (id, o) => commitChatRead(id, o),",
     "    getInline: () => ({ openId: openInlineDecisionId || '', replyEntry: replyTo?.entry || '', replyMode: replyTo?.mode || '', draft: (id) => getInlineDraft(id), files: (id) => getInlineFiles(id).length }),",
     "    setInlineFiles: (id, files) => { inlineDecisionFiles.set(id, files); },",
@@ -573,7 +590,11 @@ function createEnv(opts = {}) {
     for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
     return ev;
   }
-  return { ctx, T: ctx.__T, document, scroller, superThread, superJump, flushRAF, advanceTime, flushMicrotasks, clickOn, fireDoc, fetchLog };
+  function setWidth(w) {
+    curWidth = w;
+    for (const fn of narrowListeners.slice()) fn();
+  }
+  return { ctx, T: ctx.__T, document, scroller, superThread, superJump, flushRAF, advanceTime, flushMicrotasks, clickOn, fireDoc, fetchLog, setWidth };
 }
 
 function mkEntry(id, role, text, extra = {}) {
@@ -796,25 +817,29 @@ function readAt(E, id, pad = 40) {
     assert.equal(msg6.querySelector('textarea[data-inline-input="e6"]').value || msg6.querySelector('textarea[data-inline-input="e6"]').textContent, "先记个草稿", "reopening restores the draft");
   }
 
-  // ─── 2. Bottom-most latest card: no stacked double input, focus goes to the main composer quote ───
+  // ─── 2. Desktop (>760px) bottom-most card: stays consistent with bubble icon & opens inline comment ───
   {
     const entries = baseFeed(12);
-    const E = createEnv({ viewportHeight: 360 });
+    const E = createEnv({ viewportHeight: 360, innerWidth: 1440 });
     E.T.applyLiveSuper(liveSup(entries));
     E.flushRAF();
     assert.equal(E.T.isBottomMost("e12"), true, "e12 is the bottom-most visible row");
     const msg12 = E.superThread.querySelector('.msg.assistant[data-id="e12"]');
     const re12 = msg12.querySelector('.re-btn[data-re="e12"]');
-    assert.ok(re12.querySelector("svg")?.classList?.contains("ic-reply"), "bottom-most card uses ic-reply arrow since clicking quotes");
-    assert.equal(re12.getAttribute("title"), "回复", "bottom-most card button title is 回复");
-    assert.equal(re12.getAttribute("aria-expanded"), null, "bottom-most card reply button has no aria-expanded");
+    assert.ok(re12.querySelector("svg")?.classList?.contains("ic-comment"), "desktop bottom-most card keeps ic-comment bubble icon consistently");
+    assert.equal(re12.getAttribute("title"), "评论", "desktop bottom-most card button title is 评论");
+    assert.equal(re12.getAttribute("aria-label"), "评论", "desktop bottom-most card button aria-label is 评论");
+    assert.equal(re12.getAttribute("aria-expanded"), "false", "desktop bottom-most card exposes aria-expanded=false");
     E.clickOn(re12);
     E.flushRAF();
-    assert.equal(E.T.getInline().openId, "", "bottom-most card never opens an in-place input");
-    assert.equal(msg12.querySelector("form.reply-inline"), null, "no inline form under the bottom-most card");
-    assert.equal(E.T.getInline().replyEntry, "e12", "main composer gets the quote target (setReply)");
-    assert.equal(E.T.getInline().replyMode, "quote", "composer keeps the existing quote mode");
-    assert.equal(E.document.querySelector("#re-draft").hidden, false, "composer quote chip is shown");
+    assert.equal(E.T.getInline().openId, "e12", "clicking desktop bottom-most bubble opens inline comment");
+    const form12 = msg12.querySelector('form.reply-inline.is-comment[data-inline-box="e12"]');
+    assert.ok(form12, "inline comment form mounts under desktop bottom-most card");
+    const re12Open = msg12.querySelector('.re-btn[data-re="e12"]');
+    assert.equal(re12Open.getAttribute("aria-expanded"), "true", "desktop bottom-most bubble updates aria-expanded=true while open");
+    assert.equal(re12Open.classList.contains("is-active"), true, "desktop bottom-most bubble gets .is-active while open");
+    assert.equal(E.T.getInline().replyEntry, "", "desktop bottom-most bubble click does not hijack composer quote");
+    assert.equal(E.document.querySelector("#re-draft").hidden, true, "composer quote chip stays hidden when opening bottom-most inline comment");
   }
 
   // ─── 3. Multi-round follow-ups fold inside the same 1px rail ───
@@ -975,7 +1000,11 @@ function readAt(E, id, pad = 40) {
     E.flushRAF();
     assert.equal(E.T.getInline().openId, "", "clicking outside decision inline box collapses it cleanly");
     assert.ok(msg2.querySelector(".decision-wrap [data-toggle-inline] .draft-dot"), "outside-click collapse preserves saved draft dot on toggle pill");
-    E.clickOn(msg2.querySelector('.re-btn[data-re="e2"]'));
+    const msg2ReBtn = msg2.querySelector('.re-btn[data-re="e2"]');
+    assert.ok(msg2ReBtn.querySelector("svg")?.classList?.contains("ic-reply"), "pending decision card keeps ic-reply arrow on desktop");
+    assert.equal(msg2ReBtn.getAttribute("title"), "回复", "pending decision card keeps 回复 title");
+    assert.equal(msg2ReBtn.getAttribute("aria-expanded"), null, "pending decision card reply button omits aria-expanded");
+    E.clickOn(msg2ReBtn);
     E.flushRAF();
     assert.equal(msg2.querySelector("form.reply-inline.is-comment"), null, "pending decision card does not open the comment primitive");
     assert.equal(E.T.getInline().replyEntry, "e2", "pending decision card keeps the existing quote flow");
@@ -983,12 +1012,128 @@ function readAt(E, id, pad = 40) {
     assert.ok(msg3.querySelector("details.reply-receipt"), "settled custom decision keeps its receipt");
     assert.equal(E.superThread.querySelector('.msg.user[data-id="e4"]'), null, "adjacent custom decision reply stays folded into the receipt (no bubble)");
     assert.equal(msg3.querySelectorAll(".inplace-receipts .inplace-threadlet").length, 0, "no duplicate threadlet for the custom decision reply");
-    E.clickOn(msg3.querySelector('.re-btn[data-re="e3"]'));
+    const msg3ReBtn = msg3.querySelector('.re-btn[data-re="e3"]');
+    assert.ok(msg3ReBtn.querySelector("svg")?.classList?.contains("ic-comment"), "settled decision card shows ic-comment bubble on desktop");
+    E.clickOn(msg3ReBtn);
     E.flushRAF();
     const f3 = msg3.querySelector('form.reply-inline.is-comment[data-inline-box="e3"]');
     assert.ok(f3, "settled decision card accepts an in-place comment");
     const k3 = msg3.children;
     assert.ok(idxOf(k3, isActs) >= 0 && idxOf(k3, isActs) < idxOf(k3, isRail) && idxOf(k3, isRail) < idxOf(k3, isCmtForm), "action bar -> unified 1px receipt rail -> comment input order");
+  }
+
+  // ─── 6. Topic-view isolation from unrelated global messages & mobile <=760px fallback ───
+  {
+    const t = (m) => new Date(Date.parse("2026-12-15T11:00:00.000Z") + m * 60000).toISOString();
+    const topicAEntries = [
+      { id: "e1", role: "user", text: "话题 A 开篇", topic: "话题A", at: t(1) },
+      { id: "e2", role: "collie", text: "话题 A 第一次回复", topic: "话题A", re: { entry: "e1", who: "你", text: "话题 A 开篇" }, at: t(2) },
+      { id: "e3", role: "user", text: "话题 A 追问", topic: "话题A", re: { entry: "e2", who: "Collie", text: "话题 A 第一次回复" }, at: t(3) },
+      { id: "e4", role: "collie", text: "话题 A 最新回复", topic: "话题A", re: { entry: "e3", who: "你", text: "话题 A 追问" }, at: t(4) },
+    ];
+    const topicATopic = { root_id: "e1", topic: "话题A", entry_ids: ["e1", "e2", "e3", "e4"], total_count: 4, latest_id: "e4" };
+    const topicBTopic = { root_id: "e5", topic: "话题B", entry_ids: ["e5", "e6"], total_count: 2, latest_id: "e6" };
+    const E = createEnv({ viewportHeight: 420, innerWidth: 1440 });
+    E.T.applyLiveSuper(liveSup(topicAEntries, { topics: [topicATopic] }));
+    E.flushRAF();
+    E.T.openThreadDrawer("e1");
+    E.flushRAF();
+    assert.equal(E.T.activeThreadRoot(), "e1", "entered topic A view");
+
+    const checkTopicIcons = (stage) => {
+      for (const cid of ["e2", "e4"]) {
+        const msg = E.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
+        const b = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
+        assert.ok(b, stage + ": topic A assistant " + cid + " renders .re-btn");
+        assert.ok(b.querySelector("svg")?.classList?.contains("ic-comment"), stage + ": topic A " + cid + " keeps ic-comment bubble");
+        assert.equal(b.getAttribute("title"), "评论", stage + ": topic A " + cid + " keeps 评论 title");
+        assert.equal(b.getAttribute("aria-expanded"), "false", stage + ": topic A " + cid + " keeps aria-expanded=false");
+      }
+      for (const uid of ["e1", "e3"]) {
+        const ub = E.superThread.querySelector('.mine .re-btn[data-re="' + uid + '"]') || E.superThread.querySelector('.re-btn[data-re="' + uid + '"]');
+        assert.ok(ub && ub.querySelector("svg")?.classList?.contains("ic-reply"), stage + ": user " + uid + " keeps ic-reply arrow");
+      }
+    };
+    checkTopicIcons("before unrelated global arrivals");
+    assert.equal(E.T.isBottomMost("e4"), true, "e4 is bottom-most within topic A view");
+
+    // Unrelated topic B arrives in global main stream: must NOT mutate topic A icons or topic-view bottom-most state
+    const withTopicB = [
+      ...topicAEntries,
+      { id: "e5", role: "user", text: "无关话题 B 消息", topic: "话题B", at: t(5) },
+      { id: "e6", role: "collie", text: "无关话题 B 回复", topic: "话题B", re: { entry: "e5", who: "你", text: "无关话题 B 消息" }, at: t(6) },
+    ];
+    E.T.applyLiveSuper(liveSup(withTopicB, { topics: [topicATopic, topicBTopic] }));
+    E.flushRAF();
+    assert.equal(E.superThread.querySelector('.msg[data-id="e6"]'), null, "unrelated topic B stays outside topic A view");
+    checkTopicIcons("after unrelated global topic B arrival");
+    assert.equal(E.T.isBottomMost("e4"), true, "topic A bottom-most stays e4 regardless of unrelated global e6");
+    assert.equal(E.T.isBottomMost("e6"), false, "unrelated global tail e6 is not bottom-most of topic A view");
+
+    // Clicking topic A bottom-most bubble opens inline comment directly inside topic view
+    const topicMsg4 = E.superThread.querySelector('.msg.assistant[data-id="e4"]');
+    E.clickOn(topicMsg4.querySelector('.re-btn[data-re="e4"]'));
+    E.flushRAF();
+    assert.equal(E.T.getInline().openId, "e4", "topic A bottom-most bubble opens inline comment");
+    assert.ok(topicMsg4.querySelector('form.reply-inline.is-comment[data-inline-box="e4"]'), "inline comment mounts in topic A view");
+
+    // Pending decision card inside topic view still keeps ic-reply arrow and quote flow
+    const withTopicADecision = [
+      ...withTopicB,
+      { id: "e7", role: "collie", text: "话题 A 确认卡：是否合并？", topic: "话题A", options: ["合并", "稍后"], re: { entry: "e4", who: "Collie", text: "话题 A 最新回复" }, at: t(7) },
+    ];
+    const topicAWithDec = { root_id: "e1", topic: "话题A", entry_ids: ["e1", "e2", "e3", "e4", "e7"], total_count: 5, latest_id: "e7" };
+    E.T.applyLiveSuper(liveSup(withTopicADecision, { topics: [topicAWithDec, topicBTopic], pending: [{ id: "e7", options: ["合并", "稍后"] }], hasPending: true }));
+    E.flushRAF();
+    const decMsg7 = E.superThread.querySelector('.msg.assistant[data-id="e7"]');
+    const decBtn7 = decMsg7 ? decMsg7.querySelector('.re-btn[data-re="e7"]') : null;
+    assert.ok(decBtn7 && decBtn7.querySelector("svg")?.classList?.contains("ic-reply"), "topic-view pending decision card keeps ic-reply arrow");
+    assert.equal(decBtn7.getAttribute("title"), "回复", "topic-view pending decision card keeps 回复 title");
+    assert.equal(decBtn7.getAttribute("aria-expanded"), null, "topic-view pending decision card has no aria-expanded");
+  }
+
+  // ─── 7. Mobile/narrow (<=760px) keeps reply arrow & crossing 760px syncs icons live ───
+  {
+    const entries = baseFeed(6);
+    const M = createEnv({ viewportHeight: 420, innerWidth: 390 });
+    M.T.applyLiveSuper(liveSup(entries));
+    M.flushRAF();
+    for (const cid of ["e2", "e4", "e6"]) {
+      const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
+      const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-reply"), "mobile <=760px " + cid + " keeps ic-reply arrow");
+      assert.equal(btn.getAttribute("title"), "回复", "mobile <=760px " + cid + " keeps 回复 title");
+      assert.equal(btn.getAttribute("aria-expanded"), null, "mobile <=760px " + cid + " omits aria-expanded");
+    }
+    const mobMsg6 = M.superThread.querySelector('.msg.assistant[data-id="e6"]');
+    M.clickOn(mobMsg6.querySelector('.re-btn[data-re="e6"]'));
+    M.flushRAF();
+    assert.equal(M.T.getInline().openId, "", "mobile <=760px bottom-most tap does not open inline box");
+    assert.equal(M.T.getInline().replyEntry, "e6", "mobile <=760px bottom-most tap keeps composer quote flow");
+
+    // Cross 760px boundary upward (390 -> 761) => all commentable Collie cards sync to ic-comment
+    M.setWidth(761);
+    M.flushRAF();
+    for (const cid of ["e2", "e4", "e6"]) {
+      const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
+      const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-comment"), "width 761px (>760) " + cid + " switches to ic-comment bubble");
+      assert.equal(btn.getAttribute("title"), "评论", "width 761px " + cid + " title switches to 评论");
+      assert.equal(btn.getAttribute("aria-expanded"), "false", "width 761px " + cid + " exposes aria-expanded=false");
+    }
+    const mineBtn5 = M.superThread.querySelector('.re-btn[data-re="e5"]');
+    assert.ok(mineBtn5 && mineBtn5.querySelector("svg")?.classList?.contains("ic-reply"), "width 761px user message remains ic-reply");
+
+    // Cross 760px boundary downward (761 -> 760) => all Collie cards revert to ic-reply
+    M.setWidth(760);
+    M.flushRAF();
+    for (const cid of ["e2", "e4", "e6"]) {
+      const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
+      const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-reply"), "width 760px (<=760) " + cid + " reverts to ic-reply arrow");
+      assert.equal(btn.getAttribute("title"), "回复", "width 760px " + cid + " title reverts to 回复");
+      assert.equal(btn.getAttribute("aria-expanded"), null, "width 760px " + cid + " removes aria-expanded");
+    }
   }
 
   console.log("ALL_FEED_INPLACE_COMMENT_TESTS_OK");
