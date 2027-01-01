@@ -778,6 +778,7 @@ func quotaErrorScope(msg string) string {
 			}
 		}
 	}
+	firstLineAnchored := isAnchoredRouterQuotaError(msg)
 	for _, rawLine := range strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
@@ -785,6 +786,9 @@ func quotaErrorScope(msg string) string {
 		}
 		if match := quotaBannerScopeRe.FindStringSubmatch(line); len(match) > 0 {
 			return strings.TrimSpace(match[1])
+		}
+		if !firstLineAnchored && !isAgentErrLine(line) {
+			continue
 		}
 		if match := quotaForModelScopeRe.FindStringSubmatch(line); len(match) > 0 {
 			var kept []string
@@ -867,17 +871,22 @@ func quotaErrorMatchesActivePool(
 		}
 	}
 
-	// Explicit HTTP 402 / budget exhaustion is an account/billing rejection on
-	// the active request itself, never an ambiguous cross-pool banner from a
-	// different quota bucket, so never let a cached healthy pool percentage
-	// veto it into futile backoff retries.
-	if isHardBudgetOr402Error(msg) {
+	// Explicit, line-start-anchored HTTP 402 / budget exhaustion is an
+	// account/billing rejection on the active request itself, never an
+	// ambiguous cross-pool banner from a different quota bucket, so never let
+	// a cached healthy pool percentage veto it into futile backoff retries.
+	// Unanchored narrative prose mentioning "402" or "budget exhausted" must
+	// never short-circuit past a healthy quota snapshot.
+	if isAnchoredHardBudgetOr402Error(msg) {
 		return true
 	}
 
-	// A generic quota error is ambiguous if a fresh snapshot already identifies
-	// a different exhausted pool and the active binding still has headroom.
+	// Reject unanchored non-error prose outright and veto ambiguous generic
+	// quota errors when a fresh snapshot proves the active pool is healthy.
 	if active != nil && active.effectivePct >= quotaCrossPoolHealthyFloor && isQuotaAgentFresh(qSnap, ag, now) {
+		if !isAnchoredRouterQuotaError(msg) {
+			return false
+		}
 		for _, entry := range entries {
 			if entry.poolIdx != active.poolIdx && entry.effectivePct == 0 {
 				return false

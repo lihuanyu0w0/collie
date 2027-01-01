@@ -2,6 +2,7 @@ package collie
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -68,15 +69,8 @@ const modelConfigErrPattern = `(?:plan\s+)?model\s+not\s+specified\b|you\s+must\
 // discussion phrasing.
 const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|invalid api key|not\s+signed\s+in|not\s+logged\s+in|not\s+authenticated|\bunauthenticated\b|authentication\s+(?:required|failed|timed?\s*out)|please\s+(?:sign|log)\s*in|select\s+login\s+method|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|failed_precondition|user\s+location\s+is\s+not\s+supported(?:\s+for\s+the\s+api\s+use)?|location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|\bresource_exhausted\b|\b402\s+payment\s+required\b|\b429\s+too\s+many\s+requests\b|overloaded|unauthori[sz]ed|unexpected status \d{3}|rpc error\s+-32000\b|has no llm config\b|no provider is configured\b|` + modelConfigErrPattern + `|未登录|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|请重新登录|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持`
 
-// agentQuotaErrPattern matches explicit quota, credit, and rate-limit
-// exhaustion banners while avoiding bare status nouns ("weekly limit",
-// "usage limit", "credit balance") without exhaustion predicates.
-const agentQuotaErrPattern = `quota\s+(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|` + hardBudgetOr402Pattern + `|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
-
 // Match non-quota diagnostics at the start of the line after TUI chrome.
 var agentHardNonQuotaErrRe = regexp.MustCompile(`(?i)^(?:` + agentHardNonQuotaErrPattern + `)`)
-
-var agentQuotaErrRe = regexp.MustCompile(`(?i)(` + agentQuotaErrPattern + `)`)
 
 // agentErrPrefixRe matches explicit CLI error prefixes at the start of a line
 // without matching key=value zero/null fields (such as "error=null" or "error=0").
@@ -89,9 +83,9 @@ var agentWarnRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `⚠(?:[\
 
 // agentWarnHardAPIErrRe matches explicit HTTP/API/RPC crash headers that must
 // still be caught even when prefixed by "⚠ Warning" (e.g. "⚠ Warning: API Error: 529 overloaded"
-// or a "└ unexpected status 429 ..." continuation), while preventing broad prose
-// in agentFatalErrRe from overriding non-fatal warnings.
-var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|` + hardBudgetOr402Pattern + `)`)
+// or a "└ unexpected status 429 ..." continuation), while excluding bare
+// unanchored "budget exhausted" narrative prose.
+var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|\b` + hardBudgetOr402LeadPattern + `)`)
 
 // routerThinkingLineRe matches CLI thinking/reasoning chrome lines that must
 // never be read as fatal agent errors even when discussing quotas or limits.
@@ -103,18 +97,117 @@ var routerThinkingLineRe = regexp.MustCompile(`^(?:○\s*Thought\b|[✻✶✳✢
 // remains available") never triggers a fatal router error.
 var routerQuotaProseVetoRe = regexp.MustCompile(`(?i)(?:\b(?:remaining|remains?\s+available|available|left|approaching|healthy|plenty)\b|\bat\s+[1-9]\d*(?:\.\d+)?%|\b[1-9]\d*(?:\.\d+)?%\s*(?:remaining|left|available|used|free)\b|(?:仍|还|依然)可用|剩余)`)
 
-// routerAssistantFatalLeadRe matches fatal CLI error banners that appear right
-// after an assistant bullet (e.g. "● Gemini quota reached." or "● Please run /login ..."),
-// distinguishing them from normal assistant narrative prose ("● Checked status: ...").
-var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt|openai|model|account|plan|individual)\s+)?quota\s+(?:reached|exceeded|exhausted)\b`)
+// routerAssistantFatalLeadRe matches line-start fatal CLI quota/limit banners
+// (e.g. "Gemini quota reached. Resets in 2h.", "Third-party quota reached.",
+// "5-hour limit reached", "You have reached your ... quota limit", "Gemini 额度已满")
+// without matching mid-sentence narrative prose paraphrasing another worker's failure.
+var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt(?:-[\w.-]+)?|codex(?:\s+spark)?|openai|model|account|plan|individual)\s+(?:quota\s+(?:reached|exceeded|exhausted)|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满))|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)\b|limit\s+reached\b|(?:you(?:'ve|\s+have)\s+)?(?:hit|reached|exceeded)\s+(?:your|the)(?:\s+[\w-]+){0,5}\s+(?:limit|quota|budget)\b|额度(?:已|已经)?(?:用完|用尽|耗尽|满|不足))`)
 
 func matchesAgentWarnHardAPIErr(s string) bool {
 	return agentWarnHardAPIErrRe.MatchString(stripTimeBudgetPhrases(s))
 }
 
+// hasStructuredErrorJSON reports whether a single trimmed line is a raw JSON
+// error object ({"error": ...}) carrying a non-empty error string or object.
+func hasStructuredErrorJSON(line string) bool {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "{") {
+		return false
+	}
+	var env struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(t), &env) != nil || len(env.Error) == 0 {
+		return false
+	}
+	raw := strings.TrimSpace(string(env.Error))
+	if raw == "" || raw == "null" || raw == "false" || raw == `""` || raw == "{}" {
+		return false
+	}
+	var errStr string
+	if json.Unmarshal(env.Error, &errStr) == nil {
+		return strings.TrimSpace(errStr) != ""
+	}
+	var errObj struct {
+		Code    json.RawMessage `json:"code"`
+		Status  string          `json:"status"`
+		Type    string          `json:"type"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal(env.Error, &errObj) != nil {
+		return false
+	}
+	code := strings.Trim(strings.TrimSpace(string(errObj.Code)), `"`)
+	return (code != "" && code != "null" && code != "0") ||
+		strings.TrimSpace(errObj.Status) != "" ||
+		strings.TrimSpace(errObj.Type) != "" ||
+		strings.TrimSpace(errObj.Message) != ""
+}
+
+// isAnchoredRouterQuotaError reports whether msg begins with an explicit
+// line-start-anchored CLI/API/quota error banner or a structured JSON error
+// payload, rejecting unanchored narrative prose that merely paraphrases a
+// sub-worker's quota or HTTP 402 failure.
+func isAnchoredRouterQuotaError(msg string) bool {
+	s := strings.TrimSpace(msg)
+	if s == "" {
+		return false
+	}
+	lead := firstLine(s)
+	return isAgentErrLine(lead) || hasStructuredErrorJSON(lead)
+}
+
+// isAnchoredHardBudgetOr402Error reports whether msg is an explicit,
+// line-start-anchored HTTP 402 or billing/budget exhaustion error (framed by
+// ⚠/■/✗/✘/⎿, Error:/API Error:, structured JSON error, or hardBudgetOr402LeadPattern)
+// rather than mid-sentence narrative prose or soft "⚠ Warning" lines mentioning
+// "402" or "budget exhausted".
+func isAnchoredHardBudgetOr402Error(msg string) bool {
+	s := strings.TrimSpace(msg)
+	if s == "" || !isHardBudgetOr402Error(s) {
+		return false
+	}
+	lead := firstLine(s)
+	if agentWarnRe.MatchString(lead) {
+		return matchesAgentWarnHardAPIErr(lead)
+	}
+	if hasStructuredErrorJSON(lead) {
+		return true
+	}
+	body := trimWorkerErrorLine(lead)
+	if body == "" {
+		return false
+	}
+	return hasExplicitErrorPrefix(lead) || strings.HasPrefix(lead, "⎿") ||
+		agentErrPrefixRe.MatchString(lead) || hardBudgetOr402LeadRe.MatchString(body)
+}
+
+// matchesRouterQuotaOrLeadErr reports whether body (stripped of leading TUI
+// chrome via trimWorkerErrorLine) starts with an anchored CLI/API/quota error
+// lead aligned with worker-side workerSummaryLeadRe + routerAssistantFatalLeadRe,
+// rejecting mid-sentence narrative prose, negations, time-budget phrasing, and
+// healthy availability commentary.
+func matchesRouterQuotaOrLeadErr(body string) bool {
+	stripped := strings.TrimSpace(stripTimeBudgetPhrases(body))
+	if stripped == "" {
+		return false
+	}
+	if !workerSummaryLeadRe.MatchString(stripped) && !routerAssistantFatalLeadRe.MatchString(stripped) {
+		return false
+	}
+	if workerHardQuotaNegEnRe.MatchString(stripped) ||
+		(workerHardQuotaNegZhRe.MatchString(stripped) && !workerHardQuotaExplicitZhRe.MatchString(stripped)) ||
+		routerQuotaProseVetoRe.MatchString(body) {
+		return false
+	}
+	return true
+}
+
 // isAgentErrLine reports whether a single terminal line looks like a fatal
 // agent/API error rather than normal output, thinking chrome, tool JSON stdout,
-// quota-status discussion prose, or a non-fatal CLI warning.
+// quota-status discussion prose, or a non-fatal CLI warning. Unprefixed lines
+// are strictly line-start anchored so normal prose summarizing another worker's
+// 402 or quota exhaustion never trips router error detection.
 func isAgentErrLine(line string) bool {
 	l := strings.TrimSpace(line)
 	if l == "" {
@@ -130,21 +223,15 @@ func isAgentErrLine(line string) bool {
 		return matchesAgentWarnHardAPIErr(l)
 	}
 	body := trimWorkerErrorLine(l)
+	if body == "" {
+		return false
+	}
 	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
 		agentErrPrefixRe.MatchString(l) || matchCLIAuthBannerLine(l) != "" ||
 		isContentBlockErrorBanner(body) {
 		return true
 	}
-	stripped := stripTimeBudgetPhrases(l)
-	if !agentQuotaErrRe.MatchString(stripped) {
-		return false
-	}
-	if workerHardQuotaNegEnRe.MatchString(stripped) ||
-		(workerHardQuotaNegZhRe.MatchString(stripped) && !workerHardQuotaExplicitZhRe.MatchString(stripped)) ||
-		routerQuotaProseVetoRe.MatchString(l) {
-		return false
-	}
-	return true
+	return matchesRouterQuotaOrLeadErr(body)
 }
 
 func hasRouterAssistantBullet(trimmed string) bool {
@@ -172,13 +259,7 @@ func isRouterNormalAssistantLine(trimmed string) bool {
 		isContentBlockErrorBanner(body) {
 		return false
 	}
-	if (workerSummaryLeadRe.MatchString(body) || routerAssistantFatalLeadRe.MatchString(body)) &&
-		!workerHardQuotaNegEnRe.MatchString(body) &&
-		!(workerHardQuotaNegZhRe.MatchString(body) && !workerHardQuotaExplicitZhRe.MatchString(body)) &&
-		!routerQuotaProseVetoRe.MatchString(body) {
-		return false
-	}
-	return true
+	return !matchesRouterQuotaOrLeadErr(body)
 }
 
 func isRouterPromptChromeLine(trimmed string) bool {

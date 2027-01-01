@@ -205,6 +205,7 @@ const hardBudgetOr402LeadPattern = `(?:` +
 
 var (
 	hardBudgetOr402Re           = regexp.MustCompile(`(?i)` + hardBudgetOr402Pattern)
+	hardBudgetOr402LeadRe       = regexp.MustCompile(`(?i)^` + hardBudgetOr402LeadPattern)
 	hardHTTP402Re               = regexp.MustCompile(`(?i)(?:(?:api\s*error:\s*|unexpected\s+status\s*|http(?:\s+error)?\s+|(?:last\s+)?status(?:[_\s]+code)?[\s:=]+|error\s*[:：]\s*)402\b|\(\s*code\s+402\s*\)|\b402(?:\s*[:：]\s*|\s+)(?:payment[_\s-]+required|budget)\b|\bpayment[_\s-]+required\b)`)
 	workerHardQuotaNegZhRe      = regexp.MustCompile(`(?:未|没有|没|尚未|还没|并非|不是|不|别|无需|不必|接近|查询|查看|了解|咨询|关于)[^。；！\n]{0,12}(?:额度|用量|配额)?[^。；！\n]{0,6}上限`)
 	workerHardQuotaExplicitZhRe = regexp.MustCompile(`(?:额度|用量|配额|预算)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满|不足)`)

@@ -1230,3 +1230,232 @@ func TestApprovalForgeCommentMultiTargetPerItemRedemption(t *testing.T) {
 		}
 	})
 }
+
+func TestRouterScreenAnchoredQuotaAndHealthyPoolMatch(t *testing.T) {
+	now := time.Now()
+	healthy92Snap := QuotaSnapshot{
+		UpdatedAt: now.UTC().Format(time.RFC3339),
+		Agents: []AgentQuota{
+			{
+				Kind:      "agy",
+				Status:    "ok",
+				UpdatedAt: now.UTC().Format(time.RFC3339),
+				Pools: []QuotaPool{
+					{Group: "Gemini", Models: []string{"gemini-4-neon-medium"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 92}}},
+					{Group: "Claude / GPT", Models: []string{"claude-opus-4-6-thinking"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 88}}},
+				},
+			},
+		},
+	}
+
+	t.Run("router prose paraphrasing sub-worker 402 or quota exhaustion stays clean and never bypasses healthy quota pool", func(t *testing.T) {
+		proseLines := []string{
+			"本轮已完成汇总：子助手 worker-a 遇到 HTTP 402 Payment Required / budget exhausted 已暂停，其余任务正常。",
+			"● 本轮已完成汇总：子助手 worker-a 触发额度已满（API Error: 402 budget exhausted），已等待人工确认。",
+			"Worker beta stopped after hitting usage limit reached and quota exceeded on its account.",
+			"budget exhausted 停止。",
+			"⚠ Warning: worker-a previously hit budget exhausted and was paused.",
+			"已复核：worker-a 报告 usage limit reached for gemini-4-neon-medium，主路由自身无异常。",
+		}
+		for _, line := range proseLines {
+			if isAgentErrLine(line) {
+				t.Errorf("isAgentErrLine(%q) = true, want false for narrative prose", line)
+			}
+			if routerTranscriptAssistantLooksError(line) {
+				t.Errorf("routerTranscriptAssistantLooksError(%q) = true, want false for narrative prose", line)
+			}
+			if isAnchoredHardBudgetOr402Error(line) {
+				t.Errorf("isAnchoredHardBudgetOr402Error(%q) = true, want false for unanchored prose", line)
+			}
+			if quotaErrorMatchesActivePool(healthy92Snap, true, "antigravity", "gemini-4-neon-medium", line, now) {
+				t.Errorf("quotaErrorMatchesActivePool(92%% healthy, %q) = true, must NOT short-circuit past healthy snapshot", line)
+			}
+		}
+
+		// PTY screen fallback (even without local transcript) must NOT false-positive on
+		// multi-paragraph closing prose or wrapped bare "budget exhausted" continuation lines.
+		ptyProse := "❯ [collie] 1 new event\n" +
+			"  #t501 · chat:main · worker_done · from worker-a\n" +
+			"  worker-a reported failure\n\n" +
+			"● 已完成本轮调度，汇总进展如下：\n" +
+			"  1. worker-a 在执行期间因 HTTP 402 Payment Required / budget exhausted 暂停；\n" +
+			"  2. 主路由自身状态健康，无需切换模型。\n\n" +
+			"补充说明：子助手报错原因为上游账户配额不足（402 Payment Required），触发\n" +
+			"budget exhausted 停止。\n" +
+			"❯ \n"
+		if got := routerScreenError(ptyProse); got != "" {
+			t.Fatalf("routerScreenError falsely matched router closing prose: %q", got)
+		}
+
+		// End-to-end routerSettled with local structured Antigravity transcript + healthy 92% snapshot:
+		// router closing reply summarizing sub-worker 402/quota failure must keep turnClean=true,
+		// skip PTY fallback (even if PTY screen shows stale noise), and produce 0 retries, 0 errors,
+		// and 0 quota-switch cards.
+		srv, sp, mock, _ := newQuotaFallbackTestEnv(t, "API Error: 402 Payment Required\n❯ \n")
+		t.Cleanup(sp.cancelRouterRetry)
+		seedTestQuotaSnapshot(srv, sp.dir, healthy92Snap, now)
+
+		const pane = "w1:p1"
+		sess := "agy-router-prose-clean-1"
+		mock.mu.Lock()
+		mock.panes[0].session = sess
+		mock.mu.Unlock()
+		writeAgyTestTranscript(t, srv.home, sess, []map[string]any{
+			{"type": "USER_INPUT", "content": "<USER_REQUEST>\n[collie] 1 new event\n\n#t501 · chat:main · worker_done · from worker-a\n  worker-a failed\n</USER_REQUEST>"},
+			{"type": "PLANNER_RESPONSE", "content": "已完成本轮调度：子助手 worker-a 遇到 HTTP 402 / budget exhausted（额度已满）已暂停，其余子助手正常，主路由无需切换。"},
+		})
+
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "antigravity"
+		sp.st.Settings.RouterModel = "gemini-4-neon-medium"
+		sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
+		sp.st.Triggers = []*Trigger{{ID: "t501", Source: "worker_done", Thread: mainThread, Status: "delivered"}}
+		sp.routerAskedAt = now.Add(-10 * time.Second)
+		sp.routerTurnPane = pane
+		sp.routerTurnSession = sess
+		sp.routerTurnTriggers = []string{"t501"}
+		sp.routerTurnPreUserCnt = 0
+		sp.mu.Unlock()
+
+		clean, refusalErr, apiErr := sp.inspectRouterLocalTranscriptTurn("antigravity", sess, pane, sp.routerDir(), 0, []string{"t501"}, now.Add(-10*time.Second))
+		if !clean || refusalErr != "" || apiErr != "" {
+			t.Fatalf("inspectRouterLocalTranscriptTurn expected clean=true on paraphrased 402 prose, got clean=%v refusal=%q apiErr=%q", clean, refusalErr, apiErr)
+		}
+
+		sp.routerSettled(context.Background(), pane)
+
+		sp.mu.Lock()
+		retries := sp.routerRetries
+		retrying := sp.routerRetrying
+		rErr := sp.routerErr
+		fb := sp.routerFallbackLocked()
+		entries := len(sp.st.Entries)
+		handled := !sp.routerHandledTriggers["t501"].IsZero()
+		sp.mu.Unlock()
+
+		if retries != 0 || retrying || rErr != nil || entries != 0 || !handled || (fb != nil && (fb.Active || len(fb.ExhaustedKeys) > 0)) {
+			t.Fatalf("routerSettled falsely triggered fallback/retry on clean closing prose: retries=%d retrying=%v err=%+v fb=%+v entries=%d handled=%v",
+				retries, retrying, rErr, fb, entries, handled)
+		}
+
+		// End-to-end routerSettled WITHOUT local transcript (PTY fallback path) on ptyProse:
+		// must also stay completely silent with 0 retries, 0 errors, and 0 quota-switch cards.
+		srvPTY, spPTY, _, _ := newQuotaFallbackTestEnv(t, ptyProse)
+		t.Cleanup(spPTY.cancelRouterRetry)
+		seedTestQuotaSnapshot(srvPTY, spPTY.dir, healthy92Snap, now)
+		spPTY.mu.Lock()
+		spPTY.st.Settings.RouterKind = "antigravity"
+		spPTY.st.Settings.RouterModel = "gemini-4-neon-medium"
+		spPTY.setRouterLaunch(routerLaunchOf(spPTY.st.Settings))
+		spPTY.routerAskedAt = now.Add(-10 * time.Second)
+		spPTY.mu.Unlock()
+		spPTY.routerSettled(context.Background(), pane)
+		spPTY.mu.Lock()
+		if spPTY.routerRetries != 0 || spPTY.routerRetrying || spPTY.routerErr != nil || len(spPTY.st.Entries) != 0 {
+			t.Fatalf("routerSettled PTY fallback falsely triggered on closing prose: retries=%d retrying=%v err=%+v entries=%d",
+				spPTY.routerRetries, spPTY.routerRetrying, spPTY.routerErr, len(spPTY.st.Entries))
+		}
+		spPTY.mu.Unlock()
+	})
+
+	t.Run("real explicit router 402, warning banner, anchored quota banner, and CLI AuthWall still trigger fallback accurately", func(t *testing.T) {
+		explicit402Cases := []string{
+			`API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
+			"⎿  API Error: 402 Payment Required",
+			"⚠ API Error: 402 Your account budget has been exhausted",
+			"■ 402 Payment Required",
+			"Your monthly budget has been exhausted",
+			`{"error":{"code":402,"type":"budget_error","message":"Budget exhausted"}}`,
+		}
+		for _, line := range explicit402Cases {
+			if !isAnchoredHardBudgetOr402Error(line) {
+				t.Errorf("isAnchoredHardBudgetOr402Error(%q) = false, want true", line)
+			}
+			if !quotaErrorMatchesActivePool(healthy92Snap, true, "antigravity", "gemini-4-neon-medium", line, now) {
+				t.Errorf("quotaErrorMatchesActivePool(92%% healthy, %q) = false, explicit 402 must still trigger", line)
+			}
+		}
+
+		explicitErrLines := []string{
+			"API Error: 402 Payment Required",
+			"⚠ API Error: 402 Your account budget has been exhausted",
+			"■ 402 Payment Required",
+			"Gemini quota reached. Resets in 2h.",
+			"You have reached your Google AI Ultra quota limit for Gemini 3.1 Pro.",
+			"Select login method:",
+		}
+		for _, line := range explicitErrLines {
+			if !isAgentErrLine(line) {
+				t.Errorf("isAgentErrLine(%q) = false, want true for explicit router error", line)
+			}
+			if !routerTranscriptAssistantLooksError(line) {
+				t.Errorf("routerTranscriptAssistantLooksError(%q) = false, want true for explicit router error", line)
+			}
+		}
+
+		// End-to-end routerSettled: explicit 402 with ⚠ prefix still triggers quota-switch card
+		// with 0 retries even against a healthy 92% cached quota snapshot.
+		for _, tc := range []struct {
+			name     string
+			errLine  string
+			wantCode string
+			wantCard bool
+		}{
+			{
+				name:     "explicit warn 402 triggers quota-switch card",
+				errLine:  "⚠ API Error: 402 Your account budget has been exhausted",
+				wantCode: "quota",
+				wantCard: true,
+			},
+			{
+				name:     "explicit block 402 triggers quota-switch card",
+				errLine:  "■ 402 Payment Required",
+				wantCode: "quota",
+				wantCard: true,
+			},
+			{
+				name:     "explicit CLI AuthWall triggers auth error",
+				errLine:  "Select login method:\n❯ 1. Claude account with subscription\n  2. Anthropic Console account",
+				wantCode: "auth",
+				wantCard: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				screen := "reply with collie reply if needed.\n" + tc.errLine + "\n❯ \n"
+				srv, sp, _, _ := newQuotaFallbackTestEnv(t, screen)
+				t.Cleanup(sp.cancelRouterRetry)
+				seedTestQuotaSnapshot(srv, sp.dir, healthy92Snap, now)
+
+				sp.mu.Lock()
+				sp.st.Settings.RouterKind = "antigravity"
+				sp.st.Settings.RouterModel = "gemini-4-neon-medium"
+				sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
+				sp.routerAskedAt = now.Add(-10 * time.Second)
+				sp.mu.Unlock()
+
+				sp.routerSettled(context.Background(), "w1:p1")
+
+				sp.mu.Lock()
+				rErr := sp.routerErr
+				retries := sp.routerRetries
+				hasQuotaCard := false
+				for _, e := range sp.st.Entries {
+					if e.Role == "collie" && e.Tone == "quota-switch" {
+						hasQuotaCard = true
+					}
+				}
+				sp.mu.Unlock()
+
+				if retries != 0 {
+					t.Fatalf("expected 0 retries for %s, got %d", tc.name, retries)
+				}
+				if rErr == nil || rErr.Code != tc.wantCode {
+					t.Fatalf("expected routerErr.Code=%q, got %+v", tc.wantCode, rErr)
+				}
+				if tc.wantCard && !hasQuotaCard {
+					t.Fatalf("expected quota-switch card for %s", tc.name)
+				}
+			})
+		}
+	})
+}
