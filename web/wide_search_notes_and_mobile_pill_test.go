@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -369,5 +370,60 @@ console.log("WIDE_SEARCH_NOTES_AND_MOBILE_PILL_OK");
 `
 	if out, err := runNodeScript(t, "", script, appPath); err != nil {
 		t.Fatalf("wide search + notes VM test failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestUltrawideNotesCenteringFormula(t *testing.T) {
+	t.Parallel()
+
+	notesRaw, err := rawFS.ReadFile("css/05-notebook-sidecard.css")
+	if err != nil {
+		t.Fatalf("read web/css/05-notebook-sidecard.css: %v", err)
+	}
+	notesCSS := string(notesRaw)
+	const wantCap = "calc((var(--notes-w) + var(--notes-right)) / 2)"
+	if !strings.Contains(notesCSS, wantCap) {
+		t.Fatalf("web/css/05-notebook-sidecard.css missing ultrawide centering cap %q", wantCap)
+	}
+	if strings.Contains(notesCSS, "--notes-shift-abs: min(\n      calc(var(--notes-reserve) / 2),") {
+		t.Fatalf("web/css/05-notebook-sidecard.css must not cap --notes-shift-abs at --notes-reserve / 2")
+	}
+
+	// Verify exact centering math across 1280..1920px desktop mouse viewports.
+	clamp := func(lo, v, hi float64) float64 {
+		return math.Max(lo, math.Min(v, hi))
+	}
+	const notesW = 256.0
+	const notesGap = 24.0
+	const notesReserve = notesW + notesGap
+	for _, vw := range []float64{1280, 1440, 1600, 1888, 1920} {
+		col := clamp(780, 480+0.208333*vw, 880)
+		refSide := clamp(268, 108+0.16*vw, 300)
+		refCanvas := vw - refSide
+		refFree := (refCanvas - col) / 2
+		refShift := math.Min(notesReserve/2, math.Max(0, refFree-20))
+		refRightSpace := refFree + refShift
+		notesRight := math.Max(16, math.Min(refRightSpace-notesW-16, (refRightSpace-notesW)*0.45))
+		notesSafeRight := notesW + notesRight + 20
+
+		for _, sideW := range []float64{refSide, 54} {
+			canvas := vw - sideW
+			free := (canvas - col) / 2
+			shiftAbs := math.Min((notesW+notesRight)/2, math.Max(0, free-20))
+			shift := math.Round(-shiftAbs)
+			padL := math.Max(20, (canvas-col)/2)
+			padR := math.Max(20, math.Max((canvas-col)/2, notesSafeRight-shiftAbs))
+			chatLeft := sideW + padL + shift
+			chatRight := vw - padR + shift
+			notesLeft := vw - notesRight - notesW
+			availCenter := (sideW + notesLeft) / 2
+			chatCenter := (chatLeft + chatRight) / 2
+			if dev := math.Abs(chatCenter - availCenter); dev > 0.51 {
+				t.Errorf("vw=%.0f sideW=%.0f: centering dev=%.2fpx > 0.5px (chatCenter=%.2f availCenter=%.2f)", vw, sideW, dev, chatCenter, availCenter)
+			}
+			if gap := notesLeft - chatRight; gap < 19.4 {
+				t.Errorf("vw=%.0f sideW=%.0f: overlap/tight gap=%.2fpx (chatRight=%.2f notesLeft=%.2f)", vw, sideW, gap, chatRight, notesLeft)
+			}
+		}
 	}
 }

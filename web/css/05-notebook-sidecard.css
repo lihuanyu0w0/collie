@@ -714,7 +714,7 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-canvas: calc(100vw - var(--side-w));
     --notes-free: calc((var(--notes-canvas) - var(--col)) / 2);
     --notes-shift-abs: min(
-      calc(var(--notes-reserve) / 2),
+      calc((var(--notes-w) + var(--notes-right)) / 2),
       max(0px, calc(var(--notes-free) - 20px))
     );
     --notes-shift: calc(-1 * var(--notes-shift-abs));
