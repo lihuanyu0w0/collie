@@ -672,8 +672,12 @@ async function runSuite(label, appSrc) {
     const y2Before = msg2.getBoundingClientRect().top;
     const reBtn2 = msg2.querySelector('.re-btn[data-re="e2"]');
     const reBtn10 = E.superThread.querySelector('.msg.assistant[data-id="e10"] .re-btn[data-re="e10"]');
-    assert.ok(reBtn2.querySelector("svg")?.classList?.contains("ic-reply"), label + ": <=760px historical card keeps ic-reply arrow");
-    assert.ok(reBtn10.querySelector("svg")?.classList?.contains("ic-reply"), label + ": <=760px bottom-most card keeps ic-reply arrow");
+    const mineReBtn1 = E.superThread.querySelector('.mine .re-btn[data-re="e1"]');
+    assert.ok(reBtn2.querySelector("svg")?.classList?.contains("ic-comment"), label + ": <=760px historical Collie card uses unified ic-comment bubble");
+    assert.ok(reBtn10.querySelector("svg")?.classList?.contains("ic-comment"), label + ": <=760px bottom-most Collie card uses unified ic-comment bubble");
+    assert.equal(reBtn2.getAttribute("aria-expanded"), null, label + ": <=760px historical Collie card omits aria-expanded (bottom quote flow)");
+    assert.equal(reBtn10.getAttribute("aria-expanded"), null, label + ": <=760px bottom-most Collie card omits aria-expanded (bottom quote flow)");
+    assert.ok(mineReBtn1 && mineReBtn1.querySelector("svg")?.classList?.contains("ic-reply"), label + ": <=760px user message keeps ic-reply arrow");
     assert.equal(E.T.canOpenInlineComment(feed.entries[1], reBtn2), false, label + ": <=760px refuses mid-timeline inline comment");
 
     // Tap Reply on e2 (NO rAF flushed yet -> must focus synchronously for iOS Safari)

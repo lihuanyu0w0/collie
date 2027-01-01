@@ -53834,26 +53834,32 @@
   }
   // Clean integer-grid hollow rounded speech-bubble line icon (same 24 viewBox / stroke as sibling icons).
   const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
-  // Clean integer-grid bent reply arrow line icon for quote-reply actions (↩ style).
+  // Clean integer-grid bent reply arrow line icon for self-message quote-reply actions (↩ style).
   const ICON_REPLY = `<svg class="ic-reply" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
-  const canUseCommentIcon = (_id, cmt, isMine = false) => {
+  const canUseInlineComment = (_id, cmt, isMine = false) => {
     if (isMine || !cmt) return false;
     if (typeof narrow === "function" && narrow()) return false;
     return true;
   };
+  // Unify every Collie card across desktop and mobile (historical, bottom-most,
+  // topic view, and pending/settled --opt cards) on the hollow comment bubble;
+  // inline-box state (aria-expanded, active/draft styling, "评论" vs "回复")
+  // still reflects whether clicking expands an inline input or quotes in the composer.
   const commentActBtn = (id, cmt = null, isMine = false) => {
-    const canInline = canUseCommentIcon(id, cmt, isMine);
+    const canInline = canUseInlineComment(id, cmt, isMine);
+    const useCommentIcon = !isMine;
     const open = canInline && !!cmt.open;
     const draft = canInline && !open && !!cmt.hasDraft;
     const lbl = esc(canInline ? tx("collie.comment") : tx("collie.reply", "回复"));
     const expAttr = canInline ? ` aria-expanded="${open ? "true" : "false"}"` : "";
-    const icon = canInline ? ICON_COMMENT : ICON_REPLY;
+    const icon = useCommentIcon ? ICON_COMMENT : ICON_REPLY;
     return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}"${expAttr} title="${lbl}" aria-label="${lbl}">${icon}</button>`;
   };
-  function applyCommentBtnState(btn, cmt = null) {
+  function applyCommentBtnState(btn, cmt = null, isMine = false) {
     if (!btn) return;
     const id = btn.dataset?.re || btn.getAttribute?.("data-re") || "";
-    const canInline = canUseCommentIcon(id, cmt, false);
+    const canInline = canUseInlineComment(id, cmt, isMine);
+    const useCommentIcon = !isMine;
     const open = canInline && !!cmt.open;
     const draft = canInline && !open && !!cmt.hasDraft;
     btn.classList?.toggle?.("is-active", open);
@@ -53864,10 +53870,10 @@
     } else if (btn.hasAttribute?.("aria-expanded")) {
       btn.removeAttribute?.("aria-expanded");
     }
-    const wantCls = canInline ? "ic-comment" : "ic-reply";
+    const wantCls = useCommentIcon ? "ic-comment" : "ic-reply";
     const curSvg = btn.querySelector?.("svg");
     if (!curSvg || !curSvg.classList?.contains?.(wantCls)) {
-      btn.innerHTML = canInline ? ICON_COMMENT : ICON_REPLY;
+      btn.innerHTML = useCommentIcon ? ICON_COMMENT : ICON_REPLY;
     }
     const lbl = canInline ? tx("collie.comment") : tx("collie.reply", "回复");
     if (btn.getAttribute?.("title") !== lbl) {

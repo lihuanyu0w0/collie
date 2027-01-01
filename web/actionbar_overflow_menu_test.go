@@ -99,11 +99,20 @@ assert.equal(cssSrc.includes(".tsb-more-item.is-danger:is(:hover, :focus-visible
 
   // 2a) Collie default 5-key + ··· order: clap · downvote [dv-note] | copy · pin · comment · ··· · timestamp
   const cHtml = F.msgActs({ id: "e10", role: "collie", text: "你好" }, 1765105200000, false, "e1", 0, null, false, false, false, null);
-  assert.equal(cHtml.includes("ic-reply"), true, "Collie msgActs without inline comment support (cmt=null) uses ICON_REPLY");
-  assert.equal(cHtml.includes('title="回复" aria-label="回复"'), true, "Collie msgActs without inline comment uses 回复 label");
+  assert.equal(cHtml.includes("ic-comment"), true, "Collie msgActs without inline comment support (cmt=null) still uses unified ICON_COMMENT bubble");
+  assert.equal(cHtml.includes("ic-reply"), false, "Collie msgActs never renders bent ic-reply arrow");
+  assert.equal(cHtml.includes('title="回复" aria-label="回复"'), true, "Collie msgActs without inline comment keeps 回复 label");
+  assert.equal(/class="re-btn"[^>]*aria-expanded=/.test(cHtml), false, "Collie msgActs without inline comment omits aria-expanded on .re-btn");
   const cInlineHtml = F.msgActs({ id: "e10", role: "collie", text: "你好" }, 1765105200000, false, "e1", 0, null, false, false, false, { open: false, hasDraft: false });
   assert.equal(cInlineHtml.includes("ic-comment"), true, "Collie msgActs with inline comment support uses ICON_COMMENT");
   assert.equal(cInlineHtml.includes('title="评论" aria-label="评论"'), true, "Collie msgActs with inline comment uses 评论 label");
+  sandbox.narrow = () => true;
+  const cNarrowHtml = F.msgActs({ id: "e10", role: "collie", text: "你好" }, 1765105200000, false, "e1", 0, null, false, false, false, { open: false, hasDraft: false });
+  assert.equal(cNarrowHtml.includes("ic-comment"), true, "Collie msgActs on mobile narrow viewport keeps unified ICON_COMMENT bubble");
+  assert.equal(cNarrowHtml.includes("ic-reply"), false, "Collie msgActs on mobile narrow viewport never falls back to ic-reply arrow");
+  assert.equal(cNarrowHtml.includes('title="回复" aria-label="回复"'), true, "Collie msgActs on mobile narrow viewport keeps 回复 label for composer quote flow");
+  assert.equal(/class="re-btn"[^>]*aria-expanded=/.test(cNarrowHtml), false, "Collie msgActs on mobile narrow viewport omits aria-expanded on .re-btn");
+  delete sandbox.narrow;
   assert.equal(cHtml.includes("focus-btn"), false, "Collie msgActs must NOT render .focus-btn");
   assert.equal(cHtml.includes("share-btn"), false, "Collie msgActs must NOT render inline .share-btn");
   assert.equal(cHtml.includes("delete-chat-btn"), false, "Collie msgActs must NOT render inline .delete-chat-btn");

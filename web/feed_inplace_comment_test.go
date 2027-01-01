@@ -7,11 +7,13 @@ import (
 )
 
 // TestFeedInPlaceCommentPrimitive covers the in-place comment experience on
-// ordinary Collie cards: the 1px bubble icon, the borderless input that unfolds
-// below the action bar (paste-image send, anchor lock, Esc draft dot), desktop
-// bottom-most bubble consistency, topic-view isolation from unrelated global
-// arrivals, mobile <=760px reply-arrow fallback, multi-round folding inside one
-// 1px rail, adjacent-comment de-duplication, and zero regression for decision cards.
+// ordinary Collie cards: the 1px bubble icon unified across desktop and mobile
+// (including bottom-most, topic-view, and pending/settled decision cards), the
+// borderless input that unfolds below the action bar (paste-image send, anchor
+// lock, Esc draft dot), topic-view isolation from unrelated global arrivals,
+// mobile <=760px bottom-composer quote flow with unified bubble icon, multi-round
+// folding inside one 1px rail, adjacent-comment de-duplication, and zero
+// regression for decision cards.
 func TestFeedInPlaceCommentPrimitive(t *testing.T) {
 	t.Parallel()
 
@@ -1001,7 +1003,7 @@ function readAt(E, id, pad = 40) {
     assert.equal(E.T.getInline().openId, "", "clicking outside decision inline box collapses it cleanly");
     assert.ok(msg2.querySelector(".decision-wrap [data-toggle-inline] .draft-dot"), "outside-click collapse preserves saved draft dot on toggle pill");
     const msg2ReBtn = msg2.querySelector('.re-btn[data-re="e2"]');
-    assert.ok(msg2ReBtn.querySelector("svg")?.classList?.contains("ic-reply"), "pending decision card keeps ic-reply arrow on desktop");
+    assert.ok(msg2ReBtn.querySelector("svg")?.classList?.contains("ic-comment"), "pending decision card uses unified ic-comment bubble on desktop");
     assert.equal(msg2ReBtn.getAttribute("title"), "回复", "pending decision card keeps 回复 title");
     assert.equal(msg2ReBtn.getAttribute("aria-expanded"), null, "pending decision card reply button omits aria-expanded");
     E.clickOn(msg2ReBtn);
@@ -1077,7 +1079,7 @@ function readAt(E, id, pad = 40) {
     assert.equal(E.T.getInline().openId, "e4", "topic A bottom-most bubble opens inline comment");
     assert.ok(topicMsg4.querySelector('form.reply-inline.is-comment[data-inline-box="e4"]'), "inline comment mounts in topic A view");
 
-    // Pending decision card inside topic view still keeps ic-reply arrow and quote flow
+    // Pending decision card inside topic view uses unified ic-comment bubble while keeping quote flow
     const withTopicADecision = [
       ...withTopicB,
       { id: "e7", role: "collie", text: "话题 A 确认卡：是否合并？", topic: "话题A", options: ["合并", "稍后"], re: { entry: "e4", who: "Collie", text: "话题 A 最新回复" }, at: t(7) },
@@ -1087,50 +1089,62 @@ function readAt(E, id, pad = 40) {
     E.flushRAF();
     const decMsg7 = E.superThread.querySelector('.msg.assistant[data-id="e7"]');
     const decBtn7 = decMsg7 ? decMsg7.querySelector('.re-btn[data-re="e7"]') : null;
-    assert.ok(decBtn7 && decBtn7.querySelector("svg")?.classList?.contains("ic-reply"), "topic-view pending decision card keeps ic-reply arrow");
+    assert.ok(decBtn7 && decBtn7.querySelector("svg")?.classList?.contains("ic-comment"), "topic-view pending decision card uses unified ic-comment bubble");
     assert.equal(decBtn7.getAttribute("title"), "回复", "topic-view pending decision card keeps 回复 title");
     assert.equal(decBtn7.getAttribute("aria-expanded"), null, "topic-view pending decision card has no aria-expanded");
   }
 
-  // ─── 7. Mobile/narrow (<=760px) keeps reply arrow & crossing 760px syncs icons live ───
+  // ─── 7. Mobile/narrow (<=760px) unifies Collie bubble icon across cards & syncs ARIA/labels across 760px ───
   {
-    const entries = baseFeed(6);
+    const t = (m) => new Date(Date.parse("2026-12-15T12:00:00.000Z") + m * 60000).toISOString();
+    const entries = [
+      ...baseFeed(6),
+      { id: "e7", role: "collie", text: "待选确认卡：是否继续？", options: ["继续", "暂停"], at: t(7) },
+      { id: "e8", role: "collie", text: "已落定确认卡：按自定义回复继续", options: ["方案A", "方案B"], pick: { kind: "custom", text: "先按 B 试跑", at: t(8) }, at: t(8) },
+    ];
     const M = createEnv({ viewportHeight: 420, innerWidth: 390 });
-    M.T.applyLiveSuper(liveSup(entries));
+    M.T.applyLiveSuper(liveSup(entries, { pending: [{ id: "e7", options: ["继续", "暂停"] }], hasPending: true }));
     M.flushRAF();
-    for (const cid of ["e2", "e4", "e6"]) {
+    for (const cid of ["e2", "e4", "e6", "e7", "e8"]) {
       const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
       const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
-      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-reply"), "mobile <=760px " + cid + " keeps ic-reply arrow");
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-comment"), "mobile <=760px " + cid + " uses unified ic-comment bubble");
       assert.equal(btn.getAttribute("title"), "回复", "mobile <=760px " + cid + " keeps 回复 title");
       assert.equal(btn.getAttribute("aria-expanded"), null, "mobile <=760px " + cid + " omits aria-expanded");
     }
-    const mobMsg6 = M.superThread.querySelector('.msg.assistant[data-id="e6"]');
-    M.clickOn(mobMsg6.querySelector('.re-btn[data-re="e6"]'));
+    const mobMineBtn5 = M.superThread.querySelector('.re-btn[data-re="e5"]');
+    assert.ok(mobMineBtn5 && mobMineBtn5.querySelector("svg")?.classList?.contains("ic-reply"), "mobile <=760px user message keeps ic-reply arrow");
+
+    const mobMsg8 = M.superThread.querySelector('.msg.assistant[data-id="e8"]');
+    M.clickOn(mobMsg8.querySelector('.re-btn[data-re="e8"]'));
     M.flushRAF();
     assert.equal(M.T.getInline().openId, "", "mobile <=760px bottom-most tap does not open inline box");
-    assert.equal(M.T.getInline().replyEntry, "e6", "mobile <=760px bottom-most tap keeps composer quote flow");
+    assert.equal(M.T.getInline().replyEntry, "e8", "mobile <=760px bottom-most tap keeps composer quote flow");
 
-    // Cross 760px boundary upward (390 -> 761) => all commentable Collie cards sync to ic-comment
+    // Cross 760px boundary upward (390 -> 761) => Collie cards keep ic-comment; inline-eligible cards gain 评论 + aria-expanded=false
     M.setWidth(761);
     M.flushRAF();
-    for (const cid of ["e2", "e4", "e6"]) {
+    for (const cid of ["e2", "e4", "e6", "e8"]) {
       const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
       const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
-      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-comment"), "width 761px (>760) " + cid + " switches to ic-comment bubble");
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-comment"), "width 761px (>760) " + cid + " keeps ic-comment bubble");
       assert.equal(btn.getAttribute("title"), "评论", "width 761px " + cid + " title switches to 评论");
       assert.equal(btn.getAttribute("aria-expanded"), "false", "width 761px " + cid + " exposes aria-expanded=false");
     }
+    const deskDecBtn7 = M.superThread.querySelector('.msg.assistant[data-id="e7"] .re-btn[data-re="e7"]');
+    assert.ok(deskDecBtn7 && deskDecBtn7.querySelector("svg")?.classList?.contains("ic-comment"), "width 761px pending decision card keeps ic-comment bubble");
+    assert.equal(deskDecBtn7.getAttribute("title"), "回复", "width 761px pending decision card keeps 回复 title");
+    assert.equal(deskDecBtn7.getAttribute("aria-expanded"), null, "width 761px pending decision card omits aria-expanded");
     const mineBtn5 = M.superThread.querySelector('.re-btn[data-re="e5"]');
     assert.ok(mineBtn5 && mineBtn5.querySelector("svg")?.classList?.contains("ic-reply"), "width 761px user message remains ic-reply");
 
-    // Cross 760px boundary downward (761 -> 760) => all Collie cards revert to ic-reply
+    // Cross 760px boundary downward (761 -> 760) => Collie cards keep ic-comment bubble while reverting title/aria-expanded for mobile quote flow
     M.setWidth(760);
     M.flushRAF();
-    for (const cid of ["e2", "e4", "e6"]) {
+    for (const cid of ["e2", "e4", "e6", "e7", "e8"]) {
       const msg = M.superThread.querySelector('.msg.assistant[data-id="' + cid + '"]');
       const btn = msg ? msg.querySelector('.re-btn[data-re="' + cid + '"]') : null;
-      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-reply"), "width 760px (<=760) " + cid + " reverts to ic-reply arrow");
+      assert.ok(btn && btn.querySelector("svg")?.classList?.contains("ic-comment"), "width 760px (<=760) " + cid + " keeps ic-comment bubble");
       assert.equal(btn.getAttribute("title"), "回复", "width 760px " + cid + " title reverts to 回复");
       assert.equal(btn.getAttribute("aria-expanded"), null, "width 760px " + cid + " removes aria-expanded");
     }
