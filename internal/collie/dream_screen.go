@@ -23,6 +23,7 @@ var (
 	codexBootOnlyLineRe  = regexp.MustCompile(`(?i)^(?:booting|starting|loading|initializing|connecting|launching)\b`)
 	unsentPasteLinesRe   = regexp.MustCompile(`(?i)(?:^|[\s….,(])\+\s*[1-9]\d*\s+more\s+lines?\b`)
 	agyBannerLineRe      = regexp.MustCompile(`(?i)\bantigravity\s+cli\b`)
+	tuiStartupFooterRe   = regexp.MustCompile(`(?i)^(?:[\x{2801}-\x{28ff}✻✽✢✶✳✺✹✸✷◐◓◑◒◔◕•·*]\s+)?waiting\s+for\s+startup(?:\s*(?:\.{1,3}|…)|\s+[·•|—-]\s*(?:esc|ctrl\+c)\s+(?:to\s+)?cancel\b|\s*$)`)
 	composerFooterLineRe = regexp.MustCompile(`(?i)^\s*(?:\?\s*for shortcuts\b|esc\s+to\s+(?:cancel|interrupt)\b|shift\+tab\s+to\s+cycle\b|⏎\s*send\b|auto\s*[·•|]|bypass\s+permissions\s+on\b|accept\s+edits\s+on\b|plan\s+mode\s+on\b|auto\s+mode\s+on\b|\d{1,3}%\s+context\s+left\b|●\s*(?:Agent|Swarm)\()`)
 )
 
@@ -165,6 +166,25 @@ func screenLooksActivelyWorking(screen string) bool {
 	return !screenAsks(screen)
 }
 
+// screenHasStartupFooter reports whether the pane's bottom status bar
+// displays a cold-start waiting hint (e.g. "Waiting for startup  · esc cancel").
+// Scanning stops at the first composer prompt line so conversation prose or
+// quoted examples above an active prompt are never mistaken for a booting bar.
+func screenHasStartupFooter(screen string) bool {
+	if strings.TrimSpace(screen) == "" {
+		return false
+	}
+	for _, l := range bottomNonEmptyLines(screen, 4) {
+		if idlePromptLineRe.MatchString(l) || (codexPromptLineRe.MatchString(l) && !codexNumberedItemRe.MatchString(l)) {
+			break
+		}
+		if tuiStartupFooterRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
 // screenHasIdlePromptIgnoringBg reports whether a pane's screen positively
 // displays an idle prompt or shortcut footer with no dialog, no active working
 // cue, and no bare shell prompt, intentionally ignoring background-task footers
@@ -174,7 +194,7 @@ func screenHasIdlePromptIgnoringBg(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksActivelyWorking(screen) || screenLooksLikeBareShell(screen) {
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || screenLooksLikeBareShell(screen) || screenHasStartupFooter(screen) {
 		return false
 	}
 	for _, l := range bottomNonEmptyLines(screen, 8) {
@@ -202,7 +222,7 @@ func screenLooksCodexReady(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) {
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) || screenHasStartupFooter(screen) {
 		return false
 	}
 	if _, authWall := detectCLIAuthWall(screen); authWall {
@@ -351,7 +371,7 @@ func screenLooksAgyReady(screen string) bool {
 		return false
 	}
 	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) ||
-		screenLooksLikeBareShell(screen) || screenHasUnsentPasteBanner(screen) {
+		screenLooksLikeBareShell(screen) || screenHasUnsentPasteBanner(screen) || screenHasStartupFooter(screen) {
 		return false
 	}
 	if _, authWall := detectCLIAuthWall(screen); authWall {
@@ -375,10 +395,16 @@ func screenLooksTUIBooting(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenHasIdlePromptIgnoringBg(screen) || screenLooksCodexReady(screen) || screenLooksAgyReady(screen) {
+	if screenAsks(screen) {
 		return false
 	}
 	if _, authWall := detectCLIAuthWall(screen); authWall {
+		return false
+	}
+	if screenHasStartupFooter(screen) {
+		return true
+	}
+	if screenHasIdlePromptIgnoringBg(screen) || screenLooksCodexReady(screen) || screenLooksAgyReady(screen) {
 		return false
 	}
 	if ok, _ := screenHasAgentUI(screen); ok {

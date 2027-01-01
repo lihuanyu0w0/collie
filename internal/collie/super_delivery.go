@@ -218,7 +218,7 @@ func (sp *Super) agentReadyForDeliveryOpts(ctx context.Context, target string, a
 				if a.Ready && !gated && screenHasStrictBareShellPrompt(screen) {
 					return false
 				}
-				if (!a.Ready || gated || canonKind == "agy") && screenLooksTUIBooting(screen) {
+				if ((!a.Ready || gated || canonKind == "agy") && screenLooksTUIBooting(screen)) || screenHasStartupFooter(screen) {
 					return false
 				}
 				if canonKind == "agy" {

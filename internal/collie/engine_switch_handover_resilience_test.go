@@ -1571,3 +1571,239 @@ func TestStateCleanupAndArchiveBeforeKindMutationP2(t *testing.T) {
 		waitRouterFilesSettled(t, sp3.dir)
 	})
 }
+
+func TestStartupFooterBootDetectionAndNoFalsePositive(t *testing.T) {
+	const divider = "────────────────────────────────────────────────────────────────"
+
+	cases := []struct {
+		name              string
+		screen            string
+		wantStartupFooter bool
+		wantBooting       bool
+		wantIdle          bool
+		wantCodexReady    bool
+		wantAgyReady      bool
+	}{
+		{
+			name: "bottom bar Waiting for startup with esc cancel above prompt box",
+			screen: strings.Join([]string{
+				divider,
+				">",
+				divider,
+				"Waiting for startup  · esc cancel",
+			}, "\n"),
+			wantStartupFooter: true,
+			wantBooting:       true,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "lowercase waiting for startup with esc to cancel",
+			screen: strings.Join([]string{
+				"CLI v1.0",
+				"waiting for startup · esc to cancel",
+			}, "\n"),
+			wantStartupFooter: true,
+			wantBooting:       true,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "spinner prefix Waiting for startup footer",
+			screen: strings.Join([]string{
+				divider,
+				"❯",
+				divider,
+				"⠋ Waiting for startup  · esc cancel",
+			}, "\n"),
+			wantStartupFooter: true,
+			wantBooting:       true,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "standalone Waiting for startup with ellipsis in footer",
+			screen: strings.Join([]string{
+				divider,
+				"Waiting for startup...",
+			}, "\n"),
+			wantStartupFooter: true,
+			wantBooting:       true,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "two-line footer with Waiting for startup above status line",
+			screen: strings.Join([]string{
+				divider,
+				">",
+				divider,
+				"Waiting for startup  · esc cancel",
+				"auto · default-model",
+			}, "\n"),
+			wantStartupFooter: true,
+			wantBooting:       true,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "body prose mentioning waiting for startup above live prompt and footer",
+			screen: strings.Join([]string{
+				"The subprocess was waiting for startup before accepting commands.",
+				"Everything is ready now.",
+				divider,
+				">",
+				divider,
+				"? for shortcuts        auto · default-model",
+			}, "\n"),
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          true,
+			wantCodexReady:    true,
+			wantAgyReady:      true,
+		},
+		{
+			name: "literal footer text quoted in scrollback above active prompt",
+			screen: strings.Join([]string{
+				"Waiting for startup  · esc cancel",
+				"That line disappeared once initialization completed.",
+				divider,
+				">",
+				divider,
+				"? for shortcuts        auto · default-model",
+			}, "\n"),
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          true,
+			wantCodexReady:    true,
+			wantAgyReady:      true,
+		},
+		{
+			name: "literal footer text above bare prompt without footer",
+			screen: strings.Join([]string{
+				"Waiting for startup  · esc cancel",
+				"❯",
+			}, "\n"),
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          true,
+			wantCodexReady:    true,
+			wantAgyReady:      true,
+		},
+		{
+			name: "assistant bullet mentioning Waiting for startup at bottom",
+			screen: strings.Join([]string{
+				"● Waiting for startup  · esc cancel",
+			}, "\n"),
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+		{
+			name: "prompt or blockquote mentioning Waiting for startup above footer",
+			screen: strings.Join([]string{
+				divider,
+				"> Waiting for startup  · esc cancel",
+				divider,
+				"? for shortcuts        auto · default-model",
+			}, "\n"),
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          true,
+			wantCodexReady:    true,
+			wantAgyReady:      true,
+		},
+		{
+			name: "prose sentence containing waiting for startup at bottom without prompt",
+			screen: "The worker is waiting for startup before accepting tasks.",
+			wantStartupFooter: false,
+			wantBooting:       false,
+			wantIdle:          false,
+			wantCodexReady:    false,
+			wantAgyReady:      false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := screenHasStartupFooter(tc.screen); got != tc.wantStartupFooter {
+				t.Fatalf("screenHasStartupFooter() = %v, want %v\nscreen:\n%s", got, tc.wantStartupFooter, tc.screen)
+			}
+			if got := screenLooksTUIBooting(tc.screen); got != tc.wantBooting {
+				t.Fatalf("screenLooksTUIBooting() = %v, want %v\nscreen:\n%s", got, tc.wantBooting, tc.screen)
+			}
+			if got := screenHasIdlePromptIgnoringBg(tc.screen); got != tc.wantIdle {
+				t.Fatalf("screenHasIdlePromptIgnoringBg() = %v, want %v\nscreen:\n%s", got, tc.wantIdle, tc.screen)
+			}
+			if got := screenLooksCodexReady(tc.screen); got != tc.wantCodexReady {
+				t.Fatalf("screenLooksCodexReady() = %v, want %v\nscreen:\n%s", got, tc.wantCodexReady, tc.screen)
+			}
+			if got := screenLooksAgyReady(tc.screen); got != tc.wantAgyReady {
+				t.Fatalf("screenLooksAgyReady() = %v, want %v\nscreen:\n%s", got, tc.wantAgyReady, tc.screen)
+			}
+		})
+	}
+
+	t.Run("delivery waits while Waiting for startup footer is visible even if Ready is true", func(t *testing.T) {
+		ctx := t.Context()
+		_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "idle", "", false)
+		sp.st.Settings.AskPermissions = true
+		now := time.Date(2027, 1, 2, 0, 50, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		bootScreen := strings.Join([]string{
+			divider,
+			">",
+			divider,
+			"Waiting for startup  · esc cancel",
+		}, "\n")
+		mock.mu.Lock()
+		mock.pane.name = "wk-startup-footer"
+		mock.pane.paneID = "w3:p1"
+		mock.pane.wsID = "w3"
+		mock.pane.screen = bootScreen
+		mock.mu.Unlock()
+
+		sp.mu.Lock()
+		w := &Worker{
+			Name:        "wk-startup-footer",
+			Kind:        "claude",
+			Status:      workerStatusIdle,
+			Thread:      mainThread,
+			PaneID:      "w3:p1",
+			WorkspaceID: "w3",
+			CreatedAt:   now,
+		}
+		sp.st.Workers[w.Name] = w
+		brief := sp.ingestLocked("system", mainThread, routerName, "long initial brief", "", w.Name, w.Name)
+		ref := sp.workerRefLocked(w)
+		sp.mu.Unlock()
+
+		la := liveAgent{Name: w.Name, Pane: "w3:p1", Kind: "claude", Status: "idle", Ready: true}
+		sp.dispatchWorkerTick(ctx, ctx, w.Name, []*Trigger{brief}, ref, la, true)
+		if mock.promptCount() != 0 || brief.Status != "queued" {
+			t.Fatalf("cold-starting footer must defer delivery: prompts=%d status=%q", mock.promptCount(), brief.Status)
+		}
+
+		readyWithProseScreen := strings.Join([]string{
+			"Earlier log: Waiting for startup  · esc cancel",
+			divider,
+			">",
+			divider,
+			"? for shortcuts        auto · default-model",
+		}, "\n")
+		mock.setStatusScreen("idle", readyWithProseScreen)
+		now = now.Add(2 * time.Second)
+		sp.dispatchWorkerTick(ctx, ctx, w.Name, []*Trigger{brief}, ref, la, true)
+		if mock.promptCount() != 1 || brief.Status != "delivered" {
+			t.Fatalf("ready screen with quoted prose must deliver cleanly: prompts=%d status=%q", mock.promptCount(), brief.Status)
+		}
+	})
+}
