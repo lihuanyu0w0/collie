@@ -354,7 +354,8 @@
   }
   function ensureTopicSliceLoaded(rootId, focusMsgId, anchorId, seq, opts = {}, knownInfo = null) {
     const th = resolveThread(knownInfo || computeReplyThreads(allKnownEntries()), rootId, anchorId || rootId);
-    if (!hasTopicSliceMissing(th, focusMsgId) || opts._loaded || tdLoadingRoot || pendingTopicSwitch) return false;
+    const stubMismatch = !!(th?.localOnly && ((/^e\d+$/.test(rootId) && th.rootId !== rootId) || (_topicFilterFallbackTopic && !th.topic)));
+    if ((!stubMismatch && !hasTopicSliceMissing(th, focusMsgId)) || opts._loaded || tdLoadingRoot || pendingTopicSwitch) return false;
     const fetchKey = [focusMsgId, anchorId, rootId].find((x) => /^e\d+$/.test(x || "")) || "", triedKey = `${rootId}|${fetchKey || _topicFilterFallbackTopic}`;
     if ((!fetchKey && !_topicFilterFallbackTopic) || (!opts.forceFetch && tdRootFetchTried.has(triedKey))) return false;
     tdRootFetchTried.add(triedKey);
@@ -380,6 +381,12 @@
             if (typeof migrateLastUnpinnedTopicRoot === "function") migrateLastUnpinnedTopicRoot(prevActiveRoot, fetched.root_id, effTopic);
           } else if (effTopic && typeof rememberRecentUnpinnedTopic === "function") {
             rememberRecentUnpinnedTopic({ rootId: fetched.root_id, topic: effTopic });
+          }
+          if (typeof markTopicRead === "function") {
+            const fetchedEntries = allKnownEntries();
+            const fetchedInfo = computeReplyThreads(fetchedEntries);
+            const fetchedTh = resolveThread(fetchedInfo, fetched.root_id, fetched.latest_id || fetched.root_id);
+            if (fetchedTh) markTopicRead(fetchedTh, null, { entries: fetchedEntries, threadInfo: fetchedInfo, skipSuperRender: true });
           }
         }
         else if (cur() && !fetched) tdPageError = "before";
@@ -637,7 +644,8 @@
     const fetchKey = [focusMsgId, savedAnchorId, effAnchor, canonRoot, rootId].find((x) => /^e\d+$/.test(x || "")) || "";
     const targetCheckId = focusMsgId || savedAnchorId;
     const needFocusFetch = !!(targetCheckId && /^e\d+$/.test(targetCheckId) && !info.byId?.has(targetCheckId) && !opts._loaded && (sup.earlier || !resolved));
-    const needColdFetch = !opts._loaded && !hydratedFromLRU && !!(fetchKey || effFallback) && (!!opts.forceFetch || needFocusFetch || hasTopicSliceMissing(resolved, targetCheckId));
+    const needLocalStubFetch = !!(resolved?.localOnly && ((/^e\d+$/.test(rootId) && resolved.rootId !== rootId) || (effFallback && !resolved.topic)));
+    const needColdFetch = !opts._loaded && !hydratedFromLRU && !!(fetchKey || effFallback) && (!!opts.forceFetch || needFocusFetch || needLocalStubFetch || hasTopicSliceMissing(resolved, targetCheckId));
 
     // Atomic cold/partial switch: keep activeThreadRoot and current screen untouched until slice arrives.
     if (needColdFetch && view === "collie" && !opts.immediate) {

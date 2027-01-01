@@ -150,6 +150,89 @@ func collectTodayBuckets(
 		}
 	}
 	recordReadErr(h.loadEntryLinks(ctx, rdb, st, linkRoots))
+
+	// Align chat-entry (topic, rootID) attribution with canonical buildTopicGroups
+	// so Today buckets match /api/super/topics/view, Notebook, and topic_read_cursors
+	// even when a reply quotes an event entry, a sibling/later branch adds a topic,
+	// or a worker/peer thread merges multiple messages.
+	type todayCanonGroup struct {
+		topic    string
+		topicKey string
+		rootID   string
+	}
+	buildCanonGroups := func() map[string]todayCanonGroup {
+		allLoaded := make([]*Entry, 0, len(h.entries))
+		for _, e := range h.entries {
+			if e != nil && e.ID != "" && entryInThread(e, mainThread) {
+				allLoaded = append(allLoaded, e)
+			}
+		}
+		sort.Slice(allLoaded, func(i, j int) bool {
+			ni, nj := idNum(allLoaded[i].ID), idNum(allLoaded[j].ID)
+			if ni != nj {
+				return ni < nj
+			}
+			if !allLoaded[i].At.Equal(allLoaded[j].At) {
+				return allLoaded[i].At.Before(allLoaded[j].At)
+			}
+			return allLoaded[i].ID < allLoaded[j].ID
+		})
+		groups := buildTopicGroups(allLoaded, st.Workers)
+		out := make(map[string]todayCanonGroup, len(allLoaded))
+		for _, g := range groups {
+			tk := normalizeTopicKey(g.Topic)
+			cg := todayCanonGroup{topic: g.Topic, topicKey: tk, rootID: g.RootID}
+			for _, eid := range g.EntryIDs {
+				if eid != "" {
+					out[eid] = cg
+				}
+			}
+			if g.RootID != "" {
+				if _, exists := out[g.RootID]; !exists {
+					out[g.RootID] = cg
+				}
+			}
+		}
+		return out
+	}
+	canonByEntry := buildCanonGroups()
+	if rdb != nil {
+		// If an untagged day chat entry hangs off a chain whose root may have cold
+		// tagged siblings/descendants in SQLite (e.g. from an earlier day), hydrate
+		// those descendants via entries_reply_target so buildTopicGroups stays exact.
+		var untaggedRoots []string
+		seenRoot := map[string]bool{}
+		for _, e := range dayEntries {
+			if e == nil || (e.Role != "user" && e.Role != "collie") {
+				continue
+			}
+			cg, ok := canonByEntry[e.ID]
+			if !ok || cg.topicKey != "" || cg.rootID == "" || seenRoot[cg.rootID] {
+				continue
+			}
+			seenRoot[cg.rootID] = true
+			untaggedRoots = append(untaggedRoots, cg.rootID)
+		}
+		if len(untaggedRoots) > 0 {
+			descIDs, err := queryReplyDescendantIDs(ctx, rdb, untaggedRoots)
+			recordReadErr(err)
+			if err == nil && len(descIDs) > 0 {
+				var missingDesc []string
+				for _, id := range descIDs {
+					if id != "" && h.entries[id] == nil {
+						missingDesc = append(missingDesc, id)
+					}
+				}
+				if len(missingDesc) > 0 {
+					loadErr := h.loadEntries(ctx, rdb, missingDesc, st.offWindowAcks)
+					recordReadErr(loadErr)
+					if loadErr == nil {
+						canonByEntry = buildCanonGroups()
+					}
+				}
+			}
+		}
+	}
 	hr := h.reader(st.Workers)
 
 	// Open pending items & active workers (live signals for today).
@@ -159,6 +242,14 @@ func collectTodayBuckets(
 	for _, p := range pendingItems {
 		if tk := normalizeTopicKey(p.Topic); tk != "" {
 			pendingByTopic[tk] = true
+		}
+		if cg, ok := canonByEntry[p.ID]; ok {
+			if cg.topicKey != "" {
+				pendingByTopic[cg.topicKey] = true
+			}
+			if cg.rootID != "" {
+				pendingByRoot[cg.rootID] = true
+			}
 		}
 		if pe := hr.entry(p.ID); pe != nil {
 			if tk := normalizeTopicKey(hr.topic(pe)); tk != "" {
@@ -213,11 +304,24 @@ func collectTodayBuckets(
 		if e == nil || e.ID == "" || !entryInThread(e, mainThread) {
 			return
 		}
-		tp := hr.topic(e)
+		tp := ""
+		rootID := ""
+		if e.Role == "user" || e.Role == "collie" {
+			if cg, ok := canonByEntry[e.ID]; ok {
+				tp = cg.topic
+				rootID = cg.rootID
+			}
+		}
+		if tp == "" {
+			tp = hr.topic(e)
+		}
 		if tp == "" {
 			if e.Role == "user" || e.Role == "collie" {
-				if root := resolveTodayEntryRoot(e, hr.entry); root != "" {
-					if rk := cleanClosedTopicKey(root); rk != "" {
+				if rootID == "" {
+					rootID = resolveTodayEntryRoot(e, hr.entry)
+				}
+				if rootID != "" {
+					if rk := cleanClosedTopicKey(rootID); rk != "" {
 						if n := idNum(e.ID); n > maxChatEntryByTopic[rk] {
 							maxChatEntryByTopic[rk] = n
 						}
@@ -233,8 +337,12 @@ func collectTodayBuckets(
 		if knownTitleByTopic[tk] == "" {
 			knownTitleByTopic[tk] = tp
 		}
-		if r := knownRootByTopic[tk]; r == "" || idNum(e.ID) < idNum(r) {
-			knownRootByTopic[tk] = e.ID
+		candRoot := rootID
+		if candRoot == "" {
+			candRoot = e.ID
+		}
+		if r := knownRootByTopic[tk]; r == "" || idNum(candRoot) < idNum(r) {
+			knownRootByTopic[tk] = candRoot
 		}
 		if e.Role == "user" || e.Role == "collie" {
 			if n := idNum(e.ID); n > maxChatEntryByTopic[tk] {
@@ -272,9 +380,27 @@ func collectTodayBuckets(
 		if e.Role != "user" && e.Role != "collie" && !(e.Role == "event" && (e.Tone == "done" || e.Tone == "error" || e.Tone == "blocked" || len(e.Files) > 0)) {
 			continue
 		}
-		tp := hr.topic(e)
-		tk := normalizeTopicKey(tp)
-		chainRoot := resolveTodayEntryRoot(e, hr.entry)
+		var tp, tk, chainRoot string
+		if e.Role == "user" || e.Role == "collie" {
+			if cg, ok := canonByEntry[e.ID]; ok {
+				tp = cg.topic
+				tk = cg.topicKey
+				chainRoot = cg.rootID
+			}
+		} else if e.Re != nil && e.Re.Entry != "" {
+			if cg, ok := canonByEntry[strings.TrimSpace(e.Re.Entry)]; ok {
+				tp = cg.topic
+				tk = cg.topicKey
+				chainRoot = cg.rootID
+			}
+		}
+		if tp == "" {
+			tp = hr.topic(e)
+			tk = normalizeTopicKey(tp)
+		}
+		if chainRoot == "" {
+			chainRoot = resolveTodayEntryRoot(e, hr.entry)
+		}
 		if chainRoot == "" {
 			chainRoot = e.ID
 		}
@@ -345,7 +471,11 @@ func collectTodayBuckets(
 		}
 		rootID := knownRootByTopic[tk]
 		if rootID == "" && refEntry != nil {
-			rootID = resolveTodayEntryRoot(refEntry, hr.entry)
+			if cg, ok := canonByEntry[refEntry.ID]; ok && cg.rootID != "" {
+				rootID = cg.rootID
+			} else {
+				rootID = resolveTodayEntryRoot(refEntry, hr.entry)
+			}
 		}
 		if rootID == "" {
 			rootID = closedID
@@ -582,6 +712,9 @@ func buildTodayTopicSections(
 		if isToday && !closed && hasReadState && b.latestChatRole == "collie" && !b.latestChatSilentAck && b.latestChatID != "" {
 			inReadAge := b.latestChatAt.IsZero() || now.IsZero() || now.Sub(b.latestChatAt) <= topicReadCursorMaxAge
 			cursorN := max(readFloor, lookupTopicReadCursorNum(readCursors, b.topic, b.rootID))
+			if lk := cleanTopicReadKey(b.latestChatID); lk != "" {
+				cursorN = max(cursorN, idNum(readCursors[lk]))
+			}
 			unread = inReadAge && idNum(b.latestChatID) > cursorN
 		}
 

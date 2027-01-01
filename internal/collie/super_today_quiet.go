@@ -141,7 +141,20 @@ func resolveTodayEntryRoot(e *Entry, lookup func(string) *Entry) string {
 		seen[pid] = true
 		parent := lookup(pid)
 		if parent == nil {
+			// Align with buildTopicGroups.parentOf: do not treat an off-window
+			// worker-event quote as a chat root.
+			if (cur.Role == "user" || cur.Role == "collie") && cur.Re.Worker != "" {
+				who := strings.TrimSpace(cur.Re.Who)
+				if who != "你" && who != "你选择了" && who != "You" && who != "You picked" {
+					break
+				}
+			}
 			return pid
+		}
+		// Align with buildTopicGroups.parentOf: chat entries never walk into
+		// non-chat event entries (e.g. peer notices or worker events).
+		if (cur.Role == "user" || cur.Role == "collie") && parent.Role != "user" && parent.Role != "collie" {
+			break
 		}
 		cur = parent
 	}
@@ -290,6 +303,15 @@ func classifyTodayQuietReason(kind, status, rawSummary string) (reasonKind, reas
 func deriveTodayUntitledTopicTitle(entries []*Entry, lookup func(string) *Entry, rootID string) string {
 	if rootID != "" {
 		if root := lookup(rootID); root != nil {
+			// If an untagged Collie reply opens on a non-worker event (e.g. peer notice),
+			// keep the triggering event's gist as title so title and summary stay distinct.
+			if root.Role == "collie" && root.Re != nil && root.Re.Entry != "" {
+				if ev := lookup(strings.TrimSpace(root.Re.Entry)); ev != nil && ev.Role == "event" && !isWorkerEntryRef(ev.Ref) {
+					if t := todayGist(ev.Text, 36); t != "" {
+						return t
+					}
+				}
+			}
 			if t := todayGist(root.Text, 36); t != "" {
 				return t
 			}

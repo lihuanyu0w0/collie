@@ -1506,3 +1506,251 @@ func TestTodayViewRouterCLIAuthErrorRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestSuperTodayUntaggedUnreadCursorAlignment(t *testing.T) {
+	t.Parallel()
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 28, 20, 30, 0, 0, loc)
+
+	t.Run("untagged_reply_to_event_uses_chat_root_and_clears_unread", func(t *testing.T) {
+		t.Parallel()
+		sp, _, call := newPendingTestEnv(t)
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return fixedNow }
+		sp.st.Seq = 20
+		sp.st.LastReadEntryID = "e1"
+		sp.st.TopicReadFloor = "e1"
+		sp.st.Entries = append(sp.st.Entries,
+			&Entry{ID: "e1", Role: "user", Thread: mainThread, Text: "Baseline message", At: fixedNow.Add(-2 * time.Hour)},
+			&Entry{ID: "e2", Role: "event", Ref: "peer:demo:check", Tone: "info", Thread: mainThread, Text: "Peer assistant sent notice: verify build task", At: fixedNow.Add(-20 * time.Minute)},
+			&Entry{ID: "e3", Role: "event", Ref: "peer:demo:check", Tone: "done", Thread: mainThread, Text: "Peer notice handled", At: fixedNow.Add(-19 * time.Minute)},
+			&Entry{ID: "e4", Role: "collie", Ref: "peer:demo:check", Re: &Quote{Entry: "e2", Who: "Peer assistant", Text: "verify build task"}, Thread: mainThread, Text: "Completed read-only build check and replied.", At: fixedNow.Add(-19 * time.Minute)},
+		)
+		sp.changedLocked()
+		sp.mu.Unlock()
+		sp.flush()
+
+		// resolveTodayEntryRoot must stop at chat entry e4 (never walk into event e2).
+		sp.mu.Lock()
+		if got := resolveTodayEntryRoot(sp.findEntryLocked("e4"), sp.findEntryLocked); got != "e4" {
+			sp.mu.Unlock()
+			t.Fatalf("resolveTodayEntryRoot(e4) = %q, want e4", got)
+		}
+		sp.mu.Unlock()
+
+		// 1) Today view emits canonical root_id="e4" matching /api/super/topics/view, unread=true,
+		//    and keeps the triggering event gist as title.
+		recToday1 := call(http.MethodGet, "/api/super/today", nil)
+		if recToday1.Code != http.StatusOK {
+			t.Fatalf("GET /api/super/today = %d: %s", recToday1.Code, recToday1.Body.String())
+		}
+		var tv1 todayView
+		if err := json.Unmarshal(recToday1.Body.Bytes(), &tv1); err != nil {
+			t.Fatal(err)
+		}
+		var item *todayTopicItem
+		for i := range tv1.Recent {
+			if tv1.Recent[i].LatestID == "e4" {
+				item = &tv1.Recent[i]
+				break
+			}
+		}
+		if item == nil {
+			t.Fatalf("expected e4 in Today Recent, got %+v", tv1.Recent)
+		}
+		if item.RootID != "e4" {
+			t.Fatalf("Today item root_id = %q, want e4 (must not use event id e2)", item.RootID)
+		}
+		if !item.Unread || item.Status != "unread" {
+			t.Fatalf("expected e4 unread before click, got unread=%v status=%q", item.Unread, item.Status)
+		}
+		if !strings.Contains(item.Title, "Peer assistant sent notice") {
+			t.Fatalf("expected triggering event gist in title, got %q", item.Title)
+		}
+
+		// 2) /api/super/topics/view?entry=e4 agrees on root_id="e4".
+		recView := call(http.MethodGet, "/api/super/topics/view?entry=e4", nil)
+		if recView.Code != http.StatusOK {
+			t.Fatalf("GET /api/super/topics/view?entry=e4 = %d: %s", recView.Code, recView.Body.String())
+		}
+		var page topicPage
+		if err := json.Unmarshal(recView.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Topic.RootID != item.RootID {
+			t.Fatalf("topics/view root_id %q != Today root_id %q", page.Topic.RootID, item.RootID)
+		}
+
+		// 3) Frontend markTopicRead posts topic_keys:[page.Topic.RootID] -> Today unread clears!
+		recRead := call(http.MethodPost, "/api/chat/read", map[string]any{
+			"entry_id":   "e4",
+			"topic_keys": []string{page.Topic.RootID},
+		})
+		if recRead.Code != http.StatusOK {
+			t.Fatalf("POST /api/chat/read = %d: %s", recRead.Code, recRead.Body.String())
+		}
+
+		recToday2 := call(http.MethodGet, "/api/super/today", nil)
+		var tv2 todayView
+		if err := json.Unmarshal(recToday2.Body.Bytes(), &tv2); err != nil {
+			t.Fatal(err)
+		}
+		var itemAfter *todayTopicItem
+		for i := range tv2.Recent {
+			if tv2.Recent[i].LatestID == "e4" {
+				itemAfter = &tv2.Recent[i]
+				break
+			}
+		}
+		if itemAfter == nil || itemAfter.Unread || itemAfter.Status != "active" {
+			t.Fatalf("expected e4 to clear unread after POST /api/chat/read, got %+v", itemAfter)
+		}
+	})
+
+	t.Run("untagged_branch_with_tagged_sibling_merges_into_topic_and_clears_unread", func(t *testing.T) {
+		t.Parallel()
+		sp, _, call := newPendingTestEnv(t)
+		yday := fixedNow.AddDate(0, 0, -1)
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return fixedNow }
+		sp.st.Seq = 30
+		sp.st.LastReadEntryID = "e2"
+		sp.st.TopicReadFloor = "e2"
+		// Simulate stale untagged root cursor older than untagged branch reply e14.
+		sp.st.TopicReadCursors = map[string]string{
+			"e10": "e13",
+		}
+		sp.st.Entries = append(sp.st.Entries,
+			&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Cache Tuning", Text: "Start cache tuning", At: yday},
+			&Entry{ID: "e2", Role: "collie", Thread: mainThread, Topic: "Cache Tuning", Re: &Quote{Entry: "e1"}, Text: "Initial cache baseline collected.", At: yday.Add(time.Minute)},
+			// Today untagged chain with one untagged branch (e12->e14) and one tagged sibling (e13->e15).
+			&Entry{ID: "e10", Role: "user", Thread: mainThread, Text: "Can we draw an architecture diagram?", At: fixedNow.Add(-4 * time.Hour)},
+			&Entry{ID: "e11", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e10"}, Text: "Sure, here is an SVG prototype.", At: fixedNow.Add(-3*time.Hour - 55*time.Minute)},
+			&Entry{ID: "e12", Role: "user", Thread: mainThread, Re: &Quote{Entry: "e11"}, Text: "Attachment: sample.png — does this layout look right?", At: fixedNow.Add(-3 * time.Hour)},
+			&Entry{ID: "e13", Role: "user", Thread: mainThread, Topic: "Cache Tuning", Re: &Quote{Entry: "e11"}, Text: "Track follow-up adjustments under Cache Tuning.", At: fixedNow.Add(-2*time.Hour - 59*time.Minute)},
+			&Entry{ID: "e14", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e12"}, Text: "Not quite expected; responsive sizing is needed.", At: fixedNow.Add(-2*time.Hour - 58*time.Minute)},
+			&Entry{ID: "e15", Role: "collie", Thread: mainThread, Topic: "Cache Tuning", Re: &Quote{Entry: "e13"}, Text: "Updated cache layout and sizing notes.", At: fixedNow.Add(-2*time.Hour - 50*time.Minute)},
+		)
+		sp.changedLocked()
+		sp.mu.Unlock()
+		sp.flush()
+
+		// Before marking Cache Tuning read: there must be ONLY 1 row (Cache Tuning, unread=true),
+		// NEVER a second phantom untagged row for e10/e14!
+		rec1 := call(http.MethodGet, "/api/super/today", nil)
+		var tv1 todayView
+		if err := json.Unmarshal(rec1.Body.Bytes(), &tv1); err != nil {
+			t.Fatal(err)
+		}
+		if len(tv1.Recent) != 1 || tv1.Recent[0].Topic != "Cache Tuning" || !tv1.Recent[0].Unread {
+			t.Fatalf("expected single unread Cache Tuning row (no phantom untagged e10/e14 row), got %+v", tv1.Recent)
+		}
+
+		// Opening e14 via /api/super/topics/view resolves to Cache Tuning (root_id=e1).
+		recView := call(http.MethodGet, "/api/super/topics/view?entry=e14", nil)
+		if recView.Code != http.StatusOK {
+			t.Fatalf("GET /api/super/topics/view?entry=e14 = %d: %s", recView.Code, recView.Body.String())
+		}
+		var page topicPage
+		if err := json.Unmarshal(recView.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Topic.Topic != "Cache Tuning" || page.Topic.RootID != "e1" {
+			t.Fatalf("expected topics/view(e14) to resolve Cache Tuning root e1, got %+v", page.Topic)
+		}
+
+		// Marking Cache Tuning read (topic key + e1, leaving stale e10=e13 untouched) clears Today unread completely.
+		recRead := call(http.MethodPost, "/api/chat/read", map[string]any{
+			"entry_id":   "e15",
+			"topic_keys": []string{"cache tuning", "e1"},
+		})
+		if recRead.Code != http.StatusOK {
+			t.Fatalf("POST /api/chat/read = %d: %s", recRead.Code, recRead.Body.String())
+		}
+
+		rec2 := call(http.MethodGet, "/api/super/today", nil)
+		var tv2 todayView
+		if err := json.Unmarshal(rec2.Body.Bytes(), &tv2); err != nil {
+			t.Fatal(err)
+		}
+		if len(tv2.Recent) != 1 || tv2.Recent[0].Topic != "Cache Tuning" || tv2.Recent[0].Unread {
+			t.Fatalf("expected Cache Tuning read with zero remaining unread rows, got %+v", tv2.Recent)
+		}
+	})
+
+	t.Run("untagged_chain_with_cold_sqlite_tagged_sibling_merges_into_topic", func(t *testing.T) {
+		t.Parallel()
+		sp, _, call := newPendingTestEnv(t)
+		yday := fixedNow.AddDate(0, 0, -1)
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return fixedNow }
+		sp.st.Seq = 30
+		sp.st.LastReadEntryID = "e5"
+		sp.st.TopicReadFloor = "e5"
+		sp.st.TopicReadCursors = map[string]string{"migration": "e21"}
+		sp.st.Entries = append(sp.st.Entries,
+			&Entry{ID: "e10", Role: "user", Thread: mainThread, Text: "Untagged start yesterday", At: yday},
+			&Entry{ID: "e11", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e10"}, Text: "Initial reply yesterday.", At: yday.Add(time.Minute)},
+			&Entry{ID: "e12", Role: "user", Thread: mainThread, Topic: "Migration", Re: &Quote{Entry: "e11"}, Text: "Tagged sibling branch yesterday", At: yday.Add(2 * time.Minute)},
+			&Entry{ID: "e20", Role: "user", Thread: mainThread, Re: &Quote{Entry: "e11"}, Text: "Untagged follow-up today", At: fixedNow.Add(-15 * time.Minute)},
+			&Entry{ID: "e21", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e20"}, Text: "Answered untagged follow-up today.", At: fixedNow.Add(-10 * time.Minute)},
+		)
+		sp.changedLocked()
+		sp.mu.Unlock()
+		sp.flush()
+
+		// Evict yesterday's entries from RAM so e12 (tagged sibling) lives only in cold SQLite.
+		sp.mu.Lock()
+		sp.st.Entries = sp.st.Entries[3:]
+		sp.mu.Unlock()
+
+		rec := call(http.MethodGet, "/api/super/today", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/super/today = %d: %s", rec.Code, rec.Body.String())
+		}
+		var tv todayView
+		if err := json.Unmarshal(rec.Body.Bytes(), &tv); err != nil {
+			t.Fatal(err)
+		}
+		if len(tv.Recent) != 1 || tv.Recent[0].Topic != "Migration" || tv.Recent[0].Unread {
+			t.Fatalf("expected cold sibling tag Migration to attribute e21 and clear unread, got %+v", tv.Recent)
+		}
+	})
+
+	t.Run("linear_untagged_turn_later_tagged_no_ghost_unread_row", func(t *testing.T) {
+		t.Parallel()
+		sp, _, call := newPendingTestEnv(t)
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return fixedNow }
+		sp.st.Seq = 30
+		sp.st.LastReadEntryID = "e1"
+		sp.st.TopicReadFloor = "e1"
+		sp.st.Entries = append(sp.st.Entries,
+			&Entry{ID: "e1", Role: "user", Thread: mainThread, Text: "Old baseline", At: fixedNow.AddDate(0, 0, -1)},
+			&Entry{ID: "e10", Role: "user", Thread: mainThread, Text: "Check search latency", At: fixedNow.Add(-2 * time.Hour)},
+			&Entry{ID: "e11", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e10"}, Text: "Found high tail latency.", At: fixedNow.Add(-110 * time.Minute)},
+			&Entry{ID: "e12", Role: "user", Thread: mainThread, Topic: "Search Index", Re: &Quote{Entry: "e11"}, Text: "Let us optimize the index.", At: fixedNow.Add(-90 * time.Minute)},
+			&Entry{ID: "e13", Role: "collie", Thread: mainThread, Topic: "Search Index", Re: &Quote{Entry: "e12"}, Text: "Index rebuild finished.", At: fixedNow.Add(-80 * time.Minute)},
+		)
+		sp.changedLocked()
+		sp.mu.Unlock()
+		sp.flush()
+
+		recRead := call(http.MethodPost, "/api/chat/read", map[string]any{
+			"entry_id":   "e13",
+			"topic_keys": []string{"search index", "e10"},
+		})
+		if recRead.Code != http.StatusOK {
+			t.Fatalf("POST /api/chat/read = %d: %s", recRead.Code, recRead.Body.String())
+		}
+
+		rec := call(http.MethodGet, "/api/super/today", nil)
+		var tv todayView
+		if err := json.Unmarshal(rec.Body.Bytes(), &tv); err != nil {
+			t.Fatal(err)
+		}
+		if len(tv.Recent) != 1 || tv.Recent[0].Topic != "Search Index" || tv.Recent[0].Unread {
+			t.Fatalf("expected single read Search Index row without ghost untagged e11 row, got %+v", tv.Recent)
+		}
+	})
+}

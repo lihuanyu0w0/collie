@@ -2992,7 +2992,7 @@
       ].join("|");
       scheduleNotebookRefresh(nbSig);
       if (typeof scheduleTodayRefresh === "function") {
-        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}`);
+        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}|${sup.last_read_entry_id || ""}|${sup.topic_read_floor || ""}|${_topicReadGen}`);
       }
     }
 

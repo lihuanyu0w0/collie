@@ -371,6 +371,8 @@ const doc = {
 };
 
 const apiPosts = [];
+const topicViewFetches = [];
+let topicViewResponder = null;
 let chatReadFailMode = "";
 const lsMap = new Map();
 const winListeners = new Map();
@@ -443,6 +445,23 @@ const sandbox = {
         json: async () => resp,
       };
     }
+    if (u.startsWith("/api/super/topics/view")) {
+      topicViewFetches.push(u);
+      const q = new URL("http://localhost" + u).searchParams;
+      const ent = q.get("entry") || "";
+      const resp = topicViewResponder ? topicViewResponder(ent, q) : {
+        topic: { root_id: ent || "e200", latest_id: ent || "e200", latest_role: "collie", total_count: 1, entry_ids: [ent || "e200"], topic: "" },
+        entries: [{ id: ent || "e200", role: "collie", text: "Fetched reply", at: "2026-12-27T02:20:00.000Z" }],
+        has_older: false,
+        has_newer: false,
+      };
+      return {
+        ok: true, status: 200,
+        headers: { get: () => "application/json" },
+        text: async () => JSON.stringify(resp),
+        json: async () => resp,
+      };
+    }
     if (u.includes("/ask")) {
       const resp = { asking: true, question: "Allow shell command?", choices: ["Allow", "Deny"] };
       return {
@@ -485,7 +504,13 @@ const hookSrc = [
   "    ext = opts.ext || [];",
   "    sup.entries = opts.entries || [];",
   "    sup.topics = opts.topics || [];",
+  "    sup.threads = opts.threads || [];",
   "    sup.pending = opts.pending || [];",
+  "    activeThreadRoot = null;",
+  "    tdEntries = [];",
+  "    _threadTopicDetail = null;",
+  "    tdRootFetchTried.clear();",
+  "    _topicInfoCache = null;",
   "    _todayRenderedSig = '';",
   "    _todayNeedsSig = '';",
   "    _todayData = null;",
@@ -499,12 +524,19 @@ const hookSrc = [
   "  resolveTodayRecentView,",
   "  resolveTodayDoneView,",
   "  markTodayAllRead,",
+  "  markTopicRead,",
+  "  enterTopicFilter,",
   "  isTopicUnread,",
+  "  isTodayItemUnread,",
+  "  isTodayNeedEntryUnread,",
+  "  todayRenderSig,",
   "  todayItemFp,",
   "  getState: () => ({",
   "    unreadOnly: _todayUnreadOnly,",
   "    attnOnly: _todayRecentAttnOnly,",
   "    markAllBusy: _todayMarkAllBusy,",
+  "    activeThreadRoot,",
+  "    topicReadGen: _topicReadGen,",
   "    readCursorId,",
   "    serverReadCursorId,",
   "    sessionUnreadMarkerId,",
@@ -879,6 +911,100 @@ const extractDataKeys = (html) => {
   tdMoreRecent.dispatchEvent({ type: "click" }); // expand all 16
   assert.equal(extractDataKeys(tdListRecent.innerHTML).length, 16);
   assert.equal(tdMoreRecent.classList.contains("has-unread"), false, "expanded full list clears .has-unread on collapse label");
+
+  // ── 5. Local read-cursor convergence on Today view, multi-hop need-card unread,
+  //       localOnly stub cold-fetch, and immediate-mode cold fetch markTopicRead ──
+  apiPosts.length = 0;
+  topicViewFetches.length = 0;
+  U.init({
+    readCursorId: "e100",
+    entries: [
+      { id: "e100", role: "user", text: "Baseline", at: "2026-12-27T01:00:00.000Z" },
+      { id: "e210", role: "collie", text: "Untagged peer reply", at: "2026-12-27T02:30:00.000Z" },
+      { id: "e220", role: "user", text: "Multi-hop root", at: "2026-12-27T02:31:00.000Z" },
+      { id: "e221", role: "collie", text: "Hop 1", re: { entry: "e220" }, at: "2026-12-27T02:32:00.000Z" },
+      { id: "e222", role: "user", text: "Hop 2", re: { entry: "e221" }, at: "2026-12-27T02:33:00.000Z" },
+      { id: "e223", role: "collie", text: "Hop 3 pending", re: { entry: "e222" }, at: "2026-12-27T02:34:00.000Z", options: ["Yes", "No"] },
+      // Simulate an older entry present in memory as a 1-msg localOnly stub whose real thread root is e240.
+      { id: "e241", role: "collie", text: "Untagged second turn in older window", re: { entry: "e240" }, at: "2026-12-27T02:35:00.000Z" },
+    ],
+    topics: [],
+    pending: [],
+  });
+  const staleUntaggedPayload = mkPayload([
+    { root_id: "e210", latest_id: "e210", topic: "", title: "Peer notice", time: "10:30", summary: "Untagged peer reply", status: "unread", unread: true },
+  ], []);
+  U.renderTodayView(staleUntaggedPayload);
+  assert.equal(tdUnreadBar.hidden, false, "untagged item initially renders unread bar");
+  assert.ok(tdUnreadFilter.innerHTML.includes("未读 1"), "untagged item initially counted as 未读 1");
+  const sigBeforeRead = U.todayRenderSig(staleUntaggedPayload);
+
+  // Marking the untagged row read via markTopicRead immediately clears unread even on the stale payload (zero flash/bounce).
+  U.markTopicRead({ rootId: "e210", topic: "", totalCount: 1, latest: { id: "e210", role: "collie" }, list: [{ id: "e210", role: "collie" }] });
+  await flushAsync();
+  assert.equal(U.isTodayItemUnread(staleUntaggedPayload.recent[0]), false, "locally advanced trCur['e210'] immediately clears isTodayItemUnread on stale payload");
+  assert.notEqual(U.todayRenderSig(staleUntaggedPayload), sigBeforeRead, "todayRenderSig must change when _topicReadGen bumps");
+  U.renderTodayView(staleUntaggedPayload);
+  assert.equal(tdUnreadBar.hidden, true, "re-rendering stale payload after local markTopicRead hides unread bar without bounce");
+  assert.ok(!tdListRecent.innerHTML.includes("is-unread") && !tdListRecent.innerHTML.includes("td-unread-dot"), "stale payload row renders read with no orange dot or 未读 tag");
+
+  // Multi-hop untagged pending need card clears unread when its root cursor (e220) covers e223.
+  const byIdMulti = new Map([
+    ["e220", { id: "e220", role: "user", text: "Multi-hop root" }],
+    ["e221", { id: "e221", role: "collie", re: { entry: "e220" } }],
+    ["e222", { id: "e222", role: "user", re: { entry: "e221" } }],
+    ["e223", { id: "e223", role: "collie", re: { entry: "e222" } }],
+  ]);
+  assert.equal(U.isTodayNeedEntryUnread("e223", "", byIdMulti), true, "multi-hop untagged need card starts unread");
+  U.markTopicRead({ rootId: "e220", topic: "", totalCount: 4, latest: { id: "e223", role: "collie" }, list: [{ id: "e223", role: "collie" }] });
+  assert.equal(U.isTodayNeedEntryUnread("e223", "", byIdMulti), false, "multi-hop untagged need card becomes read once root cursor e220 reaches e223");
+
+  // Opening a Today untagged row (rootId=e240, latestId=e241) when only e241 is in memory as a localOnly stub
+  // must NOT skip cold fetch: it fetches /api/super/topics/view?entry=e241 and marks canonical root e240 read.
+  topicViewResponder = (ent) => {
+    if (ent === "e241") {
+      return {
+        topic: { root_id: "e240", latest_id: "e241", latest_role: "collie", total_count: 2, entry_ids: ["e240", "e241"], topic: "" },
+        entries: [
+          { id: "e240", role: "user", text: "Question", at: "2026-12-27T02:34:00.000Z" },
+          { id: "e241", role: "collie", text: "Untagged second turn in older window", re: { entry: "e240" }, at: "2026-12-27T02:35:00.000Z" },
+        ],
+        has_older: false,
+        has_newer: false,
+      };
+    }
+    if (ent === "e261") {
+      return {
+        topic: { root_id: "e260", latest_id: "e261", latest_role: "collie", total_count: 2, entry_ids: ["e260", "e261"], topic: "Cold Mobile Topic" },
+        entries: [
+          { id: "e260", role: "user", text: "Cold start", topic: "Cold Mobile Topic", at: "2026-12-27T02:36:00.000Z" },
+          { id: "e261", role: "collie", text: "Cold reply", topic: "Cold Mobile Topic", re: { entry: "e260" }, at: "2026-12-27T02:37:00.000Z" },
+        ],
+        has_older: false,
+        has_newer: false,
+      };
+    }
+    return null;
+  };
+  apiPosts.length = 0;
+  topicViewFetches.length = 0;
+  U.enterTopicFilter("e240", "e241", "e241", { fallbackTopic: "" });
+  await flushAsync();
+  assert.ok(topicViewFetches.some((u) => u.includes("entry=e241")), "localOnly stub with mismatched rootId must trigger cold fetch");
+  assert.equal(U.getState().activeThreadRoot, "e240", "staged cold fetch commits canonical root e240");
+  assert.equal(U.getState().trCur["e240"], "e241", "markTopicRead advances canonical root cursor e240 -> e241");
+  assert.ok(apiPosts.some((p) => p.url === "/api/chat/read" && p.body?.entry_id === "e241" && p.body?.topic_keys?.includes("e240")), "POST /api/chat/read sends canonical root key e240");
+
+  // Immediate cold open (mobile notebook path) must still call markTopicRead once ensureTopicSliceLoaded returns!
+  apiPosts.length = 0;
+  topicViewFetches.length = 0;
+  U.enterTopicFilter("e260", "", "e261", { defaultBottom: true, fallbackTopic: "Cold Mobile Topic", immediate: true });
+  await flushAsync();
+  assert.ok(topicViewFetches.some((u) => u.includes("entry=e261")), "immediate cold open triggers ensureTopicSliceLoaded");
+  assert.equal(U.getState().trCur["cold mobile topic"], "e261", "ensureTopicSliceLoaded marks fetched cold topic read");
+  assert.equal(U.getState().trCur["e260"], "e261", "ensureTopicSliceLoaded marks fetched cold root read");
+  assert.ok(apiPosts.some((p) => p.url === "/api/chat/read" && p.body?.entry_id === "e261" && p.body?.topic_keys?.includes("cold mobile topic")), "immediate cold open dispatches POST /api/chat/read once slice arrives");
+
   U.exitTodayView({ immediate: true });
 })().catch((err) => {
   console.error(err);

@@ -32904,7 +32904,7 @@
       ].join("|");
       scheduleNotebookRefresh(nbSig);
       if (typeof scheduleTodayRefresh === "function") {
-        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}`);
+        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}|${sup.last_read_entry_id || ""}|${sup.topic_read_floor || ""}|${_topicReadGen}`);
       }
     }
 
@@ -64749,7 +64749,8 @@
   }
   function ensureTopicSliceLoaded(rootId, focusMsgId, anchorId, seq, opts = {}, knownInfo = null) {
     const th = resolveThread(knownInfo || computeReplyThreads(allKnownEntries()), rootId, anchorId || rootId);
-    if (!hasTopicSliceMissing(th, focusMsgId) || opts._loaded || tdLoadingRoot || pendingTopicSwitch) return false;
+    const stubMismatch = !!(th?.localOnly && ((/^e\d+$/.test(rootId) && th.rootId !== rootId) || (_topicFilterFallbackTopic && !th.topic)));
+    if ((!stubMismatch && !hasTopicSliceMissing(th, focusMsgId)) || opts._loaded || tdLoadingRoot || pendingTopicSwitch) return false;
     const fetchKey = [focusMsgId, anchorId, rootId].find((x) => /^e\d+$/.test(x || "")) || "", triedKey = `${rootId}|${fetchKey || _topicFilterFallbackTopic}`;
     if ((!fetchKey && !_topicFilterFallbackTopic) || (!opts.forceFetch && tdRootFetchTried.has(triedKey))) return false;
     tdRootFetchTried.add(triedKey);
@@ -64775,6 +64776,12 @@
             if (typeof migrateLastUnpinnedTopicRoot === "function") migrateLastUnpinnedTopicRoot(prevActiveRoot, fetched.root_id, effTopic);
           } else if (effTopic && typeof rememberRecentUnpinnedTopic === "function") {
             rememberRecentUnpinnedTopic({ rootId: fetched.root_id, topic: effTopic });
+          }
+          if (typeof markTopicRead === "function") {
+            const fetchedEntries = allKnownEntries();
+            const fetchedInfo = computeReplyThreads(fetchedEntries);
+            const fetchedTh = resolveThread(fetchedInfo, fetched.root_id, fetched.latest_id || fetched.root_id);
+            if (fetchedTh) markTopicRead(fetchedTh, null, { entries: fetchedEntries, threadInfo: fetchedInfo, skipSuperRender: true });
           }
         }
         else if (cur() && !fetched) tdPageError = "before";
@@ -65032,7 +65039,8 @@
     const fetchKey = [focusMsgId, savedAnchorId, effAnchor, canonRoot, rootId].find((x) => /^e\d+$/.test(x || "")) || "";
     const targetCheckId = focusMsgId || savedAnchorId;
     const needFocusFetch = !!(targetCheckId && /^e\d+$/.test(targetCheckId) && !info.byId?.has(targetCheckId) && !opts._loaded && (sup.earlier || !resolved));
-    const needColdFetch = !opts._loaded && !hydratedFromLRU && !!(fetchKey || effFallback) && (!!opts.forceFetch || needFocusFetch || hasTopicSliceMissing(resolved, targetCheckId));
+    const needLocalStubFetch = !!(resolved?.localOnly && ((/^e\d+$/.test(rootId) && resolved.rootId !== rootId) || (effFallback && !resolved.topic)));
+    const needColdFetch = !opts._loaded && !hydratedFromLRU && !!(fetchKey || effFallback) && (!!opts.forceFetch || needFocusFetch || needLocalStubFetch || hasTopicSliceMissing(resolved, targetCheckId));
 
     // Atomic cold/partial switch: keep activeThreadRoot and current screen untouched until slice arrives.
     if (needColdFetch && view === "collie" && !opts.immediate) {
@@ -66224,10 +66232,28 @@
     _todayExpandedDate = String(dateKey || "");
   }
 
+  function isTodayItemCoveredByReadCursor(item) {
+    if (!item || typeof item !== "object" || typeof entryIdNum !== "function") return false;
+    const ln = entryIdNum(item.latest_id || item.root_id);
+    if (ln <= 0) return false;
+    const fl = typeof topicFlNum === "function" ? topicFlNum() : 0;
+    if (fl > 0 && ln <= fl) return true;
+    if (typeof trCur !== "undefined" && trCur) {
+      const ks = todayItemReadKeys(item);
+      for (let i = 0; i < ks.length; i++) {
+        if (entryIdNum(trCur[ks[i]]) >= ln) return true;
+      }
+      const lk = typeof cleanTopicReadKey === "function" ? cleanTopicReadKey(item.latest_id) : "";
+      if (lk && entryIdNum(trCur[lk]) >= ln) return true;
+    }
+    return false;
+  }
+
   function isTodayItemUnread(item) {
     if (!item || typeof item !== "object") return false;
-    if (typeof item.unread === "boolean") return item.unread;
-    return String(item.status || "") === "unread";
+    const raw = typeof item.unread === "boolean" ? item.unread : String(item.status || "") === "unread";
+    if (!raw) return false;
+    return !isTodayItemCoveredByReadCursor(item);
   }
 
   function countTodayUnread(data) {
@@ -67323,9 +67349,19 @@
     if (typeof trCur !== "undefined" && trCur && typeof cleanTopicReadKey === "function") {
       const tk = cleanTopicReadKey(topic);
       if (tk && entryIdNum(trCur[tk]) >= n) return false;
-      const e = byId?.get(entryId);
-      const rk = cleanTopicReadKey(e?.re?.entry || entryId);
-      if (rk && entryIdNum(trCur[rk]) >= n) return false;
+      const ek = cleanTopicReadKey(entryId);
+      if (ek && entryIdNum(trCur[ek]) >= n) return false;
+      let cur = byId?.get(entryId);
+      for (let hop = 0; hop < 32 && cur?.re?.entry; hop++) {
+        const pid = String(cur.re.entry).trim();
+        const pk = cleanTopicReadKey(pid);
+        if (pk && entryIdNum(trCur[pk]) >= n) return false;
+        const parent = byId?.get(pid);
+        if (!parent || (parent.role !== "user" && parent.role !== "collie")) break;
+        const ptk = cleanTopicReadKey(parent.topic);
+        if (ptk && entryIdNum(trCur[ptk]) >= n) return false;
+        cur = parent;
+      }
     }
     if (Array.isArray(sup?.topics)) {
       const tk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(topic) : String(topic || "").toLowerCase();
@@ -67957,7 +67993,8 @@
     }
     const effUnread = _todayUnreadOnly && countTodayUnread(data) > 0 ? 1 : 0;
     const effFilter = !effUnread && _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
-    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
+    const trGen = typeof _topicReadGen === "number" ? _topicReadGen : 0;
+    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|tr:${trGen}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {

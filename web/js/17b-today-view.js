@@ -172,10 +172,28 @@
     _todayExpandedDate = String(dateKey || "");
   }
 
+  function isTodayItemCoveredByReadCursor(item) {
+    if (!item || typeof item !== "object" || typeof entryIdNum !== "function") return false;
+    const ln = entryIdNum(item.latest_id || item.root_id);
+    if (ln <= 0) return false;
+    const fl = typeof topicFlNum === "function" ? topicFlNum() : 0;
+    if (fl > 0 && ln <= fl) return true;
+    if (typeof trCur !== "undefined" && trCur) {
+      const ks = todayItemReadKeys(item);
+      for (let i = 0; i < ks.length; i++) {
+        if (entryIdNum(trCur[ks[i]]) >= ln) return true;
+      }
+      const lk = typeof cleanTopicReadKey === "function" ? cleanTopicReadKey(item.latest_id) : "";
+      if (lk && entryIdNum(trCur[lk]) >= ln) return true;
+    }
+    return false;
+  }
+
   function isTodayItemUnread(item) {
     if (!item || typeof item !== "object") return false;
-    if (typeof item.unread === "boolean") return item.unread;
-    return String(item.status || "") === "unread";
+    const raw = typeof item.unread === "boolean" ? item.unread : String(item.status || "") === "unread";
+    if (!raw) return false;
+    return !isTodayItemCoveredByReadCursor(item);
   }
 
   function countTodayUnread(data) {
@@ -1271,9 +1289,19 @@
     if (typeof trCur !== "undefined" && trCur && typeof cleanTopicReadKey === "function") {
       const tk = cleanTopicReadKey(topic);
       if (tk && entryIdNum(trCur[tk]) >= n) return false;
-      const e = byId?.get(entryId);
-      const rk = cleanTopicReadKey(e?.re?.entry || entryId);
-      if (rk && entryIdNum(trCur[rk]) >= n) return false;
+      const ek = cleanTopicReadKey(entryId);
+      if (ek && entryIdNum(trCur[ek]) >= n) return false;
+      let cur = byId?.get(entryId);
+      for (let hop = 0; hop < 32 && cur?.re?.entry; hop++) {
+        const pid = String(cur.re.entry).trim();
+        const pk = cleanTopicReadKey(pid);
+        if (pk && entryIdNum(trCur[pk]) >= n) return false;
+        const parent = byId?.get(pid);
+        if (!parent || (parent.role !== "user" && parent.role !== "collie")) break;
+        const ptk = cleanTopicReadKey(parent.topic);
+        if (ptk && entryIdNum(trCur[ptk]) >= n) return false;
+        cur = parent;
+      }
     }
     if (Array.isArray(sup?.topics)) {
       const tk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(topic) : String(topic || "").toLowerCase();
@@ -1905,7 +1933,8 @@
     }
     const effUnread = _todayUnreadOnly && countTodayUnread(data) > 0 ? 1 : 0;
     const effFilter = !effUnread && _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
-    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
+    const trGen = typeof _topicReadGen === "number" ? _topicReadGen : 0;
+    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|tr:${trGen}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {

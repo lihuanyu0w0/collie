@@ -274,6 +274,9 @@ func projectTopicsWithBusy(groups []SuperTopicView, now time.Time, st *State, pe
 			g.RouterBusySince = &sinceCopy
 		}
 		topicReadCur := lookupTopicReadCursorNum(st.TopicReadCursors, g.Topic, g.RootID)
+		if lk := cleanTopicReadKey(g.LatestID); lk != "" {
+			topicReadCur = max(topicReadCur, idNum(st.TopicReadCursors[lk]))
+		}
 		effRead := max(topicReadCur, topicReadFloor)
 		inReadAge := g.LatestAt.IsZero() || now.IsZero() || now.Sub(g.LatestAt) <= topicReadCursorMaxAge
 		g.Unread = g.LatestRole == "collie" && hasReadState && inReadAge && idNum(g.LatestID) > effRead
