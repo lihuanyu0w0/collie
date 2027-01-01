@@ -26,9 +26,9 @@ func TestComposerPendingImagePreview(t *testing.T) {
 		}
 	}
 
-	css06, err := rawFS.ReadFile("css/06-rich-rendering-motion.css")
+	css06, err := rawFS.ReadFile("css/06a-decision-inplace-comments.css")
 	if err != nil {
-		t.Fatalf("read css/06-rich-rendering-motion.css: %v", err)
+		t.Fatalf("read css/06a-decision-inplace-comments.css: %v", err)
 	}
 	for _, want := range []string{
 		".ri-file-chip img[data-inline-file-preview] { cursor: zoom-in;",
@@ -36,7 +36,7 @@ func TestComposerPendingImagePreview(t *testing.T) {
 		".ri-file-chip img[data-inline-file-preview] { transition: none; }",
 	} {
 		if !strings.Contains(string(css06), want) {
-			t.Errorf("css/06-rich-rendering-motion.css missing %q", want)
+			t.Errorf("css/06a-decision-inplace-comments.css missing %q", want)
 		}
 	}
 

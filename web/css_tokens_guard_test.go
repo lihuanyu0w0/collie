@@ -306,7 +306,7 @@ func checkCSSZIndexTokens(sources map[string]string, fileOrder []string) []strin
 		val      int
 	}
 	allowedRawHighZ := map[zAllowKey]bool{
-		{file: "css/02-drawers-files-lightbox.css", selector: ".wd-dock-wrap", val: 14}: false,
+		{file: "css/02a-worker-drawer-responsive.css", selector: ".wd-dock-wrap", val: 14}: false,
 	}
 
 	used := make(map[string]bool)
@@ -364,7 +364,7 @@ func checkCSSRedundantHiddenImportant(sources map[string]string, fileOrder []str
 		// Single global [hidden] rule (exempts transition/content-visibility overlays).
 		{file: "css/00-tokens-layout.css", selector: "[hidden]:not(.super-search, .ss-panel, .side-drawer)"}: false,
 		// Test-locked by internal/collie/polish_batch3_test.go.
-		{file: "css/02-drawers-files-lightbox.css", selector: ".kind-card[hidden]"}: false,
+		{file: "css/02c-lightbox-compare-bars.css", selector: ".kind-card[hidden]"}: false,
 		// Test-locked by internal/collie/notes_okr_plan_test.go.
 		{file: "css/05-notebook-sidecard.css", selector: ".np-sec[hidden], .np-ref[hidden]"}: false,
 	}
@@ -440,11 +440,13 @@ func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 .freeze { z-index: auto; }
 /* z-index: 999; .commented[hidden] { display: none !important; } */
 `,
-		"css/02-drawers-files-lightbox.css": `
+		"css/02a-worker-drawer-responsive.css": `
 .wd-dock-wrap { z-index: 14; }
-.kind-card[hidden] { display: none !important; }
 .sd-back.is-file-nav:not([hidden]) { display: inline-flex !important; }
 .side-drawer[hidden] { display: none; }
+`,
+		"css/02c-lightbox-compare-bars.css": `
+.kind-card[hidden] { display: none !important; }
 `,
 		"css/05-notebook-sidecard.css": `
 .np-sec[hidden], .np-ref[hidden] { display: none !important; }
@@ -453,7 +455,8 @@ func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	}
 	order := []string{
 		"css/00-tokens-layout.css",
-		"css/02-drawers-files-lightbox.css",
+		"css/02a-worker-drawer-responsive.css",
+		"css/02c-lightbox-compare-bars.css",
 		"css/05-notebook-sidecard.css",
 	}
 

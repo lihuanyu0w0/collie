@@ -81,12 +81,12 @@ func TestV052Track6MobileHomeNavContractsAndRuntime(t *testing.T) {
 	if !strings.Contains(mobDrawerCSS, "#app #v-collie > .viewer.chatbg.is-mn-layer-over") {
 		t.Fatalf("01e-mobile-drawer.css must elevate .viewer.chatbg.is-mn-layer-over above #today-pane during paired/swipe transitions")
 	}
-	respCSSBytes, err := rawFS.ReadFile("css/03-responsive-views-pickers.css")
+	respCSSBytes, err := rawFS.ReadFile("css/03c-sidebar-cards-threads-pop.css")
 	if err != nil {
-		t.Fatalf("read web/css/03-responsive-views-pickers.css: %v", err)
+		t.Fatalf("read web/css/03c-sidebar-cards-threads-pop.css: %v", err)
 	}
 	if !strings.Contains(string(respCSSBytes), ".th-head-dot.today-head-dot.is-warn") {
-		t.Fatalf("03-responsive-views-pickers.css must define desktop .th-head-dot.today-head-dot.is-warn warning color")
+		t.Fatalf("03c-sidebar-cards-threads-pop.css must define desktop .th-head-dot.today-head-dot.is-warn warning color")
 	}
 	intJSBytes, err := rawFS.ReadFile("js/07b-integrations.js")
 	if err != nil {

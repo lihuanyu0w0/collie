@@ -8,7 +8,7 @@ import (
 )
 
 func TestDetailsMdFoldClosedStrictlyHidden(t *testing.T) {
-	cssPath := filepath.Join("css", "06-rich-rendering-motion.css")
+	cssPath := filepath.Join("css", "06d-gfm-tables-callouts-visuals.css")
 	raw, err := os.ReadFile(cssPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", cssPath, err)

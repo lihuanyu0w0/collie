@@ -6,13 +6,13 @@ import (
 )
 
 func TestThumbFocusVisibleInsetAndSoftened(t *testing.T) {
-	css02Bytes, err := rawFS.ReadFile("css/02-drawers-files-lightbox.css")
+	css02Bytes, err := rawFS.ReadFile("css/02b-mobile-sheet-file-links.css")
 	if err != nil {
-		t.Fatalf("read 02-drawers-files-lightbox.css: %v", err)
+		t.Fatalf("read 02b-mobile-sheet-file-links.css: %v", err)
 	}
-	css06Bytes, err := rawFS.ReadFile("css/06-rich-rendering-motion.css")
+	css06Bytes, err := rawFS.ReadFile("css/06c-media-csv-code-gallery.css")
 	if err != nil {
-		t.Fatalf("read 06-rich-rendering-motion.css: %v", err)
+		t.Fatalf("read 06c-media-csv-code-gallery.css: %v", err)
 	}
 
 	checks := []struct {
@@ -70,9 +70,9 @@ func TestThumbFocusVisibleInsetAndSoftened(t *testing.T) {
 }
 
 func TestLightboxPreviewLocksFinalFitSize(t *testing.T) {
-	cssBytes, err := rawFS.ReadFile("css/02-drawers-files-lightbox.css")
+	cssBytes, err := rawFS.ReadFile("css/02c-lightbox-compare-bars.css")
 	if err != nil {
-		t.Fatalf("read 02-drawers-files-lightbox.css: %v", err)
+		t.Fatalf("read 02c-lightbox-compare-bars.css: %v", err)
 	}
 	css := string(cssBytes)
 	for _, want := range []string{
@@ -84,7 +84,7 @@ func TestLightboxPreviewLocksFinalFitSize(t *testing.T) {
 		".lb-img { --lb-max-w: min(100%, 94vw); --lb-fit-h: min(86dvh, calc(var(--vh) - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }",
 	} {
 		if !strings.Contains(css, want) {
-			t.Errorf("css/02-drawers-files-lightbox.css missing %q", want)
+			t.Errorf("css/02c-lightbox-compare-bars.css missing %q", want)
 		}
 	}
 
