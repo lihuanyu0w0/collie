@@ -6258,18 +6258,19 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border-color: color-mix(in oklab, var(--attn) 34%, var(--line-2));
+  border-color: color-mix(in oklab, var(--line-2) 82%, var(--line));
   color: var(--fg);
 }
 :root[data-theme="dark"] .super-jump.stage-unread {
-  border-color: color-mix(in oklab, var(--attn) 40%, var(--line-2));
+  border-color: color-mix(in oklab, var(--line-2) 92%, var(--fg-3));
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .super-jump.stage-unread {
-    border-color: color-mix(in oklab, var(--attn) 40%, var(--line-2));
+    border-color: color-mix(in oklab, var(--line-2) 92%, var(--fg-3));
   }
 }
-.super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--attn); }
+.super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }
+.super-jump.stage-unread:hover svg { color: var(--fg); }
 .super-jump.stage-unread-up svg { transform: rotate(180deg); }
 .super-jump.stage-return {
   bottom: calc(100% + 12px);
@@ -6332,61 +6333,33 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .super-jump.stage-return:hover svg { color: var(--fg); }
 .super-jump.stage-return-up svg { transform: rotate(180deg); }
 .super-jump .sj-badge {
-  position: absolute;
-  top: -5px;
-  left: 21px;
-  right: auto;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4.5px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  overflow: clip;
-  background: var(--attn);
-  color: var(--on-attn);
-  font: 600 10px/16px var(--sans);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  pointer-events: none;
-  user-select: none;
-  box-shadow: 0 0 0 1.5px var(--bg), 0 1px 3px rgba(0, 0, 0, .14);
-}
-.super-jump.stage-unread .sj-badge {
   position: static;
   min-width: 0;
   height: auto;
   padding: 0;
   border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: clip;
   background: transparent;
   color: var(--fg-2);
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
   box-shadow: none;
-  gap: 3px;
 }
-.super-jump.stage-unread .sj-badge .sj-n {
+.super-jump .sj-badge .sj-n {
   position: relative;
   display: inline-grid;
   place-items: center;
   overflow: hidden;
-  color: var(--attn);
+  color: var(--fg);
   font-weight: 600;
-}
-:root[data-theme="dark"] .super-jump .sj-badge {
-  box-shadow: 0 0 0 1.5px var(--bg), 0 1px 4px rgba(0, 0, 0, .46);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .super-jump .sj-badge {
-    box-shadow: 0 0 0 1.5px var(--bg), 0 1px 4px rgba(0, 0, 0, .46);
-  }
-}
-:root[data-theme="dark"] .super-jump.stage-unread .sj-badge { box-shadow: none; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .super-jump.stage-unread .sj-badge { box-shadow: none; }
 }
 .super-jump.stage-return .sj-badge {
   position: static;
@@ -6399,10 +6372,6 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   font: 500 12px/1 var(--sans);
   letter-spacing: 0.005em;
   box-shadow: none;
-}
-:root[data-theme="dark"] .super-jump.stage-return .sj-badge { box-shadow: none; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .super-jump.stage-return .sj-badge { box-shadow: none; }
 }
 .super-jump:focus-visible {
   outline: 2px solid color-mix(in oklab, var(--fg) 62%, transparent);
@@ -6551,9 +6520,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 @media (forced-colors: active) {
   .super-jump { border-color: ButtonBorder; }
   .super-jump:focus-visible { outline-color: Highlight; }
-  .super-jump .sj-badge { background: Highlight; color: HighlightText; border: 1px solid Canvas; }
-  .super-jump.stage-unread .sj-badge,
-  .super-jump.stage-return .sj-badge { background: transparent; color: CanvasText; border: 0; }
+  .super-jump .sj-badge { background: transparent; color: CanvasText; border: 0; }
 }
 .pending-wrap { position: relative; margin-bottom: 8px; min-width: 0; }
 .pending-wrap[hidden] { display: none; }

@@ -214,15 +214,17 @@
     const stage = isUnreadReturn ? "unread-return" : isJumpReturn ? "jump-return" : (show && !anchorWin && target?.isStage1 ? "unread-start" : "latest");
     const isStage1 = stage === "unread-start";
     const isDeferredPill = hasDeferredNew && !isUnreadReturn && !isJumpReturn && !isStage1;
-    const isPill = isUnreadReturn || isStage1 || isDeferredPill;
     const compactCount = unreadCount > 99 ? "99+" : unreadCount > 0 ? String(unreadCount) : "";
     const deferredCompact = deferredCount > 99 ? "99+" : deferredCount > 0 ? String(deferredCount) : "";
+    const isLatestUnreadPill = show && !isUnreadReturn && !isJumpReturn && !isStage1 && !isDeferredPill
+      && unreadCount > 0 && (!!anchorWin || unreadBelowFold) && !!compactCount;
+    const isPill = isUnreadReturn || isStage1 || isDeferredPill || isLatestUnreadPill;
     const badgeMode = isUnreadReturn && compactCount ? 3
       : isJumpReturn ? 4
       : isStage1 && compactCount ? 2
       : isDeferredPill && unreadCount > 0 && compactCount ? 2
       : isDeferredPill && deferredCompact ? 5
-      : (show && !isPill && !isJumpReturn && unreadCount > 0 && (!!anchorWin || unreadBelowFold) && compactCount) ? 1 : 0;
+      : isLatestUnreadPill ? 1 : 0;
     const visibleNow = !btn.hidden && !btn.hasAttribute?.("data-closing");
     const unreadRet = isUnreadReturn ? resolveSkippedUnreadTarget(sc, skippedUnreadReturn, uInfo) : null;
     const retDir = isJumpReturn ? resolveJumpReturnDir(sc, jumpReturnOrigin)
@@ -256,8 +258,10 @@
     const titleText = isJumpReturn ? tx("collie.jumpReturnOriginTip") : ariaText;
     const badgeEl = $("#super-jump-badge", btn);
     if (badgeEl) {
-      if (badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {
-        const parts = badgeMode === 3 ? tx("collie.jumpBackUnread", "回到未读（{n} 条）").split("{n}") : ["", badgeMode === 5 ? tx("collie.newPillSuffix", " 新动态") : tx("collie.unreadPillSuffix", " 未读")];
+      if (badgeMode === 1 || badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {
+        const parts = badgeMode === 1 ? ["", ""]
+          : badgeMode === 3 ? tx("collie.jumpBackUnread", "回到未读（{n} 条）").split("{n}")
+          : ["", badgeMode === 5 ? tx("collie.newPillSuffix", " 新动态") : tx("collie.unreadPillSuffix", " 未读")];
         const prefix = parts[0] || "", suffix = badgeMode === 3 ? parts.slice(1).join("{n}") : parts[1];
         const pillCount = badgeMode === 5 ? deferredCompact : compactCount;
         const wantKey = `${badgeMode}:${curLang()}`;
@@ -293,19 +297,11 @@
           if (badgeEl.dataset) badgeEl.dataset.badgeKey = "4:" + curLang();
           badgeEl.hidden = false;
         } else {
-          const prevKey = badgeEl.dataset?.badgeKey || "";
           if (badgeEl.dataset) delete badgeEl.dataset.badgeKey;
-          if (badgeMode === 1) {
-            if (oldNum || prevKey) badgeEl.textContent = badgeEl.innerHTML = "";
-            rollCounterSlot(badgeEl, compactCount, unreadIncreased);
-            if (typeof badgeEl.replaceChildren !== "function" && badgeEl.innerHTML !== compactCount) badgeEl.innerHTML = compactCount;
-            badgeEl.hidden = false;
-          } else {
-            rollCounterSlot(badgeEl, "", false);
-            if (badgeEl.textContent !== "") badgeEl.textContent = "";
-            if (badgeEl.innerHTML !== "") badgeEl.innerHTML = "";
-            badgeEl.hidden = true;
-          }
+          rollCounterSlot(badgeEl, "", false);
+          if (badgeEl.textContent !== "") badgeEl.textContent = "";
+          if (badgeEl.innerHTML !== "") badgeEl.innerHTML = "";
+          badgeEl.hidden = true;
         }
       }
     }

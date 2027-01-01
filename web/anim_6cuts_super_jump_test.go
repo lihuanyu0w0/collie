@@ -78,12 +78,27 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(css.includes("#v-collie .working-row.say.is-jump-clear {\n  padding-bottom: 54px;\n}"), label + ": #super-working.is-jump-clear reserves 54px below thinking row");
   assert.ok(!css.includes(".app #v-collie.has-notes.notes-left > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {\n    padding-bottom: 56px;\n  }"), label + ": 3-column mode drops unconditional 56px tail gap");
   assert.ok(css.includes(".super-jump.stage-return {\n    bottom: calc(100% + 12px);\n  }\n  #v-collie > .viewer.chatbg > #super-thread:not(.has-working-sib) {\n    padding-bottom: 52px;\n  }"), label + ": mobile reserves 52px below last bubble");
+  // Unified minimal neutral inline pill (no floating --attn circle badge or ring)
+  const sjBadgeMatch = css.match(/\.super-jump \.sj-badge\s*\{[\s\S]*?\n\}/);
+  assert.ok(sjBadgeMatch, label + ": defines .super-jump .sj-badge");
+  assert.equal(sjBadgeMatch[0].includes("position: static;"), true, label + ": .sj-badge is always inline");
+  assert.equal(sjBadgeMatch[0].includes("background: transparent;"), true, label + ": .sj-badge has transparent background");
+  assert.equal(sjBadgeMatch[0].includes("var(--attn)"), false, label + ": .sj-badge must not use --attn solid fill");
+  assert.equal(sjBadgeMatch[0].includes("0 0 0 1.5px var(--bg)"), false, label + ": .sj-badge must not draw outer white ring");
+  const sjUnreadMatch = css.match(/\.super-jump\.stage-unread\s*\{[\s\S]*?\n\}/);
+  assert.ok(sjUnreadMatch, label + ": defines .super-jump.stage-unread");
+  assert.equal(sjUnreadMatch[0].includes("var(--attn)"), false, label + ": .super-jump.stage-unread border must stay neutral");
+  assert.equal(css.includes(".super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }"), true, label + ": .super-jump.stage-unread svg uses neutral token");
+  assert.equal(css.includes("top: -5px;\n  left: 21px;"), false, label + ": no hanging top-right badge offset");
+  assert.equal(css.includes(".super-jump .sj-badge { background: Highlight;"), false, label + ": forced-colors does not re-add solid badge fill");
 }
 
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
   assert.ok(js.includes("if (_parkedSuperRows.length && !opts.fromNotebook) flushParkedSuperRows();"), label + ": Cut 3 preserves parked rows across notebook sidebar collapse");
   assert.ok(js.includes("if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition && !thPopList?._nbAnims) scheduleNotebookScrollEdge();"), label + ": Cut 5 silences npScrollRO during notebook transitions");
   assert.ok(js.includes("function syncSuperJumpWorkingClearance("), label + ": Cut 7 syncs #super-working.is-jump-clear");
+  assert.ok(js.includes("const isPill = isUnreadReturn || isStage1 || isDeferredPill || isLatestUnreadPill;"), label + ": Cut 7 unifies badgeMode=1 into inline pill");
+  assert.ok(js.includes("if (badgeMode === 1 || badgeMode === 2 || badgeMode === 3 || badgeMode === 5) {"), label + ": Cut 7 renders badgeMode=1 via unified .sj-n inline slot");
   const resizeBlock = js.slice(js.indexOf("const applyResizeFrame = (e) => {"), js.indexOf("_drawerGlideCleanup = (snap) => {"));
   assert.ok(resizeBlock.length > 0 && !resizeBlock.includes("drawerScroller.scrollHeight"), label + ": Cut 4 removes per-frame drawerScroller.scrollHeight forced reflow");
 }
