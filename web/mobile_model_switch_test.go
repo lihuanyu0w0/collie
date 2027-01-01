@@ -25,6 +25,11 @@ func TestMobileModelSwitchRegressions(t *testing.T) {
 			`.chp-pop .model-opt:focus-visible,`,
 			`.chp-pop .model-opt:hover { background: var(--bg-2); }`,
 			`.chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }`,
+			`.chp-maint-btn:hover { background: var(--bg-2); color: var(--fg); }`,
+			`.chp-eng-opt:hover { background: var(--bg-2); }`,
+			`.chp-eng-opt.is-preview:hover { background: var(--attn-soft); }`,
+			`.spp-item:hover {`,
+			`.spp-manage:hover {`,
 			`inset: calc(env(safe-area-inset-top, 0px) + 64px)`,
 		} {
 			if !strings.Contains(css, want) {
@@ -34,6 +39,11 @@ func TestMobileModelSwitchRegressions(t *testing.T) {
 		for _, unwanted := range []string{
 			`.chp-pop.is-sheet-inline .model-opt:is(:hover, :focus-visible, [aria-checked="true"])`,
 			`.mob-sub-eng-opt:is(:hover, :active, :focus-visible, .is-current)`,
+			`.chp-maint-btn:is(:hover, :focus-visible)`,
+			".chp-eng-opt:hover,\n.chp-eng-opt:focus-visible",
+			".chp-eng-opt.is-preview:hover,\n.chp-eng-opt.is-preview:focus-visible",
+			".spp-item:hover,\n.spp-item:focus-visible",
+			".hsp-manage:hover,\n.hsp-manage:focus-visible,\n.spp-manage:hover,\n.spp-manage:focus-visible",
 		} {
 			if strings.Contains(css, unwanted) {
 				t.Fatalf("%s must not apply unguarded touch-sticky :hover selector %q", label, unwanted)
@@ -277,6 +287,8 @@ function buildHarness(appPath) {
     T: win.__TEST,
     getEl,
     fetchCalls,
+    historyStack,
+    getHistIdx() { return histIdx; },
     setViewport(w, h) {
       vw = w; vh = h;
       win.innerWidth = w; win.innerHeight = h;
@@ -301,14 +313,19 @@ async function runSuite(label, appPath) {
   T.setEngines([{ kind: "claude", label: "Claude Code", installed: true }, { kind: "codex", label: "Codex", installed: true }]);
   T.setSettingsBase({ router_kind: "claude", router_model: "claude-sonnet-4-6", router_effort: "" });
 
-  // Case 1: onbOpenHeadPop() on mobile (390px) opens native mobile Collie control sheet instead of clicking hidden #collie-head-btn.
+  // Case 1: onbOpenHeadPop() on mobile (390px) opens native mobile Collie control sheet
+  // and preserves the 1-history-frame-per-depth invariant: [base, root, root>collie].
   const headBtn = getEl("#collie-head-btn");
   headBtn._clicks = 0;
   headBtn._rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  const histBefore = E.historyStack.length;
   T.onbOpenHeadPop();
   assert.equal(headBtn._clicks, 0, label + ": mobile onbOpenHeadPop must not click display:none #collie-head-btn");
   assert.equal(T.getMobDrawerOpen(), true, label + ": mobile onbOpenHeadPop opens mobile secondary page");
   assert.equal(T.getMobSheetStack().join(">"), "root>collie", label + ": mobile onbOpenHeadPop opens directly on Collie model sheet");
+  assert.equal(E.historyStack.length, histBefore + 2, label + ": mobile onbOpenHeadPop pushes 1 history frame per depth (root + collie)");
+  assert.equal((E.historyStack[histBefore].state?.collieMobPage?.stack || []).join(">"), "root", label + ": frame 1 records root stack");
+  assert.equal((E.historyStack[histBefore + 1].state?.collieMobPage?.stack || []).join(">"), "root>collie", label + ": frame 2 records root>collie stack");
   assert.equal(T.getChpState().chpInlineOpen, true, label + ": mobile onbOpenHeadPop activates inline Collie controller");
   assert.ok(getEl("#mob-sheet-ctrl-inner").innerHTML.includes('data-pick-model="claude-opus-4-6"'), label + ": mobile Collie sheet renders live model options");
 

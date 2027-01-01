@@ -29641,11 +29641,11 @@
 
   function onbOpenHeadPop() {
     if (narrow() && document.body?.classList?.contains?.("show-main") && typeof setMobileDrawerOpen === "function") {
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
-        if (typeof pushMobSheetPage === "function") { pushMobSheetPage("collie"); return; }
-        if (typeof setMobSheetCtrlOpen === "function") { setMobSheetCtrlOpen(true); return; }
+      if (typeof mobDrawerOpen === "undefined" || !mobDrawerOpen) {
+        setMobileDrawerOpen(true);
       }
-      setMobileDrawerOpen(true, { restoreStack: ["root", "collie"] });
+      if (typeof pushMobSheetPage === "function") { pushMobSheetPage("collie", { immediate: true }); return; }
+      if (typeof setMobSheetCtrlOpen === "function") { setMobSheetCtrlOpen(true); return; }
       return;
     }
     const btn = chpBtnEl();
