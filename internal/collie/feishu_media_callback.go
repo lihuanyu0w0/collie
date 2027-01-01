@@ -287,7 +287,30 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 	cfg := f.activeCfg
 	f.mu.RUnlock()
 
-	if !f.allowSender(cfg, opOpenID) {
+	if cfg.approverConfigInvalid || hasInvalidFeishuGuardOpenID(cfg.ApproverOpenIDs) {
+		log.Printf("feishu-ws: rejected card action from %s because approver_open_ids config is invalid (fail-closed)", maskIdentifier(opOpenID))
+		return &larkcallback.CardActionTriggerResponse{
+			Toast: &larkcallback.Toast{
+				Type:    "warning",
+				Content: "审批人配置无效，已安全拒绝操作（Invalid approver_open_ids configuration）",
+			},
+		}, nil
+	}
+	if len(cfg.ApproverOpenIDs) > 0 {
+		if !f.allowApprover(cfg, opOpenID) {
+			if f.allowSender(cfg, opOpenID) {
+				log.Printf("feishu-ws: rejected card action from non-approver allowlisted sender %s", maskIdentifier(opOpenID))
+			} else {
+				log.Printf("feishu-ws: rejected card action from non-approver sender %s", maskIdentifier(opOpenID))
+			}
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{
+					Type:    "warning",
+					Content: "仅审批人可操作此卡片，当前账号无审批权限（Approver permission required）",
+				},
+			}, nil
+		}
+	} else if !f.allowSender(cfg, opOpenID) {
 		log.Printf("feishu-ws: rejected card action from non-allowlisted sender %s", maskIdentifier(opOpenID))
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "warning", Content: "未在 Collie 安全白名单中，已拒绝操作"},
@@ -302,6 +325,11 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 	if event.Event.Context != nil {
 		openChatID = strings.TrimSpace(event.Event.Context.OpenChatID)
 		openMsgID = strings.TrimSpace(event.Event.Context.OpenMessageID)
+	}
+	resetGroupBreakerOnCommit := func() {
+		if cfg.MaxConsecutiveAutoReplies > 0 && openChatID != "" && !f.requiresMention(cfg, opOpenID) {
+			f.resetGroupAutoReply(openChatID, "card action by "+maskIdentifier(opOpenID))
+		}
 	}
 
 	// Verification card ping: acknowledge immediately without touching chat:main.
@@ -458,6 +486,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
 				_, _ = f.sp.MarkTopicReadForEntry(entryID, true)
 			}
+			resetGroupBreakerOnCommit()
 			summary := "已切换：" + opt.Label + "（正在继续处理刚才的消息）"
 			card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
 			return &larkcallback.CardActionTriggerResponse{
@@ -505,6 +534,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				if resp := checkConcurrentResolution(); resp != nil {
 					return resp, nil
 				}
+			} else {
+				resetGroupBreakerOnCommit()
 			}
 		} else {
 			if claimNonAtomicResolution() {
@@ -513,6 +544,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			if route.chatID != "" {
 				f.bindEntryOrigin(entryID, route)
 			}
+			resetGroupBreakerOnCommit()
 		}
 		summary := "已选择：" + choice
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -580,6 +612,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				if resp := checkConcurrentResolution(); resp != nil {
 					return resp, nil
 				}
+			} else {
+				resetGroupBreakerOnCommit()
 			}
 		} else {
 			if claimNonAtomicResolution() {
@@ -588,6 +622,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			if route.chatID != "" {
 				f.bindEntryOrigin(entryID, route)
 			}
+			resetGroupBreakerOnCommit()
 		}
 		summary := "已选择：" + choice
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -647,6 +682,8 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				if resp := checkConcurrentResolution(); resp != nil {
 					return resp, nil
 				}
+			} else {
+				resetGroupBreakerOnCommit()
 			}
 		} else {
 			if claimNonAtomicResolution() {
@@ -655,6 +692,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 			if route.chatID != "" {
 				f.bindEntryOrigin(entryID, route)
 			}
+			resetGroupBreakerOnCommit()
 		}
 		summary := "已补充：" + clip(oneLine(replyText), 120)
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -671,6 +709,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
 			_, _ = f.sp.MarkTopicReadForEntry(entryID, true)
 		}
+		resetGroupBreakerOnCommit()
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), "已标记处理")
 		return &larkcallback.CardActionTriggerResponse{
 			Toast: &larkcallback.Toast{Type: "success", Content: "已标记处理"},

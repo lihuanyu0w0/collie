@@ -874,7 +874,7 @@ func (f *FeishuAdapter) isPersistedOwnFeishuMessage(db *sql.DB, appID, chatID, m
 }
 
 func (f *FeishuAdapter) allowGroupThreadFollowUp(cfg FeishuConfig, chatID, senderOpenID, threadID, rootID, parentID string) bool {
-	if !f.allowSender(cfg, senderOpenID) {
+	if !f.allowSender(cfg, senderOpenID) || f.requiresMention(cfg, senderOpenID) {
 		return false
 	}
 	chatID = strings.TrimSpace(chatID)

@@ -781,9 +781,12 @@
         app_secret: "",
         secret_set: !!item.secret_set,
         allow_open_id: cfg.allow_open_id || (Array.isArray(cfg.allow_open_ids) ? cfg.allow_open_ids.join(", ") : ""),
+        approver_open_ids: Array.isArray(cfg.approver_open_ids) && cfg.approver_open_ids.length ? [...cfg.approver_open_ids] : undefined,
         feedback_chat_ids: cfg.feedback_chat_id || (Array.isArray(cfg.feedback_chat_ids) ? cfg.feedback_chat_ids.join(", ") : ""),
         group_mention_only: cfg.group_mention_only !== false,
         feedback_thread_follow_up: !!cfg.feedback_thread_follow_up,
+        require_mention_open_ids: Array.isArray(cfg.require_mention_open_ids) && cfg.require_mention_open_ids.length ? [...cfg.require_mention_open_ids] : undefined,
+        max_consecutive_auto_replies: Number.isInteger(cfg.max_consecutive_auto_replies) && cfg.max_consecutive_auto_replies > 0 ? cfg.max_consecutive_auto_replies : undefined,
         instant_chat_sync: cfg.instant_chat_sync !== false,
         enabled: !!item.enabled,
         health: item.health || { state: "unconfigured" },
@@ -1157,8 +1160,11 @@
             d.app_id = fc.app_id || res.app_id || d.app_id;
             d.app_secret = "";
             d.allow_open_id = fc.allow_open_id || (Array.isArray(fc.allow_open_ids) ? fc.allow_open_ids.join(", ") : (res.open_id || d.allow_open_id));
+            d.approver_open_ids = Array.isArray(fc.approver_open_ids) && fc.approver_open_ids.length ? [...fc.approver_open_ids] : undefined;
             d.feedback_chat_ids = fc.feedback_chat_id || (Array.isArray(fc.feedback_chat_ids) ? fc.feedback_chat_ids.join(", ") : d.feedback_chat_ids);
             if (typeof fc.feedback_thread_follow_up === "boolean") d.feedback_thread_follow_up = fc.feedback_thread_follow_up;
+            d.require_mention_open_ids = Array.isArray(fc.require_mention_open_ids) && fc.require_mention_open_ids.length ? [...fc.require_mention_open_ids] : undefined;
+            d.max_consecutive_auto_replies = Number.isInteger(fc.max_consecutive_auto_replies) && fc.max_consecutive_auto_replies > 0 ? fc.max_consecutive_auto_replies : undefined;
             d.health = fresh.health || d.health;
             d.onboardDoneTitle = doneTitle;
             d.onboardDoneMsg = doneMsg;
@@ -1590,15 +1596,27 @@
     };
 
     const splitIDList = (raw) => String(raw || "").split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean);
-    const draftConfigPayload = () => ({
-      region: d.region,
-      app_id: d.app_id.trim(),
-      allow_open_id: d.allow_open_id.trim(),
-      feedback_chat_ids: splitIDList(d.feedback_chat_ids),
-      group_mention_only: d.group_mention_only,
-      feedback_thread_follow_up: !!d.feedback_thread_follow_up,
-      instant_chat_sync: d.instant_chat_sync,
-    });
+    const draftConfigPayload = () => {
+      const payload = {
+        region: d.region,
+        app_id: d.app_id.trim(),
+        allow_open_id: d.allow_open_id.trim(),
+        feedback_chat_ids: splitIDList(d.feedback_chat_ids),
+        group_mention_only: d.group_mention_only,
+        feedback_thread_follow_up: !!d.feedback_thread_follow_up,
+        instant_chat_sync: d.instant_chat_sync,
+      };
+      if (Array.isArray(d.approver_open_ids) && d.approver_open_ids.length) {
+        payload.approver_open_ids = d.approver_open_ids;
+      }
+      if (Array.isArray(d.require_mention_open_ids) && d.require_mention_open_ids.length) {
+        payload.require_mention_open_ids = d.require_mention_open_ids;
+      }
+      if (Number.isInteger(d.max_consecutive_auto_replies) && d.max_consecutive_auto_replies > 0) {
+        payload.max_consecutive_auto_replies = d.max_consecutive_auto_replies;
+      }
+      return payload;
+    };
     const draftSecretsPayload = () => {
       const s = {};
       if (d.app_id.trim()) s.app_id = d.app_id.trim();
@@ -1914,7 +1932,7 @@
           body: {
             enabled: false,
             clear_secret: true,
-            config: { region: "cn", app_id: "", allow_open_id: "", feedback_chat_ids: [], group_mention_only: true, feedback_thread_follow_up: false, instant_chat_sync: true },
+            config: { region: "cn", app_id: "", allow_open_id: "", approver_open_ids: [], feedback_chat_ids: [], group_mention_only: true, feedback_thread_follow_up: false, require_mention_open_ids: [], max_consecutive_auto_replies: 0, instant_chat_sync: true },
           },
         });
         toast(tx("fs.clearedToast", "已清空飞书本地配置与凭据"));

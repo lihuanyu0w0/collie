@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	larksdk "github.com/larksuite/oapi-sdk-go/v3"
@@ -33,6 +34,268 @@ func (f *FeishuAdapter) allowSender(cfg FeishuConfig, openID string) bool {
 		return false
 	}
 	return slices.Contains(cfg.AllowOpenIDs, openID)
+}
+
+// allowApprover reports whether openID may confirm interactive card actions and
+// approvals. When approver_open_ids is unset/empty (and valid), it preserves
+// 100% backward compatibility by falling back to allowSender. Malformed or
+// invalid approver_open_ids configurations always fail closed.
+func (f *FeishuAdapter) allowApprover(cfg FeishuConfig, openID string) bool {
+	if cfg.approverConfigInvalid {
+		return false
+	}
+	openID = strings.TrimSpace(openID)
+	if openID == "" {
+		return false
+	}
+	if len(cfg.ApproverOpenIDs) == 0 {
+		return f.allowSender(cfg, openID)
+	}
+	if !isValidFeishuGuardOpenID(openID) || hasInvalidFeishuGuardOpenID(cfg.ApproverOpenIDs) {
+		return false
+	}
+	return slices.Contains(cfg.ApproverOpenIDs, openID)
+}
+
+// requiresMention reports whether openID is listed in require_mention_open_ids
+// and therefore never qualifies for mention-free group thread continuation.
+// Malformed or invalid require_mention_open_ids configurations fail closed.
+func (f *FeishuAdapter) requiresMention(cfg FeishuConfig, openID string) bool {
+	openID = strings.TrimSpace(openID)
+	if openID == "" {
+		return false
+	}
+	if cfg.requireMentionConfigInvalid || hasInvalidFeishuGuardOpenID(cfg.RequireMentionOpenIDs) {
+		return true
+	}
+	return slices.Contains(cfg.RequireMentionOpenIDs, openID)
+}
+
+func (f *FeishuAdapter) seenInboundKeys(eventID, messageID string) []string {
+	var keys []string
+	if eid := strings.TrimSpace(eventID); eid != "" {
+		keys = append(keys, "evt:"+eid)
+	}
+	if mid := strings.TrimSpace(messageID); mid != "" {
+		keys = append(keys, "msg:"+mid)
+	}
+	return keys
+}
+
+func (f *FeishuAdapter) recordSeenInboundKeyLocked(key string) {
+	if key == "" {
+		return
+	}
+	if f.seenInboundEvents == nil {
+		f.seenInboundEvents = map[string]struct{}{}
+	}
+	if _, exists := f.seenInboundEvents[key]; exists {
+		return
+	}
+	f.seenInboundEvents[key] = struct{}{}
+	f.seenInboundEventOrder = append(f.seenInboundEventOrder, key)
+	for len(f.seenInboundEventOrder) > feishuMaxSeenInboundEvents {
+		drop := f.seenInboundEventOrder[0]
+		f.seenInboundEventOrder = f.seenInboundEventOrder[1:]
+		delete(f.seenInboundEvents, drop)
+	}
+}
+
+func (f *FeishuAdapter) markSeenInboundEvent(eventID, messageID string) {
+	keys := f.seenInboundKeys(eventID, messageID)
+	if len(keys) == 0 {
+		return
+	}
+	f.mu.Lock()
+	for _, k := range keys {
+		f.recordSeenInboundKeyLocked(k)
+	}
+	f.mu.Unlock()
+}
+
+func (f *FeishuAdapter) isDuplicateInboundEvent(ctx context.Context, eventID, messageID string) bool {
+	eventID = strings.TrimSpace(eventID)
+	messageID = strings.TrimSpace(messageID)
+	if eventID == "" && messageID == "" {
+		return false
+	}
+	f.mu.RLock()
+	if messageID != "" {
+		if _, ok := f.msgEntries[messageID]; ok {
+			f.mu.RUnlock()
+			return true
+		}
+		if _, ok := f.seenInboundEvents["msg:"+messageID]; ok {
+			f.mu.RUnlock()
+			return true
+		}
+	}
+	if eventID != "" {
+		if _, ok := f.seenInboundEvents["evt:"+eventID]; ok {
+			f.mu.RUnlock()
+			return true
+		}
+	}
+	f.mu.RUnlock()
+
+	if db := f.readDB(); db != nil {
+		if eventID != "" {
+			if exists, err := humanKeyExists(ctx, db, humanKey{source: feishuKind, id: eventID}); err == nil && exists {
+				f.markSeenInboundEvent(eventID, messageID)
+				return true
+			}
+		}
+		if messageID != "" {
+			if rec, err := getIntegrationMessageByExternal(db, feishuKind, messageID); err == nil && rec != nil && strings.TrimSpace(rec.EntryID) != "" {
+				f.markSeenInboundEvent(eventID, messageID)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// claimSeenInboundEvent atomically checks whether (eventID, messageID) was
+// already processed or claimed, marking it seen on first observation. Returns
+// false when the event is a duplicate or lacks identifiers.
+func (f *FeishuAdapter) claimSeenInboundEvent(ctx context.Context, eventID, messageID string) bool {
+	keys := f.seenInboundKeys(eventID, messageID)
+	if len(keys) == 0 {
+		return false
+	}
+	if f.isDuplicateInboundEvent(ctx, eventID, messageID) {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if messageID = strings.TrimSpace(messageID); messageID != "" {
+		if _, ok := f.msgEntries[messageID]; ok {
+			return false
+		}
+	}
+	for _, k := range keys {
+		if _, ok := f.seenInboundEvents[k]; ok {
+			return false
+		}
+	}
+	for _, k := range keys {
+		f.recordSeenInboundKeyLocked(k)
+	}
+	return true
+}
+
+func (f *FeishuAdapter) groupAutoReplyStateLocked(chatID string) *feishuGroupAutoReplyState {
+	if f.groupAutoReplies == nil {
+		f.groupAutoReplies = map[string]*feishuGroupAutoReplyState{}
+	}
+	if st, ok := f.groupAutoReplies[chatID]; ok && st != nil {
+		if idx := slices.Index(f.groupAutoReplyOrder, chatID); idx >= 0 && idx < len(f.groupAutoReplyOrder)-1 {
+			copy(f.groupAutoReplyOrder[idx:], f.groupAutoReplyOrder[idx+1:])
+			f.groupAutoReplyOrder[len(f.groupAutoReplyOrder)-1] = chatID
+		}
+		return st
+	}
+	st := &feishuGroupAutoReplyState{}
+	f.groupAutoReplies[chatID] = st
+	f.groupAutoReplyOrder = append(f.groupAutoReplyOrder, chatID)
+	for len(f.groupAutoReplyOrder) > feishuMaxGroupAutoReplyChats {
+		drop := f.groupAutoReplyOrder[0]
+		f.groupAutoReplyOrder = f.groupAutoReplyOrder[1:]
+		delete(f.groupAutoReplies, drop)
+	}
+	return st
+}
+
+// reserveGroupAutoReply enforces the per-group max_consecutive_auto_replies
+// circuit breaker atomically. On success it returns a rollback closure that
+// callers MUST invoke if the message is later dropped or deduplicated without
+// being committed.
+func (f *FeishuAdapter) reserveGroupAutoReply(chatID string, limit int, senderOpenID string) (bool, func()) {
+	chatID = strings.TrimSpace(chatID)
+	if limit <= 0 || chatID == "" {
+		return true, nil
+	}
+	f.mu.Lock()
+	st := f.groupAutoReplyStateLocked(chatID)
+	if st.consecutive >= limit {
+		st.tripped = true
+		cur := st.consecutive
+		f.mu.Unlock()
+		log.Printf("feishu-ws: paused group auto-reply for chat=%s sender=%s (consecutive=%d reached max_consecutive_auto_replies=%d); waiting for unrestricted human message or reset",
+			maskIdentifier(chatID), maskIdentifier(senderOpenID), cur, limit)
+		return false, nil
+	}
+	st.consecutive++
+	reservedEpoch := st.epoch
+	f.mu.Unlock()
+
+	var once sync.Once
+	return true, func() {
+		once.Do(func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			cur, ok := f.groupAutoReplies[chatID]
+			if !ok || cur != st || cur.epoch != reservedEpoch {
+				return
+			}
+			if cur.consecutive > 0 {
+				cur.consecutive--
+			}
+			if cur.consecutive < limit {
+				cur.tripped = false
+			}
+		})
+	}
+}
+
+func (f *FeishuAdapter) resetGroupAutoReply(chatID, reason string) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return
+	}
+	f.mu.Lock()
+	st, ok := f.groupAutoReplies[chatID]
+	if !ok || st == nil {
+		f.mu.Unlock()
+		return
+	}
+	wasTripped := st.tripped
+	prevCount := st.consecutive
+	st.consecutive = 0
+	st.tripped = false
+	st.epoch++
+	f.mu.Unlock()
+	if wasTripped {
+		log.Printf("feishu-ws: resumed group auto-reply for chat=%s (prev_consecutive=%d, reason=%s)",
+			maskIdentifier(chatID), prevCount, reason)
+	}
+}
+
+// ResetGroupAutoReplyGuard clears the per-group consecutive auto-reply breaker
+// for chatID (or for all tracked groups when chatID is empty).
+func (f *FeishuAdapter) ResetGroupAutoReplyGuard(chatID string) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID != "" {
+		f.resetGroupAutoReply(chatID, "manual reset")
+		return
+	}
+	f.mu.Lock()
+	resumed := 0
+	for _, st := range f.groupAutoReplies {
+		if st == nil {
+			continue
+		}
+		if st.tripped {
+			resumed++
+		}
+		st.consecutive = 0
+		st.tripped = false
+		st.epoch++
+	}
+	f.mu.Unlock()
+	if resumed > 0 {
+		log.Printf("feishu-ws: manually reset group auto-reply guard (%d paused chats resumed)", resumed)
+	}
 }
 
 func (f *FeishuAdapter) isFeedbackChat(cfg FeishuConfig, chatID string) bool {
@@ -316,11 +579,47 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 		// opt-in feedback_thread_follow_up is enabled and the message belongs to a
 		// recent feedback thread/root where Collie was explicitly @mentioned or
 		// replied via ReplyFeedbackGroup; normal group chatter is silently dropped
-		// to prevent context explosion.
+		// to prevent context explosion. Senders in require_mention_open_ids never
+		// qualify for mention-free continuation.
+		senderRequiresMention := f.requiresMention(cfg, senderOpenID)
 		if !botMentioned {
+			if senderRequiresMention {
+				log.Printf("feishu-ws: ignored mention-free feedback message from require_mention sender %s in chat %s",
+					maskIdentifier(senderOpenID), maskIdentifier(chatID))
+				return nil
+			}
 			if !cfg.FeedbackThreadFollowUp || senderOpenID == "" || !f.allowFeedbackThreadFollowUp(cfg, chatID, threadID, rootID, parentID) {
 				return nil
 			}
+		}
+		finishFeedback, alreadyHandled := f.beginInboundMessage(ctx, messageID)
+		if alreadyHandled {
+			return nil
+		}
+		defer finishFeedback()
+		if f.isDuplicateInboundEvent(ctx, eventID, messageID) {
+			return nil
+		}
+		var rollbackAutoReply func()
+		var resetAutoReplyReason string
+		if cfg.MaxConsecutiveAutoReplies > 0 {
+			if !senderRequiresMention && botMentioned {
+				resetAutoReplyReason = "explicit mention from non-restricted sender " + maskIdentifier(senderOpenID)
+			} else {
+				var ok bool
+				ok, rollbackAutoReply = f.reserveGroupAutoReply(chatID, cfg.MaxConsecutiveAutoReplies, senderOpenID)
+				if !ok {
+					return nil
+				}
+			}
+		}
+		autoCommitted := false
+		if rollbackAutoReply != nil {
+			defer func() {
+				if !autoCommitted {
+					rollbackAutoReply()
+				}
+			}()
 		}
 		mainText, mainPaths, err := f.extractMessageContentPartsWithSender(ctx, client, messageID, msgType, deref(msg.Content), msg.Mentions, senderOpenID)
 		if err != nil {
@@ -384,6 +683,13 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 				return err
 			}
 		}
+		if accepted {
+			autoCommitted = true
+			f.markSeenInboundEvent(eventID, messageID)
+			if resetAutoReplyReason != "" {
+				f.resetGroupAutoReply(chatID, resetAutoReplyReason)
+			}
+		}
 		// Async lightweight emoji reaction so group members know Collie received
 		// their @mention, while never recording group route, binding origin, or
 		// auto-replying into the feedback group. Only refresh feedback thread TTL
@@ -399,24 +705,89 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 	}
 
 	// 3. Group chat @Collie guard.
-	// Read-only feedback groups strictly require @Collie even for allowlisted
-	// owners. In normal groups with group_mention_only=true, allow allowlisted
-	// senders to follow up without @Collie when posting inside a thread/root
-	// Collie has already participated in or directly quoting a Collie message.
-	if chatType == "group" && cfg.GroupMentionOnly && !botMentioned {
-		if !allowed || !f.allowGroupThreadFollowUp(cfg, chatID, senderOpenID, threadID, rootID, parentID) {
+	// - Senders listed in require_mention_open_ids never enjoy mention-free group
+	//   continuation (even in participated threads or when group_mention_only=false).
+	// - Read-only feedback groups strictly require @Collie even for allowlisted
+	//   owners. In normal groups with group_mention_only=true, allow allowlisted
+	//   senders to follow up without @Collie when posting inside a thread/root
+	//   Collie has already participated in or directly quoting a Collie message.
+	senderRequiresMention := chatType == "group" && f.requiresMention(cfg, senderOpenID)
+	hasRestrictedList := len(cfg.RequireMentionOpenIDs) > 0 || cfg.requireMentionConfigInvalid
+	if chatType == "group" && !botMentioned {
+		if senderRequiresMention {
+			log.Printf("feishu-ws: ignored mention-free group message from require_mention sender %s in chat %s",
+				maskIdentifier(senderOpenID), maskIdentifier(chatID))
+			return nil
+		}
+		allowNoMention := !cfg.GroupMentionOnly || (allowed && f.allowGroupThreadFollowUp(cfg, chatID, senderOpenID, threadID, rootID, parentID))
+		if !allowNoMention {
+			// When require_mention_open_ids is configured, a fresh (non-redelivered)
+			// message from an unrestricted allowlisted human in the group resets
+			// any tripped AI auto-reply breaker even if the chatter itself is ignored.
+			if cfg.MaxConsecutiveAutoReplies > 0 && allowed && (hasRestrictedList || f.isFeedbackChat(cfg, chatID)) && !cfg.requireMentionConfigInvalid {
+				finishStandalone, alreadyHandled := f.beginInboundMessage(ctx, messageID)
+				if !alreadyHandled {
+					defer finishStandalone()
+					if f.claimSeenInboundEvent(ctx, eventID, messageID) {
+						f.resetGroupAutoReply(chatID, "unrestricted human message from "+maskIdentifier(senderOpenID))
+					}
+				}
+			}
 			return nil
 		}
 	}
 
-	// Register this inbound message_id as in-flight before any media download or
-	// quote lookup so a back-to-back child quoting it waits for ingestion and
-	// links natively instead of re-fetching/re-downloading the same attachment.
+	// Register this inbound message_id as in-flight before dedup/loop-guard
+	// accounting, media download, or quote lookup so concurrent WS redeliveries
+	// never double-reserve quota or reset breakers on stale events, and a
+	// back-to-back child quoting it waits for ingestion.
 	finishInbound, alreadyHandled := f.beginInboundMessage(ctx, messageID)
 	if alreadyHandled {
 		return nil
 	}
 	defer finishInbound()
+
+	if f.isDuplicateInboundEvent(ctx, eventID, messageID) {
+		return nil
+	}
+
+	// 3b. Per-group consecutive auto-reply breaker (strictly after in-flight & dedup).
+	// - When require_mention_open_ids is configured: only restricted senders
+	//   consume auto-reply quota; unrestricted allowlisted humans never consume
+	//   quota and reset the breaker upon commit.
+	// - When require_mention_open_ids is unset: mention-free group auto-continuation
+	//   is bounded by max_consecutive_auto_replies until explicit @Collie commits
+	//   or manual ResetGroupAutoReplyGuard runs.
+	var rollbackAutoReply func()
+	var resetAutoReplyReason string
+	if chatType == "group" && cfg.MaxConsecutiveAutoReplies > 0 {
+		switch {
+		case senderRequiresMention:
+			var ok bool
+			ok, rollbackAutoReply = f.reserveGroupAutoReply(chatID, cfg.MaxConsecutiveAutoReplies, senderOpenID)
+			if !ok {
+				return nil
+			}
+		case hasRestrictedList:
+			resetAutoReplyReason = "unrestricted human message from " + maskIdentifier(senderOpenID)
+		case botMentioned:
+			resetAutoReplyReason = "unrestricted human mention from " + maskIdentifier(senderOpenID)
+		default:
+			var ok bool
+			ok, rollbackAutoReply = f.reserveGroupAutoReply(chatID, cfg.MaxConsecutiveAutoReplies, senderOpenID)
+			if !ok {
+				return nil
+			}
+		}
+	}
+	autoCommitted := false
+	if rollbackAutoReply != nil {
+		defer func() {
+			if !autoCommitted {
+				rollbackAutoReply()
+			}
+		}()
+	}
 
 	// 4. Extract message text, attachments, and optional quoted parent message.
 	var text, promptText, reEntryID string
@@ -561,14 +932,26 @@ func (f *FeishuAdapter) handleMessageReceive(ctx context.Context, event *larkim.
 			SourceContext: groupCtx,
 			origin:        &origin,
 			OnEntry: func(eid string) {
+				autoCommitted = true
+				f.markSeenInboundEvent(eventID, messageID)
+				if resetAutoReplyReason != "" {
+					f.resetGroupAutoReply(chatID, resetAutoReplyReason)
+				}
 				f.rememberEntryOrigin(eid, route, false)
 				f.recordInboundEntry(messageID, chatID, eid, extractAttachmentPaths(text), humanText(text))
 			},
 		}); err != nil {
 			return err
 		}
-	} else if route.chatType == "group" && !f.isFeedbackChat(cfg, route.chatID) {
-		f.recordGroupParticipation(cfg, route.chatID, route.threadID, nonEmpty(route.rootID, route.messageID), "", route.at)
+	} else {
+		autoCommitted = true
+		f.markSeenInboundEvent(eventID, messageID)
+		if resetAutoReplyReason != "" {
+			f.resetGroupAutoReply(chatID, resetAutoReplyReason)
+		}
+		if route.chatType == "group" && !f.isFeedbackChat(cfg, route.chatID) {
+			f.recordGroupParticipation(cfg, route.chatID, route.threadID, nonEmpty(route.rootID, route.messageID), "", route.at)
+		}
 	}
 
 	// 5. Async lightweight emoji reaction so the sender knows Collie received it.
@@ -626,6 +1009,8 @@ func (f *FeishuAdapter) tryCompletePairing(ctx context.Context, client *larksdk.
 	}
 	updatedCfg := f.activeCfg
 	updatedCfg.AllowOpenIDs = slices.Clone(f.activeCfg.AllowOpenIDs)
+	updatedCfg.ApproverOpenIDs = slices.Clone(f.activeCfg.ApproverOpenIDs)
+	updatedCfg.RequireMentionOpenIDs = slices.Clone(f.activeCfg.RequireMentionOpenIDs)
 	f.pairUntil = time.Time{}
 	f.pairCode = ""
 	f.pairCaptured = senderOpenID
@@ -1045,7 +1430,7 @@ func (f *FeishuAdapter) shouldWaitForParentReorder(cfg FeishuConfig, chatID, cha
 	// Only chats where every owner message enters handleMessageReceive can have an
 	// out-of-order parent arriving concurrently (in mention-only groups an image
 	// without @Collie is never ingested locally).
-	if chatType == "group" && cfg.GroupMentionOnly {
+	if chatType == "group" && (cfg.GroupMentionOnly || f.requiresMention(cfg, senderOpenID)) {
 		return false
 	}
 	if parentChatID := strings.TrimSpace(deref(parentItem.ChatId)); parentChatID != "" && chatID != "" && parentChatID != chatID {
