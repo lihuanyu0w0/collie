@@ -181,6 +181,11 @@ func (sp *Super) findEntryInMemLocked(eid string) *Entry {
 		if e := sp.humanWrite.entries[eid]; e != nil {
 			return e
 		}
+	}
+	if e := sp.st.offWindowEntries[eid]; e != nil {
+		return e
+	}
+	if sp.humanWrite != nil {
 		if e := sp.entryCache[eid]; e != nil {
 			return e
 		}

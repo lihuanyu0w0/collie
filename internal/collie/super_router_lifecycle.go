@@ -79,9 +79,9 @@ func (sp *Super) isEndedRouterSession(kind, session string) bool {
 		}
 		return true
 	}
-	if sp.db != nil {
+	if rdb := sp.readDB(); rdb != nil {
 		var raw string
-		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='ended_sessions'`).Scan(&raw) == nil && strings.TrimSpace(raw) != "" {
+		if rdb.QueryRow(`SELECT v FROM kv WHERE k='ended_sessions'`).Scan(&raw) == nil && strings.TrimSpace(raw) != "" {
 			var list []*Ended
 			if json.Unmarshal([]byte(raw), &list) == nil {
 				for _, e := range list {

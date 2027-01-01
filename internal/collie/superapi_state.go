@@ -98,11 +98,15 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	activeWorkers := make([]*Worker, 0, len(sp.st.Workers))
 	endedWorkers := make([]*Worker, 0, len(sp.st.Workers))
 	hasOlderEnded := false
+	seenDirty := false
 	for _, w := range sp.st.Workers {
 		if w == nil {
 			continue
 		}
-		display, pane := s.workerDisplayLocked(w, workerLive, now)
+		display, pane, dirty := s.workerDisplayLocked(w, workerLive, now)
+		if dirty {
+			seenDirty = true
+		}
 		if !w.Ended && !w.Stopped && !w.Hibernating {
 			activity[w.Name] = display.status
 		}
@@ -214,6 +218,9 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		*opts.outBcastRev = s.computeSuperBroadcasterRevLocked(ext, opts.tasksSig, routerAlive, liveRouter.Status, now)
 	}
 	sp.mu.Unlock()
+	if seenDirty {
+		s.seen.schedulePersist()
+	}
 
 	es := messageState.Entries
 	start := 0

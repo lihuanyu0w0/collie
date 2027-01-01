@@ -121,6 +121,9 @@ func (sp *Super) Run(ctx context.Context) {
 				sp.plugins.Stop(2 * time.Second)
 			}
 			sp.flush()
+			if sp.s != nil {
+				_ = sp.s.seen.flush()
+			}
 			snapWaitCtx, snapWaitCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			sp.waitMemorySnapshots(snapWaitCtx)
 			snapWaitCancel()
@@ -132,6 +135,9 @@ func (sp *Super) Run(ctx context.Context) {
 			return
 		case <-save.C:
 			sp.flush()
+			if sp.s != nil {
+				sp.s.seen.schedulePersist()
+			}
 			if notifyDone == nil {
 				done := make(chan struct{})
 				notifyDone = done

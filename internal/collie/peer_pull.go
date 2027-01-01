@@ -317,6 +317,12 @@ func (pm *PeerManager) pruneExpiredOutbox() int {
 		return 0
 	}
 	nowUnix := pm.now().Unix()
+	if rdb := pm.readDB(); rdb != nil {
+		var hasExpired int
+		if err := rdb.QueryRow(`SELECT 1 FROM peer_outbox WHERE expires_at <= ? LIMIT 1`, nowUnix).Scan(&hasExpired); err != nil {
+			return 0
+		}
+	}
 	tx, err := beginWriteTx(pm.db)
 	if err != nil {
 		return 0
@@ -506,7 +512,7 @@ func (pm *PeerManager) fetchOutboxBatch(peerID string, limit int) ([]PeerOutboxE
 	}
 	pm.pruneExpiredOutbox()
 	nowUnix := pm.now().Unix()
-	rows, err := pm.db.Query(`
+	rows, err := pm.readDB().Query(`
 		SELECT seq, id, event_type, payload, created_at
 		FROM peer_outbox
 		WHERE peer_id = ? AND expires_at > ?
@@ -546,7 +552,7 @@ func (pm *PeerManager) outboxCountsByPeer() map[string]int {
 	}
 	pm.pruneExpiredOutbox()
 	nowUnix := pm.now().Unix()
-	rows, err := pm.db.Query(`SELECT peer_id, COUNT(*) FROM peer_outbox WHERE event_type = 'inbox' AND expires_at > ? GROUP BY peer_id`, nowUnix)
+	rows, err := pm.readDB().Query(`SELECT peer_id, COUNT(*) FROM peer_outbox WHERE event_type = 'inbox' AND expires_at > ? GROUP BY peer_id`, nowUnix)
 	if err != nil {
 		return out
 	}
@@ -567,16 +573,18 @@ func (pm *PeerManager) outboxPendingForPeer(peerID string) int {
 	}
 	pm.pruneExpiredOutbox()
 	var cnt int
-	_ = pm.db.QueryRow(`SELECT COUNT(*) FROM peer_outbox WHERE peer_id = ? AND event_type = 'inbox' AND expires_at > ?`, peerID, pm.now().Unix()).Scan(&cnt)
+	_ = pm.readDB().QueryRow(`SELECT COUNT(*) FROM peer_outbox WHERE peer_id = ? AND event_type = 'inbox' AND expires_at > ?`, peerID, pm.now().Unix()).Scan(&cnt)
 	return cnt
 }
 
 func (pm *PeerManager) touchPeerLastOK(peerID string, force bool) {
-	if pm == nil || pm.db == nil || peerID == "" {
+	if pm == nil || (pm.db == nil && pm.lastOKWriteFn == nil) || peerID == "" {
 		return
 	}
 	now := pm.now()
+	ts := now.Unix()
 	shouldWrite := force
+	var spawnDone chan struct{}
 	pm.mu.Lock()
 	if !shouldWrite {
 		last := pm.lastPollDBSync[peerID]
@@ -586,11 +594,132 @@ func (pm *PeerManager) touchPeerLastOK(peerID string, force bool) {
 	}
 	if shouldWrite {
 		pm.lastPollDBSync[peerID] = now
+		if pm.pendingLastOK == nil {
+			pm.pendingLastOK = map[string]int64{}
+		}
+		if ts > pm.pendingLastOK[peerID] {
+			pm.pendingLastOK[peerID] = ts
+		}
+		if pm.lastOKDone == nil && !pm.stopped {
+			spawnDone = make(chan struct{})
+			pm.lastOKDone = spawnDone
+		}
 	}
 	pm.mu.Unlock()
-	if shouldWrite {
-		_, _ = pm.db.Exec(`UPDATE peers SET last_ok_at=? WHERE id=?`, now.Unix(), peerID)
+	if spawnDone != nil {
+		go pm.flushLastOKLoop(spawnDone)
 	}
+}
+
+func writePeerLastOKBatch(db *sql.DB, batch map[string]int64) error {
+	if db == nil || len(batch) == 0 {
+		return nil
+	}
+	tx, err := beginWriteTx(db)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`UPDATE peers SET last_ok_at = CASE WHEN last_ok_at < ? THEN ? ELSE last_ok_at END WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for id, ts := range batch {
+		if _, err := stmt.Exec(ts, ts, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// writePendingLastOK drains pending heartbeat timestamps under lastOKWriteMu -> mu
+// into a single SQLite transaction, preserving un-superseded timestamps on error.
+func (pm *PeerManager) writePendingLastOK() (bool, error) {
+	if pm == nil || (pm.db == nil && pm.lastOKWriteFn == nil) {
+		return false, nil
+	}
+	pm.lastOKWriteMu.Lock()
+	defer pm.lastOKWriteMu.Unlock()
+
+	pm.mu.Lock()
+	if len(pm.pendingLastOK) == 0 {
+		pm.mu.Unlock()
+		return false, nil
+	}
+	batch := pm.pendingLastOK
+	pm.pendingLastOK = nil
+	pm.inFlightLastOK = batch
+	db := pm.db
+	writeFn := pm.lastOKWriteFn
+	pm.mu.Unlock()
+
+	var err error
+	if writeFn != nil {
+		err = writeFn(db, batch)
+	} else {
+		err = writePeerLastOKBatch(db, batch)
+	}
+	pm.mu.Lock()
+	pm.inFlightLastOK = nil
+	if err != nil {
+		if pm.pendingLastOK == nil {
+			pm.pendingLastOK = make(map[string]int64, len(batch))
+		}
+		for id, ts := range batch {
+			if ts > pm.pendingLastOK[id] {
+				pm.pendingLastOK[id] = ts
+			}
+		}
+		pm.mu.Unlock()
+		return false, err
+	}
+	pm.mu.Unlock()
+	return true, nil
+}
+
+func (pm *PeerManager) flushLastOKLoop(done chan struct{}) {
+	defer close(done)
+	for {
+		wrote, err := pm.writePendingLastOK()
+		if err != nil {
+			pm.mu.Lock()
+			if pm.lastOKDone == done {
+				pm.lastOKDone = nil
+			}
+			pm.mu.Unlock()
+			return
+		}
+		if pm.lastOKLoopHook != nil {
+			pm.lastOKLoopHook(wrote)
+		}
+		pm.mu.Lock()
+		if len(pm.pendingLastOK) == 0 || pm.stopped || (pm.db == nil && pm.lastOKWriteFn == nil) {
+			if pm.lastOKDone == done {
+				pm.lastOKDone = nil
+			}
+			pm.mu.Unlock()
+			return
+		}
+		pm.mu.Unlock()
+	}
+}
+
+func (pm *PeerManager) flushLastOK() error {
+	if pm == nil {
+		return nil
+	}
+	for {
+		pm.mu.Lock()
+		done := pm.lastOKDone
+		pm.mu.Unlock()
+		if done == nil {
+			break
+		}
+		<-done
+	}
+	_, err := pm.writePendingLastOK()
+	return err
 }
 
 // ---------------------------------------------------------------- GET /api/peer/poll (server side)
@@ -742,6 +871,7 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 		case revoked:
 			delete(pm.lastPollAt, p.ID)
 			delete(pm.lastPollDBSync, p.ID)
+			delete(pm.pendingLastOK, p.ID)
 		case (clientAborted || dropOnlineLease) && isActiveWaiter:
 			// Client cancelled the in-flight long-poll (e.g. local pause or
 			// clean shutdown) or peer was paused/blocked; drop the in-memory
@@ -1054,6 +1184,7 @@ func (pm *PeerManager) Stop(timeout time.Duration) {
 	done := make(chan struct{})
 	go func() {
 		pm.pollerWG.Wait()
+		_ = pm.flushLastOK()
 		close(done)
 	}()
 	if timeout <= 0 {

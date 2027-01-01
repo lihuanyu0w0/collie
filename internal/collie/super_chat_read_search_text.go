@@ -33,9 +33,15 @@ func (sp *Super) MarkChatReadWithOptions(opts MarkChatReadOpts) (MarkChatReadRes
 			return MarkChatReadResult{}, errors.New("invalid topic_key")
 		}
 	}
-	unlock := sp.lockHumanWrite()
-	defer unlock()
+	// Serialize read-cursor commits with flushMu (outer), snapshot under sp.mu
+	// (inner), and release sp.mu before SQLite I/O so slow disk fsync never
+	// stalls concurrent readers or writers waiting on sp.mu.
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
 
+	minRecent := sp.minRecentEntryNum7d()
+
+	sp.mu.Lock()
 	curLast := sp.st.LastReadEntryID
 	curFloor := sp.st.TopicReadFloor
 	curCursors := normalizeTopicReadCursors(sp.st.TopicReadCursors)
@@ -59,7 +65,7 @@ func (sp *Super) MarkChatReadWithOptions(opts MarkChatReadOpts) (MarkChatReadRes
 			changed = true
 		}
 		if changed {
-			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, sp.minRecentEntryNum7dLocked())
+			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, minRecent)
 		}
 	} else {
 		// Scoped topic read and/or timeline-only divider advance: freeze
@@ -80,10 +86,11 @@ func (sp *Super) MarkChatReadWithOptions(opts MarkChatReadOpts) (MarkChatReadRes
 			changed = true
 		}
 		if changed {
-			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, sp.minRecentEntryNum7dLocked())
+			nextCursors = pruneTopicReadCursorsMap(nextCursors, sp.st.ClosedTopics, nextFloor, minRecent)
 		}
 	}
 	if !changed {
+		sp.mu.Unlock()
 		return MarkChatReadResult{
 			LastReadEntryID:  curLast,
 			TopicReadFloor:   curFloor,
@@ -98,60 +105,127 @@ func (sp *Super) MarkChatReadWithOptions(opts MarkChatReadOpts) (MarkChatReadRes
 	if cursorsChanged {
 		b, err := json.Marshal(nextCursors)
 		if err != nil {
+			sp.mu.Unlock()
 			return MarkChatReadResult{}, err
 		}
 		cursorsJSON = string(b)
 	}
-	if sp.db != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), humanWriteTimeout)
-		_, err := withSQLiteWrite(ctx, sp.db, humanWriteTimeout, func(tx sqlExecer) (bool, error) {
-			if lastChanged {
-				if _, err := tx.Exec(upsertKVSQL, "last_read_entry_id", nextLast); err != nil {
-					return false, err
-				}
+	db := sp.db
+	writeFn := sp.markChatReadWriteFn
+	if db == nil && writeFn == nil {
+		sp.st.LastReadEntryID = nextLast
+		sp.st.TopicReadFloor = nextFloor
+		sp.st.TopicReadCursors = nextCursors
+		sp.dirtyGen++
+		sp.broadcastSSELocked()
+		sp.mu.Unlock()
+		return MarkChatReadResult{
+			LastReadEntryID:  nextLast,
+			TopicReadFloor:   nextFloor,
+			TopicReadCursors: cloneStringMap(nextCursors),
+			Changed:          true,
+		}, nil
+	}
+	sp.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), humanWriteTimeout)
+	writeOp := func(tx sqlExecer) (bool, error) {
+		if lastChanged {
+			if _, err := tx.Exec(upsertKVSQL, "last_read_entry_id", nextLast); err != nil {
+				return false, err
 			}
-			if floorChanged {
-				if _, err := tx.Exec(upsertKVSQL, "topic_read_floor", nextFloor); err != nil {
-					return false, err
-				}
-			}
-			if cursorsChanged {
-				if _, err := tx.Exec(upsertKVSQL, "topic_read_cursors", cursorsJSON); err != nil {
-					return false, err
-				}
-			}
-			return true, nil
-		})
-		cancel()
-		if err != nil {
-			return MarkChatReadResult{
-				LastReadEntryID:  curLast,
-				TopicReadFloor:   curFloor,
-				TopicReadCursors: cloneStringMap(curCursors),
-				Changed:          false,
-			}, err
 		}
-		if sp.saved != nil {
-			if lastChanged {
-				sp.saved.kv["last_read_entry_id"] = nextLast
+		if floorChanged {
+			if _, err := tx.Exec(upsertKVSQL, "topic_read_floor", nextFloor); err != nil {
+				return false, err
 			}
-			if floorChanged {
-				sp.saved.kv["topic_read_floor"] = nextFloor
+		}
+		if cursorsChanged {
+			if _, err := tx.Exec(upsertKVSQL, "topic_read_cursors", cursorsJSON); err != nil {
+				return false, err
 			}
-			if cursorsChanged {
-				sp.saved.kv["topic_read_cursors"] = cursorsJSON
-			}
+		}
+		return true, nil
+	}
+	var err error
+	if writeFn != nil {
+		err = writeFn(ctx, db, writeOp)
+	} else {
+		_, err = withSQLiteWrite(ctx, db, humanWriteTimeout, writeOp)
+	}
+	cancel()
+	if err != nil {
+		return MarkChatReadResult{
+			LastReadEntryID:  curLast,
+			TopicReadFloor:   curFloor,
+			TopicReadCursors: cloneStringMap(curCursors),
+			Changed:          false,
+		}, err
+	}
+
+	sp.mu.Lock()
+	if idNum(nextLast) > idNum(sp.st.LastReadEntryID) {
+		sp.st.LastReadEntryID = nextLast
+	}
+	if idNum(nextFloor) > idNum(sp.st.TopicReadFloor) {
+		sp.st.TopicReadFloor = nextFloor
+	}
+	// Always reflect the exact values committed to SQLite in sp.saved.kv so
+	// flushCache never diverges from disk when concurrent advances also land.
+	if sp.saved != nil {
+		sp.saved.ensureMaps()
+		if lastChanged {
+			sp.saved.kv["last_read_entry_id"] = nextLast
+		}
+		if floorChanged {
+			sp.saved.kv["topic_read_floor"] = nextFloor
+		}
+		if cursorsChanged {
+			sp.saved.kv["topic_read_cursors"] = cursorsJSON
 		}
 	}
-	sp.st.LastReadEntryID = nextLast
-	sp.st.TopicReadFloor = nextFloor
-	sp.st.TopicReadCursors = nextCursors
+	// Merge nextCursors with any concurrent in-memory advances, then prune FIRST
+	// so 7d-expired or closed keys already removed from nextCursors are never
+	// misclassified as concurrent advances.
+	mergedCursors := cloneStringMap(nextCursors)
+	for k, v := range sp.st.TopicReadCursors {
+		if idNum(v) > idNum(mergedCursors[k]) && idNum(v) > idNum(sp.st.TopicReadFloor) {
+			if mergedCursors == nil {
+				mergedCursors = make(map[string]string)
+			}
+			mergedCursors[k] = v
+		}
+	}
+	mergedCursors = pruneTopicReadCursorsMap(mergedCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, minRecent)
+	sp.st.TopicReadCursors = mergedCursors
+
+	committedLast := curLast
+	if lastChanged {
+		committedLast = nextLast
+	}
+	committedFloor := curFloor
+	if floorChanged {
+		committedFloor = nextFloor
+	}
+	committedCursors := curCursors
+	if cursorsChanged {
+		committedCursors = nextCursors
+	}
+	if sp.st.LastReadEntryID != committedLast ||
+		sp.st.TopicReadFloor != committedFloor ||
+		!maps.Equal(mergedCursors, committedCursors) {
+		sp.dirty = true
+	}
+	pubLast := sp.st.LastReadEntryID
+	pubFloor := sp.st.TopicReadFloor
+	pubCursors := cloneStringMap(sp.st.TopicReadCursors)
 	sp.dirtyGen++
 	sp.broadcastSSELocked()
+	sp.mu.Unlock()
 	return MarkChatReadResult{
-		LastReadEntryID:  nextLast,
-		TopicReadFloor:   nextFloor,
-		TopicReadCursors: cloneStringMap(nextCursors),
+		LastReadEntryID:  pubLast,
+		TopicReadFloor:   pubFloor,
+		TopicReadCursors: pubCursors,
 		Changed:          true,
 	}, nil
 }

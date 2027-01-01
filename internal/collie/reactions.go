@@ -365,35 +365,56 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 	note := cleanReactionNote(opts.Note)
 
 	// This writes the whole entry, including SilentAck. Order it with Router
-	// settlement snapshots so an older flush cannot undo the reaction.
+	// settlement snapshots via flushMu (outer) and release sp.mu during SQLite
+	// I/O so slow disk fsync never stalls readers or writers on sp.mu.
 	sp.flushMu.Lock()
 	defer sp.flushMu.Unlock()
 	sp.mu.Lock()
-	defer sp.mu.Unlock()
+	muLocked := true
+	unlockMu := func() {
+		if muLocked {
+			muLocked = false
+			sp.mu.Unlock()
+		}
+	}
+	defer unlockMu()
 
 	id, err := sp.resolveReactionTargetIDLocked(opts.Target)
 	if err != nil {
 		return ReactEntryResult{}, err
 	}
 
-	memIdx := -1
-	var target *Entry
-	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-		if sp.st.Entries[i] != nil && sp.st.Entries[i].ID == id {
-			memIdx = i
-			target = sp.st.Entries[i]
-			break
+	locateInMemLocked := func() (int, *Entry) {
+		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+			if sp.st.Entries[i] != nil && sp.st.Entries[i].ID == id {
+				return i, sp.st.Entries[i]
+			}
 		}
-	}
-	if target == nil && sp.entryCache != nil {
-		if cached, ok := sp.entryCache[id]; ok && cached != nil {
-			target = cached
+		if sp.st.offWindowEntries != nil {
+			if off := sp.st.offWindowEntries[id]; off != nil {
+				return -1, off
+			}
 		}
+		if sp.entryCache != nil {
+			if cached, ok := sp.entryCache[id]; ok && cached != nil {
+				return -1, cached
+			}
+		}
+		return -1, nil
 	}
-	if target == nil && sp.db != nil {
-		target = loadEntryByID(sp.db, id)
-		if target != nil {
-			sp.applyPendingSilentAckLocked(target)
+
+	memIdx, target := locateInMemLocked()
+	if target == nil {
+		if rdb := sp.readDB(); rdb != nil {
+			unlockMu()
+			loaded := loadEntryByID(rdb, id)
+			sp.mu.Lock()
+			muLocked = true
+			memIdx, target = locateInMemLocked()
+			if target == nil && loaded != nil {
+				target = loaded
+				sp.applyPendingSilentAckLocked(target)
+			}
 		}
 	}
 	if target == nil {
@@ -534,41 +555,143 @@ func (sp *Super) ReactEntry(opts ReactEntryOpts) (ReactEntryResult, error) {
 		}, nil
 	}
 
-	// Copy-on-write so any concurrent JSON marshaling of a previous superView snapshot stays race-free.
-	cp := *target
+	// Deep-copy before unlocking so concurrent in-place mutations on *target
+	// (e.g. dismiss, supersede, silent_ack) cannot race with SQLite marshaling.
+	cp := *cloneEntry(target)
 	cp.Reactions = next
 	cp.Claps = 0
 	cp.Downvoted = false
 	cp.SilentAck = nextSilentAck
-	if sp.db != nil {
-		if err := upsertEntryPinned(sp.db, &cp, sp.pinnedSetLocked()); err != nil {
-			return ReactEntryResult{}, err
+	origTopic := target.Topic
+	origSilentAck := target.SilentAck
+	silentAckChanged := nextSilentAck != origSilentAck
+	var origPick *DecisionPick
+	if target.Pick != nil {
+		pk := *target.Pick
+		origPick = &pk
+	}
+	origPtr := target
+	prevOffEntry := sp.st.offWindowEntries[id]
+	pinned := sp.pinnedSetLocked()
+	db := sp.db
+	writeFn := sp.reactWriteFn
+
+	if db == nil && writeFn == nil {
+		cp.feishuOriginChain = slices.Clone(target.feishuOriginChain)
+		sp.dirty = true
+		if memIdx >= 0 {
+			sp.st.Entries[memIdx] = &cp
 		}
+		if sp.entryCache != nil {
+			if _, ok := sp.entryCache[id]; ok {
+				sp.entryCache[id] = &cp
+			}
+		}
+		if origSilentAck && !nextSilentAck && sp.routerSilentAck != nil && slices.Contains(sp.routerSilentAck.Entries, id) {
+			sp.routerSilentAck = nil
+		}
+		sp.broadcastSSELocked()
+		return ReactEntryResult{
+			EntryID:   id,
+			Reactions: cloneEntryReactions(next),
+			SilentAck: nextSilentAck,
+			Claps:     reactionsClapCount(next),
+			Downvoted: reactionsDownvoted(next),
+			Changed:   true,
+		}, nil
+	}
+
+	unlockMu()
+	var writeErr error
+	if writeFn != nil {
+		writeErr = writeFn(db, &cp, pinned)
+	} else {
+		writeErr = upsertEntryPinned(db, &cp, pinned)
+	}
+	if writeErr != nil {
+		return ReactEntryResult{}, writeErr
+	}
+
+	sp.mu.Lock()
+	muLocked = true
+	// Always merge onto a deep copy of the live entry so concurrent in-place
+	// mutations on *origPtr (dismiss, DismissAll, markCardSupersededLocked,
+	// stageSilentAckLocked) and copy-on-write edits (Topic backbind) are never
+	// clobbered when sp.mu is re-acquired.
+	mergeLiveEntry := func(cur *Entry) (*Entry, bool) {
+		merged := cloneEntry(cur)
+		merged.feishuOriginChain = slices.Clone(cur.feishuOriginChain)
+		merged.Reactions = next
+		merged.Claps = 0
+		merged.Downvoted = false
+		if silentAckChanged {
+			merged.SilentAck = nextSilentAck
+		}
+		concurrentEdit := cur != origPtr ||
+			cur.Topic != origTopic ||
+			cur.SilentAck != origSilentAck ||
+			!decisionPickEqual(cur.Pick, origPick)
+		return merged, concurrentEdit
+	}
+
+	published := &cp
+	curIdx := -1
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+		if sp.st.Entries[i] != nil && sp.st.Entries[i].ID == id {
+			curIdx = i
+			merged, concurrentEdit := mergeLiveEntry(sp.st.Entries[i])
+			published = merged
+			sp.st.Entries[i] = published
+			if concurrentEdit {
+				sp.markDirtyLocked()
+			}
+			break
+		}
+	}
+	if curIdx < 0 && sp.st.offWindowEntries != nil {
+		if curOff := sp.st.offWindowEntries[id]; curOff != nil {
+			merged, concurrentEdit := mergeLiveEntry(curOff)
+			published = merged
+			if concurrentEdit || curOff != prevOffEntry {
+				sp.st.offWindowEntries[id] = published
+				sp.markDirtyLocked()
+			} else {
+				delete(sp.st.offWindowEntries, id)
+			}
+		}
+	}
+	if silentAckChanged {
 		if _, pending := sp.st.offWindowAcks[id]; pending {
 			sp.st.offWindowAcks[id] = nextSilentAck
 			sp.markDirtyLocked()
 		}
-	} else {
-		sp.dirty = true
-	}
-	if memIdx >= 0 {
-		sp.st.Entries[memIdx] = &cp
 	}
 	if sp.entryCache != nil {
 		if _, ok := sp.entryCache[id]; ok {
-			sp.entryCache[id] = &cp
+			sp.entryCache[id] = published
 		}
 	}
-	if target.SilentAck && !nextSilentAck && sp.routerSilentAck != nil && slices.Contains(sp.routerSilentAck.Entries, id) {
+	if origSilentAck && !nextSilentAck && sp.routerSilentAck != nil && slices.Contains(sp.routerSilentAck.Entries, id) {
 		sp.routerSilentAck = nil
 	}
 	sp.broadcastSSELocked()
 	return ReactEntryResult{
 		EntryID:   id,
 		Reactions: cloneEntryReactions(next),
-		SilentAck: nextSilentAck,
+		SilentAck: published.SilentAck,
 		Claps:     reactionsClapCount(next),
 		Downvoted: reactionsDownvoted(next),
 		Changed:   true,
 	}, nil
+}
+
+func decisionPickEqual(a, b *DecisionPick) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.State == b.State &&
+		a.Text == b.Text &&
+		a.At.Equal(b.At) &&
+		a.InPlace == b.InPlace &&
+		a.By == b.By
 }

@@ -1560,9 +1560,9 @@ func (sp *Super) hasRecentHumanInteractionLocked(now time.Time, window time.Dura
 			return true
 		}
 	}
-	if sp.db != nil && len(sp.st.Entries) >= 600 {
+	if rdb := sp.readDB(); rdb != nil && len(sp.st.Entries) >= 600 {
 		if oldest := sp.st.Entries[0]; oldest != nil && !oldest.At.IsZero() && !oldest.At.Before(cutoff) {
-			rows, err := sp.db.Query(`SELECT data FROM entries WHERE at >= ? ORDER BY n DESC LIMIT 100`, cutoff.Unix())
+			rows, err := rdb.Query(`SELECT data FROM entries WHERE at >= ? ORDER BY n DESC LIMIT 100`, cutoff.Unix())
 			if err == nil {
 				defer rows.Close()
 				for rows.Next() {

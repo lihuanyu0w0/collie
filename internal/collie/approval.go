@@ -315,13 +315,13 @@ func (sp *Super) ensureApprovalTokensLoadedLocked() {
 	if sp.approvalLegacyCutoff.IsZero() {
 		sp.approvalLegacyCutoffLocked(sp.now())
 	}
-	if sp.approvalLoaded || sp.db == nil {
+	if sp.approvalLoaded || sp.readDB() == nil {
 		sp.approvalLoaded = true
 		return
 	}
 	sp.approvalLoaded = true
 	cutoff := sp.now().Add(-approvalRetainWindow).Unix()
-	rows, err := sp.db.Query(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE created_at >= ?`, cutoff)
+	rows, err := sp.readDB().Query(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE created_at >= ?`, cutoff)
 	if err != nil {
 		return
 	}
@@ -506,6 +506,24 @@ func scanApprovalTokenRow(s approvalScanner) *approvalToken {
 	return rec
 }
 
+func (sp *Super) queueApprovalTokenWriteLocked(rec *approvalToken) {
+	if sp == nil || rec == nil || rec.Token == "" {
+		return
+	}
+	if sp.humanWrite != nil {
+		sp.humanWrite.approvals[rec.Token] = rec
+		return
+	}
+	if sp.st == nil || sp.db == nil {
+		return
+	}
+	if sp.st.pendingApprovalWrites == nil {
+		sp.st.pendingApprovalWrites = make(map[string]*approvalToken)
+	}
+	sp.st.pendingApprovalWrites[rec.Token] = cloneApprovalToken(rec)
+	sp.markDirtyLocked()
+}
+
 func (sp *Super) persistApprovalTokenLocked(rec *approvalToken) error {
 	if sp.humanWrite != nil {
 		sp.humanWrite.approvals[rec.Token] = rec
@@ -569,8 +587,12 @@ func (sp *Super) pruneApprovalTokensLocked(now time.Time) {
 			delete(sp.approvalTokens, tok)
 		}
 	}
-	if sp.db != nil {
-		_, _ = sp.db.Exec(`DELETE FROM approval_tokens WHERE status IN ('used','revoked') AND created_at < ?`, cutoff.Unix())
+	if sp.st != nil && sp.db != nil {
+		cutoffUnix := cutoff.Unix()
+		if cutoffUnix > sp.st.approvalPruneBefore {
+			sp.st.approvalPruneBefore = cutoffUnix
+			sp.markDirtyLocked()
+		}
 	}
 }
 
@@ -579,10 +601,11 @@ func (sp *Super) lookupApprovalTokenLocked(token string) *approvalToken {
 	if rec, ok := sp.approvalTokens[token]; ok && rec != nil {
 		return rec
 	}
-	if sp.db == nil {
+	rdb := sp.readDB()
+	if rdb == nil {
 		return nil
 	}
-	row := sp.db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE token = ?`, token)
+	row := rdb.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE token = ?`, token)
 	rec := scanApprovalTokenRow(row)
 	if rec != nil {
 		sp.approvalTokens[rec.Token] = rec
@@ -603,10 +626,11 @@ func (sp *Super) findApprovalByEntryLocked(entryID string) *approvalToken {
 			}
 		}
 	}
-	if best != nil || sp.db == nil {
+	rdb := sp.readDB()
+	if best != nil || rdb == nil {
 		return best
 	}
-	row := sp.db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE entry_id = ? ORDER BY created_at DESC LIMIT 1`, entryID)
+	row := rdb.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE entry_id = ? ORDER BY created_at DESC LIMIT 1`, entryID)
 	rec := scanApprovalTokenRow(row)
 	if rec != nil {
 		sp.approvalTokens[rec.Token] = rec
@@ -669,10 +693,7 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 	return scope, nil
 }
 
-// issueApprovalTokenLocked saves the entire pending scope (including current
-// session/pane binding when present) before its card can be published.
-// Caller holds sp.mu.
-func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now time.Time) error {
+func (sp *Super) buildPendingApprovalTokenLocked(e *Entry, scope approvalScope, now time.Time) *approvalToken {
 	sp.ensureApprovalTokensLoadedLocked()
 	sessionID := strings.TrimSpace(scope.sessionID)
 	paneID := strings.TrimSpace(scope.paneID)
@@ -688,7 +709,7 @@ func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now tim
 	if sessionID == "" && paneID != "" {
 		sessionID = sp.resolveCallerSessionForPaneLocked(paneID)
 	}
-	rec := &approvalToken{
+	return &approvalToken{
 		Token:           newApprovalTokenString(),
 		EntryID:         e.ID,
 		Thread:          normalizeThreadID(e.Thread),
@@ -704,13 +725,27 @@ func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now tim
 		CreatedAt:       now,
 		ExpiresAt:       now.Add(approvalPendingTTL),
 	}
-	if err := sp.persistApprovalTokenLocked(rec); err != nil {
-		return fmt.Errorf("persist pending approval: %w", err)
+}
+
+func (sp *Super) recordIssuedApprovalTokenLocked(rec *approvalToken, now time.Time) {
+	if sp == nil || rec == nil || rec.Token == "" {
+		return
 	}
 	sp.approvalTokens[rec.Token] = rec
 	if len(sp.approvalTokens) > 512 {
 		sp.pruneApprovalTokensLocked(now)
 	}
+}
+
+// issueApprovalTokenLocked saves the entire pending scope (including current
+// session/pane binding when present) before its card can be published.
+// Caller holds sp.mu.
+func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now time.Time) error {
+	rec := sp.buildPendingApprovalTokenLocked(e, scope, now)
+	if err := sp.persistApprovalTokenLocked(rec); err != nil {
+		return fmt.Errorf("persist pending approval: %w", err)
+	}
+	sp.recordIssuedApprovalTokenLocked(rec, now)
 	return nil
 }
 
@@ -1380,7 +1415,7 @@ func (sp *Super) revokeApprovalForEntryLocked(entryID string) {
 		return
 	}
 	rec.Status = approvalStatusRevoked
-	sp.persistApprovalTokenLocked(rec)
+	sp.queueApprovalTokenWriteLocked(rec)
 }
 
 func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSHA string, now time.Time) (*approvalToken, error) {

@@ -283,24 +283,53 @@ func cloneTimer(tm *Timer) *Timer {
 	return &cp
 }
 
+func cloneEntryMap(m map[string]*Entry) map[string]*Entry {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]*Entry, len(m))
+	for k, e := range m {
+		if e != nil {
+			out[k] = cloneEntry(e)
+		}
+	}
+	return out
+}
+
+func cloneApprovalTokenMap(m map[string]*approvalToken) map[string]*approvalToken {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]*approvalToken, len(m))
+	for k, rec := range m {
+		if rec != nil {
+			out[k] = cloneApprovalToken(rec)
+		}
+	}
+	return out
+}
+
 func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[string]*workerStop) *State {
 	if st == nil {
 		return nil
 	}
 	cp := &State{
-		routerKV:         cloneStringMap(st.routerKV),
-		offWindowAcks:    maps.Clone(st.offWindowAcks),
-		Seq:              st.Seq,
-		ChatRevision:     st.ChatRevision,
-		Pinned:           slices.Clone(st.Pinned),
-		PinnedTopics:     slices.Clone(st.PinnedTopics),
-		ClosedTopics:     cloneStringMap(st.ClosedTopics),
-		TopicMeta:        cloneTopicMeta(st.TopicMeta),
-		PendingIDs:       slices.Clone(st.PendingIDs),
-		LastReadEntryID:  st.LastReadEntryID,
-		TopicReadFloor:   st.TopicReadFloor,
-		TopicReadCursors: cloneStringMap(st.TopicReadCursors),
-		Settings:         cloneSettingsForFlush(st.Settings),
+		routerKV:              cloneStringMap(st.routerKV),
+		offWindowAcks:         maps.Clone(st.offWindowAcks),
+		offWindowEntries:      cloneEntryMap(st.offWindowEntries),
+		pendingApprovalWrites: cloneApprovalTokenMap(st.pendingApprovalWrites),
+		approvalPruneBefore:   st.approvalPruneBefore,
+		Seq:                   st.Seq,
+		ChatRevision:          st.ChatRevision,
+		Pinned:                slices.Clone(st.Pinned),
+		PinnedTopics:          slices.Clone(st.PinnedTopics),
+		ClosedTopics:          cloneStringMap(st.ClosedTopics),
+		TopicMeta:             cloneTopicMeta(st.TopicMeta),
+		PendingIDs:            slices.Clone(st.PendingIDs),
+		LastReadEntryID:       st.LastReadEntryID,
+		TopicReadFloor:        st.TopicReadFloor,
+		TopicReadCursors:      cloneStringMap(st.TopicReadCursors),
+		Settings:              cloneSettingsForFlush(st.Settings),
 	}
 	var h flushSigHasher
 	if st.Triggers != nil {
@@ -416,19 +445,22 @@ func cloneStateForFlush(st *State) *State {
 		return nil
 	}
 	cp := &State{
-		routerKV:         cloneStringMap(st.routerKV),
-		offWindowAcks:    maps.Clone(st.offWindowAcks),
-		Seq:              st.Seq,
-		ChatRevision:     st.ChatRevision,
-		Pinned:           slices.Clone(st.Pinned),
-		PinnedTopics:     slices.Clone(st.PinnedTopics),
-		ClosedTopics:     cloneStringMap(st.ClosedTopics),
-		TopicMeta:        cloneTopicMeta(st.TopicMeta),
-		PendingIDs:       slices.Clone(st.PendingIDs),
-		LastReadEntryID:  st.LastReadEntryID,
-		TopicReadFloor:   st.TopicReadFloor,
-		TopicReadCursors: cloneStringMap(st.TopicReadCursors),
-		Settings:         cloneSettingsForFlush(st.Settings),
+		routerKV:              cloneStringMap(st.routerKV),
+		offWindowAcks:         maps.Clone(st.offWindowAcks),
+		offWindowEntries:      cloneEntryMap(st.offWindowEntries),
+		pendingApprovalWrites: cloneApprovalTokenMap(st.pendingApprovalWrites),
+		approvalPruneBefore:   st.approvalPruneBefore,
+		Seq:                   st.Seq,
+		ChatRevision:          st.ChatRevision,
+		Pinned:                slices.Clone(st.Pinned),
+		PinnedTopics:          slices.Clone(st.PinnedTopics),
+		ClosedTopics:          cloneStringMap(st.ClosedTopics),
+		TopicMeta:             cloneTopicMeta(st.TopicMeta),
+		PendingIDs:            slices.Clone(st.PendingIDs),
+		LastReadEntryID:       st.LastReadEntryID,
+		TopicReadFloor:        st.TopicReadFloor,
+		TopicReadCursors:      cloneStringMap(st.TopicReadCursors),
+		Settings:              cloneSettingsForFlush(st.Settings),
 	}
 	if st.Triggers != nil {
 		cp.Triggers = make([]*Trigger, 0, len(st.Triggers))
@@ -646,6 +678,9 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	delTimers := slices.Clone(sp.deletedTimers)
 	delCount := len(sp.deletedTimers)
 	gen := sp.dirtyGen
+	snapOffEntries := maps.Clone(sp.st.offWindowEntries)
+	snapPendingApprovals := maps.Clone(sp.st.pendingApprovalWrites)
+	snapApprovalPruneBefore := sp.st.approvalPruneBefore
 	// Non-search maps in sp.saved are exclusively accessed under sp.flushMu.
 	// Only sp.saved.search is shared with search_index.go under sp.mu, so pass
 	// a snapshot copy and merge newly indexed hashes back under sp.mu after commit.
@@ -693,6 +728,19 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 			delete(sp.st.offWindowAcks, id)
 		}
 	}
+	for id, orig := range snapOffEntries {
+		if sp.st.offWindowEntries[id] == orig {
+			delete(sp.st.offWindowEntries, id)
+		}
+	}
+	for tok, orig := range snapPendingApprovals {
+		if sp.st.pendingApprovalWrites[tok] == orig {
+			delete(sp.st.pendingApprovalWrites, tok)
+		}
+	}
+	if snapApprovalPruneBefore > 0 && sp.st.approvalPruneBefore == snapApprovalPruneBefore {
+		sp.st.approvalPruneBefore = 0
+	}
 	if delCount > 0 {
 		if len(sp.deletedTimers) <= delCount {
 			sp.deletedTimers = nil
@@ -703,7 +751,11 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	if applyOnSuccess != nil {
 		applyOnSuccess()
 	}
-	if sp.dirtyGen == gen && !stateSilentlyChangedSinceSnapshot(snap, sp.st, sp.saved) {
+	if sp.dirtyGen == gen &&
+		len(sp.st.offWindowEntries) == 0 &&
+		len(sp.st.pendingApprovalWrites) == 0 &&
+		sp.st.approvalPruneBefore == 0 &&
+		!stateSilentlyChangedSinceSnapshot(snap, sp.st, sp.saved) {
 		sp.st.trim() // history beyond the working set stays in SQLite
 		sp.saved.prune(sp.st)
 		sp.dirty = false

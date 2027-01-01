@@ -752,6 +752,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			topics[m.ID] = s.titlesFor(m.ID, ctx)
 		}
 	}
+	seenDirty := false
 	for _, p := range panes {
 		cwd := deref(p.ForegroundCwd)
 		if cwd == "" {
@@ -830,7 +831,11 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 				v.BlockedKind, v.ErrorKind = wk.blockedKind, wk.errorKind
 				v.LastError, v.RetryCount = wk.lastError, wk.retryCount
 			} else {
-				v.Status = s.seen.status(p.ID, v.Status)
+				var dirty bool
+				v.Status, dirty = s.seen.statusInMem(p.ID, v.Status)
+				if dirty {
+					seenDirty = true
+				}
 				if s.waiting(p.ID, v.Status) {
 					v.Status = workerStatusWaiting
 				}
@@ -839,7 +844,11 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			if v.CreatedAt != nil {
 				errCreated = *v.CreatedAt
 			}
-			v.Seen = s.seen.observeError(p.ID, v.Status, errCreated)
+			var errDirty bool
+			v.Seen, errDirty = s.seen.observeErrorInMem(p.ID, v.Status, errCreated)
+			if errDirty {
+				seenDirty = true
+			}
 		}
 		if v.IsAgent && v.Name != routerName && v.Status == "working" {
 			v.Todo = topics[v.Machine][local].Todo
@@ -850,6 +859,9 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			v.Status = "shell"
 			st.Shells = append(st.Shells, v)
 		}
+	}
+	if seenDirty {
+		s.seen.schedulePersist()
 	}
 	less := func(list []AgentView) func(i, j int) bool {
 		return func(i, j int) bool {

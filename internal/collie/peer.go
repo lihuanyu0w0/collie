@@ -512,6 +512,12 @@ type PeerManager struct {
 	pollWaiters            map[string]*pollWaiter
 	lastPollAt             map[string]time.Time
 	lastPollDBSync         map[string]time.Time
+	lastOKWriteMu          sync.Mutex // lock order: lastOKWriteMu -> mu
+	lastOKDone             chan struct{}
+	pendingLastOK          map[string]int64
+	inFlightLastOK         map[string]int64
+	lastOKWriteFn          func(db *sql.DB, batch map[string]int64) error // optional test hook
+	lastOKLoopHook         func(wrote bool)                               // optional test hook called after writePendingLastOK
 	clientPollOnline       map[string]bool
 	pollers                map[string]*peerPoller
 	pollerCtx              context.Context

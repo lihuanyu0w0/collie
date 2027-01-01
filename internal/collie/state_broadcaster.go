@@ -2006,6 +2006,9 @@ func (b *stateBroadcaster) refresh(
 				workers = s.workerStateSnapshotLocked(workerLive, now)
 				curBcastRev = s.computeSuperBroadcasterRevLocked(extBefore, curTasksSig, routerAlive, lr.Status, now)
 				s.sup.mu.Unlock()
+				if workers.seenDirty {
+					s.seen.schedulePersist()
+				}
 				curUrgent := curBcastRev.urgent
 				curDigest = computeSuperLiveDigestWithHealth(rs.lastLive, curBcastRev.routerHealth)
 

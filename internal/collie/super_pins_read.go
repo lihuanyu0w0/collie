@@ -203,6 +203,11 @@ func (sp *Super) entryByIDCachedLocked(id string) *Entry {
 			return e
 		}
 	}
+	if sp.st.offWindowEntries != nil {
+		if e, ok := sp.st.offWindowEntries[id]; ok && e != nil {
+			return e
+		}
+	}
 	if e, ok := sp.entryCache[id]; ok {
 		return e
 	}
@@ -251,9 +256,11 @@ func (sp *Super) persistEntryMutationLocked(e *Entry) {
 		}
 	}
 	if !inMem && sp.db != nil {
-		if err := upsertEntryPinned(sp.db, &cp, sp.pinnedSetLocked()); err != nil {
-			log.Printf("persist off-window entry %s: %v", e.ID, err)
+		if sp.st.offWindowEntries == nil {
+			sp.st.offWindowEntries = make(map[string]*Entry)
 		}
+		sp.st.offWindowEntries[e.ID] = &cp
+		sp.markDirtyLocked()
 	}
 }
 
@@ -609,16 +616,26 @@ type MarkChatReadResult struct {
 	Changed          bool
 }
 
-// minRecentEntryNum7dLocked returns the earliest entry number within the 7-day
-// retention window when backed by SQLite (or 0 when unavailable).
-func (sp *Super) minRecentEntryNum7dLocked() int64 {
-	if sp == nil || sp.db == nil {
+// minRecentEntryNum7d returns the earliest entry number within the 7-day
+// retention window via the read-only WAL pool (or 0 when unavailable).
+func (sp *Super) minRecentEntryNum7d() int64 {
+	if sp == nil {
+		return 0
+	}
+	rdb := sp.readDB()
+	if rdb == nil {
 		return 0
 	}
 	var minN int64
 	cutoff := sp.now().Add(-topicReadCursorMaxAge).Unix()
-	_ = sp.db.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff).Scan(&minN)
+	_ = rdb.QueryRow(`SELECT COALESCE(MIN(n), 0) FROM entries WHERE at >= ?`, cutoff).Scan(&minN)
 	return minN
+}
+
+// minRecentEntryNum7dLocked returns the earliest entry number within the 7-day
+// retention window when backed by SQLite (or 0 when unavailable).
+func (sp *Super) minRecentEntryNum7dLocked() int64 {
+	return sp.minRecentEntryNum7d()
 }
 
 // topicReadKeysForEntryLocked resolves the canonical topic_read_cursors keys

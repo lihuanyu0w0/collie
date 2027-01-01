@@ -46,7 +46,17 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 			}
 		}
 	}
-	sp.st.Entries = append(sp.st.Entries, e)
+	if n := len(sp.st.Entries); n > 0 && idNum(e.ID) > 0 && idNum(e.ID) < idNum(sp.st.Entries[n-1].ID) {
+		pos := n
+		for pos > 0 && sp.st.Entries[pos-1] != nil && idNum(sp.st.Entries[pos-1].ID) > idNum(e.ID) {
+			pos--
+		}
+		sp.st.Entries = append(sp.st.Entries, nil)
+		copy(sp.st.Entries[pos+1:], sp.st.Entries[pos:])
+		sp.st.Entries[pos] = e
+	} else {
+		sp.st.Entries = append(sp.st.Entries, e)
+	}
 	if entryInThread(e, mainThread) && (e.Role == "user" || e.Role == "collie") {
 		sp.reviveClosedTopicForEntryLocked(e)
 	}
@@ -185,9 +195,6 @@ func (sp *Super) backfillMentionedBareWorkersLocked(thread, text, replyTopic, re
 		}
 		if wChanged {
 			changed = true
-			if sp.saved != nil {
-				sp.saved.invalidateWorker(w.Name)
-			}
 		}
 	}
 	if len(spawnTopicTargets) > 0 {
@@ -213,9 +220,6 @@ func (sp *Super) backfillMentionedBareWorkersLocked(thread, text, replyTopic, re
 				if _, ok := sp.entryCache[ent.ID]; ok {
 					sp.entryCache[ent.ID] = &cp
 				}
-			}
-			if sp.saved != nil && ent.ID != "" {
-				delete(sp.saved.entries, ent.ID)
 			}
 			changed = true
 		}

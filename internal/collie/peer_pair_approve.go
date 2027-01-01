@@ -587,6 +587,7 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 	delete(pm.authFailStates, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
+	delete(pm.pendingLastOK, p.ID)
 	delete(pm.clientPollOnline, p.ID)
 	pm.invalidateSummaryCacheLocked()
 	pm.mu.Unlock()
