@@ -227,6 +227,37 @@ func TestACPTurnEndSettlesRunningToolsAndNarrowsReportTrack(t *testing.T) {
 			t.Fatalf("ACP turn_end settled pre-report shadow with >5s closing prose must NOT false-trigger")
 		}
 
+		// 5b) ACP collie report itself missing a completed update with >5s closing prose before turn_end
+		//     must NOT false-trigger via synthetic DurationMs on directReportIdx.
+		trRepUnclosed := newTranscript("", "acp")
+		for _, line := range []string{
+			fmt.Sprintf(`{"type":"user","text":"ship fix","ts":%d}`, turnAt.UnixMilli()),
+			fmt.Sprintf(`{"type":"tool","id":"rep-only","title":"Bash","kind":"execute","input":"collie report --done \"shipped\"","status":"in_progress","ts":%d}`, t0.Add(-100*time.Millisecond).UnixMilli()),
+			fmt.Sprintf(`{"type":"assistant","text":"Long closing summary.","ts":%d}`, t0.Add(8*time.Second).UnixMilli()),
+			fmt.Sprintf(`{"type":"turn_end","status":"done","ts":%d}`, t0.Add(9*time.Second).UnixMilli()),
+		} {
+			trRepUnclosed.acpLine([]byte(line))
+		}
+		if transcriptHasPostReportWorkWithTurnState(trRepUnclosed.view(), t0, turnAt, trRepUnclosed.turnEndClean) {
+			t.Fatalf("ACP unclosed collie report settled at turn_end (+9s) must NOT false-trigger via synthetic DurationMs")
+		}
+
+		// 5c) ACP unclosed collie report at t0 followed by a real sequential Bash tool at t0+800ms
+		//     (within 1500ms skew) then turn_end at t0+6s MUST still wake (synthetic DurationMs on
+		//     reportTool must not mask the post-report tool in isToolStrictlyAfterDirectReport).
+		trRepThenBash := newTranscript("", "acp")
+		for _, line := range []string{
+			fmt.Sprintf(`{"type":"user","text":"phase 1 then verify","ts":%d}`, turnAt.UnixMilli()),
+			fmt.Sprintf(`{"type":"tool","id":"rep-unclosed","title":"Bash","kind":"execute","input":"collie report --done \"phase 1\"","status":"in_progress","ts":%d}`, t0.UnixMilli()),
+			fmt.Sprintf(`{"type":"tool","id":"bash-after","title":"Bash","kind":"execute","input":"go test ./...","status":"completed","output":"ok","ts":%d}`, t0.Add(800*time.Millisecond).UnixMilli()),
+			fmt.Sprintf(`{"type":"turn_end","status":"done","ts":%d}`, t0.Add(6*time.Second).UnixMilli()),
+		} {
+			trRepThenBash.acpLine([]byte(line))
+		}
+		if !transcriptHasPostReportWorkWithTurnState(trRepThenBash.view(), t0, turnAt, trRepThenBash.turnEndClean) {
+			t.Fatalf("real post-report Bash tool after ACP unclosed collie report MUST still trigger even after turn_end")
+		}
+
 		// 6) Genuine tool started AFTER collie report MUST ALWAYS wake (both before and after turn_end).
 		trPost := newTranscript("", "acp")
 		for _, line := range []string{
@@ -524,6 +555,190 @@ func TestWorkerErrorBareBudgetRegexAndCleanLocalTranscriptTrust(t *testing.T) {
 			t.Fatalf("structured isApiErrorMessage=true 402 = (%+v, %v), want non-retryable quota", info, ok)
 		}
 	})
+
+	t.Run("workerTranscriptTailIsClean enforces turnEnded, user anchor, StartedAt>0, baseline proof, and cleanTurn never swallows explicit PTY 402/banner/AuthWall", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2027, 1, 1, 14, 0, 0, 0, time.UTC)
+		turnAt := t0.Add(-20 * time.Second)
+		retryAt := t0.Add(-10 * time.Second)
+		emptyBase := workerTurnBaseline{}
+		authOpts := cliAuthDetectOptions{}
+
+		// 1) No user line -> must return false even when turnEnded=true.
+		orphanMsgs := []*Message{
+			{Kind: "assistant", Text: "Done.", StartedAt: t0.UnixMilli()},
+		}
+		if ok, _ := workerTranscriptTailIsClean(orphanMsgs, emptyBase, turnAt, time.Time{}, t0, true, false, true, authOpts); ok {
+			t.Fatalf("transcript without user line must NOT be treated as clean")
+		}
+
+		// 2) Unclosed turn (!turnEnded) -> must return false.
+		validMsgs := []*Message{
+			{Kind: "user", Text: "check", StartedAt: turnAt.UnixMilli()},
+			{Kind: "assistant", Text: "All good.", StartedAt: t0.UnixMilli()},
+		}
+		if ok, _ := workerTranscriptTailIsClean(validMsgs, emptyBase, turnAt, time.Time{}, t0, true, false, false, authOpts); ok {
+			t.Fatalf("unclosed turn (!turnEnded) must NOT be treated as clean")
+		}
+
+		// 3) Cursor timeless transcript (StartedAt==0) must NOT bypass turnAt, retrySentAt, or !base.active().
+		cursorMsgs := []*Message{
+			{Kind: "user", Text: "check", StartedAt: 0},
+			{Kind: "assistant", Text: "All good.", StartedAt: 0},
+		}
+		if ok, _ := workerTranscriptTailIsClean(cursorMsgs, emptyBase, turnAt, time.Time{}, t0, true, false, true, authOpts); ok {
+			t.Fatalf("Cursor StartedAt==0 with non-zero turnAt must fail closed")
+		}
+		if ok, _ := workerTranscriptTailIsClean(cursorMsgs, emptyBase, time.Time{}, retryAt, t0, true, false, true, authOpts); ok {
+			t.Fatalf("Cursor StartedAt==0 with non-zero retrySentAt must fail closed")
+		}
+		if ok, _ := workerTranscriptTailIsClean(cursorMsgs, emptyBase, time.Time{}, time.Time{}, time.Time{}, false, false, true, authOpts); ok {
+			t.Fatalf("Cursor StartedAt==0 with inactive baseline must fail closed")
+		}
+
+		// 4) !base.active() without turnAt or reportDone anchor must NOT blindly return true.
+		if ok, _ := workerTranscriptTailIsClean(validMsgs, emptyBase, time.Time{}, time.Time{}, time.Time{}, false, false, true, authOpts); ok {
+			t.Fatalf("!base.active() without turnAt/reportDone proof must NOT return true")
+		}
+
+		// 5) reportDone branch when base.active() && !fresh must NOT trust an old turn's tail.
+		staleBase := workerTurnBaseline{
+			deliveredAt:     t0.Add(-5 * time.Second),
+			lastAssistantAt: t0.Add(-2 * time.Minute).UnixMilli(),
+			msgCount:        2,
+		}
+		oldTailMsgs := []*Message{
+			{Kind: "user", Text: "old turn", StartedAt: t0.Add(-3 * time.Minute).UnixMilli()},
+			{Kind: "assistant", Text: "old reply", StartedAt: t0.Add(-2 * time.Minute).UnixMilli()},
+		}
+		if ok, _ := workerTranscriptTailIsClean(oldTailMsgs, staleBase, t0.Add(-5*time.Second), time.Time{}, t0, true, false, true, authOpts); ok {
+			t.Fatalf("reportDone with stale Turn 1 tail (!fresh) must NOT be treated as clean")
+		}
+		// Genuine waiting-beat reply absorbed into base at t0+500ms DOES pass.
+		waitingBeatBase := workerTurnBaseline{
+			deliveredAt:     turnAt,
+			lastAssistantAt: t0.Add(500 * time.Millisecond).UnixMilli(),
+			msgCount:        2,
+		}
+		waitingBeatMsgs := []*Message{
+			{Kind: "user", Text: "current turn", StartedAt: turnAt.UnixMilli()},
+			{Kind: "assistant", Text: "current reply", StartedAt: t0.Add(500 * time.Millisecond).UnixMilli()},
+		}
+		if ok, _ := workerTranscriptTailIsClean(waitingBeatMsgs, waitingBeatBase, turnAt, time.Time{}, t0, true, false, true, authOpts); !ok {
+			t.Fatalf("genuine waiting-beat reply tied to reportAt must pass clean check")
+		}
+
+		// 6) Critical P0: Even when cleanTurn==true, explicit PTY 402, ⚠/■ error banners,
+		//    and CLI AuthWall MUST NEVER be skipped in detectWorkerStaleAPIError or workerSettled!
+		projDir := t.TempDir()
+		explicitCases := []struct {
+			name      string
+			worker    string
+			pane      string
+			ws        string
+			sid       string
+			screen    string
+			wantQuota bool
+		}{
+			{
+				name:      "explicit claude 402 banner under cleanTurn",
+				worker:    "wk-c-402",
+				pane:      "wc1:p1",
+				ws:        "wc1",
+				sid:       "44444444-4444-4444-4444-444444444441",
+				screen:    "⏺ Checked previous task.\n⎿  API Error: 402 Payment Required\n❯ \n",
+				wantQuota: true,
+			},
+			{
+				name:      "explicit warning 402 banner under cleanTurn",
+				worker:    "wk-c-warn",
+				pane:      "wc2:p1",
+				ws:        "wc2",
+				sid:       "44444444-4444-4444-4444-444444444442",
+				screen:    "⏺ Checked previous task.\n⚠ API Error: 402 Budget exhausted\n❯ \n",
+				wantQuota: true,
+			},
+			{
+				name:      "explicit codex square 402 banner under cleanTurn",
+				worker:    "wk-c-sq",
+				pane:      "wc3:p1",
+				ws:        "wc3",
+				sid:       "44444444-4444-4444-4444-444444444443",
+				screen:    "⏺ Checked previous task.\n■ 402 Payment Required\n❯ \n",
+				wantQuota: true,
+			},
+			{
+				name:      "explicit CLI AuthWall under cleanTurn",
+				worker:    "wk-c-auth",
+				pane:      "wc4:p1",
+				ws:        "wc4",
+				sid:       "44444444-4444-4444-4444-444444444444",
+				screen:    "Select login method:\n❯ 1. Claude account with subscription\n  2. Anthropic Console account\n",
+				wantQuota: false,
+			},
+		}
+		panes := make([]workerErrMockPane, 0, len(explicitCases))
+		for _, tc := range explicitCases {
+			panes = append(panes, workerErrMockPane{
+				name: tc.worker, paneID: tc.pane, wsID: tc.ws, kind: "claude",
+				status: "idle", session: tc.sid, cwd: projDir, screen: tc.screen,
+			})
+		}
+		_, sp, _ := newWorkerErrTestEnv(t, panes)
+		t.Cleanup(sp.cancelAllWorkerOneShotRetires)
+		sp.nowFn = func() time.Time { return t0.Add(2 * time.Second) }
+
+		for _, tc := range explicitCases {
+			writeClaudeSessionJSONL(t, sp.s.home, projDir, tc.sid, []string{
+				fmt.Sprintf(`{"type":"user","cwd":%q,"timestamp":%q,"message":{"content":"do check"}}`, projDir, turnAt.Format(time.RFC3339)),
+				fmt.Sprintf(`{"type":"assistant","cwd":%q,"timestamp":%q,"message":{"id":"m-ok","stop_reason":"end_turn","content":[{"type":"text","text":"Checked previous task."}]}}`, projDir, t0.Format(time.RFC3339)),
+			})
+			sp.mu.Lock()
+			w := &Worker{
+				Name: tc.worker, Kind: "claude", Cwd: projDir, Thread: mainThread,
+				PaneID: tc.pane, WorkspaceID: tc.ws, Session: tc.sid,
+				CreatedBy: routerName, CreatedAt: turnAt, Status: workerStatusWorking,
+				ReportAt: t0, ReportDoneAt: t0, LastReport: "done",
+			}
+			sp.st.Workers[w.Name] = w
+			sp.initWorkerRetryMapsLocked()
+			if sp.workerReportState == nil {
+				sp.workerReportState = map[string]workerReportTrack{}
+			}
+			sp.workerReportState[w.Name] = workerReportTrack{reportAt: t0, turnAt: turnAt, paneID: w.PaneID, oneShotDone: true}
+			sp.workerTurnAt[w.Name] = turnAt
+			obs := sp.observeWorkerLocked(w)
+			sp.mu.Unlock()
+
+			// Sanity check: confirm cleanTurn is indeed true for this worker's transcript.
+			_, _, cleanTurn, _ := sp.inspectLocalWorkerTranscriptError(w, false)
+			if !cleanTurn {
+				t.Fatalf("%s: expected cleanTurn=true in test setup", tc.name)
+			}
+
+			// 1) Stale-working check MUST still detect the explicit PTY error / AuthWall.
+			if tc.wantQuota {
+				info, ok := sp.detectWorkerStaleAPIError(context.Background(), w, tc.screen, "Claude Code")
+				if !ok || info.Retryable || info.Kind != engineFailQuota {
+					t.Fatalf("%s: detectWorkerStaleAPIError = (%+v, %v), want non-retryable quota", tc.name, info, ok)
+				}
+			} else {
+				info, ok := sp.detectWorkerStaleAPIError(context.Background(), w, tc.screen, "Claude Code")
+				if !ok || info.Retryable {
+					t.Fatalf("%s: detectWorkerStaleAPIError = (%+v, %v), want non-retryable AuthWall", tc.name, info, ok)
+				}
+			}
+
+			// 2) workerSettled MUST still catch the explicit PTY error / AuthWall (never swallow it).
+			sp.workerSettled(context.Background(), tickFinishedWorker{worker: obs, settledStatus: workerStatusIdle})
+			sp.mu.Lock()
+			st, rc := w.Status, w.RetryCount
+			sp.mu.Unlock()
+			if st != workerStatusError || rc != 0 {
+				t.Fatalf("%s: workerSettled = (status=%q retries=%d), want error with 0 retries", tc.name, st, rc)
+			}
+		}
+	})
 }
 
 func TestApprovalForgeCommentMultiTargetPerItemRedemption(t *testing.T) {
@@ -572,6 +787,9 @@ func TestApprovalForgeCommentMultiTargetPerItemRedemption(t *testing.T) {
 			{"--opt", "Post", "--opt", "Cancel", "--approval-action", "forge_comment", "--approval-target", ";github:org/app#1", "body"},
 			{"--opt", "Post", "--opt", "Cancel", "--approval-action", "forge_comment", "--approval-target", "github:org/app#1;github:org/app#0", "body"},
 			{"--opt", "Post", "--opt", "Cancel", "--approval-action", "forge_comment", "--approval-target", "github:org/app#1", "--approval-target", "", "body"},
+			{"--opt", "Post", "--opt", "Cancel", "--approval-action", "forge_comment", "--approval-target", "", "body"},
+			{"--opt", "Post", "--opt", "Cancel", "--approval-action", "forge_comment", "--approval-target", "   ", "body"},
+			{"--opt", "Send", "--opt", "Cancel", "--approval-action", "peer_send", "--approval-target", "", "body"},
 			{"--opt", "Send", "--opt", "Cancel", "--approval-action", "peer_send", "--approval-target", "peer-a", "--approval-target", "peer-b", "body"},
 		}
 		for _, args := range badCLIArgs {
@@ -580,12 +798,21 @@ func TestApprovalForgeCommentMultiTargetPerItemRedemption(t *testing.T) {
 			}
 		}
 
-		// Server-side normalizeApprovalScopeWithTargets also rejects every illegal case fail-closed.
+		// Server-side normalizeApprovalScopeWithTargets also rejects every illegal/empty case fail-closed.
 		if _, err := normalizeApprovalScopeWithTargets(approvalActionForgeComment, "github:org/app#1;github:org/*#2", nil, "", nil, []string{"Post", "Cancel"}); err == nil {
 			t.Fatalf("normalizeApprovalScopeWithTargets accepted wildcard in multi-target")
 		}
 		if _, err := normalizeApprovalScopeWithTargets(approvalActionForgeComment, "github:org/app#1", []string{"invalid"}, "", nil, []string{"Post", "Cancel"}); err == nil {
 			t.Fatalf("normalizeApprovalScopeWithTargets accepted invalid extra target")
+		}
+		if _, err := normalizeApprovalScopeWithTargets(approvalActionForgeComment, "", []string{""}, "", nil, []string{"Post", "Cancel"}); err == nil {
+			t.Fatalf("normalizeApprovalScopeWithTargets accepted single empty extra target for forge_comment")
+		}
+		if _, err := normalizeApprovalScopeWithTargets(approvalActionForgeComment, "   ", nil, "", nil, []string{"Post", "Cancel"}); err == nil {
+			t.Fatalf("normalizeApprovalScopeWithTargets accepted whitespace-only approval_target for forge_comment")
+		}
+		if _, err := normalizeApprovalScopeWithTargets(approvalActionPeerSend, "", []string{""}, "", nil, []string{"Send", "Cancel"}); err == nil {
+			t.Fatalf("normalizeApprovalScopeWithTargets accepted single empty extra target for peer_send")
 		}
 		if _, err := normalizeApprovalScopeWithTargets(approvalActionPeerSend, "peer-a", []string{"peer-b"}, "", nil, []string{"Send", "Cancel"}); err == nil {
 			t.Fatalf("normalizeApprovalScopeWithTargets accepted multiple targets for peer_send")
@@ -879,9 +1106,127 @@ func TestApprovalForgeCommentMultiTargetPerItemRedemption(t *testing.T) {
 		if err != nil || !hasCol {
 			t.Fatalf("expected used_targets column after migration, hasCol=%v err=%v", hasCol, err)
 		}
+		hasInFlightCol, err := tableHasColumn(migratedDB, "approval_tokens", "in_flight_targets")
+		if err != nil || !hasInFlightCol {
+			t.Fatalf("expected in_flight_targets column after migration, hasCol=%v err=%v", hasInFlightCol, err)
+		}
 		rec := loadApprovalTokenByToken(migratedDB, "apv_legacy_single")
-		if rec == nil || rec.Target != "github:octo/app#5" || rec.Status != approvalStatusActive || len(rec.UsedTargets) != 0 {
+		if rec == nil || rec.Target != "github:octo/app#5" || rec.Status != approvalStatusActive || len(rec.UsedTargets) != 0 || len(rec.InFlightTargets) != 0 {
 			t.Fatalf("loaded legacy token unexpected: %+v", rec)
+		}
+	})
+
+	t.Run("non-last multi-target lease persists in_flight_targets in SQLite across reload/restart and strict single-target forge_comment normalizes case and bang", func(t *testing.T) {
+		t.Parallel()
+		hub := newTestPeerHub(t, "forge-inflight-persist")
+
+		// Reject empty approval_targets:[""] at HTTP /api/super/reply fail-closed.
+		if r, b := hub.doOwner(http.MethodPost, "/api/super/reply", map[string]any{
+			"text":             "Empty target array",
+			"options":          []string{"Post", "Cancel"},
+			"approval_action":  approvalActionForgeComment,
+			"approval_targets": []string{""},
+		}); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /api/super/reply with approval_targets:[\"\"] expected 400, got %d %s", r.StatusCode, b)
+		}
+
+		// 1) Multi-target 3-PR card: acquiring lease on #1 (hasRemainingIdle==true, status stays active)
+		//    MUST persist in_flight_targets in SQLite so a crash/restart before Commit blocks replay of #1.
+		entryMulti, _ := createReplyApprovalCard(t, hub, map[string]any{
+			"text":             "Approve #1, #2, #3?",
+			"options":          []string{"Post all", "Cancel"},
+			"approval_action":  approvalActionForgeComment,
+			"approval_targets": []string{"mockforge:org/app#1", "mockforge:org/app#2", "mockforge:org/app#3"},
+		})
+		multiRec := activateReplyApprovalCard(t, hub, entryMulti, "Post all")
+
+		lease1, err := hub.sup.acquireApprovalLease(multiRec.Token, approvalActionForgeComment, "mockforge:org/app#1")
+		if err != nil {
+			t.Fatalf("acquireApprovalLease(#1) failed: %v", err)
+		}
+		// Verify SQLite persists status='active' AND in_flight_targets=["mockforge:org/app#1"].
+		var dbStatus, dbInFlight string
+		if err := hub.sup.db.QueryRow(`SELECT status, in_flight_targets FROM approval_tokens WHERE token = ?`, multiRec.Token).Scan(&dbStatus, &dbInFlight); err != nil {
+			t.Fatalf("read db after #1 lease: %v", err)
+		}
+		if dbStatus != approvalStatusActive || !strings.Contains(dbInFlight, "mockforge:org/app#1") {
+			t.Fatalf("expected DB status=active with persisted in_flight_targets=#1, got status=%q in_flight=%q", dbStatus, dbInFlight)
+		}
+
+		// Simulate crash/restart BEFORE Commit by dropping all in-memory approval cache on a fresh reload.
+		hub.sup.mu.Lock()
+		hub.sup.approvalTokens = nil
+		hub.sup.approvalLoaded = false
+		hub.sup.mu.Unlock()
+
+		// Replaying #1 after reload MUST fail closed with 409 approval_in_flight / in_flight!
+		if err := hub.sup.validateApprovalToken(multiRec.Token, approvalActionForgeComment, "mockforge:org/app#1"); approvalHTTPStatus(err) != http.StatusConflict || approvalErrCode(err) != "approval_in_flight" {
+			t.Fatalf("validate #1 after reload expected 409 approval_in_flight, got (%d, %q, %v)", approvalHTTPStatus(err), approvalErrCode(err), err)
+		}
+		if _, err := hub.sup.acquireApprovalLease(multiRec.Token, approvalActionForgeComment, "mockforge:org/app#1"); approvalHTTPStatus(err) != http.StatusConflict || approvalErrCode(err) != "approval_in_flight" {
+			t.Fatalf("re-acquire #1 after reload expected 409 approval_in_flight, got (%d, %q, %v)", approvalHTTPStatus(err), approvalErrCode(err), err)
+		}
+		if r, b := hub.doOwner(http.MethodPost, "/api/super/approvals/consume", map[string]any{
+			"token":  multiRec.Token,
+			"action": approvalActionForgeComment,
+			"target": "mockforge:org/app#1",
+		}); r.StatusCode != http.StatusConflict || !strings.Contains(string(b), `"code":"in_flight"`) {
+			t.Fatalf("strict consume #1 after reload expected 409 in_flight, got %d %s", r.StatusCode, b)
+		}
+
+		// Unstarted sibling #2 remains usable concurrently after reload.
+		lease2, err := hub.sup.acquireApprovalLease(multiRec.Token, approvalActionForgeComment, "mockforge:org/app#2")
+		if err != nil {
+			t.Fatalf("acquireApprovalLease(#2) after reload failed: %v", err)
+		}
+		if err := lease2.Commit(); err != nil {
+			t.Fatalf("lease2.Commit failed: %v", err)
+		}
+		// Release #1 clears only #1 from DB in_flight_targets while preserving #2 in used_targets.
+		if err := lease1.Release(); err != nil {
+			t.Fatalf("lease1.Release failed: %v", err)
+		}
+		if err := hub.sup.db.QueryRow(`SELECT status, in_flight_targets FROM approval_tokens WHERE token = ?`, multiRec.Token).Scan(&dbStatus, &dbInFlight); err != nil {
+			t.Fatalf("read db after #1 release: %v", err)
+		}
+		if dbStatus != approvalStatusActive || dbInFlight != "[]" {
+			t.Fatalf("after #1 release expected active + empty in_flight_targets, got status=%q in_flight=%q", dbStatus, dbInFlight)
+		}
+
+		// 2) Single-target forge_comment strict consume normalizes repo case, .git suffix, and '!' vs '#'.
+		entrySingle, _ := createReplyApprovalCard(t, hub, map[string]any{
+			"text":            "Approve single MR !18?",
+			"options":         []string{"Post", "Cancel"},
+			"approval_action": approvalActionForgeComment,
+			"approval_target": "myforge:Team/Repo!18",
+		})
+		singleRec := activateReplyApprovalCard(t, hub, entrySingle, "Post")
+		if singleRec.Target != "myforge:team/repo#18" {
+			t.Fatalf("singleRec.Target = %q, want myforge:team/repo#18", singleRec.Target)
+		}
+		// Wrong number must still fail with target_mismatch.
+		if rBad, bBad := hub.doOwner(http.MethodPost, "/api/super/approvals/consume", map[string]any{
+			"token":  singleRec.Token,
+			"action": approvalActionForgeComment,
+			"target": "myforge:Team/Repo!99",
+		}); rBad.StatusCode != http.StatusForbidden || !strings.Contains(string(bBad), `"code":"target_mismatch"`) {
+			t.Fatalf("strict consume wrong MR expected 403 target_mismatch, got %d %s", rBad.StatusCode, bBad)
+		}
+		// Matching MR with uppercase repo, .git suffix, and '!' MUST succeed!
+		if rOK, bOK := hub.doOwner(http.MethodPost, "/api/super/approvals/consume", map[string]any{
+			"token":  singleRec.Token,
+			"action": approvalActionForgeComment,
+			"target": "myforge:TEAM/REPO.git!18",
+		}); rOK.StatusCode != http.StatusOK {
+			t.Fatalf("strict consume single-target with case/.git/! expected 200, got %d %s", rOK.StatusCode, bOK)
+		}
+		// Replay after consume must return 409 already_used.
+		if rRep, bRep := hub.doOwner(http.MethodPost, "/api/super/approvals/consume", map[string]any{
+			"token":  singleRec.Token,
+			"action": approvalActionForgeComment,
+			"target": "myforge:team/repo#18",
+		}); rRep.StatusCode != http.StatusConflict || !strings.Contains(string(bRep), `"code":"already_used"`) {
+			t.Fatalf("strict consume replay expected 409 already_used, got %d %s", rRep.StatusCode, bRep)
 		}
 	})
 }

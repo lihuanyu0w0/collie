@@ -188,7 +188,8 @@ func (t *transcript) currentTurnTailIsError() bool {
 		}
 		if m.Kind == "assistant" {
 			st := strings.ToLower(strings.TrimSpace(m.Status))
-			return m.Error || st == "refusal" || routerTranscriptAssistantLooksError(strings.TrimSpace(m.Text))
+			txt := strings.TrimSpace(m.Text)
+			return m.Error || st == "refusal" || hasExplicitErrorPrefix(txt) || matchCLIAuthBannerLine(firstLine(txt)) != "" || workerSummaryError(txt) != ""
 		}
 		return false
 	}

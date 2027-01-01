@@ -59,6 +59,7 @@ type workerTurnOutcome struct {
 	newAssistantAt       int64
 	hasTranscript        bool
 	cleanLocalTranscript bool
+	cleanLocalSummary    string
 	txPostReportWorked   bool
 	activity             workerTurnActivity
 }
@@ -536,7 +537,7 @@ func toolDistanceToReportMs(m *Message, reportMs int64) int64 {
 		return math.MaxInt64
 	}
 	endAt := m.StartedAt
-	if m.DurationMs > 0 {
+	if m.DurationMs > 0 && !m.settledAtTurnEnd {
 		endAt += m.DurationMs
 	}
 	if reportMs < m.StartedAt {
@@ -552,7 +553,7 @@ func isDirectReportNearMs(m *Message, reportMs int64) bool {
 	return m != nil && m.Kind == "tool" && m.StartedAt > 0 &&
 		m.StartedAt <= reportMs+postReportToolSkewMs &&
 		m.StartedAt >= reportMs-postReportReportLookback &&
-		(m.DurationMs == 0 || m.StartedAt+m.DurationMs >= reportMs-postReportToolSkewMs) &&
+		(m.settledAtTurnEnd || m.DurationMs == 0 || m.StartedAt+m.DurationMs >= reportMs-postReportToolSkewMs) &&
 		isCollieReportTool(m)
 }
 
@@ -602,7 +603,7 @@ func isToolStrictlyAfterDirectReport(m, reportTool *Message) bool {
 	if m.StartedAt <= reportTool.StartedAt+postReportParallelSkewMs {
 		return false
 	}
-	if reportTool.DurationMs > 0 && m.StartedAt < reportTool.StartedAt+reportTool.DurationMs {
+	if !reportTool.settledAtTurnEnd && reportTool.DurationMs > 0 && m.StartedAt < reportTool.StartedAt+reportTool.DurationMs {
 		return false
 	}
 	return true
@@ -613,7 +614,7 @@ func hasTimestampedReportAnchorBefore(prefix []*Message, reportMs int64) bool {
 		if m == nil || m.StartedAt <= 0 {
 			continue
 		}
-		if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+		if m.StartedAt >= reportMs || (!m.settledAtTurnEnd && m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
 			return true
 		}
 		if isDirectReportNearMs(m, reportMs) {

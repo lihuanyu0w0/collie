@@ -168,6 +168,11 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 		if aa == "" {
 			return nil, "", fmt.Errorf("--approval-target / --approval-payload-sha256 / --approval-session / --approve-opt require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
 		}
+		for _, raw := range approvalTargets {
+			if strings.TrimSpace(raw) == "" {
+				return nil, "", errors.New("--approval-target cannot be empty")
+			}
+		}
 		if normAA == approvalActionForgeComment {
 			normTarget, _, err := normalizeForgeCommentApprovalTargets("", []string(approvalTargets))
 			if err != nil {
@@ -180,9 +185,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 			}
 			at = strings.TrimSpace(approvalTargets[0])
 		}
-		if at != "" {
-			body["approval_target"] = at
-		}
+		body["approval_target"] = at
 	}
 	apSHA, ok := normalizeApprovalPayloadSHA256(*approvalPayloadSHA256)
 	if !ok {

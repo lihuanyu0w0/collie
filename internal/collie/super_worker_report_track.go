@@ -121,7 +121,7 @@ func transcriptHasPostReportWorkWithTurnState(msgs []*Message, reportAt, turnAt 
 		}
 		if directReportIdx >= 0 {
 			rm := turnMsgs[directReportIdx]
-			if rm.DurationMs > 0 && rm.StartedAt+rm.DurationMs < reportMs {
+			if !rm.settledAtTurnEnd && rm.DurationMs > 0 && rm.StartedAt+rm.DurationMs < reportMs {
 				rDist := toolDistanceToReportMs(rm, reportMs)
 				for _, later := range turnMsgs[directReportIdx+1:] {
 					if later == nil || later.Kind != "tool" || later.StartedAt <= 0 || !isCommandTool(later) || isCollieReportTool(later) {
@@ -142,7 +142,7 @@ func transcriptHasPostReportWorkWithTurnState(msgs []*Message, reportAt, turnAt 
 			}
 			if directReportIdx >= 0 && i == directReportIdx {
 				passedReport = true
-				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+				if !m.settledAtTurnEnd && m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
 					return true
 				}
 				continue

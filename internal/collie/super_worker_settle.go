@@ -238,7 +238,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		return
 	}
 	trustCleanTranscript := outcome.cleanLocalTranscript && !(hasDetectScreen && screenHasResendPrompt(detectScreen))
-	errInfo := sp.detectWorkerAPIErrorWithTranscriptTrust(ctx, &snapshot, summary, trustCleanTranscript)
+	errInfo := sp.detectWorkerAPIErrorWithTranscriptTrust(ctx, &snapshot, summary, trustCleanTranscript, outcome.cleanLocalSummary)
 	if errInfo.Message != "" && isQuotaExhaustedError(errInfo.Message) && hasDetectScreen {
 		if qdlg, qok := detectQuotaExhaustedDialog(detectScreen, sp.workerAuthDetectOptions(&snapshot)); qok {
 			sp.dismissQuotaExhaustedDialog(ctx, snapshot.PaneID, qdlg)

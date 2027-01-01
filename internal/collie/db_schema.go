@@ -166,10 +166,11 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     created_at      INTEGER NOT NULL,
     activated_at    INTEGER NOT NULL DEFAULT 0,
     expires_at      INTEGER NOT NULL,
-    used_at         INTEGER NOT NULL DEFAULT 0,
-    used_action     TEXT NOT NULL DEFAULT '',
-    used_target     TEXT NOT NULL DEFAULT '',
-    used_targets    TEXT NOT NULL DEFAULT '[]'
+    used_at          INTEGER NOT NULL DEFAULT 0,
+    used_action      TEXT NOT NULL DEFAULT '',
+    used_target      TEXT NOT NULL DEFAULT '',
+    used_targets     TEXT NOT NULL DEFAULT '[]',
+    in_flight_targets TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS approval_tokens_entry ON approval_tokens(entry_id);
 CREATE INDEX IF NOT EXISTS approval_tokens_status_exp ON approval_tokens(status, expires_at);
@@ -410,6 +411,15 @@ func migrateDB(db *sql.DB) error {
 	}
 	if !hasApprovalUsedTargets {
 		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN used_targets TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return err
+		}
+	}
+	hasApprovalInFlightTargets, err := tableHasColumn(db, "approval_tokens", "in_flight_targets")
+	if err != nil {
+		return err
+	}
+	if !hasApprovalInFlightTargets {
+		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN in_flight_targets TEXT NOT NULL DEFAULT '[]'`); err != nil {
 			return err
 		}
 	}

@@ -381,7 +381,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				msgs := tr.view()
 				turnEnded := tr.turnEndClean && tr.turnEndUserCount == tr.userCount && (tr.userCount > 0 || tr.sawExplicitTurnEnd)
 				worked := !reportAt.IsZero() && transcriptHasPostReportWorkWithTurnState(msgs, reportAt, turnAt, turnEnded)
-				cleanLocal := workerTranscriptTailIsClean(msgs, base, turnAt, retrySentAt, reportAt, reportDone, worked, authOpts)
+				cleanLocal, cleanSum := workerTranscriptTailIsClean(msgs, base, turnAt, retrySentAt, reportAt, reportDone, worked, turnEnded, authOpts)
 				act := selectTurnActivityAfterBaseline(msgs, tr, base)
 				txt, tid, sat, bgReply, errReply, ok := selectAssistantAfterBaselineWithMeta(msgs, base)
 				if ok && bgReply && !errReply {
@@ -390,6 +390,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				res := workerTurnOutcome{
 					hasTranscript:        true,
 					cleanLocalTranscript: cleanLocal,
+					cleanLocalSummary:    cleanSum,
 					txPostReportWorked:   worked,
 					activity:             act,
 				}
