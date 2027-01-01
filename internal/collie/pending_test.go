@@ -90,7 +90,7 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e1.ID}) {
 		t.Fatalf("pending before option click = %v, want [%s]", got, e1.ID)
 	}
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "直接开 PR", "re": e1.ID}); rec.Code != 200 {
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "直接开 PR", "re": e1.ID, "resolve_opt": true}); rec.Code != 200 {
 		t.Fatalf("say status = %d", rec.Code)
 	}
 	if got := pendingIDs(t, call); len(got) != 0 {
@@ -119,7 +119,7 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 	// Explicit reply along the SAME reply chain (quoting a follow-up Collie note
 	// that chained onto e2) resolves e2 cleanly.
 	e2Follow, _ := sp.Reply(mainThread, "补充：复用打分表可省 20 分钟。", e2.ID, nil)
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "那就复用打分表", "re": e2Follow.ID}); rec.Code != 200 {
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "那就复用打分表", "re": e2Follow.ID, "resolve_opt": true}); rec.Code != 200 {
 		t.Fatalf("say quoting chain follow-up = %d", rec.Code)
 	}
 	if got := pendingIDs(t, call); len(got) != 0 {
@@ -163,14 +163,14 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 		t.Fatalf("e5.Pick = %+v, want nil (no auto-recede)", p)
 	}
 	sp.mu.Unlock()
-	// Explicitly quoting e5 settles e5 cleanly without touching e3/e4.
-	call("POST", "/api/super/say", map[string]any{"text": "先不发", "re": e5.ID})
+	// Explicitly settling e5 with resolve_opt settles e5 cleanly without touching e3/e4.
+	call("POST", "/api/super/say", map[string]any{"text": "先不发", "re": e5.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e4.ID, e3.ID}) {
 		t.Fatalf("quoting e5 should keep e4, e3 pending, got %v", got)
 	}
 
-	// Quoting e3 many turns later resolves e3 (Rule ②).
-	call("POST", "/api/super/say", map[string]any{"text": "保留归档", "re": e3.ID})
+	// Settling e3 many turns later resolves e3 (Rule ②).
+	call("POST", "/api/super/say", map[string]any{"text": "保留归档", "re": e3.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e4.ID}) {
 		t.Fatalf("quoting e3 later should leave only e4, got %v", got)
 	}
@@ -188,7 +188,7 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 		t.Fatalf("pending after dismiss = %v, want empty", got)
 	}
 
-	// Sibling --opt cards under the same user root: quoting one card only resolves that card.
+	// Sibling --opt cards under the same user root: settling one card only resolves that card.
 	rootRec := call("POST", "/api/super/say", map[string]any{"text": "帮我看下两件事"})
 	var rootOut struct {
 		Entry string `json:"entry"`
@@ -196,17 +196,17 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 	json.Unmarshal(rootRec.Body.Bytes(), &rootOut)
 	sibA, _ := sp.Reply(mainThread, "第一件：要合入 PR 吗？", rootOut.Entry, []string{"合入", "暂缓"})
 	sibB, _ := sp.Reply(mainThread, "第二件：要清理缓存吗？", rootOut.Entry, []string{"清理", "保留"})
-	call("POST", "/api/super/say", map[string]any{"text": "合入", "re": sibA.ID})
+	call("POST", "/api/super/say", map[string]any{"text": "合入", "re": sibA.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{sibB.ID}) {
 		t.Fatalf("picking sibA must leave sibling sibB pending, got %v", got)
 	}
 	// Quoting the upstream shared thread root must NOT cascade downward to dismiss child sibB.
-	call("POST", "/api/super/say", map[string]any{"text": "顺便追问一下原始背景", "re": rootOut.Entry})
+	call("POST", "/api/super/say", map[string]any{"text": "顺便追问一下原始背景", "re": rootOut.Entry, "resolve_opt": true})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{sibB.ID}) {
 		t.Fatalf("quoting upstream thread root must keep descendant sibB pending, got %v", got)
 	}
-	// Quoting sibB directly resolves sibB cleanly.
-	call("POST", "/api/super/say", map[string]any{"text": "缓存先保留吧", "re": sibB.ID})
+	// Settling sibB directly resolves sibB cleanly.
+	call("POST", "/api/super/say", map[string]any{"text": "缓存先保留吧", "re": sibB.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); len(got) != 0 {
 		t.Fatalf("quoting sibB directly should resolve sibB, got %v", got)
 	}
@@ -342,7 +342,7 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{cQuote.ID}) {
 		t.Fatalf("cQuote should stay pending across intervening Collie reply, got %v", got)
 	}
-	call("POST", "/api/super/say", map[string]any{"text": "刚在控制台续好了", "re": cQuote.ID})
+	call("POST", "/api/super/say", map[string]any{"text": "刚在控制台续好了", "re": cQuote.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); len(got) != 0 {
 		t.Fatalf("quoting cQuote should resolve it, got %v", got)
 	}
@@ -361,7 +361,7 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 		t.Fatalf("unquoted follow-up must NOT clear pure --check todo, got %v", got)
 	}
 	// Explicit quote or dismiss resolves it cleanly.
-	call("POST", "/api/super/say", map[string]any{"text": "工单批好了", "re": cDirect.ID})
+	call("POST", "/api/super/say", map[string]any{"text": "工单批好了", "re": cDirect.ID, "resolve_opt": true})
 	if got := pendingIDs(t, call); len(got) != 0 {
 		t.Fatalf("explicit quote should resolve cDirect, got %v", got)
 	}
@@ -891,7 +891,8 @@ func TestStaleFollowIncludesUnansweredCardsOutsideWorkingSet(t *testing.T) {
 	handled := add("collie", mainThread, "已处理", 49*time.Hour, nil, nil, true)
 	answered := add("collie", mainThread, "已文字回复", 48*time.Hour, nil, []string{"继续", "暂停"}, false)
 	related := add("collie", mainThread, "引用链中间条目", 47*time.Hour, &Quote{Entry: answered.ID}, nil, false)
-	add("user", mainThread, "答复同一条链", 2*time.Hour, &Quote{Entry: related.ID}, nil, false)
+	uAns := add("user", mainThread, "答复同一条链", 2*time.Hour, &Quote{Entry: related.ID}, nil, false)
+	sp.resolvePendingChainForUserReplyLocked(uAns, mainThread)
 	sp.mu.Unlock()
 	sp.Dismiss(handled.ID)
 	sp.mu.Lock()

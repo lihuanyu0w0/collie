@@ -197,8 +197,10 @@ ctx.__test.mountAppPanelsIfRegistered();
   ];
   T.setSup({ router: { alive: true, status: "idle" }, entries: legacy, pinned: [], workers: [] });
   assert.equal(T.entryPendingNow(legacy, 0, "e1"), true, "legacy fallback must keep --opt pending on unquoted user msg");
-  legacy.push({ id: "e3", role: "user", text: "合并", at: nowIso, re: { entry: "e1" } });
-  assert.equal(T.entryPendingNow(legacy, 0, "e1"), false, "explicit quote resolves --opt in legacy fallback");
+  legacy.push({ id: "e3", role: "user", text: "普通引用提问", at: nowIso, re: { entry: "e1" } });
+  assert.equal(T.entryPendingNow(legacy, 0, "e1"), true, "ordinary quote without pick must keep --opt pending in legacy fallback");
+  legacy[0] = { ...legacy[0], pick: { state: "custom", text: "补充一句", at: nowIso } };
+  assert.equal(T.entryPendingNow(legacy, 0, "e1"), false, "persisted pick resolves --opt in legacy fallback");
 
   // 4) Settings HTML contains fallback subtitle and pale-gray chat hint below the worker fields
   const sHtml = T.settingsHTML({ settings: { router_kind: "claude", worker_kind: "codex", worker_cwd: "~", reply_chars: 200, stall_minutes: 10 }, router_dir: "/tmp/r" });

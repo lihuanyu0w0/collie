@@ -1350,6 +1350,7 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
+    const isResolveOpt = !isPick && !!opts.resolveOpt;
     const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
     const stayInToday = fromToday;
     if (!isPick) lastWebSayAt = Date.now();
@@ -1422,6 +1423,7 @@
         at: new Date().toISOString(),
         pending: true,
         ...(isInPlace ? { in_place: true } : {}),
+        ...(isResolveOpt ? { _resolveOpt: true } : {}),
         ...(effTopic ? { topic: effTopic } : {}),
         re: normRe,
       };
@@ -1519,6 +1521,7 @@
         ...(opts.replyTo ? { reply_to: String(opts.replyTo) } : {}),
         ...(normRe?.excerpt && normRe.text ? { quote_text: normRe.text } : {}),
         ...(effTopic ? { topic: effTopic } : {}),
+        ...(!isPick ? { resolve_opt: isResolveOpt } : {}),
         client_msg_id: clientMsgID,
         machine: "machine" in p ? (t.machine || "local") : "",
         kind: "kind" in p ? t.kind : "",
@@ -1915,7 +1918,10 @@
     }
     busyReplyOpts.add(id);
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
-    const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
+    const prevQuote = getInlineCommentQuote(id);
+    const isComment = typeof opts.isComment === "boolean"
+      ? opts.isComment
+      : (!!prevQuote || !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`));
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
     let text = rawTrim;
@@ -1934,7 +1940,6 @@
       }
     }
     const prevDraft = getInlineDraft(id);
-    const prevQuote = getInlineCommentQuote(id);
     clearInlineDraft(id);
     clearInlineCommentQuote(id);
     clearCollieInlineFocusHold();
@@ -1967,6 +1972,7 @@
         undefined,
         {
           inPlace: isInPlace,
+          resolveOpt: !isComment,
           scrollBottom: !isComment && nearBot,
           commitRead: shouldCommitRead,
           restore: keepSnap,
@@ -2179,7 +2185,7 @@
       const id = sendBtn.dataset.inlineSend;
       const box = sendBtn.closest("[data-inline-box]");
       const inp = box?.querySelector?.("[data-inline-input]");
-      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "");
+      if (inp?.value?.trim() || getInlineFiles(id).length) await submitInlineDecision(id, inp?.value || "", { isComment: !!box?.classList?.contains?.("is-comment") });
       else { clearCollieInlineFocusHold(); syncCollieInlineFocus(); }
       return true;
     }
@@ -2458,7 +2464,7 @@
     ev.preventDefault();
     const id = form.dataset.inlineBox;
     const inp = form.querySelector?.("[data-inline-input]");
-    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "");
+    if (inp?.value?.trim() || getInlineFiles(id).length) submitInlineDecision(id, inp?.value || "", { isComment: !!form.classList?.contains?.("is-comment") });
   });
   document.addEventListener("input", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -2585,7 +2591,7 @@
         if (String(inp.value || "").trim() || getInlineFiles(id).length) {
           const form = inp.closest?.("form.reply-inline");
           if (form?.requestSubmit) form.requestSubmit();
-          else submitInlineDecision(id, inp.value);
+          else submitInlineDecision(id, inp.value, { isComment: !!form?.classList?.contains?.("is-comment") });
         }
       }
     } else if (ev.key === "Escape" && !isIMEComposing(ev, ime)) {
@@ -2925,15 +2931,17 @@
     const explicitRe = ctx?.explicitRe || null;
     const effTopic = ctx?.topic || re?.topic || "";
     const isInPlace = !!(explicitRe?.entry && !ctx?.nearBot);
-    const targetEntry = explicitRe?.entry ? findChatEntryById(explicitRe.entry) : null;
+    const isSupplement = !!(explicitRe?.mode === "supplement" && explicitRe?.entry);
+    const targetEntry = isSupplement ? findChatEntryById(explicitRe.entry) : null;
     const canSettleOpt = !targetEntry?.pick || targetEntry.pick.state === "receded";
-    const marksDecision = !!(targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
+    const marksDecision = !!(isSupplement && targetEntry && targetEntry.role === "collie" && Array.isArray(targetEntry.options) && targetEntry.options.length && canSettleOpt && !pickedReplyOpts.has(targetEntry.id));
     if (marksDecision) {
       pickedReplyOpts.set(targetEntry.id, { state: "custom", text: String(text || "").trim(), at: new Date().toISOString(), sending: true, inPlace: isInPlace });
     }
     try {
       await sendSuper(text, re, !!explicitRe, undefined, {
         inPlace: isInPlace,
+        resolveOpt: isSupplement,
         scrollBottom: !isInPlace,
         commitRead: !isInPlace && !activeThreadRoot,
         ...(effTopic ? { topic: effTopic } : {}),
@@ -2987,10 +2995,12 @@
       const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
         ? getActiveTopicSendContext()
         : null;
+      const activeTopic = cleanTopicText(topicCtx?.topic || "");
+      const topic = activeTopic || cleanTopicText(explicitRe?.topic || "");
       const re = explicitRe
-        ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
-        : (topicCtx?.re || null);
-      const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
+        ? (activeTopic && explicitRe.topic !== activeTopic ? { ...explicitRe, topic: activeTopic } : explicitRe)
+        : (!activeTopic ? (topicCtx?.re || null) : null);
+      const topicReplyTo = !explicitRe && !activeTopic ? (topicCtx?.replyTo || "") : "";
       const fromToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
       const nearBot = fromToday || !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
@@ -3002,7 +3012,7 @@
       }
       setReply(null);
       syncComposerSuggest();
-      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId, sgAutoRe, sgLast };
+      return { re, explicitRe, topic, topicReplyTo, nearBot, restore: keepSnap, sgId, sgAutoRe, sgLast };
     },
     onError: (ctx) => {
       if (ctx?.sgId) { sg.sup.delete(ctx.sgId); sg.pend = ctx.sgId; }

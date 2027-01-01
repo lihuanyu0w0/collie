@@ -1838,9 +1838,8 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return false;
     const entry = allEntries?.[idx];
-    if (entry?.pick) return false;
+    if (entry?.pick || sup.dismissed?.[id]) return false;
     if (sup.hasPending) return (pendIds || activeCardPendingIdSet()).has(id);
-    if (getEntryGraph(allEntries).replyByTarget.has(id)) return false;
     return true;
   }
   function isPureCheckEntry(entry) {
@@ -1905,21 +1904,6 @@
     }
     if (dismissedLocal.has(e.id)) {
       return { state: "dismissed", text: "", replyText: "", at: dismissedAt.get(e.id) || "", sending: false, inPlace: false };
-    }
-    if (Array.isArray(allEntries) && idx >= 0) {
-      const next = getEntryGraph(allEntries).replyByTarget.get(e.id);
-      if (next) {
-        const txt = threadEntryPlainText(next).trim();
-        const matchedOpt = (e.options || []).some((o) => o === txt);
-        return {
-          state: matchedOpt ? "picked" : "custom",
-          text: txt,
-          replyText: next.text || "",
-          at: next.at || "",
-          sending: false,
-          inPlace: !!next.in_place,
-        };
-      }
     }
     return { state: "dismissed", text: "", replyText: "", at: "", sending: false, inPlace: false };
   }
@@ -2304,10 +2288,7 @@
         return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}">${ICON_CHECK_BOX}<span class="reply-ack-label">${esc(tx("collie.markHandled", "标为已处理"))}</span></button></div>`;
       }
       const isReplied = e.pick?.state === "custom"
-        || (!dismissedLocal.has(e.id) && e.pick?.state !== "dismissed" && (
-          getEntryGraph(allEntries).replyByTarget.has(e.id)
-          || pendingSays.some((m) => userReplyResolvesEntry(m, e, allEntries))
-        ));
+        || (!dismissedLocal.has(e.id) && e.pick?.state !== "dismissed" && pendingSays.some((m) => !!m?._resolveOpt && userReplyResolvesEntry(m, e, allEntries)));
       const doneLbl = isReplied ? tx("collie.receiptReplied", "已文字回复") : tx("collie.handledBtn", "已处理");
       const checkRx = normalizeEntryReactions(e);
       const checkRxHtml = checkRx.length ? renderReceiptReactionSlotHtml(e.id, checkRx, { silentAck: !!e.silent_ack, busy: msgActionInFlight.has("ask:" + e.id) }) : "";

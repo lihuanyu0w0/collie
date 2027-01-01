@@ -296,6 +296,7 @@ func TestAntiEvaporation7dPending14dTopicsAndCheckboxlessTasks(t *testing.T) {
 	// (c) 3-day-old ANSWERED --opt card (must NOT resurrect!)
 	ansCard := add("collie", "Answered Card", "Pick A or B?", 75*time.Hour, nil, []string{"A", "B"}, false)
 	_ = add("user", "Answered Card", "Go with A", 74*time.Hour, &Quote{Entry: ansCard.ID}, nil, false)
+	sp.resolveQuotedPendingLocked(ansCard, mainThread, "Go with A", now.Add(-74*time.Hour), false)
 	// (d) 8-day-old unanswered --opt card (>7d, expired for pending)
 	_ = add("collie", "Expired Card", "Old expired question?", 8*24*time.Hour, nil, []string{"Yes", "No"}, false)
 	// (e) 5-day-old unclosed explicit named topic (no pending, no pin, no task)

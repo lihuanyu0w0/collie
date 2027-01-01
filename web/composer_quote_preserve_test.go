@@ -380,21 +380,22 @@ function makeOptBtn(entryId, optText) {
   assert.equal(T.getReplyTo()?.entry, "e2", "leaving collie with typed draft must preserve supplement mode");
   go("#/collie");
 
-  // 2) Entering/exiting in-place topic filter preserves quote & excerpt in single #super-composer
+  // 2) Entering matching topic preserves quote/supplement; exiting to main or switching to unrelated topic clears mismatched replyTo
   resetBase();
   T.setReply(T.getSup().entries[0], { mode: "quote", excerptText: "缓存淘汰阈值建议设为 256MB", focus: false });
   superInput.value = "";
   T.openThreadDrawer("e1", "e4", "e4");
-  assert.equal(T.getReplyTo()?.entry, "e1", "entering topic filter with empty composer must preserve excerpt quote");
+  assert.equal(T.getReplyTo()?.entry, "e1", "entering matching topic filter with empty composer must preserve excerpt quote");
   assert.equal(T.getReplyTo()?.excerpt, true);
   T.closeThreadDrawer({ dismissAll: true });
-  assert.equal(T.getReplyTo()?.entry, "e1", "exiting topic filter must preserve excerpt quote");
+  assert.equal(T.getReplyTo(), null, "exiting topic filter back to main must clear topic replyTo to prevent cross-topic leaks");
 
   T.setReply(T.getSup().entries[0], { mode: "supplement", focus: false });
   superInput.value = "主输入框补充草稿";
   T.openThreadDrawer("e1", "e4", "e4");
-  assert.equal(T.getReplyTo()?.entry, "e1", "entering topic filter preserves non-empty supplement");
+  assert.equal(T.getReplyTo()?.entry, "e1", "entering matching topic filter preserves non-empty supplement");
   T.closeThreadDrawer({ dismissAll: true });
+  assert.equal(T.getReplyTo(), null, "exiting topic filter back to main clears topic supplement");
 
   // 3) Clicking decision buttons (other entry OR same entry) & submitting inline decision preserves quote/excerpt
   resetBase();

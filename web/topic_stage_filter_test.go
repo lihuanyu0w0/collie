@@ -936,11 +936,12 @@ assert.ok(T, "test hooks must be exposed");
   superBody.scrollTop = 420;
   T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
 
-  // ── B. Single composer auto-attribution to active topic ──
+  // ── B. Single composer auto-attribution to active topic (topic-only, no implicit re) ──
   const sendCtx = T.getActiveTopicSendContext();
   assert.equal(sendCtx.rootId, "e10");
   assert.equal(sendCtx.topic, "发版规划");
-  assert.equal(sendCtx.replyTo, "e13");
+  assert.equal(sendCtx.re, null);
+  assert.equal(sendCtx.replyTo, "");
   apiCalls.length = 0;
   superInput.value = "补充一条回归验证";
   getEl("super-composer").dispatchEvent({ type: "submit" });
@@ -948,9 +949,10 @@ assert.ok(T, "test hooks must be exposed");
   await new Promise((r) => setImmediate(r));
   const sayCall = apiCalls.find((c) => c.url === "/api/super/say");
   assert.ok(sayCall, "submitting #super-composer must POST /api/super/say");
-  assert.equal(sayCall.body.re, "e13", "message sent in topic filter must auto-attach re of active topic");
-  assert.equal(sayCall.body.reply_to, "e13", "message sent in topic filter must auto-attach reply_to of active topic");
+  assert.equal(sayCall.body.re, "", "message sent directly in topic filter must NOT implicitly attach re");
+  assert.equal(sayCall.body.reply_to, undefined, "message sent directly in topic filter must NOT implicitly attach reply_to");
   assert.equal(sayCall.body.topic, "发版规划", "message sent in topic filter must auto-attach active topic");
+  assert.equal(sayCall.body.resolve_opt, false, "message sent directly in topic filter must send resolve_opt: false");
 
   // ── C. Tightening 3: ··· menu pin toggle, Inline Rename + 409 Merge, Close/Reopen + 409 active_work ──
   apiCalls.length = 0;

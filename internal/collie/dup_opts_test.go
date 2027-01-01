@@ -534,7 +534,7 @@ func TestCustomCardReplyCleansExactPeers(t *testing.T) {
 	sp.mu.Unlock()
 
 	b, _ := json.Marshal(map[string]any{
-		"text": "我觉得还是方案A稳，先这样", "re": target.ID, "client_msg_id": "custom-reply-1",
+		"text": "我觉得还是方案A稳，先这样", "re": target.ID, "resolve_opt": true, "client_msg_id": "custom-reply-1",
 	})
 	req := httptest.NewRequest("POST", "/api/super/say", bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer test-tok")

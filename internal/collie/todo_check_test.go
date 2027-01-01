@@ -359,7 +359,7 @@ func TestCheckDismissAndReplyVoidLinkedTimersNoGhostWake(t *testing.T) {
 	sp.mu.Lock()
 	sp.subs[subCh] = true
 	sp.mu.Unlock()
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "Booked already", "re": respB.Entry}); rec.Code != http.StatusOK {
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "Booked already", "re": respB.Entry, "resolve_opt": true}); rec.Code != http.StatusOK {
 		t.Fatalf("quoted reply B = %d: %s", rec.Code, rec.Body.String())
 	}
 	select {

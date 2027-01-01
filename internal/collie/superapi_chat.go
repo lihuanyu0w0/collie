@@ -23,8 +23,9 @@ type superSayRequest struct {
 	QuoteText       string              `json:"quote_text"`           // optional user-selected excerpt from the quoted entry
 	Quote           *ExternalQuoteInput `json:"quote,omitempty"`      // optional structured external quote (used when re/reply_to is empty)
 	Topic           string              `json:"topic"`                // optional explicit topic to preserve on the new user entry/trigger
-	Pick            bool                `json:"pick"`                 // true when tapping a --opt button: collapse card in-place without a user bubble
-	InPlace         bool                `json:"in_place"`             // true when replying to an earlier message while scrolled up: settle under target & thread without a main-bottom bubble
+	Pick            bool                `json:"pick"`                  // true when tapping a --opt button: collapse card in-place without a user bubble
+	ResolveOpt      bool                `json:"resolve_opt,omitempty"` // true only when explicitly settling a quoted --opt/--check card (e.g. card supplement input)
+	InPlace         bool                `json:"in_place"`              // true when replying to an earlier message while scrolled up: settle under target & thread without a main-bottom bubble
 	ClientMsgID     string              `json:"client_msg_id"`        // optional client idempotency token
 	SourceLabel     string              `json:"source_label"`         // optional external origin badge label (e.g. "Bridge · #ops")
 	SourceURL       string              `json:"source_url"`           // optional http(s):// or native app scheme:// link to the original external message
@@ -138,7 +139,7 @@ func syncResolvedPendingCards(mgr *IntegrationManager, beforePending, afterPendi
 			resolvedIDs[p.ID] = true
 		}
 	}
-	if re != nil && re.Entry != "" && re.Who == "Collie" {
+	if re != nil && re.Entry != "" && re.Who == "Collie" && !stillPending[re.Entry] {
 		resolvedIDs[re.Entry] = true
 	}
 	if len(resolvedIDs) == 0 {
@@ -365,12 +366,14 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 			e.Channel = ch
 		}
 		entryID = e.ID
-		if reTarget != nil {
-			// Quoted text reply settles the referenced --opt or --check card.
-			resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, mainThread, body.Text, now, isInPlace) && reTarget == pickTarget
-		}
-		if re != nil && re.Entry != "" {
-			next.resolvePendingChainForUserReplyLocked(e, mainThread)
+		if body.ResolveOpt {
+			if reTarget != nil {
+				// Explicit card supplement reply settles the referenced --opt or --check card.
+				resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, mainThread, body.Text, now, isInPlace) && reTarget == pickTarget
+			}
+			if re != nil && re.Entry != "" {
+				next.resolvePendingChainForUserReplyLocked(e, mainThread)
+			}
 		}
 		if re != nil && !isExternalStructuredQuote(re) { // which message they mean: Collie need not guess
 			text = formatReplyQuoteContext(re) + "\n" + text
@@ -469,7 +472,11 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if hasFeishuOrigin && feishu != nil && entryID != "" {
 		feishu.rememberEntryOrigin(entryID, feishuOrigin, false)
 	}
-	syncResolvedPendingCards(mgr, beforePending, afterPending, re, isSilentPick, body.Text, sweptPeerIDs)
+	syncRe := re
+	if !isSilentPick && !body.ResolveOpt {
+		syncRe = nil
+	}
+	syncResolvedPendingCards(mgr, beforePending, afterPending, syncRe, isSilentPick, body.Text, sweptPeerIDs)
 	resp := map[string]any{"entry": entryID, "trigger": t.ID}
 	if isSilentPick {
 		resp["picked"] = true

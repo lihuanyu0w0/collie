@@ -415,8 +415,9 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 	// 3) Free-text quoted reply (without clicking an --opt button) closes the card
 	//    and revokes its pending token so it can never later be activated or consumed.
 	hubA.doOwner("POST", "/api/super/say", map[string]any{
-		"text": "先等五分钟",
-		"re":   draftOut.Entry,
+		"text":        "先等五分钟",
+		"re":          draftOut.Entry,
+		"resolve_opt": true,
 	})
 	if st, _ := hubA.sup.approvalStatusForEntry(draftOut.Entry); st.Status != approvalStatusRevoked {
 		t.Fatalf("free-text quoted reply must revoke pending token, got status=%q", st.Status)
