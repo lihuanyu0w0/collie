@@ -88,12 +88,19 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   const sjUnreadMatch = css.match(/\.super-jump\.stage-unread\s*\{[\s\S]*?\n\}/);
   assert.ok(sjUnreadMatch, label + ": defines .super-jump.stage-unread");
   assert.equal(sjUnreadMatch[0].includes("var(--attn)"), false, label + ": .super-jump.stage-unread border must stay neutral");
-  assert.equal(css.includes(".super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }"), true, label + ": .super-jump.stage-unread svg uses neutral token");
+  assert.equal(sjUnreadMatch[0].includes("var(--ok)"), false, label + ": .super-jump.stage-unread pill body stays neutral glass (no full-pill tint)");
+  assert.equal(css.includes(".super-jump.stage-unread svg { width: 14px; height: 14px; color: var(--fg-2); }"), true, label + ": .super-jump.stage-unread svg base stays neutral for State C");
+  assert.equal(css.includes(".super-jump.stage-unread:not(.has-live-delta) svg { color: var(--ok); stroke-width: 2.05; }"), true, label + ": State B lights up left arrow with global --ok accent token");
   assert.equal(css.includes("top: -5px;\n  left: 21px;"), false, label + ": no hanging top-right badge offset");
   assert.equal(css.includes(".super-jump .sj-badge { background: Highlight;"), false, label + ": forced-colors does not re-add solid badge fill");
+  assert.equal(css.includes(".super-jump.stage-unread:not(.has-live-delta) svg,\n  .super-jump .sj-badge .sj-delta { color: Highlight; }"), true, label + ": forced-colors keeps single-point accent via system Highlight");
+  const sjSepMatch = css.match(/\.super-jump \.sj-badge \.sj-sep\s*\{[\s\S]*?\n\}/);
+  assert.ok(sjSepMatch, label + ": defines .super-jump .sj-badge .sj-sep");
+  assert.equal(sjSepMatch[0].includes("color: var(--fg-3);"), true, label + ": .sj-sep middot stays muted --fg-3");
   const sjDeltaMatch = css.match(/\.super-jump \.sj-badge \.sj-delta\s*\{[\s\S]*?\n\}/);
   assert.ok(sjDeltaMatch, label + ": defines .super-jump .sj-badge .sj-delta");
-  assert.equal(sjDeltaMatch[0].includes("color: var(--fg-3);"), true, label + ": .sj-delta uses muted --fg-3 color");
+  assert.equal(sjDeltaMatch[0].includes("color: var(--ok);"), true, label + ": State C .sj-delta lights up +N with global --ok accent token");
+  assert.equal(sjDeltaMatch[0].includes("font-weight: 600;"), true, label + ": State C .sj-delta has clear semibold weight");
 }
 
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
@@ -563,9 +570,9 @@ T.setSup({
 
 // ── Test G: .super-jump Scenarios A / B / C / D (zero mental math, no double counting, jump semantics) ──
 {
-  // Enable real child lookup for .sj-n / .sj-delta inside #super-jump-badge
+  // Enable real child lookup for .sj-n / .sj-sep / .sj-delta inside #super-jump-badge
   superJumpBadge.querySelector = (sel) => {
-    if (sel === ".sj-n" || sel === ".sj-delta") {
+    if (sel === ".sj-n" || sel === ".sj-sep" || sel === ".sj-delta") {
       const cls = sel.slice(1);
       return superJumpBadge.children.find((c) => c.classList?.contains?.(cls)) || null;
     }
@@ -574,7 +581,7 @@ T.setSup({
   const badgeText = () => superJumpBadge.children.map((c) => c.nodeType === 3 ? c.textContent : (c.children?.length ? c.children.map((g) => g.textContent).join("") : c.textContent)).join("");
 
   superWorking.hidden = true;
-  // Scenario A: scrolled up, 0 unread, 0 deferred -> minimal circular button (badge hidden)
+  // Scenario A: scrolled up, 0 unread, 0 deferred -> minimal circular button (badge hidden, zero accent)
   T.setReadCursorId("e36");
   T.setCollieDeferredNewCount(0);
   scroller.scrollTop = 1000;
@@ -582,29 +589,48 @@ T.setSup({
   T.updateSuperJump();
   assert.equal(superJump.hidden, false, "Scenario A: visible when scrolled up");
   assert.equal(superJump.classList.contains("stage-unread"), false, "Scenario A: stays circular (not pill)");
+  assert.equal(superJump.classList.contains("has-unread"), false, "Scenario A: zero unread accent class");
+  assert.equal(superJump.classList.contains("has-live-delta"), false, "Scenario A: zero live-delta accent class");
   assert.equal(superJumpBadge.hidden, true, "Scenario A: badge hidden");
 
-  // Scenario B: 10 historical unreads (e27..e36), 0 deferred -> "10 未读"
+  // Scenario B: 10 historical unreads (e27..e36), 0 deferred -> "10 未读" (State B: arrow accent, no .has-live-delta)
   T.setReadCursorId("e26");
   T.setCollieDeferredNewCount(0);
   scroller.scrollTop = 1000;
   T.updateSuperJump();
   assert.equal(superJump.dataset.stage, "unread-start", "Scenario B: stage is unread-start");
   assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario B: uses pill style");
+  assert.equal(superJump.classList.contains("has-live-delta"), false, "Scenario B: no .has-live-delta so left arrow takes --ok accent");
   assert.equal(superJumpBadge.hidden, false, "Scenario B: badge visible");
   assert.equal(badgeText(), "10 未读", "Scenario B: renders '10 未读'");
+  assert.equal(superJumpBadge.querySelector(".sj-sep"), null, "Scenario B: no .sj-sep when deferred is 0");
   assert.equal(superJumpBadge.querySelector(".sj-delta"), null, "Scenario B: no .sj-delta when deferred is 0");
 
-  // Scenario C: 13 total unreads (e24..e36, already includes 3 newly arrived), liveNew=3 -> "13 未读 · +3"
+  // Scenario C: 13 total unreads (e24..e36, already includes 3 newly arrived), liveNew=3 -> "13 未读 · +3" (State C: +3 accent)
   T.setReadCursorId("e23");
   T.setCollieDeferredNewCount(3);
   scroller.scrollTop = 1000;
   T.updateSuperJump();
   assert.equal(superJump.dataset.stage, "unread-start", "Scenario C: stays on unread-start (not hijacked to latest)");
   assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario C: uses neutral pill");
+  assert.equal(superJump.classList.contains("has-live-delta"), true, "Scenario C: sets .has-live-delta so arrow stays neutral and +3 takes --ok accent");
   assert.equal(superJumpBadge.querySelector(".sj-n").textContent, "13", "Scenario C: totalUnread is 13 (NOT double-counted as 16)");
-  assert.equal(superJumpBadge.querySelector(".sj-delta").textContent, "· +3", "Scenario C: .sj-delta renders '· +3'");
-  assert.equal(badgeText(), "13 未读· +3", "Scenario C: inline pill text contains 13 未读 and · +3");
+  assert.equal(superJumpBadge.querySelector(".sj-sep").textContent, "·", "Scenario C: .sj-sep renders muted middot");
+  assert.equal(superJumpBadge.querySelector(".sj-delta").textContent, "+3", "Scenario C: .sj-delta renders '+3'");
+  assert.equal(badgeText(), "13 未读·+3", "Scenario C: inline pill text contains 13 未读, middot, and +3");
+
+  // Transition C -> B: clearing live delta while unread remains restores State B (.has-live-delta=false)
+  T.setCollieDeferredNewCount(0);
+  T.updateSuperJump();
+  assert.equal(superJump.classList.contains("stage-unread"), true, "C->B: remains unread pill");
+  assert.equal(superJump.classList.contains("has-live-delta"), false, "C->B: clears .has-live-delta so arrow reclaims --ok accent");
+  assert.equal(superJumpBadge.querySelector(".sj-sep"), null, "C->B: removes .sj-sep");
+  assert.equal(superJumpBadge.querySelector(".sj-delta"), null, "C->B: removes .sj-delta");
+
+  // Restore Scenario C before click jump test
+  T.setCollieDeferredNewCount(3);
+  T.updateSuperJump();
+  assert.equal(superJump.classList.contains("has-live-delta"), true, "Scenario C restored before click");
 
   // Click in Scenario C -> jumps to FIRST unread (e24), NOT bottom!
   const maxTopBefore = scroller.scrollHeight - scroller.clientHeight;
@@ -626,6 +652,7 @@ T.setSup({
   T.updateSuperJump();
   assert.equal(superJump.dataset.stage, "latest", "Scenario D: stage is latest (falls out of unread-start)");
   assert.equal(superJump.classList.contains("stage-unread"), true, "Scenario D: uses pill style");
+  assert.equal(superJump.classList.contains("has-live-delta"), false, "Scenario D: no .has-live-delta (pure new pill uses arrow accent)");
   assert.equal(superJumpBadge.querySelector(".sj-delta"), null, "Scenario D: no .sj-delta when totalUnread <= liveNew");
   assert.equal(badgeText(), "3 新动态", "Scenario D: renders pure new pill '3 新动态'");
 
