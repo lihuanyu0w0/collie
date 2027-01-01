@@ -305,19 +305,23 @@
     const vw = vpWidth();
     const colW = currentColW();
     const sideW = (typeof overrideSideW === "number" && overrideSideW >= 0) ? overrideSideW : currentSideW();
-    // Mirror CSS --notes-right / --notes-shift in 05-notebook-sidecard.css so JS glide
-    // targets match the settled CSS transform with zero snap-back at animation end.
-    const notesW = typeof NOTES_CARD_W === "number" ? NOTES_CARD_W : 256;
-    const refSideW = Math.max(268, Math.min(300, 108 + vw * 0.16));
-    const refFree = (Math.max(0, vw - refSideW) - colW) / 2;
-    const refShift = Math.min(reservePx / 2, Math.max(0, refFree - 20));
-    const refRightSpace = refFree + refShift;
-    const notesRight = Math.max(
-      16,
-      Math.min(refRightSpace - notesW - 16, (refRightSpace - notesW) * 0.45),
-    );
     const free = (Math.max(0, vw - sideW) - colW) / 2;
-    return Math.round(-Math.min((notesW + notesRight) / 2, Math.max(0, free - 20))) || 0;
+    const notesW = typeof NOTES_CARD_W === "number" ? NOTES_CARD_W : 256;
+    const notesReserve = notesW + 24;
+    if (reservePx === notesReserve) {
+      // Mirror CSS --notes-right / --notes-shift in 05-notebook-sidecard.css so JS glide
+      // targets match the settled CSS transform with zero snap-back at animation end.
+      const refSideW = Math.max(268, Math.min(300, 108 + vw * 0.16));
+      const refFree = (Math.max(0, vw - refSideW) - colW) / 2;
+      const refShift = Math.min(notesReserve / 2, Math.max(0, refFree - 20));
+      const refRightSpace = refFree + refShift;
+      const notesRight = Math.max(
+        16,
+        Math.min(refRightSpace - notesW - 16, (refRightSpace - notesW) * 0.45),
+      );
+      return Math.round(-Math.min((notesW + notesRight) / 2, Math.max(0, free - 20))) || 0;
+    }
+    return Math.round(-Math.min(reservePx / 2, Math.max(0, free - 20))) || 0;
   }
   function syncCollieTopThreadClearance(px) {
     const colEl = $("#v-collie"), topEl = $("#v-collie .collie-top");
