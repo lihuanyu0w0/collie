@@ -27,7 +27,7 @@
 
   function isRichSpecialFenceInfo(info) {
     const tag = String(info || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
-    if (tag === "mermaid" || tag === "svg" || tag === "metrics" || tag === "steps") return true;
+    if (tag === "mermaid" || tag === "svg" || tag === "metrics" || tag === "steps" || tag === "compare") return true;
     return !!parseHtmlCardInfo(info);
   }
 

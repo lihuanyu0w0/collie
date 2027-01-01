@@ -1057,6 +1057,10 @@
       const sHtml = renderStepsBlock(raw, inlineFn);
       if (sHtml) return sHtml;
     }
+    if (fenceTag === "compare" && raw.trim()) {
+      const cHtml = renderCompareBlock(raw, inlineFn);
+      if (cHtml) return cHtml;
+    }
     if (fenceTag === "mermaid" && raw.trim()) {
       const hash = richVisualHash("mermaid:" + raw);
       const copyImgTitle = esc(tx("rv.copyImage", "复制图片"));

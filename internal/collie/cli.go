@@ -534,7 +534,7 @@ collie reply --re t123 --topic "Bug fix" --opt "Ship it" --opt "Hold" - <<'EOF'
 Fixed ` + "`parseReply`" + ` and verified ` + "`go test ./...`" + ` ($HOME untouched).
 EOF
 
-Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --collie-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
+Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), compare (Dim|Plan1*[::Sub]|Plan2[|Plan3] + Dim|Val[::Note], 2-3 cols, links 1-3 --opt), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --collie-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
 Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|peer_send|peer_broadcast|plugin:<id>:<verb>) and --approval-target <id> (required --approval-payload-sha256 for peer_broadcast; optional for others); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
 Follow-up prediction: --suggest "short human reply" shows one optional inline suggestion below an unreplied message (one decided ask written in the human's voice to Tab+Enter verbatim, not an assistant offer or A-or-B fork — use --opt for choices; click or press Tab to fill the composer; plain replies only, ignored with --opt or --check).
 

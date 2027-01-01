@@ -17,7 +17,7 @@
   const CM_RICH_TAGS = new Set(["PRE", "TABLE", "FIGURE", "IMG", "SVG", "DETAILS"]);
   const CM_RICH_CLASSES = [
     "code-block", "md-code", "md-table", "md-table-card", "md-math-block",
-    "rv-card", "md-metrics", "md-steps", "thumbs", "md-img-btn", "snap-card", "artifact-chips",
+    "rv-card", "md-metrics", "md-steps", "md-compare", "thumbs", "md-img-btn", "snap-card", "artifact-chips",
     "file-gallery-wrap", "file-gallery", "md-gallery", "att-video-wrap", "att-video-card", "msg-files",
     "md-callout", "md-fold", "mem-ins-card",
   ];
