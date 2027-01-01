@@ -14569,9 +14569,25 @@
   function syncSheetCtrlExpanded(open) {
     chpSheetBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
   }
+  function chpResetEnginePreviewState() {
+    if (chpEngineSaving || !chpEnginePreview) return;
+    chpPreviewSeq++;
+    chpEnginePreview = "";
+    chpPreviewInfo = null;
+    chpPreviewKind = "";
+    chpPreviewModel = "";
+    chpPreviewEffort = "";
+    chpPreviewEffortTouched = false;
+    chpPreviewLoading = false;
+    chpPreviewErr = false;
+    chpEngineErr = "";
+    chpEngineBusyForce = false;
+    chpPopSig = "";
+  }
   function clearMobSheetCollieState() {
     chpInlineOpen = false;
     chpEngineMenuOpen = false;
+    chpResetEnginePreviewState();
     const inner = chpCtrlInnerEl();
     syncChpMaint(inner, false);
     syncSheetCtrlExpanded(false);
@@ -15917,10 +15933,15 @@
     const pop = chpPopEl(), btn = chpBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
+    const btnRect = btn.getBoundingClientRect();
+    const anchorRect = (btnRect && (btnRect.width || btnRect.height))
+      ? btnRect
+      : { left: 12, right: 12, top: 56, bottom: 56, width: 0, height: 0 };
     pop.classList.add("is-js-pos");
     const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
     const estH = vw <= 430 ? 520 : 540;
     anchorPopover(pop, btn, {
+      anchorRect,
       fixed: true,
       align: "start",
       gap: 8,
@@ -15941,7 +15962,10 @@
     if (!chpOpen || !pop) return;
     const vw = window.innerWidth || 0;
     const vh = window.innerHeight || 0;
-    if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+    const btn = chpBtnEl();
+    const btnRect = btn && typeof btn.getBoundingClientRect === "function" ? btn.getBoundingClientRect() : null;
+    const btnHidden = !!(btnRect && !btnRect.width && !btnRect.height);
+    if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 760) || btnHidden) {
       positionChpPopJS();
       return;
     }
@@ -15971,7 +15995,7 @@
       const prevW = chpLastReposW || w;
       chpLastReposW = w;
       const crossedBreakpoint = (prevW <= 430) !== (w <= 430) || (prevW <= 760) !== (w <= 760) || (prevW <= 1000) !== (w <= 1000);
-      if (crossedBreakpoint || (pop.classList.contains("is-js-pos") && w > 430)) {
+      if (crossedBreakpoint || (pop.classList.contains("is-js-pos") && w > 760)) {
         resetChpPopPos(pop);
       }
       clipClampIfNeeded();
@@ -16783,7 +16807,9 @@
       renderCollieHead();
       renderCollieHeadPop();
       const vw = window.innerWidth || 0;
-      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+      const btnRect = btn && typeof btn.getBoundingClientRect === "function" ? btn.getBoundingClientRect() : null;
+      const btnHidden = !!(btnRect && !btnRect.width && !btnRect.height);
+      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 760) || btnHidden) {
         positionChpPopJS();
       }
       const openedChecked = chpResolvedCheckedModel(sup.router);
@@ -29614,6 +29640,14 @@
   }
 
   function onbOpenHeadPop() {
+    if (narrow() && document.body?.classList?.contains?.("show-main") && typeof setMobileDrawerOpen === "function") {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        if (typeof pushMobSheetPage === "function") { pushMobSheetPage("collie"); return; }
+        if (typeof setMobSheetCtrlOpen === "function") { setMobSheetCtrlOpen(true); return; }
+      }
+      setMobileDrawerOpen(true, { restoreStack: ["root", "collie"] });
+      return;
+    }
     const btn = chpBtnEl();
     try {
       if (btn && typeof btn.click === "function") { btn.click(); return; }

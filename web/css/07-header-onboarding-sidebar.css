@@ -251,9 +251,11 @@
   cursor: pointer;
   transition: background-color .12s ease, transform .08s ease, opacity .12s ease;
 }
-.chp-pop .model-opt:hover,
 .chp-pop .model-opt:focus-visible,
 .chp-pop .model-opt[aria-checked="true"] { background: var(--bg-2); }
+@media (hover: hover) {
+  .chp-pop .model-opt:hover { background: var(--bg-2); }
+}
 .chp-pop .model-opt:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: -1px;
@@ -354,7 +356,9 @@
   cursor: pointer;
   transition: background-color .12s ease, color .12s ease, transform .08s ease, opacity .12s ease;
 }
-.chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
+@media (hover: hover) {
+  .chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
+}
 .chp-pop .eff-opt:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: -1px;

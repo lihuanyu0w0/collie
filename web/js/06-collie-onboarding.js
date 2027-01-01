@@ -895,6 +895,14 @@
   }
 
   function onbOpenHeadPop() {
+    if (narrow() && document.body?.classList?.contains?.("show-main") && typeof setMobileDrawerOpen === "function") {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        if (typeof pushMobSheetPage === "function") { pushMobSheetPage("collie"); return; }
+        if (typeof setMobSheetCtrlOpen === "function") { setMobSheetCtrlOpen(true); return; }
+      }
+      setMobileDrawerOpen(true, { restoreStack: ["root", "collie"] });
+      return;
+    }
     const btn = chpBtnEl();
     try {
       if (btn && typeof btn.click === "function") { btn.click(); return; }

@@ -11092,7 +11092,10 @@ html.is-idle .td-live-upd::after {
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .pop-sec-models > .pop-sec-label { padding: 0 6px; }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .model-list { overflow: visible; }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .model-opt { padding: 6px 10px; }
-  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .model-opt:is(:hover, :focus-visible, [aria-checked="true"]) { background: var(--bg-3); }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .model-opt:is(:active, :focus-visible, [aria-checked="true"]) { background: var(--bg-3); }
+  @media (hover: hover) {
+    body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .model-opt:hover { background: var(--bg-3); }
+  }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .pop-btn { width: 100%; min-height: 38px; }
 
   /* Page 2: Engine picker / Maintenance / Plugin pages */
@@ -11112,18 +11115,25 @@ html.is-idle .td-live-upd::after {
   }
   .mob-sub-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .mob-sub-eng-opt { min-height: 44px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; gap: 10px; }
-  .mob-sub-eng-opt:is(:hover, :active, :focus-visible, .is-current) { background: var(--bg-3); }
-  .mob-sub-eng-opt.is-preview:is(:hover, :active, :focus-visible) { background: var(--attn-soft); }
+  .mob-sub-eng-opt:is(:active, :focus-visible, .is-current) { background: var(--bg-3); }
+  .mob-sub-eng-opt.is-preview:is(:active, :focus-visible) { background: var(--attn-soft); }
   .mob-sub-maint .chp-maint-btn { min-height: 44px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; }
-  .mob-sub-maint .chp-maint-btn:is(:hover, :active, :focus-visible) { background: var(--bg-3); }
+  .mob-sub-maint .chp-maint-btn:is(:active, :focus-visible) { background: var(--bg-3); }
   .mob-sub-maint .chp-maint-div { margin: 6px 8px; }
   .mob-sub-maint .chp-update-queued-sec { padding: 0 0 8px; }
   .mob-sub-plugins .spp-list { overflow: visible; padding: 0; gap: 2px; }
   .mob-sub-plugins .spp-item { min-height: 44px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; gap: 10px; color: var(--fg); }
-  .mob-sub-plugins .spp-item:is(:hover, :active, :focus-visible) { background: var(--bg-3); }
+  .mob-sub-plugins .spp-item:is(:active, :focus-visible) { background: var(--bg-3); }
   .mob-sub-plugins .spp-foot { margin-top: 8px; padding-top: 8px; }
   .mob-sub-plugins .spp-manage { min-height: 42px; padding: 8px 12px; border-radius: 10px; font-size: 13px; color: var(--fg-2); }
-  .mob-sub-plugins .spp-manage:is(:hover, :active, :focus-visible) { background: var(--bg-3); color: var(--fg); }
+  .mob-sub-plugins .spp-manage:is(:active, :focus-visible) { background: var(--bg-3); color: var(--fg); }
+  @media (hover: hover) {
+    .mob-sub-eng-opt:hover,
+    .mob-sub-maint .chp-maint-btn:hover,
+    .mob-sub-plugins .spp-item:hover { background: var(--bg-3); }
+    .mob-sub-eng-opt.is-preview:hover { background: var(--attn-soft); }
+    .mob-sub-plugins .spp-manage:hover { background: var(--bg-3); color: var(--fg); }
+  }
 
   /* Pause offscreen sidebar animations while mobile secondary page is closed */
   body.show-main .app:not(.mob-drawer-open):not(.mob-drawer-closing) > .side :is(.dot, .dot::after, .mh-cue-spin::after, .auto-meta.is-queued::before) {
@@ -15346,7 +15356,7 @@ dialog.lightbox.is-diff-dragging .lb-diff-handle {
     width: auto; max-width: none; align-items: center;
   }
   .toasts.is-mob-sheet-top {
-    inset: max(10px, calc(env(safe-area-inset-top, 0px) + 8px)) max(12px, env(safe-area-inset-right, 0px)) auto max(12px, env(safe-area-inset-left, 0px));
+    inset: calc(env(safe-area-inset-top, 0px) + 64px) max(12px, env(safe-area-inset-right, 0px)) auto max(12px, env(safe-area-inset-left, 0px));
   }
 }
 @media (pointer: coarse) {
@@ -29398,9 +29408,11 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   cursor: pointer;
   transition: background-color .12s ease, transform .08s ease, opacity .12s ease;
 }
-.chp-pop .model-opt:hover,
 .chp-pop .model-opt:focus-visible,
 .chp-pop .model-opt[aria-checked="true"] { background: var(--bg-2); }
+@media (hover: hover) {
+  .chp-pop .model-opt:hover { background: var(--bg-2); }
+}
 .chp-pop .model-opt:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: -1px;
@@ -29501,7 +29513,9 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   cursor: pointer;
   transition: background-color .12s ease, color .12s ease, transform .08s ease, opacity .12s ease;
 }
-.chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
+@media (hover: hover) {
+  .chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
+}
 .chp-pop .eff-opt:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: -1px;

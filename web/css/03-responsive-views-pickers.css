@@ -48,7 +48,7 @@
     width: auto; max-width: none; align-items: center;
   }
   .toasts.is-mob-sheet-top {
-    inset: max(10px, calc(env(safe-area-inset-top, 0px) + 8px)) max(12px, env(safe-area-inset-right, 0px)) auto max(12px, env(safe-area-inset-left, 0px));
+    inset: calc(env(safe-area-inset-top, 0px) + 64px) max(12px, env(safe-area-inset-right, 0px)) auto max(12px, env(safe-area-inset-left, 0px));
   }
 }
 @media (pointer: coarse) {
