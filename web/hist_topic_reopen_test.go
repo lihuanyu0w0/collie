@@ -17,11 +17,21 @@ func TestHistTopicReopenStaticContracts(t *testing.T) {
 		t.Fatalf("desktop topbar topic actions CSS must not retain is-topic-needs-acts")
 	}
 
-	jsRaw, err := os.ReadFile(filepath.Join("js", "17a-notebook-threads.js"))
-	if err != nil {
-		t.Fatalf("read 17a-notebook-threads.js: %v", err)
+	var jsBuf strings.Builder
+	for _, f := range []string{
+		"17a-notebook-threads.js",
+		"17d-topic-switch-state-popovers.js",
+		"17e-topbar-pinned-stage-ui.js",
+		"17f-topic-paging-navigation.js",
+		"17g-topic-pin-rename-wiring.js",
+	} {
+		part, err := os.ReadFile(filepath.Join("js", f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		jsBuf.Write(part)
 	}
-	js := string(jsRaw)
+	js := jsBuf.String()
 	for _, needle := range []string{
 		"const rawThreads = pre ? (pre.threads || sup.threads || []) : (sup.threads || []);",
 		"const isShortUnnamedSettled =",
@@ -54,11 +64,21 @@ func TestHistTopicReopenStaticContracts(t *testing.T) {
 }
 
 func TestHistTopicThreadsMergeAndDesktopActsBehavior(t *testing.T) {
-	jsRaw, err := os.ReadFile(filepath.Join("js", "17a-notebook-threads.js"))
-	if err != nil {
-		t.Fatalf("read 17a-notebook-threads.js: %v", err)
+	var jsBuf strings.Builder
+	for _, f := range []string{
+		"17a-notebook-threads.js",
+		"17d-topic-switch-state-popovers.js",
+		"17e-topbar-pinned-stage-ui.js",
+		"17f-topic-paging-navigation.js",
+		"17g-topic-pin-rename-wiring.js",
+	} {
+		part, err := os.ReadFile(filepath.Join("js", f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		jsBuf.Write(part)
 	}
-	js := string(jsRaw)
+	js := jsBuf.String()
 
 	// Verify merge/dedup/short-unnamed filter/active-budget/pagination logic directly in node.
 	start := strings.Index(js, "var _nbHistExtra = 0;")

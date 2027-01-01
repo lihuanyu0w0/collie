@@ -38,7 +38,7 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const demoSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
-const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
+const nbSrc = fs.readFileSync("js/17d-topic-switch-state-popovers.js", "utf8");
 const dockSrc = fs.readFileSync("js/15a-drawer-layout-metrics.js", "utf8");
 const filesSrc = fs.readFileSync("js/14c-thumbs-gallery-acts.js", "utf8");
 const mobTopSrc = fs.readFileSync("js/02c-mobile-topbar-anim.js", "utf8");

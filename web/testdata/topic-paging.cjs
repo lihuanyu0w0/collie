@@ -84,7 +84,16 @@ function runInPlaceTopicPagingTests() {
     captureColliePos: () => ({ atBottom: true, scrollTop: 0 }),
     api: url => { requests.push(url); return reply(); },
   });
-  for (const file of ["i18n.js", "js/04c-collie-chat-threads.js", "js/04d-collie-chat-paging.js", "js/17a-notebook-threads.js"]) {
+  for (const file of [
+    "i18n.js",
+    "js/04c-collie-chat-threads.js",
+    "js/04d-collie-chat-paging.js",
+    "js/17a-notebook-threads.js",
+    "js/17d-topic-switch-state-popovers.js",
+    "js/17e-topbar-pinned-stage-ui.js",
+    "js/17f-topic-paging-navigation.js",
+    "js/17g-topic-pin-rename-wiring.js",
+  ]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), ctx, { filename: file });
   }
   ctx.CollieI18n.setLang("en");
@@ -248,7 +257,13 @@ function runInPlaceTopicPagingTests() {
 
 function runStaticGuardTests() {
   const rootDir = path.join(__dirname, "..", "..");
-  const topicJs = fs.readFileSync(path.join(rootDir, "web/js/17a-notebook-threads.js"), "utf8");
+  const topicJs = [
+    "web/js/17a-notebook-threads.js",
+    "web/js/17d-topic-switch-state-popovers.js",
+    "web/js/17e-topbar-pinned-stage-ui.js",
+    "web/js/17f-topic-paging-navigation.js",
+    "web/js/17g-topic-pin-rename-wiring.js",
+  ].map((rel) => fs.readFileSync(path.join(rootDir, rel), "utf8")).join("\n");
   const renderJs = fs.readFileSync(path.join(rootDir, "web/js/06-super-render.js"), "utf8");
   const { readWebAppCSS } = require(path.join(rootDir, "scripts", "web-bundle.cjs"));
   const convCss = readWebAppCSS(rootDir);
