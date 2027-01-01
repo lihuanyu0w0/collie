@@ -346,7 +346,7 @@ func (sp *Super) checkHandoverTargetReadiness(ctx context.Context, a liveAgent, 
 			if (!a.Ready && screenLooksLikeBareShell(screen)) || screenHasStrictBareShellPrompt(screen) {
 				return fmt.Errorf("%w: %w (%s: bare shell prompt)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
 			}
-			if (!a.Ready || canonKind == "agy") && screenLooksTUIBooting(screen) {
+			if ((!a.Ready || canonKind == "agy") && screenLooksTUIBooting(screen)) || screenHasStartupFooter(screen) {
 				return fmt.Errorf("%w: %w (%s: TUI still booting)", ErrHandoverPromptFailed, ErrHandoverPaneUnresponsive, a.Pane)
 			}
 			if canonKind == "agy" || canonKind == "codex" {
