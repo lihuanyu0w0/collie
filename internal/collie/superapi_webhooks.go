@@ -24,6 +24,10 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": "bad hook key"})
 		return
 	}
+	if s.isDraining() {
+		s.writeDraining(w)
+		return
+	}
 	src := strings.ToLower(r.PathValue("source"))
 	if !nameRe.MatchString(src) {
 		writeJSON(w, 400, map[string]any{"error": "bad source name"})

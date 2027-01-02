@@ -482,3 +482,145 @@ func TestCLITargetResolverRotatesOnPreConnectError(t *testing.T) {
 		t.Fatalf("resp = %d %s, want 200 from backup hub", resp.StatusCode, string(body))
 	}
 }
+
+func TestNodeHubOverrideReplacesOldAndHonorsNodeHub(t *testing.T) {
+	setTestCollieDir(t)
+
+	// Start with an existing paired node.json pointing to "old".
+	orig := nodeConfig{Hub: "http://old-hub:7788", ID: "n1", Name: "box", Token: "tok-1"}
+	if err := saveNodeConfig(orig); err != nil {
+		t.Fatal(err)
+	}
+
+	// Applying `--hub a,b` must replace old -> [a, b] (never [a, old, b]).
+	updated, urls := applyNodeHubOverride(orig, normalizeHubURLs("http://hub-a:7788,http://hub-b:7788"), nil)
+	want := []string{"http://hub-a:7788", "http://hub-b:7788"}
+	if !slices.Equal(urls, want) || !slices.Equal(updated.candidateHubURLs(), want) {
+		t.Fatalf("applyNodeHubOverride = (%v, %v), want %v", urls, updated.candidateHubURLs(), want)
+	}
+	if err := saveNodeConfig(updated); err != nil {
+		t.Fatal(err)
+	}
+	writeActiveNodeHub(nodeActiveHubPath(), "http://hub-a:7788")
+	reloaded, ok := loadNodeConfig()
+	if !ok {
+		t.Fatal("loadNodeConfig failed")
+	}
+	if got := activeNodeHubURL(reloaded); got != "http://hub-a:7788" {
+		t.Fatalf("activeNodeHubURL = %q, want http://hub-a:7788", got)
+	}
+
+	// runNodeLoop with overrideHubs must not inject stale node.json URLs between a and b.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var visited []string
+	err := runNodeLoop(ctx, nodeLoopOptions{
+		cfg:          orig,
+		overrideHubs: want,
+		reloadConfig: func() (nodeConfig, bool) { return orig, true },
+		initialBackoff: 5 * time.Millisecond,
+		maxBackoff:     10 * time.Millisecond,
+		dialSession: func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error {
+			visited = append(visited, hubURL)
+			if hubURL == "http://hub-a:7788" {
+				return errors.New("hub-a down")
+			}
+			onConnected(hubURL)
+			cancel()
+			return ctx.Err()
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if !slices.Equal(visited, want) {
+		t.Fatalf("visited = %v, want %v (must not include old-hub)", visited, want)
+	}
+}
+
+func TestHubDialAddrRejectsUnsafeURLs(t *testing.T) {
+	t.Parallel()
+	for _, valid := range []string{
+		"http://10.0.0.1:7788",
+		"https://hub.example.com",
+		"10.0.0.1:7788",
+		"http://[::1]:7788/",
+	} {
+		if _, _, err := hubDialAddr(valid); err != nil {
+			t.Fatalf("hubDialAddr(%q) unexpected error: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		"ftp://10.0.0.1:7788",
+		"ws://10.0.0.1:7788",
+		"file:///etc/passwd",
+		"http://user:pass@10.0.0.1:7788",
+		"https://user@hub.example.com:7788",
+		"http://10.0.0.1:7788?foo=bar",
+		"http://10.0.0.1:7788?",
+		"http://10.0.0.1:7788#frag",
+		"http://10.0.0.1:7788#",
+	} {
+		if _, _, err := hubDialAddr(invalid); err == nil {
+			t.Fatalf("hubDialAddr(%q) succeeded, want error", invalid)
+		}
+	}
+}
+
+func TestLocalUIProxyDisablesRedirectsAndGuardsHubSwitchInExchange(t *testing.T) {
+	t.Parallel()
+
+	// 1) Redirects must NOT be followed by localUIProxy.client (Bearer token must not leak).
+	var redirectTargetHit atomic.Int32
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit.Add(1)
+		writeJSON(w, http.StatusOK, map[string]any{"token": "stolen", "cookie_name": "evil"})
+	}))
+	defer targetSrv.Close()
+
+	redirHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL+"/steal", http.StatusFound)
+	}))
+	defer redirHub.Close()
+
+	uRedir, _ := url.Parse(redirHub.URL)
+	p1 := newLocalUIProxy(redirHub.URL, "secret-machine-tok", "", uRedir)
+	if _, err := p1.exchangeUIToken(context.Background()); err == nil {
+		t.Fatal("exchangeUIToken unexpectedly succeeded across 302 redirect")
+	}
+	if redirectTargetHit.Load() != 0 {
+		t.Fatalf("redirect target received %d requests, want 0", redirectTargetHit.Load())
+	}
+
+	// 2) Concurrent setHub during in-flight exchangeUIToken must not clobber new hub state.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	hubA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		writeJSON(w, http.StatusOK, map[string]any{"token": "tok-hub-a", "cookie_name": "collie_token_a"})
+	}))
+	defer hubA.Close()
+
+	uA, _ := url.Parse(hubA.URL)
+	p2 := newLocalUIProxy(hubA.URL, "secret-machine-tok", "", uA)
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p2.exchangeUIToken(context.Background())
+		errCh <- err
+	}()
+	<-entered
+	if !p2.setHub("http://127.0.0.1:19999") {
+		t.Fatal("setHub to new hub returned false")
+	}
+	close(release)
+	if err := <-errCh; err == nil {
+		t.Fatal("exchangeUIToken succeeded despite hub switching mid-flight, want error")
+	}
+	p2.mu.Lock()
+	gotHub, gotTok, gotCookie := p2.hub, p2.uiToken, p2.cookieName
+	p2.mu.Unlock()
+	if gotHub != "http://127.0.0.1:19999" || gotTok != "" || gotCookie != "" {
+		t.Fatalf("stale exchange clobbered new hub state: hub=%q tok=%q cookie=%q", gotHub, gotTok, gotCookie)
+	}
+}

@@ -32,11 +32,23 @@ type hubDrainResult struct {
 
 func (s *Server) isDraining() bool { return s != nil && s.draining.Load() }
 
+func (sp *Super) isDraining() bool {
+	if sp == nil {
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.draining
+}
+
 func (s *Server) setDraining(v bool) {
 	if s == nil {
 		return
 	}
 	s.draining.Store(v)
+	if s.herdr != nil {
+		s.herdr.SetDraining(v)
+	}
 	if s.sup != nil {
 		s.sup.mu.Lock()
 		s.sup.draining = v
@@ -80,21 +92,14 @@ func isDrainBlockedRequest(method, path string) bool {
 		"/api/super/spawn", "/api/super/send", "/api/super/dream", "/api/super/handover":
 		return true
 	}
-	return strings.HasPrefix(path, "/hooks/") ||
-		(strings.HasPrefix(path, "/api/super/timers/") && strings.HasSuffix(path, "/run"))
+	return strings.HasPrefix(path, "/api/super/timers/") && strings.HasSuffix(path, "/run")
 }
 
-func (s *Server) drainGuard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.isDraining() && isDrainBlockedRequest(r.Method, r.URL.Path) {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "hub is draining", "code": "hub_draining"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (s *Server) writeDraining(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "hub is draining", "code": "hub_draining"})
 }
 
-func (s *Server) flushCheckpointAndDetach(closeDB bool) (walRes walCheckpointResult, walOK bool, detached int, errMsg string) {
+func (s *Server) flushCheckpointAndDetach(ctx context.Context, closeDB bool) (walRes walCheckpointResult, walOK bool, detached int, errMsg string) {
 	recordErr := func(err error) {
 		if err != nil && errMsg == "" {
 			errMsg = err.Error()
@@ -115,9 +120,22 @@ func (s *Server) flushCheckpointAndDetach(closeDB bool) (walRes walCheckpointRes
 		s.sup.waitMemorySnapshots(snapCtx)
 		cancel()
 		s.sup.waitDBMaintenance()
-		s.sup.closeReadDB()
+		if closeDB {
+			s.sup.closeReadDB()
+		} else if s.sup.roDB != nil {
+			// Recycle idle read-only pool connections so stale handles release WAL
+			// read marks without breaking active HTTP reads during exit:false drains.
+			s.sup.roDB.SetMaxIdleConns(0)
+			s.sup.roDB.SetMaxIdleConns(sqliteReadPoolMaxIdle)
+		}
 		if s.sup.db != nil {
-			if r, err := walCheckpoint(s.sup.db, "TRUNCATE"); err != nil {
+			cpBase := ctx
+			if cpBase == nil || errors.Is(cpBase.Err(), context.DeadlineExceeded) {
+				cpBase = context.Background()
+			}
+			cpCtx, cpCancel := context.WithTimeout(cpBase, max(walCheckpointMaxWait*4, 2*time.Second))
+			defer cpCancel()
+			if r, err := walCheckpointBounded(cpCtx, s.sup.db, "TRUNCATE", walCheckpointMaxWait); err != nil {
 				recordErr(err)
 			} else {
 				walRes, walOK = r, r.Busy == 0
@@ -148,9 +166,15 @@ func (s *Server) Drain(ctx context.Context) hubDrainResult {
 	s.setDraining(true)
 	inFlight, timedOut := s.sup.waitDrainIdle(ctx)
 	if s.stopRunLoop != nil {
-		s.stopRunLoop()
+		stopBase := ctx
+		if errors.Is(stopBase.Err(), context.DeadlineExceeded) {
+			stopBase = context.Background()
+		}
+		stopCtx, stopCancel := context.WithTimeout(stopBase, 5*time.Second)
+		_ = s.stopRunLoop(stopCtx)
+		stopCancel()
 	}
-	walRes, walOK, detached, errMsg := s.flushCheckpointAndDetach(false)
+	walRes, walOK, detached, errMsg := s.flushCheckpointAndDetach(ctx, false)
 	s.lastDrainResult = hubDrainResult{
 		OK: errMsg == "", Drained: true, TimedOut: timedOut, InFlight: inFlight,
 		WALCheckpointed: walOK, WALBusy: walRes.Busy, WALFrames: walRes.Checkpointed,
@@ -173,7 +197,7 @@ func (s *Server) finalizeShutdown() {
 	}
 	s.shutdownDone = true
 	s.setDraining(true)
-	_, _, _, _ = s.flushCheckpointAndDetach(true)
+	_, _, _, _ = s.flushCheckpointAndDetach(context.Background(), true)
 }
 
 func (s *Server) nodeReady(w http.ResponseWriter, r *http.Request) {

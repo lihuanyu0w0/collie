@@ -1,6 +1,7 @@
 package collie
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -92,7 +93,7 @@ type Server struct {
 	drained         bool
 	shutdownDone    bool
 	lastDrainResult hubDrainResult
-	stopRunLoop     func()
+	stopRunLoop     func(context.Context) bool
 	triggerExit     func()
 }
 
@@ -430,7 +431,7 @@ func (s *Server) Routes() http.Handler {
 	s.superRoutes(mux)
 	s.peerRoutes(mux)
 	s.hubRoutes(mux)
-	return securityHeaders(cors(apiGzip(s.drainGuard(mux))))
+	return securityHeaders(cors(apiGzip(mux)))
 }
 
 // machineRoutes are the endpoints about one machine's panes. The hub serves
@@ -565,6 +566,10 @@ func (s *Server) auth(h http.Handler) http.Handler {
 		if !s.node {
 			// Which web app the hub serves: an open page that sees it change offers to reload.
 			w.Header().Set("X-Collie-Web", s.webBuild())
+		}
+		if s.isDraining() && isDrainBlockedRequest(r.Method, r.URL.Path) {
+			s.writeDraining(w)
+			return
 		}
 		h.ServeHTTP(w, r)
 	})

@@ -220,33 +220,42 @@ func serve() {
 	bgWG.Add(2)
 	go func() { defer bgWG.Done(); sup.Run(runCtx) }()
 	go func() { defer bgWG.Done(); srv.watchEndings(runCtx) }()
-	var stopRunOnce sync.Once
-	srv.stopRunLoop = func() {
-		stopRunOnce.Do(func() {
-			cancelRun()
-			done := make(chan struct{})
-			go func() { bgWG.Wait(); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-			}
-		})
+	bgDone := make(chan struct{})
+	go func() { bgWG.Wait(); close(bgDone) }()
+	srv.stopRunLoop = func(waitCtx context.Context) bool {
+		cancelRun()
+		if waitCtx == nil {
+			<-bgDone
+			return true
+		}
+		select {
+		case <-bgDone:
+			return true
+		case <-waitCtx.Done():
+			return false
+		}
 	}
 	srv.triggerExit = cancel
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		srv.setDraining(true)
 		_ = srv.auths.save()
-		sc, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		hs.Shutdown(sc)
+		sc, scCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer scCancel()
+		if err := hs.Shutdown(sc); err != nil {
+			_ = hs.Close()
+		}
 	}()
 	if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
-	srv.stopRunLoop()
+	cancel()
+	<-shutdownDone
+	srv.stopRunLoop(nil)
 	srv.finalizeShutdown()
 	_ = hubLock.Close()
 	os.Remove(filepath.Join(dir, "addr"))

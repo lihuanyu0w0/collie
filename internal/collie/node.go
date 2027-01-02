@@ -110,6 +110,20 @@ func activeNodeHubURL(cfg nodeConfig) string {
 	return normalizeBaseURL(cfg.Hub)
 }
 
+func applyNodeHubOverride(cfg nodeConfig, cliHubs, cliExtras []string) (nodeConfig, []string) {
+	urls := normalizeHubURLs(append(append([]string(nil), cliHubs...), cliExtras...)...)
+	if len(urls) == 0 {
+		return cfg, nil
+	}
+	cfg.Hub = urls[0]
+	if len(urls) > 1 {
+		cfg.HubURLs = urls
+	} else {
+		cfg.HubURLs = nil
+	}
+	return cfg, urls
+}
+
 func addNodeHubURLs(raw ...string) (nodeConfig, error) {
 	cfg, ok := loadNodeConfig()
 	if !ok {
@@ -267,7 +281,7 @@ func runNode(args []string) {
 	os.MkdirAll(dir, 0o700)
 	ensureDarwinDaemonWorkdir(home, dir, "com.collie.node", *isolated)
 
-	if len(addHubs) > 0 && *code == "" {
+	if len(addHubs) > 0 && *code == "" && strings.TrimSpace(*hub) == "" {
 		updated, err := addNodeHubURLs(addHubs...)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "collie node:", err)
@@ -284,7 +298,6 @@ func runNode(args []string) {
 		fmt.Fprintln(os.Stderr, "collie node:", err)
 		os.Exit(2)
 	}
-	var primaryOverride string
 	if *code != "" {
 		primary := cfg.Hub
 		if len(cliHubs) > 0 {
@@ -308,9 +321,11 @@ func runNode(args []string) {
 		fmt.Fprintln(os.Stderr, "这台电脑还没加入 hub。先在 hub 的「设备 → 连接电脑」里拿到命令，形如：\n  collie node --hub http://<hub 地址>:7788 --code <配对码>")
 		os.Exit(2)
 	} else if len(cliHubs) > 0 {
-		primaryOverride = cliHubs[0]
-		cfg.Hub = primaryOverride
-		cliExtras = append(cliHubs[1:], cliExtras...)
+		cfg, _ = applyNodeHubOverride(cfg, cliHubs, cliExtras)
+		if err := saveNodeConfig(cfg); err != nil {
+			fmt.Fprintln(os.Stderr, "collie node:", err)
+			os.Exit(1)
+		}
 	}
 
 	// Without --name, keep the name chosen when this computer joined.
@@ -354,8 +369,6 @@ func runNode(args []string) {
 	activeHubPath := nodeActiveHubPath()
 	err = runNodeLoop(ctx, nodeLoopOptions{
 		cfg:          cfg,
-		primaryHub:   primaryOverride,
-		extraHubURLs: cliExtras,
 		reloadConfig: loadNodeConfig,
 		onConnected: func(activeHub string) {
 			writeActiveNodeHub(activeHubPath, activeHub)
@@ -375,8 +388,7 @@ func runNode(args []string) {
 
 type nodeLoopOptions struct {
 	cfg            nodeConfig
-	primaryHub     string
-	extraHubURLs   []string
+	overrideHubs   []string
 	reloadConfig   func() (nodeConfig, bool)
 	dialSession    func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error
 	onConnected    func(hubURL string)
@@ -406,7 +418,12 @@ func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
 				cfg = fresh
 			}
 		}
-		urls := normalizeHubURLs(append([]string{opts.primaryHub}, cfg.candidateHubURLs(opts.extraHubURLs...)...)...)
+		var urls []string
+		if len(opts.overrideHubs) > 0 {
+			urls = normalizeHubURLs(opts.overrideHubs...)
+		} else {
+			urls = cfg.candidateHubURLs()
+		}
 		if len(urls) == 0 {
 			return errors.New("no hub URLs configured")
 		}
@@ -512,17 +529,29 @@ var (
 )
 
 func hubDialAddr(rawHub string) (*url.URL, string, error) {
-	u, err := url.Parse(normalizeBaseURL(rawHub))
+	norm := normalizeBaseURL(rawHub)
+	u, err := url.Parse(norm)
 	if err != nil {
 		return nil, "", err
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, "", fmt.Errorf("invalid hub address %q: scheme must be http or https", rawHub)
 	}
 	if u.Host == "" || u.Hostname() == "" {
 		return nil, "", fmt.Errorf("invalid hub address: %q", rawHub)
 	}
+	if u.User != nil {
+		return nil, "", fmt.Errorf("invalid hub address %q: userinfo is not allowed", rawHub)
+	}
+	if u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.Contains(norm, "#") {
+		return nil, "", fmt.Errorf("invalid hub address %q: query and fragment are not allowed", rawHub)
+	}
+	u.Scheme = scheme
 	addr := u.Host
 	if u.Port() == "" {
 		port := "80"
-		if u.Scheme == "https" {
+		if scheme == "https" {
 			port = "443"
 		}
 		addr = net.JoinHostPort(u.Hostname(), port)

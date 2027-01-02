@@ -127,25 +127,50 @@ func TestHubDrainBlocksNewTurnsTimersAndNodesAllowsInFlightSettlement(t *testing
 		t.Fatalf("GET /api/node/connect while draining = %d, want 503", respConn.StatusCode)
 	}
 
-	// While draining: new turns / triggers / timer runs / webhooks return 503 hub_draining.
+	// While draining: unauthenticated requests MUST still return 401 (auth before drain guard).
 	for _, path := range []string{
 		"/api/super/say",
 		"/api/super/spawn",
-		"/api/super/send",
 		"/api/super/timers/tm-1/run",
 		"/hooks/demo",
+		"/hooks/demo?key=wrong-hook-key",
 	} {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(`{}`))
-		req.Header.Set("Authorization", "Bearer "+master)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("POST %s: %v", path, err)
+			t.Fatalf("unauthenticated POST %s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated POST %s while draining = %d, want 401", path, resp.StatusCode)
+		}
+	}
+
+	// While draining: authenticated new turns / triggers / timer runs / webhooks return 503 hub_draining.
+	for _, tc := range []struct {
+		path string
+		auth string
+	}{
+		{"/api/super/say", master},
+		{"/api/super/spawn", master},
+		{"/api/super/send", master},
+		{"/api/super/timers/tm-1/run", master},
+		{"/hooks/demo", master},
+		{"/hooks/demo?key=" + srv.hookKey(), ""},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+tc.path, strings.NewReader(`{}`))
+		if tc.auth != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", tc.path, err)
 		}
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusServiceUnavailable || out["code"] != "hub_draining" {
-			t.Fatalf("POST %s while draining = %d %v, want 503 hub_draining", path, resp.StatusCode, out)
+			t.Fatalf("POST %s while draining = %d %v, want 503 hub_draining", tc.path, resp.StatusCode, out)
 		}
 	}
 
@@ -234,7 +259,7 @@ func TestHubDrainFlushesAndTruncatesSQLiteWAL(t *testing.T) {
 	}
 
 	var loopStopped atomic.Bool
-	srv.stopRunLoop = func() { loopStopped.Store(true) }
+	srv.stopRunLoop = func(context.Context) bool { loopStopped.Store(true); return true }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -247,6 +272,11 @@ func TestHubDrainFlushesAndTruncatesSQLiteWAL(t *testing.T) {
 	}
 	if fi, err := os.Stat(walPath); err == nil && fi.Size() != 0 {
 		t.Fatalf("WAL size after Drain() = %d bytes, want 0", fi.Size())
+	}
+
+	// Drain with exit:false must keep sp.roDB open so live HTTP reads continue working.
+	if got, ok := srv.sup.loadKV("drain_test_key"); !ok || got != strings.Repeat("payload-", 1024) {
+		t.Fatalf("loadKV via sp.roDB after Drain() = (ok=%v len=%d), want readable roDB", ok, len(got))
 	}
 
 	// finalizeShutdown cleanly closes DB; reopening verifies durability.
@@ -302,6 +332,55 @@ func TestHubDrainDisconnectsRemoteNodesKeepingHerdrAlive(t *testing.T) {
 	res2 := srv.Drain(ctx)
 	if res2 != res1 || tunnelClosed.Load() != 1 {
 		t.Fatalf("second Drain() = %+v (tunnelClosed=%d), want idempotent result %+v", res2, tunnelClosed.Load(), res1)
+	}
+
+	// Late nodeConnect/attach racing post-drain must be rejected under Herdr.mu and closed immediately.
+	var lateClosed atomic.Int32
+	if attached := srv.herdr.attach(&Machine{
+		ID:     "node-late",
+		Name:   "box-late",
+		Online: true,
+		Since:  time.Now(),
+		close:  func() { lateClosed.Add(1) },
+	}); attached {
+		t.Fatal("herdr.attach succeeded after DisconnectRemoteNodes(), want false")
+	}
+	if lateClosed.Load() != 1 {
+		t.Fatalf("lateClosed = %d, want 1", lateClosed.Load())
+	}
+	if _, _, err := srv.herdr.MachineInfo("node-late"); err == nil {
+		t.Fatal("rejected late node unexpectedly present in herdr.remote")
+	}
+}
+
+func TestHubDrainWALCheckpointIsBoundedWhenWALPinned(t *testing.T) {
+	t.Parallel()
+	srv, _ := newTestDrainHub(t, "master", "", "", "")
+
+	if err := srv.sup.saveKV("pin_key", strings.Repeat("v", 4096)); err != nil {
+		t.Fatalf("saveKV: %v", err)
+	}
+	// Pin a read snapshot on roDB so TRUNCATE sees a busy reader.
+	rows, err := srv.sup.roDB.Query(`SELECT k, v FROM kv`)
+	if err != nil {
+		t.Fatalf("roDB.Query: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("expected at least one row in kv")
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	res := srv.Drain(ctx)
+	elapsed := time.Since(start)
+
+	if !res.Drained || res.WALCheckpointed || res.WALBusy == 0 {
+		t.Fatalf("pinned WAL Drain() = %+v, want drained=true wal_checkpointed=false wal_busy>0", res)
+	}
+	if elapsed > 2500*time.Millisecond {
+		t.Fatalf("pinned WAL Drain() took %s, expected bounded walCheckpointBounded wait", elapsed)
 	}
 }
 

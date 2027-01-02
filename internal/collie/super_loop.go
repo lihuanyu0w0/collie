@@ -128,9 +128,11 @@ func (sp *Super) Run(ctx context.Context) {
 			sp.waitMemorySnapshots(snapWaitCtx)
 			snapWaitCancel()
 			sp.waitDBMaintenance()
-			sp.closeReadDB()
+			if !sp.isDraining() {
+				sp.closeReadDB()
+			}
 			if sp.db != nil {
-				_, _ = walCheckpoint(sp.db, "TRUNCATE")
+				_, _ = walCheckpointBounded(context.Background(), sp.db, "TRUNCATE", walCheckpointMaxWait)
 			}
 			return
 		case <-save.C:

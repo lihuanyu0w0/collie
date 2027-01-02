@@ -163,6 +163,7 @@ type Herdr struct {
 	guardTracker    *herdrGuardTracker
 
 	rev                   atomic.Uint64        // bumped on fleet metadata/online changes for /api/state cache validation
+	draining              bool                 // true while Hub is draining/shutting down; rejects late remote attaches
 	remoteSlowUntil       map[string]time.Time // machine id → skip blocking fan-out until this deadline
 	remoteProbing         map[string]bool      // machine id → background recovery probe in flight
 	remoteListTimeout     time.Duration        // optional test override (default defaultRemoteListTimeout)
@@ -871,7 +872,16 @@ func (h *Herdr) Machines() []Machine {
 
 const rapidNodeReplaceWarnWindow = 60 * time.Second
 
-func (h *Herdr) attach(m *Machine) {
+func (h *Herdr) SetDraining(v bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.draining = v
+	h.mu.Unlock()
+}
+
+func (h *Herdr) attach(m *Machine) bool {
 	var (
 		warnRapid   bool
 		nodeID      string
@@ -882,6 +892,13 @@ func (h *Herdr) attach(m *Machine) {
 		replacedAge time.Duration
 	)
 	h.mu.Lock()
+	if h.draining {
+		h.mu.Unlock()
+		if m != nil && m.close != nil {
+			m.close()
+		}
+		return false
+	}
 	nodeID = m.ID
 	if old := h.remote[m.ID]; old != nil {
 		if old.Online && !old.Since.IsZero() {
@@ -911,6 +928,7 @@ func (h *Herdr) attach(m *Machine) {
 	if cb != nil {
 		cb()
 	}
+	return true
 }
 
 func (h *Herdr) detach(id string, m *Machine) {
@@ -944,6 +962,7 @@ func (h *Herdr) DisconnectRemoteNodes() int {
 	}
 	var closers []func()
 	h.mu.Lock()
+	h.draining = true
 	for id, m := range h.remote {
 		if m != nil && m.Online {
 			m.Online = false

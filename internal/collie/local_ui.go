@@ -245,9 +245,14 @@ func newLocalUIProxy(hub, machineTok, uiToken string, target *url.URL) *localUIP
 		uiToken:    uiToken,
 		// Dial the hub directly, like pairNode: a sandbox http_proxy usually
 		// cannot reach a private-network hub and answers 502.
+		// Disable redirects so the machine Bearer token is never forwarded to
+		// an unexpected target.
 		client: &http.Client{
 			Timeout:   15 * time.Second,
 			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 	p.proxy = &httputil.ReverseProxy{
@@ -287,11 +292,11 @@ func (p *localUIProxy) hubSnapshot() (string, *url.URL) {
 }
 
 func (p *localUIProxy) setHub(rawHub string) bool {
-	norm := normalizeBaseURL(rawHub)
-	u, err := url.Parse(norm)
-	if err != nil || u.Host == "" {
+	u, _, err := hubDialAddr(rawHub)
+	if err != nil {
 		return false
 	}
+	norm := strings.TrimRight(u.String(), "/")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.hub == norm {
@@ -423,8 +428,9 @@ func (p *localUIProxy) exchangeUIToken(ctx context.Context) (string, error) {
 	defer p.exchangeMu.Unlock()
 	p.mu.Lock()
 	existing := p.uiToken
-	sessionURL := p.hub+"/api/node/local-session"
+	hubSnap := p.hub
 	p.mu.Unlock()
+	sessionURL := hubSnap + "/api/node/local-session"
 
 	body, _ := json.Marshal(map[string]string{"ui_token": existing})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sessionURL, bytes.NewReader(body))
@@ -472,6 +478,10 @@ func (p *localUIProxy) exchangeUIToken(ctx context.Context) (string, error) {
 		cn = cookieName
 	}
 	p.mu.Lock()
+	if p.hub != hubSnap {
+		p.mu.Unlock()
+		return "", errors.New("hub changed during ui session exchange")
+	}
 	p.uiToken = out.Token
 	p.cookieName = cn
 	p.mu.Unlock()
