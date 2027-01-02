@@ -1,7 +1,6 @@
 package collie
 
 import (
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -87,14 +86,6 @@ type Server struct {
 	topicsCacheMu  sync.Mutex
 	topicsCache    map[topicsHTTPCacheSlot]topicsHTTPCacheEntry
 	topicsCacheSeq uint64
-
-	draining        atomic.Bool
-	drainMu         sync.Mutex
-	drained         bool
-	shutdownDone    bool
-	lastDrainResult hubDrainResult
-	stopRunLoop     func(context.Context) bool
-	triggerExit     func()
 }
 
 func (s *Server) broadcasterRunning() bool {
@@ -566,10 +557,6 @@ func (s *Server) auth(h http.Handler) http.Handler {
 		if !s.node {
 			// Which web app the hub serves: an open page that sees it change offers to reload.
 			w.Header().Set("X-Collie-Web", s.webBuild())
-		}
-		if s.isDraining() && isDrainBlockedRequest(r.Method, r.URL.Path) {
-			s.writeDraining(w)
-			return
 		}
 		h.ServeHTTP(w, r)
 	})

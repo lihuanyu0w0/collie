@@ -215,35 +215,18 @@ func serve() {
 	if watchPID > 1 {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
-	runCtx, cancelRun := context.WithCancel(ctx)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
 	var bgWG sync.WaitGroup
 	bgWG.Add(2)
 	go func() { defer bgWG.Done(); sup.Run(runCtx) }()
 	go func() { defer bgWG.Done(); srv.watchEndings(runCtx) }()
-	bgDone := make(chan struct{})
-	go func() { bgWG.Wait(); close(bgDone) }()
-	srv.stopRunLoop = func(waitCtx context.Context) bool {
-		cancelRun()
-		if waitCtx == nil {
-			<-bgDone
-			return true
-		}
-		select {
-		case <-bgDone:
-			return true
-		case <-waitCtx.Done():
-			return false
-		}
-	}
-	srv.triggerExit = cancel
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		srv.setDraining(true)
-		_ = srv.auths.save()
 		sc, scCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer scCancel()
 		if err := hs.Shutdown(sc); err != nil {
@@ -255,9 +238,13 @@ func serve() {
 	}
 	cancel()
 	<-shutdownDone
-	srv.stopRunLoop(nil)
-	srv.finalizeShutdown()
-	_ = hubLock.Close()
+	srv.herdr.DisconnectRemoteNodes()
+	_ = srv.auths.save()
+	cancelRun()
+	bgWG.Wait()
+	if sup.db != nil {
+		_ = sup.db.Close()
+	}
 	os.Remove(filepath.Join(dir, "addr"))
 }
 

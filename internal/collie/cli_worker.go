@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -280,8 +279,7 @@ func cliSubscribe(args []string) error {
 	return err
 }
 
-const stopUsageLine = "usage: collie stop [--force] <worker> [worker ...]\n" +
-	"       collie stop --drain [--timeout 10s] [--json]"
+const stopUsageLine = "usage: collie stop [--force] <worker> [worker ...]"
 
 func parseStopTargets(args []string, helpOut io.Writer) ([]string, bool, error) {
 	return parseStopTargetsWithOutputs(args, helpOut, helpOut)
@@ -330,70 +328,12 @@ func parseStop(args []string) (map[string]any, error) {
 	return body, nil
 }
 
-func parseStopDrain(args []string, helpOut, errOut io.Writer) (drain bool, timeout time.Duration, asJSON bool, err error) {
-	for _, a := range args {
-		if a == "--" {
-			return false, 0, false, nil
-		}
-		if a == "--drain" || a == "-drain" || strings.HasPrefix(a, "--drain=") || strings.HasPrefix(a, "-drain=") {
-			drain = true
-			break
-		}
-	}
-	if !drain {
-		return false, 0, false, nil
-	}
-	fs := newCLIFlagSet("stop", helpOut, errOut, stopUsageLine)
-	dFlag := fs.Bool("drain", false, "gracefully drain and stop the Hub")
-	tFlag := fs.Duration("timeout", defaultHubDrainTimeout, "max wait for in-flight hub work")
-	jFlag := fs.Bool("json", false, "output raw JSON response")
-	if err := fs.Parse(reorderKnownFlagsFirst(args,
-		map[string]bool{"timeout": true},
-		map[string]bool{"drain": true, "json": true, "h": true, "help": true},
-	)); err != nil {
-		return true, 0, false, err
-	}
-	if !*dFlag || fs.NArg() > 0 || *tFlag <= 0 {
-		return true, 0, false, errors.New("--drain requires a positive --timeout and cannot be combined with worker names")
-	}
-	return true, *tFlag, *jFlag, nil
-}
-
 func runStopCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
 	if out == nil {
 		out = os.Stdout
 	}
 	if errOut == nil {
 		errOut = os.Stderr
-	}
-	if drain, timeout, asJSON, err := parseStopDrain(args, out, errOut); drain {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		b, err := call("POST", "/api/hub/drain", map[string]any{"timeout_ms": timeout.Milliseconds(), "exit": true})
-		if err != nil {
-			return err
-		}
-		if asJSON {
-			return writeCLIJSONLine(out, b)
-		}
-		var res hubDrainResult
-		if json.Unmarshal(b, &res) == nil && res.Drained {
-			wal := "skipped"
-			if res.Error != "" {
-				wal = "error: " + res.Error
-			} else if res.WALCheckpointed {
-				wal = "ok"
-			}
-			fmt.Fprintf(out, "hub drained (wal_checkpoint=%s, disconnected_nodes=%d, timed_out=%v, duration=%dms)\n",
-				wal, res.DisconnectedNodes, res.TimedOut, res.DurationMS)
-			return nil
-		}
-		writeResult(out, errOut, b)
-		return nil
 	}
 	workers, force, err := parseStopTargetsWithOutputs(args, out, errOut)
 	if errors.Is(err, flag.ErrHelp) {
@@ -472,23 +412,9 @@ func runStopCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
 }
 
 func cliStop(args []string) error {
-	callTimeout := 45 * time.Second
-	drain, dt, _, err := parseStopDrain(args, io.Discard, io.Discard)
-	if drain && err == nil {
-		callTimeout = max(callTimeout, dt+15*time.Second)
-	}
-	err = runStopCLI(args, func(method, path string, body any) ([]byte, error) {
-		return cliCallWithTimeout(method, path, body, callTimeout)
+	return runStopCLI(args, func(method, path string, body any) ([]byte, error) {
+		return cliCallWithTimeout(method, path, body, 45*time.Second)
 	}, os.Stdout, os.Stderr)
-	if err == nil && drain {
-		addrPath := filepath.Join(collieDir(), "addr")
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
-			if _, stErr := os.Stat(addrPath); os.IsNotExist(stErr) {
-				break
-			}
-		}
-	}
-	return err
 }
 
 func cliHook(args []string) error {

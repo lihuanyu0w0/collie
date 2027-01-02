@@ -243,7 +243,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		sp.routerLocalWorkAt = now
 		m = cur
 	}
-	if stall <= 0 || m.flag || sp.routerNudgeInFlight != nil || sp.isHubUpdatingLocked() || now.Sub(m.since) < stall {
+	if stall <= 0 || m.flag || sp.routerNudgeInFlight != nil || sp.hubUpdating || now.Sub(m.since) < stall {
 		sp.mu.Unlock()
 		return
 	}

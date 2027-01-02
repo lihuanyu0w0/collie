@@ -29,7 +29,7 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 		return false
 	}
 	sp.mu.Lock()
-	if sp.routerLaunching || sp.isHubUpdatingLocked() || time.Since(sp.routerLaunchAt) < 45*time.Second {
+	if sp.routerLaunching || sp.hubUpdating || time.Since(sp.routerLaunchAt) < 45*time.Second {
 		sp.mu.Unlock()
 		return false
 	}
@@ -404,7 +404,7 @@ func (sp *Super) finishRouterLaunchWithBarrier(ownsBarrier bool) {
 	if ownsBarrier && sp.routerOverlappedClosings > 0 {
 		sp.routerOverlappedClosings--
 	}
-	if sp.routerRestartQueued && !sp.isHubUpdatingLocked() {
+	if sp.routerRestartQueued && !sp.hubUpdating {
 		queuedRestart = true
 		queuedSilent = sp.routerRestartQueuedSilent
 		sp.routerRestartQueued = false

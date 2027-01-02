@@ -110,10 +110,10 @@ func activeNodeHubURL(cfg nodeConfig) string {
 	return normalizeBaseURL(cfg.Hub)
 }
 
-func applyNodeHubOverride(cfg nodeConfig, cliHubs, cliExtras []string) (nodeConfig, []string) {
+func applyNodeHubOverride(cfg nodeConfig, cliHubs, cliExtras []string) nodeConfig {
 	urls := normalizeHubURLs(append(append([]string(nil), cliHubs...), cliExtras...)...)
 	if len(urls) == 0 {
-		return cfg, nil
+		return cfg
 	}
 	cfg.Hub = urls[0]
 	if len(urls) > 1 {
@@ -121,7 +121,22 @@ func applyNodeHubOverride(cfg nodeConfig, cliHubs, cliExtras []string) (nodeConf
 	} else {
 		cfg.HubURLs = nil
 	}
-	return cfg, urls
+	return cfg
+}
+
+func nodeLoopConfigReloader(base nodeConfig, cliHubs, cliExtras []string, load func() (nodeConfig, bool)) func() (nodeConfig, bool) {
+	if len(cliHubs) == 0 {
+		return load
+	}
+	return func() (nodeConfig, bool) {
+		fresh := base
+		if load != nil {
+			if reloaded, ok := load(); ok {
+				fresh = reloaded
+			}
+		}
+		return applyNodeHubOverride(fresh, cliHubs, cliExtras), true
+	}
 }
 
 func addNodeHubURLs(raw ...string) (nodeConfig, error) {
@@ -321,11 +336,7 @@ func runNode(args []string) {
 		fmt.Fprintln(os.Stderr, "这台电脑还没加入 hub。先在 hub 的「设备 → 连接电脑」里拿到命令，形如：\n  collie node --hub http://<hub 地址>:7788 --code <配对码>")
 		os.Exit(2)
 	} else if len(cliHubs) > 0 {
-		cfg, _ = applyNodeHubOverride(cfg, cliHubs, cliExtras)
-		if err := saveNodeConfig(cfg); err != nil {
-			fmt.Fprintln(os.Stderr, "collie node:", err)
-			os.Exit(1)
-		}
+		cfg = applyNodeHubOverride(cfg, cliHubs, cliExtras)
 	}
 
 	// Without --name, keep the name chosen when this computer joined.
@@ -367,9 +378,13 @@ func runNode(args []string) {
 	}
 	nodeUI = startLocalUI(ctx, *ui, cfg)
 	activeHubPath := nodeActiveHubPath()
+	var runtimeHubs, runtimeExtras []string
+	if *code == "" && len(cliHubs) > 0 {
+		runtimeHubs, runtimeExtras = cliHubs, cliExtras
+	}
 	err = runNodeLoop(ctx, nodeLoopOptions{
 		cfg:          cfg,
-		reloadConfig: loadNodeConfig,
+		reloadConfig: nodeLoopConfigReloader(cfg, runtimeHubs, runtimeExtras, loadNodeConfig),
 		onConnected: func(activeHub string) {
 			writeActiveNodeHub(activeHubPath, activeHub)
 			setNodeLocalUIHub(activeHub)
@@ -388,7 +403,6 @@ func runNode(args []string) {
 
 type nodeLoopOptions struct {
 	cfg            nodeConfig
-	overrideHubs   []string
 	reloadConfig   func() (nodeConfig, bool)
 	dialSession    func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error
 	onConnected    func(hubURL string)
@@ -418,12 +432,7 @@ func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
 				cfg = fresh
 			}
 		}
-		var urls []string
-		if len(opts.overrideHubs) > 0 {
-			urls = normalizeHubURLs(opts.overrideHubs...)
-		} else {
-			urls = cfg.candidateHubURLs()
-		}
+		urls := cfg.candidateHubURLs()
 		if len(urls) == 0 {
 			return errors.New("no hub URLs configured")
 		}
@@ -433,7 +442,7 @@ func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
 				startIdx = (i + 1) % len(urls)
 			}
 		}
-		connected, sawRevoked := false, false
+		connected, revokedCount := false, 0
 		var connectedAt time.Time
 		var lastErr error
 		for step := 0; step < len(urls) && ctx.Err() == nil; step++ {
@@ -454,7 +463,7 @@ func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
 				break
 			}
 			if errors.Is(err, errRevoked) {
-				sawRevoked = true
+				revokedCount++
 			}
 			if len(urls) > 1 {
 				log.Printf("hub candidate %s unavailable: %v", target, err)
@@ -463,7 +472,7 @@ func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !connected && sawRevoked {
+		if !connected && revokedCount == len(urls) {
 			return errRevoked
 		}
 		if connected && !connectedAt.IsZero() && time.Since(connectedAt) > resetAfter {

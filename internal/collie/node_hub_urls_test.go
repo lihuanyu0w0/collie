@@ -28,7 +28,7 @@ func setTestCollieDir(t *testing.T) string {
 	return dir
 }
 
-func newTestDrainHub(t *testing.T, master, machineID, machineName, machineToken string) (*Server, *httptest.Server) {
+func newTestNodeHub(t *testing.T, hubName, master, machineID, machineName, machineToken string) (*Server, *httptest.Server) {
 	t.Helper()
 	home := t.TempDir()
 	dataDir := filepath.Join(home, ".collie")
@@ -36,7 +36,7 @@ func newTestDrainHub(t *testing.T, master, machineID, machineName, machineToken 
 		t.Fatal(err)
 	}
 	srv := &Server{
-		herdr:   newHerdr(filepath.Join(home, "missing.sock"), "hub", home),
+		herdr:   newHerdr(filepath.Join(home, "missing.sock"), hubName, home),
 		token:   master,
 		home:    home,
 		dataDir: dataDir,
@@ -65,7 +65,11 @@ func newTestDrainHub(t *testing.T, master, machineID, machineName, machineToken 
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(func() {
 		ts.Close()
-		srv.finalizeShutdown()
+		srv.herdr.DisconnectRemoteNodes()
+		sp.closeReadDB()
+		if sp.db != nil {
+			_ = sp.db.Close()
+		}
 	})
 	return srv, ts
 }
@@ -134,8 +138,8 @@ func TestNodeLoopMultiHubReconnectKeepsHerdrAliveAndSwitchesTargets(t *testing.T
 	dir := setTestCollieDir(t)
 	const machineTok = "shared-node-machine-token"
 
-	hubA, tsA := newTestDrainHub(t, "master-a", "node-1", "worker-box", machineTok)
-	hubB, tsB := newTestDrainHub(t, "master-b", "node-1", "worker-box", machineTok)
+	hubA, tsA := newTestNodeHub(t, "hub-a", "master-a", "node-1", "worker-box", machineTok)
+	hubB, tsB := newTestNodeHub(t, "hub-b", "master-b", "node-1", "worker-box", machineTok)
 
 	// Start a mock local herdr Unix socket server; verify it survives hub switch
 	// without ever being closed or receiving any stop/close RPC.
@@ -273,13 +277,11 @@ func TestNodeLoopMultiHubReconnectKeepsHerdrAliveAndSwitchesTargets(t *testing.T
 		t.Fatalf("localUIProxy hub while on Hub A = %q, want %q", curHub, tsA.URL)
 	}
 
-	// Step 2: Gracefully drain Hub A -> disconnects remote tunnel while keeping
-	// remote herdr alive, and makes Hub A return 503 on /api/node/connect.
-	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer drainCancel()
-	drainRes := hubA.Drain(drainCtx)
-	if !drainRes.Drained || drainRes.DisconnectedNodes != 1 {
-		t.Fatalf("hubA.Drain() = %+v, want drained with 1 disconnected node", drainRes)
+	// Step 2: Disconnect remote tunnels on Hub A (simulating Hub A shutdown) ->
+	// closes the yamux tunnel without stopping remote herdr, and makes Hub A
+	// reject late /api/node/connect attempts with 503.
+	if detached := hubA.herdr.DisconnectRemoteNodes(); detached != 1 {
+		t.Fatalf("hubA.herdr.DisconnectRemoteNodes() = %d, want 1", detached)
 	}
 
 	// Step 3: Node automatically reconnects to Hub B without restarting herdr.
@@ -314,13 +316,13 @@ func TestNodeLoopMultiHubReconnectKeepsHerdrAliveAndSwitchesTargets(t *testing.T
 		t.Fatalf("localUIProxy after failover = (%q, %v), want Hub B %q", curHub, curTarget, tsB.URL)
 	}
 
-	// Verify an actual proxied request through localUIProxy hits Hub B (/api/node/ready).
+	// Verify an actual proxied request through localUIProxy hits Hub B (/api/version).
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17788/api/node/ready", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17788/api/version", nil)
 	req.Header.Set("Authorization", "Bearer "+machineTok)
 	proxy.proxy.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ready":true`) {
-		t.Fatalf("localUIProxy forwarded /api/node/ready = %d %s, want 200 ready:true from Hub B", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"hub-b"`) {
+		t.Fatalf("localUIProxy forwarded /api/version = %d %s, want 200 containing hub-b", rec.Code, rec.Body.String())
 	}
 
 	cancel()
@@ -353,7 +355,7 @@ func TestNodeLoopRevoked401StopsWithoutInfiniteLoop(t *testing.T) {
 		}
 	})
 
-	t.Run("unreachable primary plus 401 backup stops after one pass", func(t *testing.T) {
+	t.Run("all hubs 401 stops after one pass", func(t *testing.T) {
 		var tried []string
 		err := runNodeLoop(context.Background(), nodeLoopOptions{
 			cfg:            nodeConfig{Hub: "http://hub-a:7788", HubURLs: []string{"http://hub-a:7788", "http://hub-b:7788"}, Token: "bad"},
@@ -361,9 +363,6 @@ func TestNodeLoopRevoked401StopsWithoutInfiniteLoop(t *testing.T) {
 			maxBackoff:     10 * time.Millisecond,
 			dialSession: func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error {
 				tried = append(tried, hubURL)
-				if hubURL == "http://hub-a:7788" {
-					return errors.New("connection refused")
-				}
 				return errRevoked
 			},
 		})
@@ -372,6 +371,43 @@ func TestNodeLoopRevoked401StopsWithoutInfiniteLoop(t *testing.T) {
 		}
 		if !slices.Equal(tried, []string{"http://hub-a:7788", "http://hub-b:7788"}) {
 			t.Fatalf("tried = %v, want single pass over both hubs", tried)
+		}
+	})
+
+	t.Run("unreachable primary plus 401 backup retries until primary recovers", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var tried []string
+		var hubAAttempts int
+		var connectedTo string
+		err := runNodeLoop(ctx, nodeLoopOptions{
+			cfg:            nodeConfig{Hub: "http://hub-a:7788", HubURLs: []string{"http://hub-a:7788", "http://hub-b:7788"}, Token: "good-on-a"},
+			initialBackoff: 5 * time.Millisecond,
+			maxBackoff:     10 * time.Millisecond,
+			dialSession: func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error {
+				tried = append(tried, hubURL)
+				if hubURL == "http://hub-b:7788" {
+					return errRevoked
+				}
+				hubAAttempts++
+				if hubAAttempts == 1 {
+					return errors.New("connection refused")
+				}
+				onConnected(hubURL)
+				connectedTo = hubURL
+				cancel()
+				return ctx.Err()
+			},
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled (must not exit while hub-a is only temporarily unreachable)", err)
+		}
+		if connectedTo != "http://hub-a:7788" {
+			t.Fatalf("connectedTo = %q, want http://hub-a:7788", connectedTo)
+		}
+		wantTried := []string{"http://hub-a:7788", "http://hub-b:7788", "http://hub-a:7788"}
+		if !slices.Equal(tried, wantTried) {
+			t.Fatalf("tried = %v, want %v", tried, wantTried)
 		}
 	})
 
@@ -472,7 +508,7 @@ func TestCLITargetResolverRotatesOnPreConnectError(t *testing.T) {
 	}
 	writeActiveNodeHub(nodeActiveHubPath(), deadURL)
 
-	resp, err := cliRequest(&http.Client{Timeout: 3 * time.Second}, http.MethodGet, "/api/node/ready", nil)
+	resp, err := cliRequest(&http.Client{Timeout: 3 * time.Second}, http.MethodGet, "/api/version", nil)
 	if err != nil {
 		t.Fatalf("cliRequest failed to fail over to live backup hub: %v", err)
 	}
@@ -483,7 +519,7 @@ func TestCLITargetResolverRotatesOnPreConnectError(t *testing.T) {
 	}
 }
 
-func TestNodeHubOverrideReplacesOldAndHonorsNodeHub(t *testing.T) {
+func TestNodeHubOverrideIsRuntimeOnlyAndPreservesNodeJSON(t *testing.T) {
 	setTestCollieDir(t)
 
 	// Start with an existing paired node.json pointing to "old".
@@ -492,36 +528,40 @@ func TestNodeHubOverrideReplacesOldAndHonorsNodeHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Applying `--hub a,b` must replace old -> [a, b] (never [a, old, b]).
-	updated, urls := applyNodeHubOverride(orig, normalizeHubURLs("http://hub-a:7788,http://hub-b:7788"), nil)
+	// Applying `--hub a,b` at runtime must replace old -> [a, b] in memory
+	// (never [a, old, b]) WITHOUT overwriting node.json on disk.
+	cliHubs := normalizeHubURLs("http://hub-a:7788,http://hub-b:7788")
+	runtimeCfg := applyNodeHubOverride(orig, cliHubs, nil)
 	want := []string{"http://hub-a:7788", "http://hub-b:7788"}
-	if !slices.Equal(urls, want) || !slices.Equal(updated.candidateHubURLs(), want) {
-		t.Fatalf("applyNodeHubOverride = (%v, %v), want %v", urls, updated.candidateHubURLs(), want)
+	if !slices.Equal(runtimeCfg.candidateHubURLs(), want) {
+		t.Fatalf("applyNodeHubOverride = %v, want %v", runtimeCfg.candidateHubURLs(), want)
 	}
-	if err := saveNodeConfig(updated); err != nil {
-		t.Fatal(err)
-	}
-	writeActiveNodeHub(nodeActiveHubPath(), "http://hub-a:7788")
-	reloaded, ok := loadNodeConfig()
+
+	// node.json on disk must still hold the original persisted hub URL.
+	onDisk, ok := loadNodeConfig()
 	if !ok {
 		t.Fatal("loadNodeConfig failed")
 	}
-	if got := activeNodeHubURL(reloaded); got != "http://hub-a:7788" {
-		t.Fatalf("activeNodeHubURL = %q, want http://hub-a:7788", got)
+	if !slices.Equal(onDisk.candidateHubURLs(), []string{"http://old-hub:7788"}) {
+		t.Fatalf("node.json on disk mutated to %v, want [http://old-hub:7788]", onDisk.candidateHubURLs())
 	}
 
-	// runNodeLoop with overrideHubs must not inject stale node.json URLs between a and b.
+	// runNodeLoop using nodeLoopConfigReloader must keep [a, b] without injecting
+	// stale node.json URLs between a and b, while still picking up updated fields
+	// (such as ui_token) from node.json.
+	persistNodeUIToken("ui-tok-fresh")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var visited []string
+	var seenUIToken string
 	err := runNodeLoop(ctx, nodeLoopOptions{
-		cfg:          orig,
-		overrideHubs: want,
-		reloadConfig: func() (nodeConfig, bool) { return orig, true },
+		cfg:            runtimeCfg,
+		reloadConfig:   nodeLoopConfigReloader(runtimeCfg, cliHubs, nil, loadNodeConfig),
 		initialBackoff: 5 * time.Millisecond,
 		maxBackoff:     10 * time.Millisecond,
 		dialSession: func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error {
 			visited = append(visited, hubURL)
+			seenUIToken = cfg.UIToken
 			if hubURL == "http://hub-a:7788" {
 				return errors.New("hub-a down")
 			}
@@ -535,6 +575,53 @@ func TestNodeHubOverrideReplacesOldAndHonorsNodeHub(t *testing.T) {
 	}
 	if !slices.Equal(visited, want) {
 		t.Fatalf("visited = %v, want %v (must not include old-hub)", visited, want)
+	}
+	if seenUIToken != "ui-tok-fresh" {
+		t.Fatalf("reloaded cfg.UIToken = %q, want ui-tok-fresh", seenUIToken)
+	}
+
+	// After runtime override run, node.json must still preserve original hub.
+	afterDisk, ok := loadNodeConfig()
+	if !ok {
+		t.Fatal("loadNodeConfig failed after run")
+	}
+	if afterDisk.Hub != "http://old-hub:7788" || len(afterDisk.HubURLs) != 0 {
+		t.Fatalf("node.json after runtime override = (%q, %v), want (http://old-hub:7788, nil)", afterDisk.Hub, afterDisk.HubURLs)
+	}
+}
+
+func TestHerdrDisconnectRemoteNodesRejectsLateAttach(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := newHerdr(filepath.Join(dir, "missing.sock"), "hub", dir)
+
+	var closedA, closedB, closedLate atomic.Int32
+	if !h.attach(&Machine{ID: "m1", Name: "node-a", Online: true, close: func() { closedA.Add(1) }}) {
+		t.Fatal("attach m1 returned false")
+	}
+	if !h.attach(&Machine{ID: "m2", Name: "node-b", Online: true, close: func() { closedB.Add(1) }}) {
+		t.Fatal("attach m2 returned false")
+	}
+	if !h.attach(&Machine{ID: "m3", Name: "offline-c", Online: false, close: func() { t.Error("offline machine should not be closed") }}) {
+		t.Fatal("attach m3 returned false")
+	}
+
+	if got := h.DisconnectRemoteNodes(); got != 2 {
+		t.Fatalf("DisconnectRemoteNodes() = %d, want 2", got)
+	}
+	if closedA.Load() != 1 || closedB.Load() != 1 {
+		t.Fatalf("close counts = (%d, %d), want (1, 1)", closedA.Load(), closedB.Load())
+	}
+	if !h.isClosing() {
+		t.Fatal("isClosing() = false after DisconnectRemoteNodes(), want true")
+	}
+
+	// Late attach after DisconnectRemoteNodes must be rejected and closed immediately.
+	if h.attach(&Machine{ID: "m4", Name: "late-node", Online: true, close: func() { closedLate.Add(1) }}) {
+		t.Fatal("attach succeeded after DisconnectRemoteNodes(), want false")
+	}
+	if closedLate.Load() != 1 {
+		t.Fatalf("late machine close count = %d, want 1", closedLate.Load())
 	}
 }
 

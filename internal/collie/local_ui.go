@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +30,7 @@ var nodeUIProxy atomic.Pointer[localUIProxy]
 
 func setNodeLocalUIHub(rawHub string) {
 	if p := nodeUIProxy.Load(); p != nil && p.setHub(rawHub) {
-		log.Printf("local UI upstream switched to %s", normalizeBaseURL(rawHub))
+		log.Printf("local UI: upstream switched to %s", normalizeBaseURL(rawHub))
 	}
 }
 
@@ -339,10 +338,10 @@ func (p *localUIProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.shouldBootstrap(r) {
 		if tok, err := p.exchangeUIToken(r.Context()); err != nil {
 			// Degrade to the ordinary login/pair gate rather than failing the page.
-			log.Printf("本机界面：免配对会话换取失败，回退到配对/登录页：%v", err)
+			log.Printf("local UI: passwordless session exchange failed, falling back to login/pair page: %v", err)
 		} else if tok != "" {
 			p.setSessionCookie(w, tok)
-			log.Printf("本机界面：已为 %s 完成免配对会话", r.RemoteAddr)
+			log.Printf("local UI: established passwordless session for %s", r.RemoteAddr)
 		}
 	}
 	p.proxy.ServeHTTP(w, r)
@@ -499,12 +498,8 @@ func persistNodeUIToken(tok string) {
 		return
 	}
 	cfg.UIToken = tok
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(nodeConfigPath(), b, 0o600); err != nil {
-		log.Printf("本机界面：保存会话 token 失败：%v", err)
+	if err := saveNodeConfig(cfg); err != nil {
+		log.Printf("local UI: failed to persist session token: %v", err)
 	}
 }
 
@@ -521,7 +516,7 @@ func startLocalUI(ctx context.Context, addr string, cfg nodeConfig) string {
 	}
 	target, err := url.Parse(cfg.Hub)
 	if err != nil || target.Host == "" {
-		log.Printf("本机界面：hub 地址不对（%q）", cfg.Hub)
+		log.Printf("local UI: invalid hub address (%q)", cfg.Hub)
 		return ""
 	}
 	proxy := newLocalUIProxy(cfg.Hub, cfg.Token, cfg.UIToken, target)
@@ -533,13 +528,13 @@ func startLocalUI(ctx context.Context, addr string, cfg nodeConfig) string {
 		}
 	}
 	if err != nil {
-		log.Printf("本机界面没有启动（%s）：%v", addr, err)
+		log.Printf("local UI: failed to start (%s): %v", addr, err)
 		return ""
 	}
 	nodeUIProxy.Store(proxy)
 	tcp := ln.Addr().(*net.TCPAddr)
 	local := "http://" + localDialAddr(tcp, hasIPv4Loopback)
-	log.Printf("本机界面：%s （转发到 %s；在 Chrome 里可以安装成 app）", local, cfg.Hub)
+	log.Printf("local UI: %s (proxying to %s; installable as a Chrome app)", local, cfg.Hub)
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -550,7 +545,7 @@ func startLocalUI(ctx context.Context, addr string, cfg nodeConfig) string {
 	}()
 	go func() {
 		if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("本机界面停止：%v", err)
+			log.Printf("local UI: stopped: %v", err)
 		}
 	}()
 	return local

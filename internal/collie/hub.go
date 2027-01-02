@@ -890,9 +890,7 @@ func (s *Server) hubRoutes(mux *http.ServeMux) {
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	mux.HandleFunc("POST /api/pair", s.pair)
 	mux.HandleFunc("GET /api/node/connect", s.nodeConnect)
-	mux.HandleFunc("GET /api/node/ready", s.nodeReady)
 	mux.HandleFunc("POST /api/node/local-session", s.nodeLocalSession)
-	api("POST /api/hub/drain", s.handleHubDrain)
 	api("POST /api/pair/new", s.pairNew)
 	api("GET /api/pair/status", s.pairStatus)
 	api("GET /api/local-app", s.localApp)
@@ -1366,8 +1364,8 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 		return
 	}
-	if s.isDraining() {
-		s.writeDraining(w)
+	if s.herdr.isClosing() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "hub shutting down"})
 		return
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "collie-node") {
@@ -1423,7 +1421,7 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 		m.ui = u
 	}
 	if !s.herdr.attach(m) {
-		log.Printf("node %s (%s) rejected: hub draining", m.ID, m.Name)
+		log.Printf("node %s (%s) rejected: hub shutting down", m.ID, m.Name)
 		return
 	}
 	go s.syncRemoteMachineSessions(m.ID)

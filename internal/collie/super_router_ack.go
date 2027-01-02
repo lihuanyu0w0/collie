@@ -233,7 +233,7 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		return false
 	}
 	sp.mu.Lock()
-	if len(sp.routerPendingAck) == 0 || sp.st.Settings.Paused || sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() {
+	if len(sp.routerPendingAck) == 0 || sp.st.Settings.Paused || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating {
 		sp.mu.Unlock()
 		return false
 	}
