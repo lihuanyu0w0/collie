@@ -33,7 +33,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		return
 	}
 	sp.mu.Lock()
-	if sp.hubUpdating || (target == routerName && sp.routerDeliveryBlockedLocked()) {
+	if sp.isHubUpdatingLocked() || (target == routerName && sp.routerDeliveryBlockedLocked()) {
 		sp.mu.Unlock()
 		return
 	}

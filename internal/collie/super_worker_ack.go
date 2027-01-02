@@ -490,7 +490,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 	sp.mu.Lock()
 	w, _ := currentLocked()
 	pane := firstNonEmpty(a.Pane, ack.paneID, obs.paneID)
-	if sp.hubUpdating || w == nil || pane == "" || (obs.paneID != "" && obs.paneID != pane) || (ack.paneID != "" && ack.paneID != pane) {
+	if sp.isHubUpdatingLocked() || w == nil || pane == "" || (obs.paneID != "" && obs.paneID != pane) || (ack.paneID != "" && ack.paneID != pane) {
 		sp.mu.Unlock()
 		return
 	}
@@ -511,7 +511,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		w, _ := currentLocked()
-		return w != nil && !probeExpired(ctx) && !sp.hubUpdating && !sp.st.Settings.Paused
+		return w != nil && !probeExpired(ctx) && !sp.isHubUpdatingLocked() && !sp.st.Settings.Paused
 	}
 	now := sp.now()
 	_, machine := split(pane)

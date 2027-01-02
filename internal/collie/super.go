@@ -360,6 +360,7 @@ type dreamHandover struct {
 	dreamSkills                   dreamSkillStore      // persisted skill proposals and decision receipts
 	dreamSkillsLoaded             bool                 // true once dreamSkills has been lazy-loaded from kv
 	hubUpdating                   bool                 // set during the guarded Hub cutover
+	draining                      bool                 // set during graceful Hub drain shutdown
 	hubDeliveries                 int                  // delivery and acknowledgement work admitted before cutover
 	hubDeliveriesDrained          chan struct{}        // closed when those operations finish
 	pendingUpdate                 *pendingUpdate       // active queued/pre-downloading/cutting-over Hub self-update

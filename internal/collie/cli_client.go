@@ -13,6 +13,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -180,7 +181,7 @@ func cliRequest(client *http.Client, method, path string, body any) (*http.Respo
 		}
 		return req, nil
 	}
-	resp, targetErr, reqErr := doCLIRequestWithTarget(client, context.Background(), method, cliTarget, buildReq)
+	resp, targetErr, reqErr := doCLIRequestWithTarget(client, context.Background(), method, newCLITargetResolver(), buildReq)
 	if targetErr != nil {
 		return nil, targetErr
 	}
@@ -329,11 +330,32 @@ func approvalConsumeResponseError(body []byte, fallback string) error {
 	return errors.New(fallback)
 }
 
-// cliTarget finds the hub: on a computer joined with `collie node`, its hub
-// (with this computer's token); otherwise the hub running on this machine.
+func newCLITargetResolver() func() (base, token string, err error) {
+	attempt, lastActive := 0, ""
+	return func() (string, string, error) {
+		c, ok := loadNodeConfig()
+		if !ok {
+			return cliTarget()
+		}
+		urls, active := c.candidateHubURLs(), activeNodeHubURL(c)
+		if len(urls) <= 1 {
+			return active, c.Token, nil
+		}
+		if active != lastActive {
+			lastActive, attempt = active, 0
+		}
+		start := max(0, slices.Index(urls, active))
+		idx := (start + attempt) % len(urls)
+		attempt++
+		return urls[idx], c.Token, nil
+	}
+}
+
+// cliTarget finds the hub: on a computer joined with `collie node`, its active
+// hub (with this computer's token); otherwise the hub running on this machine.
 func cliTarget() (base, token string, err error) {
 	if c, ok := loadNodeConfig(); ok {
-		return normalizeBaseURL(c.Hub), c.Token, nil
+		return activeNodeHubURL(c), c.Token, nil
 	}
 	dir := collieDir()
 	tok, err := os.ReadFile(filepath.Join(dir, "token"))

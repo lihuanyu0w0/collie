@@ -936,6 +936,38 @@ func (h *Herdr) detach(id string, m *Machine) {
 	}
 }
 
+// DisconnectRemoteNodes closes active remote yamux tunnels without sending any
+// herdr stop/close RPCs so remote herdr daemons and workers stay alive.
+func (h *Herdr) DisconnectRemoteNodes() int {
+	if h == nil {
+		return 0
+	}
+	var closers []func()
+	h.mu.Lock()
+	for id, m := range h.remote {
+		if m != nil && m.Online {
+			m.Online = false
+			delete(h.remoteSlowUntil, id)
+			delete(h.remoteProbing, id)
+			if m.close != nil {
+				closers = append(closers, m.close)
+			}
+		}
+	}
+	cb := h.onChange
+	h.mu.Unlock()
+	for _, fn := range closers {
+		fn()
+	}
+	if len(closers) > 0 {
+		h.rev.Add(1)
+		if cb != nil {
+			cb()
+		}
+	}
+	return len(closers)
+}
+
 // Client returns the HTTP client for a remote machine's node API.
 func (h *Herdr) Client(machine string) (*http.Client, error) {
 	_, client, err := h.MachineInfo(machine)

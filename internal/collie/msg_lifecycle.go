@@ -433,7 +433,7 @@ func (sp *Super) recoverRouterDelivery(ctx context.Context, live liveAgent, aliv
 	}
 	sp.mu.Lock()
 	delivery := sp.routerInterruptedDelivery
-	if delivery == nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
+	if delivery == nil || sp.isHubUpdatingLocked() || len(sp.routerDelivering) > 0 {
 		sp.mu.Unlock()
 		return
 	}
@@ -741,7 +741,7 @@ func (sp *Super) reconcileRestoredRouterTurnWithHistoryLocked(live map[string]li
 	cp := sp.routerRestoredTurn
 	ra, alive := live[routerName]
 	if !alive {
-		if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating {
+		if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() {
 			return
 		}
 		sp.missRestoredRouterTurnLocked(now, history)
@@ -786,7 +786,7 @@ func (sp *Super) reconcileCrashedRouterTurnWithHistoryLocked(routerAlive, localO
 	if sp == nil || !localOK || routerAlive || sp.routerRestoredTurn != nil {
 		return
 	}
-	if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
+	if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.isHubUpdatingLocked() || len(sp.routerDelivering) > 0 {
 		return
 	}
 	if sp.routerAskedAt.IsZero() && !sp.routerRetrying && len(sp.routerPendingAck) == 0 {

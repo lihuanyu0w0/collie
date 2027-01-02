@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,14 +35,97 @@ import (
 //	"http"  — this computer's own pane API: chat transcripts, screens,
 //	          directories, launching agents
 type nodeConfig struct {
-	Hub     string `json:"hub"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Token   string `json:"token"`
-	UIToken string `json:"ui_token,omitempty"` // browser session token for the loopback local UI SSO
+	Hub     string   `json:"hub"`
+	HubURLs []string `json:"hub_urls,omitempty"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Token   string   `json:"token"`
+	UIToken string   `json:"ui_token,omitempty"` // browser session token for the loopback local UI SSO
 }
 
-func nodeConfigPath() string { return filepath.Join(collieDir(), "node.json") }
+func nodeConfigPath() string    { return filepath.Join(collieDir(), "node.json") }
+func nodeActiveHubPath() string { return filepath.Join(collieDir(), "node-hub") }
+
+// normalizeHubURLs splits comma-separated entries, normalizes each URL, and
+// deduplicates while preserving first-seen order.
+func normalizeHubURLs(raw ...string) []string {
+	var out []string
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ",") {
+			if u := normalizeBaseURL(part); u != "" && !seen[u] {
+				seen[u] = true
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+func validateHubURLs(urls []string) error {
+	for _, u := range urls {
+		if _, _, err := hubDialAddr(u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c nodeConfig) candidateHubURLs(extra ...string) []string {
+	return normalizeHubURLs(append(append([]string{c.Hub}, c.HubURLs...), extra...)...)
+}
+
+func saveNodeConfig(cfg nodeConfig) error {
+	if urls := cfg.candidateHubURLs(); len(urls) > 0 {
+		cfg.Hub = urls[0]
+		if len(urls) > 1 {
+			cfg.HubURLs = urls
+		} else {
+			cfg.HubURLs = nil
+		}
+	}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(nodeConfigPath(), b, 0o600)
+}
+
+func writeActiveNodeHub(path, hubURL string) {
+	if u := normalizeBaseURL(hubURL); path != "" && u != "" {
+		_ = writeFileAtomic(path, []byte(u+"\n"), 0o600)
+	}
+}
+
+func activeNodeHubURL(cfg nodeConfig) string {
+	urls := cfg.candidateHubURLs()
+	if b, err := os.ReadFile(nodeActiveHubPath()); err == nil {
+		if active := normalizeBaseURL(string(b)); active != "" && slices.Contains(urls, active) {
+			return active
+		}
+	}
+	if len(urls) > 0 {
+		return urls[0]
+	}
+	return normalizeBaseURL(cfg.Hub)
+}
+
+func addNodeHubURLs(raw ...string) (nodeConfig, error) {
+	cfg, ok := loadNodeConfig()
+	if !ok {
+		return nodeConfig{}, errors.New("node is not paired yet; run `collie node --hub <addr> --code <code>` first")
+	}
+	added := normalizeHubURLs(raw...)
+	if len(added) == 0 {
+		return nodeConfig{}, errors.New("at least one hub URL is required")
+	}
+	if err := validateHubURLs(added); err != nil {
+		return nodeConfig{}, err
+	}
+	cfg.HubURLs = cfg.candidateHubURLs(added...)
+	cfg.Hub = cfg.HubURLs[0]
+	return cfg, saveNodeConfig(cfg)
+}
 
 const nodeLockFilename = "node.lock"
 
@@ -133,8 +217,16 @@ func formatNodeLockMeta(pid int, name string, started time.Time) string {
 func loadNodeConfig() (nodeConfig, bool) {
 	var c nodeConfig
 	b, err := os.ReadFile(nodeConfigPath())
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Hub == "" || c.Token == "" {
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Token == "" {
 		return c, false
+	}
+	urls := c.candidateHubURLs()
+	if len(urls) == 0 {
+		return c, false
+	}
+	c.Hub = urls[0]
+	if len(c.HubURLs) > 0 {
+		c.HubURLs = urls
 	}
 	return c, true
 }
@@ -144,7 +236,9 @@ func runNode(args []string) {
 	host, _ := os.Hostname()
 	host = strings.TrimSuffix(host, ".local")
 	fs := flag.NewFlagSet("node", flag.ExitOnError)
-	hub := fs.String("hub", "", "hub address, e.g. http://10.0.0.5:7788")
+	hub := fs.String("hub", "", "hub address, e.g. http://10.0.0.5:7788 (comma-separated for fallback URLs)")
+	var addHubs flagList
+	fs.Var(&addHubs, "add-hub", "append backup hub URL(s) to node.json (standalone or with --code)")
 	code := fs.String("code", "", "pairing code shown by the hub (first time only)")
 	name := fs.String("name", host, "how this computer is shown on the hub")
 	pairOnly := fs.Bool("pair-only", false, "join the hub and exit (a service runs `collie node` afterwards)")
@@ -154,7 +248,7 @@ func runNode(args []string) {
 	exitWithParent := fs.Bool("exit-with-parent", envTruthy(os.Getenv(collieExitWithParentEnv)), "shut down automatically when the parent process exits")
 	parentPID := fs.Int("parent-pid", envInt(collieParentPIDEnv, 0), "shut down automatically when this parent PID exits")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: collie node --hub <address> --code <pairing code>   (first time)\n       collie node                                          (afterwards)\n\n")
+		fmt.Fprintf(os.Stderr, "usage: collie node --hub <address> [--add-hub <backup>] --code <pairing code>   (first time)\n       collie node --add-hub <address>                                         (append hub_urls)\n       collie node                                                             (afterwards)\n\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
@@ -173,17 +267,36 @@ func runNode(args []string) {
 	os.MkdirAll(dir, 0o700)
 	ensureDarwinDaemonWorkdir(home, dir, "com.collie.node", *isolated)
 
-	cfg, ok := loadNodeConfig()
-	if *code != "" {
-		if *hub == "" {
-			*hub = cfg.Hub
+	if len(addHubs) > 0 && *code == "" {
+		updated, err := addNodeHubURLs(addHubs...)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "collie node:", err)
+			os.Exit(1)
 		}
-		if *hub == "" {
+		fmt.Printf("updated hub_urls: %s\n", strings.Join(updated.candidateHubURLs(), ", "))
+		return
+	}
+
+	cfg, ok := loadNodeConfig()
+	cliHubs := normalizeHubURLs(*hub)
+	cliExtras := normalizeHubURLs(addHubs...)
+	if err := validateHubURLs(append(append([]string(nil), cliHubs...), cliExtras...)); err != nil {
+		fmt.Fprintln(os.Stderr, "collie node:", err)
+		os.Exit(2)
+	}
+	var primaryOverride string
+	if *code != "" {
+		primary := cfg.Hub
+		if len(cliHubs) > 0 {
+			primary = cliHubs[0]
+			cliExtras = append(cliHubs[1:], cliExtras...)
+		}
+		if primary == "" {
 			fs.Usage()
 			os.Exit(2)
 		}
 		var err error
-		if cfg, err = pairNode(*hub, *code, *name); err != nil {
+		if cfg, err = pairNode(primary, *code, *name, cliExtras...); err != nil {
 			fmt.Fprintln(os.Stderr, "配对失败：", err)
 			os.Exit(1)
 		}
@@ -194,8 +307,10 @@ func runNode(args []string) {
 	} else if !ok {
 		fmt.Fprintln(os.Stderr, "这台电脑还没加入 hub。先在 hub 的「设备 → 连接电脑」里拿到命令，形如：\n  collie node --hub http://<hub 地址>:7788 --code <配对码>")
 		os.Exit(2)
-	} else if *hub != "" {
-		cfg.Hub = normalizeBaseURL(*hub)
+	} else if len(cliHubs) > 0 {
+		primaryOverride = cliHubs[0]
+		cfg.Hub = primaryOverride
+		cliExtras = append(cliHubs[1:], cliExtras...)
 	}
 
 	// Without --name, keep the name chosen when this computer joined.
@@ -236,33 +351,121 @@ func runNode(args []string) {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
 	nodeUI = startLocalUI(ctx, *ui, cfg)
-	backoff := time.Second
-	for ctx.Err() == nil {
-		start := time.Now()
-		err := nodeSession(ctx, cfg, *name, home, bin, srv.herdr, api)
-		if errors.Is(err, errRevoked) {
-			_ = nodeLock.Close()
-			fmt.Fprintln(os.Stderr, "hub 拒绝了这台电脑（可能已在设备列表里移除）。重新配对：collie node --hub", cfg.Hub, "--code <新配对码>")
-			os.Exit(1)
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		if time.Since(start) > time.Minute {
-			backoff = time.Second
-		}
-		log.Printf("hub 连接断开：%v；%s 后重连", err, backoff)
-		select {
-		case <-ctx.Done():
-		case <-time.After(backoff):
-		}
-		if backoff < 30*time.Second {
-			backoff *= 2
-		}
+	activeHubPath := nodeActiveHubPath()
+	err = runNodeLoop(ctx, nodeLoopOptions{
+		cfg:          cfg,
+		primaryHub:   primaryOverride,
+		extraHubURLs: cliExtras,
+		reloadConfig: loadNodeConfig,
+		onConnected: func(activeHub string) {
+			writeActiveNodeHub(activeHubPath, activeHub)
+			setNodeLocalUIHub(activeHub)
+		},
+		dialSession: func(ctx context.Context, hubURL string, c nodeConfig, onConnected func(string)) error {
+			c.Hub = hubURL
+			return nodeSession(ctx, c, *name, home, bin, srv.herdr, api, onConnected)
+		},
+	})
+	if errors.Is(err, errRevoked) {
+		_ = nodeLock.Close()
+		fmt.Fprintln(os.Stderr, "hub rejected this node token (device may have been removed). Re-pair with: collie node --hub", cfg.Hub, "--code <new-code>")
+		os.Exit(1)
 	}
 }
 
-func pairNode(hub, code, name string) (nodeConfig, error) {
+type nodeLoopOptions struct {
+	cfg            nodeConfig
+	primaryHub     string
+	extraHubURLs   []string
+	reloadConfig   func() (nodeConfig, bool)
+	dialSession    func(ctx context.Context, hubURL string, cfg nodeConfig, onConnected func(string)) error
+	onConnected    func(hubURL string)
+	initialBackoff time.Duration
+	maxBackoff     time.Duration
+	resetAfter     time.Duration
+}
+
+func runNodeLoop(ctx context.Context, opts nodeLoopOptions) error {
+	initBO := opts.initialBackoff
+	if initBO <= 0 {
+		initBO = time.Second
+	}
+	maxBO := opts.maxBackoff
+	if maxBO <= 0 {
+		maxBO = 30 * time.Second
+	}
+	resetAfter := opts.resetAfter
+	if resetAfter <= 0 {
+		resetAfter = time.Minute
+	}
+	backoff, lastHub, advanceNext := initBO, "", false
+	for ctx.Err() == nil {
+		cfg := opts.cfg
+		if opts.reloadConfig != nil {
+			if fresh, ok := opts.reloadConfig(); ok {
+				cfg = fresh
+			}
+		}
+		urls := normalizeHubURLs(append([]string{opts.primaryHub}, cfg.candidateHubURLs(opts.extraHubURLs...)...)...)
+		if len(urls) == 0 {
+			return errors.New("no hub URLs configured")
+		}
+		startIdx := 0
+		if advanceNext && lastHub != "" {
+			if i := slices.Index(urls, lastHub); i >= 0 {
+				startIdx = (i + 1) % len(urls)
+			}
+		}
+		connected, sawRevoked := false, false
+		var connectedAt time.Time
+		var lastErr error
+		for step := 0; step < len(urls) && ctx.Err() == nil; step++ {
+			target := urls[(startIdx+step)%len(urls)]
+			attemptOK := false
+			err := opts.dialSession(ctx, target, cfg, func(active string) {
+				attemptOK, connectedAt, lastHub = true, time.Now(), active
+				if opts.onConnected != nil {
+					opts.onConnected(active)
+				}
+			})
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			lastErr = err
+			if attemptOK {
+				connected, advanceNext = true, true
+				break
+			}
+			if errors.Is(err, errRevoked) {
+				sawRevoked = true
+			}
+			if len(urls) > 1 {
+				log.Printf("hub candidate %s unavailable: %v", target, err)
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !connected && sawRevoked {
+			return errRevoked
+		}
+		if connected && !connectedAt.IsZero() && time.Since(connectedAt) > resetAfter {
+			backoff = initBO
+		} else if !connected {
+			advanceNext = false
+		}
+		log.Printf("hub disconnected: %v; retrying in %s", lastErr, backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, maxBO)
+	}
+	return ctx.Err()
+}
+
+func pairNode(hub, code, name string, extraHubURLs ...string) (nodeConfig, error) {
 	hub = normalizeBaseURL(hub)
 	body, _ := json.Marshal(map[string]string{"code": code, "kind": "machine", "name": name, "os": runtime.GOOS + "/" + runtime.GOARCH})
 	// Dial the hub directly, as nodeSession does: a sandbox's http_proxy
@@ -291,15 +494,22 @@ func pairNode(hub, code, name string) (nodeConfig, error) {
 		}
 		return nodeConfig{}, errors.New(out.Error)
 	}
+	urls := normalizeHubURLs(append([]string{hub}, extraHubURLs...)...)
 	cfg := nodeConfig{Hub: hub, ID: out.ID, Name: name, Token: out.Token}
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(nodeConfigPath(), b, 0o600); err != nil {
+	if len(urls) > 1 {
+		cfg.HubURLs = urls
+	}
+	if err := saveNodeConfig(cfg); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
 }
 
-var errRevoked = errors.New("revoked")
+var (
+	errRevoked           = errors.New("revoked")
+	nodeDialTimeout      = 10 * time.Second
+	nodeHandshakeTimeout = 15 * time.Second
+)
 
 func hubDialAddr(rawHub string) (*url.URL, string, error) {
 	u, err := url.Parse(normalizeBaseURL(rawHub))
@@ -320,22 +530,24 @@ func hubDialAddr(rawHub string) (*url.URL, string, error) {
 	return u, addr, nil
 }
 
-func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, herdr *Herdr, api http.Handler) error {
-	u, addr, err := hubDialAddr(cfg.Hub)
+func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, herdr *Herdr, api http.Handler, onConnected func(string)) error {
+	hubBase := normalizeBaseURL(cfg.Hub)
+	u, addr, err := hubDialAddr(hubBase)
 	if err != nil {
 		return err
 	}
-	d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	d := net.Dialer{Timeout: nodeDialTimeout, KeepAlive: 30 * time.Second}
 	var conn net.Conn
 	if u.Scheme == "https" {
-		conn, err = tls.DialWithDialer(&d, "tcp", addr, &tls.Config{ServerName: u.Hostname()})
+		td := tls.Dialer{NetDialer: &d, Config: &tls.Config{ServerName: u.Hostname()}}
+		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = d.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("GET", normalizeBaseURL(cfg.Hub)+"/api/node/connect", nil)
+	req, err := http.NewRequest("GET", hubBase+"/api/node/connect", nil)
 	if err != nil {
 		conn.Close()
 		return err
@@ -357,7 +569,7 @@ func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, he
 	if nodeUI != "" {
 		req.Header.Set("X-Collie-UI", nodeUI)
 	}
-	conn.SetDeadline(time.Now().Add(15 * time.Second))
+	conn.SetDeadline(time.Now().Add(nodeHandshakeTimeout))
 	if err := req.Write(conn); err != nil {
 		conn.Close()
 		return err
@@ -387,7 +599,10 @@ func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, he
 		return err
 	}
 	defer sess.Close()
-	log.Printf("已连接 hub %s（本机：%s）", cfg.Hub, name)
+	if onConnected != nil {
+		onConnected(hubBase)
+	}
+	log.Printf("connected to hub %s (node: %s)", hubBase, name)
 
 	ln := &chanListener{ch: make(chan net.Conn), done: make(chan struct{}), addr: conn.LocalAddr()}
 	hs := &http.Server{Handler: api, ReadHeaderTimeout: 10 * time.Second}

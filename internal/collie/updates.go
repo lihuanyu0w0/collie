@@ -963,7 +963,7 @@ func (sp *Super) wakeAutoUpdate() {
 }
 
 func (sp *Super) isHubUpdatingLocked() bool {
-	return sp != nil && sp.hubUpdating
+	return sp != nil && (sp.hubUpdating || sp.draining)
 }
 
 func (sp *Super) isHubUpdating() bool {

@@ -549,7 +549,7 @@ func formatLinkedTimerWakeText(entryID, text string) string {
 }
 
 func (sp *Super) fireDueTimersLocked(now time.Time) []dueTimerCheck {
-	if sp.workerRecoveryBlocked {
+	if sp.workerRecoveryBlocked || sp.draining {
 		return nil
 	}
 	var dueChecks []dueTimerCheck

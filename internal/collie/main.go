@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -214,12 +215,29 @@ func serve() {
 	if watchPID > 1 {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
-	go sup.Run(ctx)
-	go srv.watchEndings(ctx)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() { defer bgWG.Done(); sup.Run(runCtx) }()
+	go func() { defer bgWG.Done(); srv.watchEndings(runCtx) }()
+	var stopRunOnce sync.Once
+	srv.stopRunLoop = func() {
+		stopRunOnce.Do(func() {
+			cancelRun()
+			done := make(chan struct{})
+			go func() { bgWG.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
+		})
+	}
+	srv.triggerExit = cancel
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
+		srv.setDraining(true)
 		_ = srv.auths.save()
 		sc, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -228,8 +246,9 @@ func serve() {
 	if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
-	sup.flush()
-	_ = srv.seen.flush()
+	srv.stopRunLoop()
+	srv.finalizeShutdown()
+	_ = hubLock.Close()
 	os.Remove(filepath.Join(dir, "addr"))
 }
 

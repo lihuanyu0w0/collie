@@ -890,7 +890,9 @@ func (s *Server) hubRoutes(mux *http.ServeMux) {
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	mux.HandleFunc("POST /api/pair", s.pair)
 	mux.HandleFunc("GET /api/node/connect", s.nodeConnect)
+	mux.HandleFunc("GET /api/node/ready", s.nodeReady)
 	mux.HandleFunc("POST /api/node/local-session", s.nodeLocalSession)
+	api("POST /api/hub/drain", s.handleHubDrain)
 	api("POST /api/pair/new", s.pairNew)
 	api("GET /api/pair/status", s.pairStatus)
 	api("GET /api/local-app", s.localApp)
@@ -1362,6 +1364,10 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 	if d == nil || d.Kind != "machine" {
 		w.Header().Set("X-Collie-Auth", "required")
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
+		return
+	}
+	if s.isDraining() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "hub is draining", "code": "hub_draining"})
 		return
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "collie-node") {

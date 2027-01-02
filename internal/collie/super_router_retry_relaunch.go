@@ -178,7 +178,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 		return
 	}
 	sp.routerRetryTimer = nil
-	if sp.hubUpdating {
+	if sp.isHubUpdatingLocked() {
 		sp.cancelRouterRetryLocked()
 		sp.mu.Unlock()
 		return
@@ -233,7 +233,7 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 	if needsRebuild {
 		rebuilt, retired, keepPane, rebuildErr := sp.relaunchRouterLossless(ctx, rebuildPane, "", rebuildSession, "network-retry", true)
 		sp.mu.Lock()
-		superseded := sp.routerRetryGen != gen || sp.hubUpdating || !sp.routerAskedAt.IsZero()
+		superseded := sp.routerRetryGen != gen || sp.isHubUpdatingLocked() || !sp.routerAskedAt.IsZero()
 		var authErr *CLIAuthRequiredError
 		if superseded || (!rebuilt && (retired || keepPane != "" || errors.As(rebuildErr, &authErr) || sp.handover != nil || sp.dream != nil)) {
 			if sp.routerRetryGen == gen {
