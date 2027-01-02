@@ -163,6 +163,7 @@ type Herdr struct {
 	guardTracker    *herdrGuardTracker
 
 	rev                   atomic.Uint64        // bumped on fleet metadata/online changes for /api/state cache validation
+	closing               bool                 // set by DisconnectRemoteNodes during Hub shutdown; rejects late remote attaches
 	remoteSlowUntil       map[string]time.Time // machine id → skip blocking fan-out until this deadline
 	remoteProbing         map[string]bool      // machine id → background recovery probe in flight
 	remoteListTimeout     time.Duration        // optional test override (default defaultRemoteListTimeout)
@@ -871,7 +872,17 @@ func (h *Herdr) Machines() []Machine {
 
 const rapidNodeReplaceWarnWindow = 60 * time.Second
 
-func (h *Herdr) attach(m *Machine) {
+func (h *Herdr) isClosing() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	closing := h.closing
+	h.mu.RUnlock()
+	return closing
+}
+
+func (h *Herdr) attach(m *Machine) bool {
 	var (
 		warnRapid   bool
 		nodeID      string
@@ -882,6 +893,13 @@ func (h *Herdr) attach(m *Machine) {
 		replacedAge time.Duration
 	)
 	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		if m != nil && m.close != nil {
+			m.close()
+		}
+		return false
+	}
 	nodeID = m.ID
 	if old := h.remote[m.ID]; old != nil {
 		if old.Online && !old.Since.IsZero() {
@@ -911,6 +929,7 @@ func (h *Herdr) attach(m *Machine) {
 	if cb != nil {
 		cb()
 	}
+	return true
 }
 
 func (h *Herdr) detach(id string, m *Machine) {
@@ -934,6 +953,39 @@ func (h *Herdr) detach(id string, m *Machine) {
 	if cb != nil {
 		cb()
 	}
+}
+
+// DisconnectRemoteNodes closes active remote yamux tunnels without sending any
+// herdr stop/close RPCs so remote herdr daemons and workers stay alive.
+func (h *Herdr) DisconnectRemoteNodes() int {
+	if h == nil {
+		return 0
+	}
+	var closers []func()
+	h.mu.Lock()
+	h.closing = true
+	for id, m := range h.remote {
+		if m != nil && m.Online {
+			m.Online = false
+			delete(h.remoteSlowUntil, id)
+			delete(h.remoteProbing, id)
+			if m.close != nil {
+				closers = append(closers, m.close)
+			}
+		}
+	}
+	cb := h.onChange
+	h.mu.Unlock()
+	for _, fn := range closers {
+		fn()
+	}
+	if len(closers) > 0 {
+		h.rev.Add(1)
+		if cb != nil {
+			cb()
+		}
+	}
+	return len(closers)
 }
 
 // Client returns the HTTP client for a remote machine's node API.

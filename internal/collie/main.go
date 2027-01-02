@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -214,22 +215,36 @@ func serve() {
 	if watchPID > 1 {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
-	go sup.Run(ctx)
-	go srv.watchEndings(ctx)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() { defer bgWG.Done(); sup.Run(runCtx) }()
+	go func() { defer bgWG.Done(); srv.watchEndings(runCtx) }()
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
-		_ = srv.auths.save()
-		sc, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		hs.Shutdown(sc)
+		sc, scCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer scCancel()
+		if err := hs.Shutdown(sc); err != nil {
+			_ = hs.Close()
+		}
 	}()
 	if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
-	sup.flush()
-	_ = srv.seen.flush()
+	cancel()
+	<-shutdownDone
+	srv.herdr.DisconnectRemoteNodes()
+	_ = srv.auths.save()
+	cancelRun()
+	bgWG.Wait()
+	if sup.db != nil {
+		_ = sup.db.Close()
+	}
 	os.Remove(filepath.Join(dir, "addr"))
 }
 

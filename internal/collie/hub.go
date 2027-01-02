@@ -1364,6 +1364,10 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 		return
 	}
+	if s.herdr.isClosing() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "hub shutting down"})
+		return
+	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "collie-node") {
 		writeJSON(w, 400, map[string]any{"error": "upgrade required"})
 		return
@@ -1416,7 +1420,10 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 	if u := r.Header.Get("X-Collie-UI"); isLocalUIURL(u) {
 		m.ui = u
 	}
-	s.herdr.attach(m)
+	if !s.herdr.attach(m) {
+		log.Printf("node %s (%s) rejected: hub shutting down", m.ID, m.Name)
+		return
+	}
 	go s.syncRemoteMachineSessions(m.ID)
 	log.Printf("node %s (%s) connected from %s", m.ID, m.Name, r.RemoteAddr)
 	<-sess.CloseChan()

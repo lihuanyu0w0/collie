@@ -130,7 +130,7 @@ func (sp *Super) Run(ctx context.Context) {
 			sp.waitDBMaintenance()
 			sp.closeReadDB()
 			if sp.db != nil {
-				_, _ = walCheckpoint(sp.db, "TRUNCATE")
+				_, _ = walCheckpointBounded(context.Background(), sp.db, "TRUNCATE", walCheckpointMaxWait)
 			}
 			return
 		case <-save.C:

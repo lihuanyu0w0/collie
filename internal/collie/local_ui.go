@@ -12,10 +12,10 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,6 +25,14 @@ const defaultLocalUI = "127.0.0.1:17788"
 
 // nodeUI is this node's local UI address, told to the hub when connecting.
 var nodeUI string
+
+var nodeUIProxy atomic.Pointer[localUIProxy]
+
+func setNodeLocalUIHub(rawHub string) {
+	if p := nodeUIProxy.Load(); p != nil && p.setHub(rawHub) {
+		log.Printf("local UI: upstream switched to %s", normalizeBaseURL(rawHub))
+	}
+}
 
 // localUICookieMaxAge mirrors the hub's paired-browser cookie lifetime.
 const localUICookieMaxAge = 365 * 24 * time.Hour
@@ -38,7 +46,8 @@ const localUICookieMaxAge = 365 * 24 * time.Hour
 // main UI with no second pairing code. The session secret never enters the URL,
 // browser history or process arguments.
 type localUIProxy struct {
-	hub        string
+	hub        string   // guarded by mu
+	target     *url.URL // guarded by mu
 	machineTok string
 	client     *http.Client
 	proxy      *httputil.ReverseProxy
@@ -230,19 +239,26 @@ func newLocalUIProxy(hub, machineTok, uiToken string, target *url.URL) *localUIP
 	transport := newLocalUIRetryTransport(localUIRetryDelays)
 	p := &localUIProxy{
 		hub:        strings.TrimRight(hub, "/"),
+		target:     target,
 		machineTok: machineTok,
 		uiToken:    uiToken,
 		// Dial the hub directly, like pairNode: a sandbox http_proxy usually
 		// cannot reach a private-network hub and answers 502.
+		// Disable redirects so the machine Bearer token is never forwarded to
+		// an unexpected target.
 		client: &http.Client{
 			Timeout:   15 * time.Second,
 			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 	p.proxy = &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(target)
+			_, tgt := p.hubSnapshot()
+			r.SetURL(tgt)
 			r.Out.Header.Del("X-Forwarded-For")
 		},
 		FlushInterval: -1, // event streams (SSE) pass through as they come
@@ -250,7 +266,8 @@ func newLocalUIProxy(hub, machineTok, uiToken string, target *url.URL) *localUIP
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			log.Printf("本机界面：连不上 hub（%s）：%v", p.hub, err)
+			hub, _ := p.hubSnapshot()
+			log.Printf("local UI: hub unreachable (%s): %v", hub, err)
 			msg := localUIHubErrorMessage(err)
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				writeJSON(w, http.StatusBadGateway, map[string]any{
@@ -265,6 +282,27 @@ func newLocalUIProxy(hub, machineTok, uiToken string, target *url.URL) *localUIP
 		},
 	}
 	return p
+}
+
+func (p *localUIProxy) hubSnapshot() (string, *url.URL) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hub, p.target
+}
+
+func (p *localUIProxy) setHub(rawHub string) bool {
+	u, _, err := hubDialAddr(rawHub)
+	if err != nil {
+		return false
+	}
+	norm := strings.TrimRight(u.String(), "/")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.hub == norm {
+		return false
+	}
+	p.hub, p.target, p.cookieName = norm, u, ""
+	return true
 }
 
 func (p *localUIProxy) targetCookieName() string {
@@ -300,10 +338,10 @@ func (p *localUIProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.shouldBootstrap(r) {
 		if tok, err := p.exchangeUIToken(r.Context()); err != nil {
 			// Degrade to the ordinary login/pair gate rather than failing the page.
-			log.Printf("本机界面：免配对会话换取失败，回退到配对/登录页：%v", err)
+			log.Printf("local UI: passwordless session exchange failed, falling back to login/pair page: %v", err)
 		} else if tok != "" {
 			p.setSessionCookie(w, tok)
-			log.Printf("本机界面：已为 %s 完成免配对会话", r.RemoteAddr)
+			log.Printf("local UI: established passwordless session for %s", r.RemoteAddr)
 		}
 	}
 	p.proxy.ServeHTTP(w, r)
@@ -333,7 +371,8 @@ func (p *localUIProxy) handleLocalRestore(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
 			return
 		}
-		log.Printf("本机界面：恢复会话失败（%s）：%v", p.hub, err)
+		hub, _ := p.hubSnapshot()
+		log.Printf("local UI: session restore failed (%s): %v", hub, err)
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": localUIHubErrorMessage(err),
 			"code":  "hub_unreachable",
@@ -388,10 +427,12 @@ func (p *localUIProxy) exchangeUIToken(ctx context.Context) (string, error) {
 	defer p.exchangeMu.Unlock()
 	p.mu.Lock()
 	existing := p.uiToken
+	hubSnap := p.hub
 	p.mu.Unlock()
+	sessionURL := hubSnap + "/api/node/local-session"
 
 	body, _ := json.Marshal(map[string]string{"ui_token": existing})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.hub+"/api/node/local-session", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sessionURL, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -436,6 +477,10 @@ func (p *localUIProxy) exchangeUIToken(ctx context.Context) (string, error) {
 		cn = cookieName
 	}
 	p.mu.Lock()
+	if p.hub != hubSnap {
+		p.mu.Unlock()
+		return "", errors.New("hub changed during ui session exchange")
+	}
 	p.uiToken = out.Token
 	p.cookieName = cn
 	p.mu.Unlock()
@@ -453,12 +498,8 @@ func persistNodeUIToken(tok string) {
 		return
 	}
 	cfg.UIToken = tok
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(nodeConfigPath(), b, 0o600); err != nil {
-		log.Printf("本机界面：保存会话 token 失败：%v", err)
+	if err := saveNodeConfig(cfg); err != nil {
+		log.Printf("local UI: failed to persist session token: %v", err)
 	}
 }
 
@@ -475,10 +516,11 @@ func startLocalUI(ctx context.Context, addr string, cfg nodeConfig) string {
 	}
 	target, err := url.Parse(cfg.Hub)
 	if err != nil || target.Host == "" {
-		log.Printf("本机界面：hub 地址不对（%q）", cfg.Hub)
+		log.Printf("local UI: invalid hub address (%q)", cfg.Hub)
 		return ""
 	}
-	handler := http.Handler(newLocalUIProxy(cfg.Hub, cfg.Token, cfg.UIToken, target))
+	proxy := newLocalUIProxy(cfg.Hub, cfg.Token, cfg.UIToken, target)
+	handler := http.Handler(proxy)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil && addr == defaultLocalUI && (errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT) || !hasIPv4Loopback()) {
 		if ln6, err6 := net.Listen("tcp", "[::1]:17788"); err6 == nil {
@@ -486,22 +528,24 @@ func startLocalUI(ctx context.Context, addr string, cfg nodeConfig) string {
 		}
 	}
 	if err != nil {
-		log.Printf("本机界面没有启动（%s）：%v", addr, err)
+		log.Printf("local UI: failed to start (%s): %v", addr, err)
 		return ""
 	}
+	nodeUIProxy.Store(proxy)
 	tcp := ln.Addr().(*net.TCPAddr)
 	local := "http://" + localDialAddr(tcp, hasIPv4Loopback)
-	log.Printf("本机界面：%s （转发到 %s；在 Chrome 里可以安装成 app）", local, cfg.Hub)
+	log.Printf("local UI: %s (proxying to %s; installable as a Chrome app)", local, cfg.Hub)
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
+		nodeUIProxy.CompareAndSwap(proxy, nil)
 		sc, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		hs.Shutdown(sc)
 	}()
 	go func() {
 		if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("本机界面停止：%v", err)
+			log.Printf("local UI: stopped: %v", err)
 		}
 	}()
 	return local
